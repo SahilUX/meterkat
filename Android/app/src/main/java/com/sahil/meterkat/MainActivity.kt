@@ -2,9 +2,11 @@ package com.sahil.meterkat
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
 import com.sahil.meterkat.ui.MeterkatApp
 import com.sahil.meterkat.ui.RefreshRate
@@ -14,11 +16,19 @@ class MainActivity : FragmentActivity() {
     private val incoming = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Keep the splash screen up until the saved clients and settings have loaded, so the
+        // first frame never guesses "not paired". The cache is read from disk: no network. The cap
+        // stops a storage failure from holding the splash forever.
+        val started = SystemClock.uptimeMillis()
+        val repository = (application as MeterkatApplication).repository
+        installSplashScreen().setKeepOnScreenCondition {
+            !repository.state.value.loaded && SystemClock.uptimeMillis() - started < SPLASH_LIMIT_MS
+        }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         incoming.value = intent.data?.toString()
         setContent {
-            MeterkatApp((application as MeterkatApplication).repository, incoming.value) {
+            MeterkatApp(repository, incoming.value) {
                 incoming.value = null
             }
         }
@@ -33,5 +43,9 @@ class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         incoming.value = intent.data?.toString()
+    }
+
+    private companion object {
+        const val SPLASH_LIMIT_MS = 3_000L
     }
 }

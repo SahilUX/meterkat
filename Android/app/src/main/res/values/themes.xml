@@ -1,1 +1,9 @@
-<resources><style name="Theme.Meterkat" parent="android:style/Theme.Material.Light.NoActionBar"><item name="android:fontFamily">sans</item><item name="android:windowLightStatusBar">true</item><item name="android:windowActionModeOverlay">true</item></style></resources>
+<resources>
+    <style name="Theme.Meterkat" parent="android:style/Theme.Material.Light.NoActionBar"><item name="android:fontFamily">sans</item><item name="android:windowLightStatusBar">true</item><item name="android:windowActionModeOverlay">true</item></style>
+    <!-- The launch theme of MainActivity: the splash screen, held until saved data has loaded. -->
+    <style name="Theme.Meterkat.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_meterkat</item>
+        <item name="postSplashScreenTheme">@style/Theme.Meterkat</item>
+    </style>
+</resources>

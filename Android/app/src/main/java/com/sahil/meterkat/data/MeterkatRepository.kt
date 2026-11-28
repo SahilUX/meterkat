@@ -25,7 +25,7 @@ class MeterkatRepository(private val context: Context) {
     private val transport = CompanionTransport()
     private val mutex = Mutex()
     private val preferencesKey = stringPreferencesKey("display")
-    private val mutable = MutableStateFlow(MeterkatState())
+    private val mutable = MutableStateFlow(MeterkatState(loaded = false))
     val state = mutable.asStateFlow()
     private var ready = false
 
