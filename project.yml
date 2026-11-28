@@ -21,7 +21,6 @@ targets:
     sources:
       - App
       - Shared
-      - path: Watch/WatchPayload.swift
       - Icon/AppIcon.icon
       - path: companion/meterkat/SKILL.md
         buildPhase: resources
@@ -64,19 +63,64 @@ targets:
     deploymentTarget: "10.0"
     sources:
       - path: Watch
+      - path: Shared/WatchPayload.swift
       - Icon/AppIcon.icon
     info:
       path: Watch/AppInfo.plist
       properties:
         CFBundleDisplayName: Meterkat
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         WKApplication: true
         WKCompanionAppBundleIdentifier: com.sahil.meterkat
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
+    entitlements:
+      path: Watch/MeterkatWatch.entitlements
+      properties:
+        # Hands the complications the last payload the iPhone sent.
+        com.apple.security.application-groups: [group.com.sahil.meterkat]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sahil.meterkat.watchkitapp
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "4"
+    dependencies:
+      - target: MeterkatWatchWidgets
+  # The Apple Watch complications. They draw what the Watch app saved in the
+  # App Group; there is no network call in here.
+  MeterkatWatchWidgets:
+    type: app-extension
+    platform: watchOS
+    deploymentTarget: "10.0"
+    sources:
+      - WatchWidgets
+      - Shared/UsageModels.swift
+      - Shared/UsageProjection.swift
+      - Shared/Formatting.swift
+      - Shared/SharedStore.swift
+      - Shared/CompanionClient.swift
+      - Shared/WidgetText.swift
+      - Shared/WidgetLayouts.swift
+      - Shared/PaceBar.swift
+      - Shared/ProviderLogo.swift
+      - Shared/WatchPayload.swift
+      - Shared/WatchComplication.swift
+    info:
+      path: WatchWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Meterkat
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: WatchWidgets/MeterkatWatchWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.sahil.meterkat]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sahil.meterkat.watchkitapp.widgets
         TARGETED_DEVICE_FAMILY: "4"
   MeterkatWidgets:
     type: app-extension
@@ -201,6 +245,9 @@ targets:
       - path: Shared/SharedStore.swift
       - path: Shared/CompanionClient.swift
       - path: Shared/DemoData.swift
+      - path: Shared/WidgetText.swift
+      - path: Shared/WatchPayload.swift
+      - path: Shared/WatchComplication.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sahil.meterkat.sharedtests
@@ -210,6 +257,12 @@ targets:
         CODE_SIGN_IDENTITY: "-"
         DEVELOPMENT_TEAM: ""
 schemes:
+  # The generated scheme would launch the iPhone app as the extension's host,
+  # which no watch destination matches; this one only builds the extension.
+  MeterkatWatchWidgets:
+    build:
+      targets:
+        MeterkatWatchWidgets: all
   SharedTests:
     build:
       targets:

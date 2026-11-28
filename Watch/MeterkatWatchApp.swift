@@ -1,23 +1,37 @@
 import SwiftUI
 import WatchConnectivity
+import WidgetKit
 
 @main
 struct MeterkatWatchApp: App {
-    @StateObject private var store = WatchStore()
+    @StateObject private var store = WatchStore.shared
+
+    init() {
+        // The iPhone's payload can arrive while the app is in the background; the
+        // session's delegate has to exist by then, not only once a view appears.
+        _ = WatchStore.shared
+    }
 
     var body: some Scene {
         WindowGroup { NavigationStack { WatchHomeView() }.environmentObject(store) }
+            // Completes the system's background task for a payload delivered while the app wasn't open.
+            .backgroundTask(.watchConnectivity) { }
     }
 }
 
 @MainActor
 final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
+    static let shared = WatchStore()
+
     @Published var usage: WatchUsage?
 
-    override init() {
+    private let complicationStore = WatchUsageStore()
+
+    private override init() {
         super.init()
         if let data = WCSession.default.receivedApplicationContext["usage"] as? Data {
             usage = try? JSONDecoder().decode(WatchUsage.self, from: data)
+            shareWithComplications(usage)
         }
         guard WCSession.isSupported() else { return }
         WCSession.default.delegate = self
@@ -48,7 +62,18 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
         // Empty data is the iPhone saying it has nothing to show (the sample data ended).
         let decoded = data.isEmpty ? nil : try? JSONDecoder().decode(WatchUsage.self, from: data)
         guard decoded != nil || data.isEmpty else { return }
-        Task { @MainActor in usage = decoded }
+        Task { @MainActor in
+            usage = decoded
+            shareWithComplications(decoded)
+        }
+    }
+
+    /// Hands the payload to the complications through the App Group and redraws them. A nil
+    /// payload (the iPhone ended its sample data) removes it, so the complications go back
+    /// to asking for a sync instead of showing the demo.
+    private func shareWithComplications(_ usage: WatchUsage?) {
+        complicationStore.save(usage)
+        WidgetCenter.shared.reloadAllTimelines()
     }
 }
 

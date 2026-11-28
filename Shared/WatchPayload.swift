@@ -1,0 +1,61 @@
+import Foundation
+
+// What the iPhone sends the Watch over WatchConnectivity, and what the Watch
+// hands its complications. Foundation only: the Watch app compiles this file
+// without the rest of Shared. The wire format is additive, like `/v1/*`: new
+// fields are optional, so an older iPhone or Watch build still decodes it.
+
+struct WatchUsage: Codable, Equatable {
+    var updatedAt: Date
+    var providers: [WatchProvider]
+    /// The iPhone is showing its "Try with sample data" demo, not a companion's usage.
+    /// Absent in payloads from earlier builds.
+    var isSample: Bool? = nil
+}
+
+struct WatchProvider: Codable, Equatable, Identifiable {
+    var id: String
+    var name: String
+    var status: String
+    var windows: [WatchWindow]
+}
+
+struct WatchWindow: Codable, Equatable, Identifiable {
+    var id: String
+    var label: String
+    var percent: Double
+    var resetsAt: Date?
+}
+
+/// The last payload the Watch app received, kept in the App Group container so
+/// the complications (a separate process) can read it. The Watch app writes it
+/// and the widget extension reads it.
+struct WatchUsageStore {
+    /// The App Group the iPhone app and its widgets already use
+    /// (`AppConstants.appGroup`; a test keeps the two equal).
+    static let appGroup = "group.com.sahil.meterkat"
+    private static let key = "watchUsage"
+
+    private let defaults: UserDefaults?
+
+    init(suiteName: String = Self.appGroup) {
+        defaults = UserDefaults(suiteName: suiteName)
+    }
+
+    /// The saved payload, or nil when there is none, it can't be read, or the
+    /// iPhone ended the sample data.
+    func load() -> WatchUsage? {
+        guard let data = defaults?.data(forKey: Self.key) else { return nil }
+        return try? JSONDecoder().decode(WatchUsage.self, from: data)
+    }
+
+    /// Saves the payload; nil removes it, so nothing of the sample data stays behind.
+    func save(_ usage: WatchUsage?) {
+        guard let defaults else { return }
+        if let usage, let data = try? JSONEncoder().encode(usage) {
+            defaults.set(data, forKey: Self.key)
+        } else {
+            defaults.removeObject(forKey: Self.key)
+        }
+    }
+}

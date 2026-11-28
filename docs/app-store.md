@@ -52,7 +52,7 @@ WHAT YOU SEE
 - Estimated API cost and token counts for Claude Code and Codex, from the logs on your own computer. These are estimates at standard API prices, not a bill.
 - Widgets for the Home Screen and Lock Screen.
 - Alerts when a limit gets close to the level you choose, and when a limit resets.
-- An Apple Watch app with the same limits on your wrist.
+- An Apple Watch app with the same limits on your wrist, and complications for your watch face and Smart Stack.
 
 PROVIDERS
 Claude Code, Codex, GitHub Copilot, Gemini CLI, Cursor, OpenCode Go, Kimi Code, MiniMax, Alibaba Model Studio, OpenRouter, Z.ai and DeepSeek. Turn off the ones you don't use.
@@ -131,7 +131,7 @@ You can't pair a companion during review, so the app has a demo mode:
 1. On first launch, go to the "Pair with your computer" step and tap "Try with sample data". If setup was skipped, the same button is on the Usage tab.
 2. The Usage tab then shows made-up usage for Claude, ChatGPT Codex, GitHub Copilot and OpenRouter, with limits, charts, a projected run-out, a "next limit" banner, and cost and token stats. Tap any limit row for its chart.
 3. A "Sample data" bar with "Exit demo" stays at the top of the Usage tab while the demo is on. Settings has "Exit demo" too. Exiting returns the app to its not-paired state and leaves nothing behind.
-4. The Apple Watch app shows the same sample data, labelled "Sample data". Widgets keep their normal not-paired state during the demo.
+4. The Apple Watch app shows the same sample data, labelled "Sample data", and so do its watch face complications ("Sample" in the rectangular and inline sizes, a flask in the circular one). iPhone widgets keep their normal not-paired state during the demo.
 
 The demo makes no network connection. It is offered only when no companion is paired.
 
@@ -157,7 +157,7 @@ Two ways to get clean screens:
 - **Demo mode (made-up data, no private details).** Tap "Try with sample data". The screens show the "Sample data" bar. That is honest, and App Review accepts it, but it is on every screen.
 - **A real companion with real data.** No "Sample data" bar. Check that no email address or machine name that should stay private appears in the frame before you upload.
 
-The Apple Watch shows the sample data, with a "Sample data" label, while the demo is on.
+The Apple Watch shows the sample data, with a "Sample data" label, while the demo is on. A complication on a watch face shows it too, marked "Sample".
 
 ### iPhone, 6.9-inch (1320 × 2868, portrait)
 

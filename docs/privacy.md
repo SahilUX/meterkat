@@ -35,7 +35,7 @@ To delete this data, stop the companion and delete those two folders.
 ## What the apps store
 
 - **On your iPhone:** the address of each companion you paired, a token for each, the latest usage summary and its history (so widgets and the app can show something offline), and your settings. An owner token, if you added one, is kept in the iOS Keychain on that iPhone only.
-- **On your Apple Watch:** the usage numbers the iPhone sends it.
+- **On your Apple Watch:** the usage numbers the iPhone sends it, kept so the Watch app and its watch face complications can show them. Ending the sample data on the iPhone removes them.
 
 Removing a client in the app deletes its token from the iPhone. Deleting the app removes what it stored, but iOS can keep a Keychain item after an app is deleted. To be sure an owner token is gone, remove the client in the app first, or revoke the device on the computer.
 
