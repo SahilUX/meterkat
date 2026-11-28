@@ -57,6 +57,7 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
             factory = MeterkatViewModel.factory(repository)
         )
     val state by model.state.collectAsStateWithLifecycle()
+    val demo by model.demo.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var page by rememberSaveable { mutableStateOf("usage") }
@@ -91,6 +92,14 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
                     .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
             )
     }
+    // Only offered while nothing is paired, and not again while the sample data is showing.
+    val enterDemo = {
+        model.enterDemo()
+        page = "usage"
+        selection = ""
+        detailWindow = null
+    }
+    val startDemo: (() -> Unit)? = if (state.clients.isEmpty()) enterDemo else null
     fun previousPage(): String =
         when {
             page.startsWith("devices:") -> "clients"
@@ -169,7 +178,7 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
                         actions = {
                             if (page == "usage" && state.clients.isNotEmpty())
                                 IconButton(
-                                    onClick = { action { repository.refresh() } },
+                                    onClick = { model.refresh() },
                                     enabled = !state.loading,
                                 ) {
                                     if (state.loading)
@@ -195,7 +204,18 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
                 },
                 bottomBar = { if (!wide) MainNavigation(page) { page = it } },
             ) { padding ->
-                Row(Modifier.padding(padding).fillMaxSize()) {
+                Column(Modifier.padding(padding).fillMaxSize()) {
+                if (demo)
+                    DemoBanner(
+                        Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        exit = {
+                            model.exitDemo()
+                            page = "usage"
+                            selection = ""
+                            detailWindow = null
+                        },
+                    )
+                Row(Modifier.weight(1f).fillMaxWidth()) {
                     if (wide)
                         NavigationRail(containerColor = MaterialTheme.meterkat.navBar) {
                             NavigationRailItem(
@@ -220,13 +240,14 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
                                 page == "usage" ->
                                     PullToRefreshBox(
                                         isRefreshing = state.loading,
-                                        onRefresh = { action { repository.refresh() } },
+                                        onRefresh = { model.refresh() },
                                         modifier = Modifier.fillMaxSize(),
                                     ) {
                                         if (state.clients.isEmpty())
                                             SetupScreen(
                                                 scan = { scanPairingCode(context, { pairLink = it }) { scope.launch { snackbar.showSnackbar(it) } } },
                                                 paste = { pairLink = "" },
+                                                tryDemo = startDemo,
                                             )
                                         else {
                                             val next =
@@ -306,10 +327,10 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
                                     }
                                 page == "settings" ->
                                     SettingsScreen(
-                                        state,
+                                        if (demo) state.copy(clients = emptyList()) else state,
                                         { page = it },
                                         { permission() },
-                                        update = { prefs -> action { repository.updatePreferences(prefs) } },
+                                        update = { prefs -> model.savePreferences(prefs) },
                                         onExport = {
                                             action {
                                                 val text =
@@ -335,7 +356,7 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
                                     )
                                 page == "clients" ->
                                     ClientsScreen(
-                                        state,
+                                        if (demo) state.copy(clients = emptyList()) else state,
                                         {
                                             pairLink = ""
                                             replaceId = null
@@ -396,20 +417,24 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
                                         }
                                 }
                                 page == "display" ->
-                                    DisplayScreen(state.preferences) {
-                                        action { repository.updatePreferences(it) }
-                                    }
+                                    DisplayScreen(state.preferences) { model.savePreferences(it) }
                                 page.startsWith("provider:") ->
                                     ProviderSettingsScreen(
                                         page.substringAfter(':'),
                                         state,
-                                        { prefs -> action { repository.updatePreferences(prefs) } },
+                                        { prefs -> model.savePreferences(prefs) },
                                         { permission() },
                                     )
-                                else -> SetupScreen(scan = { scanPairingCode(context, { pairLink = it }) { scope.launch { snackbar.showSnackbar(it) } } }, paste = { pairLink = "" })
+                                else ->
+                                    SetupScreen(
+                                        scan = { scanPairingCode(context, { pairLink = it }) { scope.launch { snackbar.showSnackbar(it) } } },
+                                        paste = { pairLink = "" },
+                                        tryDemo = startDemo,
+                                    )
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -514,7 +539,7 @@ fun scanPairingCode(context: android.content.Context, found: (String) -> Unit, f
 
 /** "Pair your computer": what to install, how to get a pairing code, and how to scan it. */
 @Composable
-private fun SetupScreen(scan: () -> Unit, paste: () -> Unit) {
+private fun SetupScreen(scan: () -> Unit, paste: () -> Unit, tryDemo: (() -> Unit)?) {
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 32.dp),
@@ -594,10 +619,67 @@ private fun SetupScreen(scan: () -> Unit, paste: () -> Unit) {
                 Spacer(Modifier.width(10.dp))
                 Text("Scan pairing code", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             }
+            tryDemo?.let {
+                OutlinedButton(
+                    onClick = it,
+                    Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 56.dp),
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, MaterialTheme.meterkat.accentText.copy(alpha = .5f)),
+                ) {
+                    Icon(Icons.Default.Visibility, null, tint = MaterialTheme.meterkat.accentText)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        "Try with sample data",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.meterkat.accentText,
+                    )
+                }
+            }
             TextButton(onClick = paste, Modifier.heightIn(min = 48.dp)) {
                 Text(
                     "Paste pairing link",
                     style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.meterkat.accentText,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Shown on every page while the sample data is on, so it can't be taken for real usage. It stays
+ * above the page and does not scroll.
+ */
+@Composable
+private fun DemoBanner(modifier: Modifier = Modifier, exit: () -> Unit) {
+    Surface(
+        modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+    ) {
+        Row(
+            Modifier.padding(start = 14.dp, end = 4.dp).heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                "Sample data",
+                Modifier.clip(CircleShape).background(Coral).padding(horizontal = 10.dp, vertical = 3.dp),
+                color = androidx.compose.ui.graphics.Color.White,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                "Made-up numbers",
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            TextButton(onClick = exit) {
+                Text(
+                    "Exit demo",
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.meterkat.accentText,
                 )

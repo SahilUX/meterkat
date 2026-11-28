@@ -25,6 +25,10 @@ services; pairing-link paste works when scanning is unavailable.
 
 ## Behavior
 
+- "Try with sample data" on the not-paired screen shows made-up usage for four providers
+  (bundled in the app, no network, nothing saved). A "Sample data" banner with "Exit demo"
+  stays on every page while it is on. It is only offered while no client is paired, and
+  pairing a client or exiting ends it. Widgets and Wear OS are not part of it.
 - Usage and Settings navigation, multiple paired clients and provider accounts.
 - Used/remaining bars with pace markers, recorded history graphs and projections.
 - Product breakdowns, provider details, estimated API costs, and token summaries.
