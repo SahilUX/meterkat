@@ -200,6 +200,7 @@ targets:
       - path: Shared/Formatting.swift
       - path: Shared/SharedStore.swift
       - path: Shared/CompanionClient.swift
+      - path: Shared/DemoData.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sahil.meterkat.sharedtests

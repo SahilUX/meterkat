@@ -37,6 +37,7 @@ struct SettingsView: View {
         NavigationStack(path: $path) {
             ScrollViewReader { proxy in
                 List {
+                    demoSection
                     clientsSection
                     displaySection
                     providersSection
@@ -78,6 +79,23 @@ struct SettingsView: View {
                 Button("OK", role: .cancel) { skillExportError = nil }
             } message: {
                 Text(skillExportError ?? "")
+            }
+        }
+    }
+
+    // MARK: Demo
+
+    /// Only while "Try with sample data" is on.
+    @ViewBuilder
+    private var demoSection: some View {
+        if store.isDemo {
+            Section {
+                Label("Sample data", systemImage: "testtube.2")
+                    .font(.headline)
+                    .foregroundStyle(.orange)
+                Button("Exit demo", role: .destructive) { store.endDemo() }
+            } footer: {
+                Text("Meterkat is showing made-up usage so you can look around. Nothing here comes from a real account, and exiting leaves nothing behind. To use your own usage, add a client below.")
             }
         }
     }

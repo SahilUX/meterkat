@@ -472,6 +472,19 @@ private struct PairStep: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.large)
+
+                if store.canStartDemo {
+                    Button {
+                        store.startDemo()
+                    } label: {
+                        Label("Try with sample data", systemImage: "play.circle")
+                            .font(.subheadline.weight(.medium))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 4)
+                    }
+                    .buttonStyle(.borderless)
+                    .controlSize(.large)
+                }
             }
 
             if let message = pairing.message {

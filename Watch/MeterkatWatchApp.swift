@@ -44,8 +44,10 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     private nonisolated func receiveUsage(from payload: [String: Any]) {
-        guard let data = payload["usage"] as? Data,
-              let decoded = try? JSONDecoder().decode(WatchUsage.self, from: data) else { return }
+        guard let data = payload["usage"] as? Data else { return }
+        // Empty data is the iPhone saying it has nothing to show (the sample data ended).
+        let decoded = data.isEmpty ? nil : try? JSONDecoder().decode(WatchUsage.self, from: data)
+        guard decoded != nil || data.isEmpty else { return }
         Task { @MainActor in usage = decoded }
     }
 }
@@ -60,13 +62,17 @@ private struct WatchHomeView: View {
                     Section {
                         Text("AI usage")
                             .font(.headline)
-                        Text("Updated \(usage.updatedAt, style: .relative) ago")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                        if usage.isSample == true {
+                            SampleDataLabel()
+                        } else {
+                            Text("Updated \(usage.updatedAt, style: .relative) ago")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     ForEach(usage.providers) { provider in
                         NavigationLink {
-                            ProviderDetailView(provider: provider)
+                            ProviderDetailView(provider: provider, isSample: usage.isSample == true)
                         } label: {
                             ProviderRow(provider: provider)
                         }
@@ -89,6 +95,15 @@ private struct WatchHomeView: View {
             }
         }
         .tint(.green)
+    }
+}
+
+/// Marks the iPhone's demo data, so it is never mistaken for a real account.
+private struct SampleDataLabel: View {
+    var body: some View {
+        Label("Sample data", systemImage: "testtube.2")
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.orange)
     }
 }
 
@@ -123,9 +138,13 @@ private struct ProviderRow: View {
 
 private struct ProviderDetailView: View {
     let provider: WatchProvider
+    var isSample = false
 
     var body: some View {
         List {
+            if isSample {
+                SampleDataLabel()
+            }
             Section(provider.name) {
                 ForEach(provider.windows) { window in
                     VStack(alignment: .leading, spacing: 5) {
