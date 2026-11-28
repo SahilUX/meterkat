@@ -37,10 +37,16 @@ android {
         }
     }
     buildFeatures { compose = true }
+    testOptions { unitTests { isIncludeAndroidResources = true; isReturnDefaultValues = true } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+}
+
+// Render tests (Robolectric) write PNG previews only when asked: -PmeterkatRenders=<dir>.
+tasks.withType<Test>().configureEach {
+    providers.gradleProperty("meterkatRenders").orNull?.let { systemProperty("meterkat.renders", it) }
 }
 
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
@@ -56,4 +62,20 @@ dependencies {
     implementation("com.google.android.gms:play-services-wearable:18.2.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
+    implementation("androidx.wear.watchface:watchface-complications-data-source-ktx:1.2.1")
+    implementation("androidx.wear.tiles:tiles:1.4.1")
+    implementation("androidx.wear.protolayout:protolayout:1.2.1")
+    implementation("androidx.wear.protolayout:protolayout-expression:1.2.1")
+    implementation("androidx.concurrent:concurrent-futures:1.2.0")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.15.1")
+    testImplementation("androidx.test:core:1.6.1")
+    // Tile render previews (see docs/wear-previews). debugImplementation makes AGP generate the
+    // renderer's R class for the unit tests; it is not in release builds.
+    testImplementation("androidx.wear.tiles:tiles-renderer:1.4.1")
+    debugImplementation("androidx.wear.tiles:tiles-renderer:1.4.1")
+    // The renderer pulls in Guava's empty ListenableFuture stub; this restores the real class.
+    debugImplementation("com.google.guava:guava:33.4.8-android")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
 }

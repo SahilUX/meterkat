@@ -26,15 +26,12 @@ import com.sahil.meterkat.wear.R
 import kotlinx.coroutines.tasks.await
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import java.time.Instant
 import java.time.Duration
 import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
 
-private val json = Json { ignoreUnknownKeys = true }
 /** Provider tints, the same as the iPhone and Android apps. */
 private val inks = mapOf(
     "claude" to Color(0xFFD97757), "openai" to Color(0xFF10A37F),
@@ -50,12 +47,6 @@ private val Ink = Color(0xFFF2F2F7)
 private val Sub = Color(0xFFA1A1A8)
 private val CardColor = Color(0xFF1C1C1E)
 private val Warn = Color(0xFFFF9F0A)
-
-@Serializable private data class WatchProvider(val id: String, val name: String, val plan: String? = null,
-    val status: String, val windows: List<WatchWindow> = emptyList(), val stale: Boolean = false,
-    val sourceIsStale: Boolean = false)
-@Serializable private data class WatchWindow(val id: String, val label: String, val percent: Double,
-    val resetsAt: String? = null, val windowSeconds: Long? = null)
 
 class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener {
     private var providers by mutableStateOf<List<WatchProvider>>(emptyList())
@@ -90,15 +81,9 @@ class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener {
     }
 
     private suspend fun readSnapshot() {
-        runCatching {
-            Wearable.getDataClient(this).getDataItems().await().use { items ->
-                items.firstOrNull { it.uri.path == "/meterkat/usage" }?.let { item ->
-                    val map = DataMapItem.fromDataItem(item).dataMap
-                    val decoded = json.decodeFromString<List<WatchProvider>>(map.getString("providers").orEmpty())
-                    providers = decoded.filter { it.status != "not_signed_in" }
-                    updated = map.getString("generatedAt").orEmpty()
-                }
-            }
+        UsageStore.refreshFromDataLayer(this)?.let { snapshot ->
+            providers = snapshot.providers
+            updated = snapshot.generatedAt?.toString().orEmpty()
         }
     }
 }
@@ -197,18 +182,6 @@ private fun limitNote(window: WatchWindow): Pair<String, Color>? {
     return text to Sub
 }
 
-private fun windowRank(id: String) = when {
-    id == "five_hour" -> 0
-    id.startsWith("five_hour_") -> 1
-    id == "weekly" -> 10
-    id.startsWith("weekly_") -> 20
-    id == "monthly" -> 30
-    id == "daily" -> 40
-    else -> 50
-}
-private fun shortLabel(window: WatchWindow): String = when (window.id) {
-    "five_hour" -> "Session"; "weekly" -> "Week"; "monthly" -> "Month"; "daily" -> "Day"; else -> window.label
-}
 private fun WatchWindow.elapsed(): Float? {
     val reset = runCatching { Instant.parse(resetsAt) }.getOrNull() ?: return null
     val length = windowSeconds?.takeIf { it > 0 } ?: return null

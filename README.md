@@ -33,7 +33,7 @@ Your provider tokens never leave that computer. The apps only see usage numbers.
 | Apple Watch app | watchOS 10+, paired with an iPhone running Meterkat |
 | Mac app | macOS 15 Sequoia+, Apple silicon or Intel |
 | Android app | Android 8.0+ |
-| Wear OS app | Wear OS 3+, paired with a phone running Meterkat |
+| Wear OS app | Wear OS 3+, paired with a phone running Meterkat. Adds a tile and complications (ring, short text, long text) for the most-used limit |
 | Home Assistant | 2026.10+ |
 
 ## Downloads
