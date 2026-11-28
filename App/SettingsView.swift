@@ -190,9 +190,6 @@ struct SettingsView: View {
                 Text("Each companion reads the logins on its computer for Claude Code, Codex, OpenCode, GitHub Copilot, Gemini CLI, Cursor, Kimi Code, MiniMax and Alibaba Model Studio (and OpenRouter, Z.ai, or DeepSeek API keys, if you add them). It asks each provider for usage and serves a summary to this phone over your local network or Tailscale. Provider tokens stay on their computers; the phone stores a pairing token for each client.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                Text("Apps installed with a free Apple developer account expire after 7 days. Reinstall from Xcode each week to keep Meterkat and its widgets running.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
             }
             .padding(.vertical, 4)
 
