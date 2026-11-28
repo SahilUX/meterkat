@@ -24,7 +24,8 @@ import com.sahil.meterkat.model.providerNames
 fun providerTextColor(id: String): Color =
     if (id == "claude") MaterialTheme.meterkat.accentText else providerColor(id)
 
-private fun providerLogo(id: String): Int? =
+/** The vector mark for a provider id, or null for an id with no mark. */
+fun providerLogoResource(id: String): Int? =
     when (id) {
         "claude" -> R.drawable.provider_claude
         "openai" -> R.drawable.provider_openai
@@ -44,7 +45,7 @@ private fun providerLogo(id: String): Int? =
 /** A provider's logo (or its first letter) in one colour, with no background. */
 @Composable
 fun ProviderGlyph(id: String, size: Int, tint: Color = providerColor(id)) {
-    val logo = providerLogo(id)
+    val logo = providerLogoResource(id)
     if (logo != null) Icon(painterResource(logo), null, Modifier.size(size.dp), tint = tint)
     else
         Box(Modifier.size(size.dp), contentAlignment = Alignment.Center) {

@@ -1,4 +1,7 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@file:OptIn(
+    androidx.compose.material3.ExperimentalMaterial3Api::class,
+    androidx.compose.animation.core.ExperimentalTransitionApi::class,
+)
 
 package com.sahil.meterkat.ui
 
@@ -6,9 +9,24 @@ import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.SeekableTransitionState
+import androidx.compose.animation.core.rememberTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -24,6 +42,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -100,12 +121,16 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
         detailWindow = null
     }
     val startDemo: (() -> Unit)? = if (state.clients.isEmpty()) enterDemo else null
-    fun previousPage(): String =
-        when {
-            page.startsWith("devices:") -> "clients"
-            page == "settings" -> "usage"
-            else -> "settings"
-        }
+    // The page stack: `page` is the visible page, and the transition state follows it. Back
+    // gestures seek the same transition by hand, so the page moves with the finger.
+    val pageState = remember { SeekableTransitionState(page) }
+    val pageTransition = rememberTransition(pageState, label = "page")
+    val slidePx =
+        with(LocalDensity.current) { 30.dp.roundToPx() } *
+            if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
+    LaunchedEffect(page) {
+        if (pageState.currentState != page || pageState.targetState != page) pageState.animateTo(page)
+    }
     LaunchedEffect(model) { model.events.collect { snackbar.showSnackbar(it) } }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumed = true }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { resumed = false }
@@ -137,7 +162,17 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
             consume()
         }
     }
-    BackHandler(enabled = page != "usage") { page = previousPage() }
+    PredictiveBackHandler(enabled = page != "usage") { progress ->
+        val previous = previousPage(page)
+        try {
+            progress.collect { pageState.seekTo(it.progress, previous) }
+            pageState.animateTo(previous)
+            page = previous
+        } catch (e: CancellationException) {
+            pageState.animateTo(pageState.currentState)
+            throw e
+        }
+    }
     val visible = state.providers.filter { state.preferences.providers[it.id]?.enabled != false }
     val selected =
         if (selection.isEmpty()) visible.firstOrNull()
@@ -152,31 +187,42 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
                 topBar = {
                     TopAppBar(
                         title = {
-                            Text(
-                                when {
-                                    page == "usage" -> "Meterkat"
-                                    page == "settings" -> "Settings"
-                                    page == "clients" -> "Clients"
-                                    page.startsWith("devices:") -> "Devices"
-                                    page == "display" -> "Display"
-                                    page.startsWith("provider:") ->
-                                        providerNames[page.substringAfter(':')] ?: "Provider"
-                                    else -> "Setup"
+                            AnimatedContent(
+                                page,
+                                transitionSpec = {
+                                    (fadeIn(tween(210, delayMillis = 90, easing = LinearOutSlowInEasing)) togetherWith
+                                            fadeOut(tween(90, easing = FastOutLinearInEasing)))
+                                        .using(SizeTransform(clip = false))
                                 },
-                                style = if (topLevel) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
-                                fontSize = if (topLevel) 30.sp else 22.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = if (topLevel) (-0.5).sp else 0.sp,
-                            )
+                                label = "title",
+                            ) { shown ->
+                                val top = pageDepth(shown) == 0
+                                Text(
+                                    pageTitle(shown),
+                                    style = if (top) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
+                                    fontSize = if (top) 30.sp else 22.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = if (top) (-0.5).sp else 0.sp,
+                                )
+                            }
                         },
                         navigationIcon = {
-                            if (!topLevel)
-                                IconButton(onClick = { page = previousPage() }) {
+                            AnimatedVisibility(
+                                !topLevel,
+                                enter = fadeIn(tween(210, delayMillis = 90)) + expandHorizontally(tween(300)),
+                                exit = fadeOut(tween(90)) + shrinkHorizontally(tween(300)),
+                            ) {
+                                IconButton(onClick = { page = previousPage(page) }) {
                                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
                                 }
+                            }
                         },
                         actions = {
-                            if (page == "usage" && state.clients.isNotEmpty())
+                            AnimatedVisibility(
+                                page == "usage" && state.clients.isNotEmpty(),
+                                enter = fadeIn(),
+                                exit = fadeOut(),
+                            ) {
                                 IconButton(
                                     onClick = { model.refresh() },
                                     enabled = !state.loading,
@@ -194,6 +240,7 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
                                             tint = MaterialTheme.meterkat.accentText,
                                         )
                                 }
+                            }
                         },
                         colors =
                             TopAppBarDefaults.topAppBarColors(
@@ -205,7 +252,11 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
                 bottomBar = { if (!wide) MainNavigation(page) { page = it } },
             ) { padding ->
                 Column(Modifier.padding(padding).fillMaxSize()) {
-                if (demo)
+                AnimatedVisibility(
+                    demo,
+                    enter = fadeIn(tween(210, delayMillis = 90)) + expandVertically(tween(300)),
+                    exit = fadeOut(tween(90)) + shrinkVertically(tween(300)),
+                ) {
                     DemoBanner(
                         Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                         exit = {
@@ -215,6 +266,7 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
                             detailWindow = null
                         },
                     )
+                }
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     if (wide)
                         NavigationRail(containerColor = MaterialTheme.meterkat.navBar) {
@@ -236,8 +288,13 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         Box(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
+                            pageTransition.AnimatedContent(
+                                Modifier.fillMaxSize(),
+                                transitionSpec = { pageTransition(initialState, targetState, slidePx) },
+                                contentKey = { it },
+                            ) { shown ->
                             when {
-                                page == "usage" ->
+                                shown == "usage" ->
                                     PullToRefreshBox(
                                         isRefreshing = state.loading,
                                         onRefresh = { model.refresh() },
@@ -325,7 +382,7 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
                                             }
                                         }
                                     }
-                                page == "settings" ->
+                                shown == "settings" ->
                                     SettingsScreen(
                                         if (demo) state.copy(clients = emptyList()) else state,
                                         { page = it },
@@ -354,7 +411,7 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
                                             }
                                         },
                                     )
-                                page == "clients" ->
+                                shown == "clients" ->
                                     ClientsScreen(
                                         if (demo) state.copy(clients = emptyList()) else state,
                                         {
@@ -382,9 +439,9 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
                                             ownerFor = id
                                         },
                                     )
-                                page.startsWith("devices:") -> {
+                                shown.startsWith("devices:") -> {
                                     val client =
-                                        state.clients.firstOrNull { it.id == page.substringAfter(':') }
+                                        state.clients.firstOrNull { it.id == shown.substringAfter(':') }
                                     val activity = LocalContext.current.findFragmentActivity()
                                     // Viewer-only clients have no Devices screen.
                                     if (client == null || !client.isOwner || activity == null)
@@ -416,11 +473,11 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
                                             )
                                         }
                                 }
-                                page == "display" ->
+                                shown == "display" ->
                                     DisplayScreen(state.preferences) { model.savePreferences(it) }
-                                page.startsWith("provider:") ->
+                                shown.startsWith("provider:") ->
                                     ProviderSettingsScreen(
-                                        page.substringAfter(':'),
+                                        shown.substringAfter(':'),
                                         state,
                                         { prefs -> model.savePreferences(prefs) },
                                         { permission() },
@@ -431,6 +488,7 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
                                         paste = { pairLink = "" },
                                         tryDemo = startDemo,
                                     )
+                            }
                             }
                         }
                     }
@@ -478,13 +536,17 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
             selected.windows
                 .firstOrNull { it.id == detailWindow }
                 ?.let { window ->
+                    // Opens fully expanded rather than at half height. Swiping down still dismisses.
+                    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
                     ModalBottomSheet(
                         onDismissRequest = { detailWindow = null },
+                        sheetState = sheetState,
                         containerColor = MaterialTheme.colorScheme.background,
                         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                     ) {
                         WindowDetails(selected, window, state.preferences, state.history, now) {
-                            detailWindow = null
+                            // Slide the sheet away first; clearing the state at once would cut it off.
+                            scope.launch { sheetState.hide() }.invokeOnCompletion { detailWindow = null }
                         }
                     }
                 }
