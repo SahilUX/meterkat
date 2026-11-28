@@ -30,7 +30,7 @@ Your provider tokens never leave that computer. The apps only see usage numbers.
 |---|---|
 | Companion | macOS or Linux, Python 3.9+, curl |
 | iPhone app | iOS 17+ |
-| Apple Watch app | watchOS 10+, paired with an iPhone running Meterkat |
+| Apple Watch app and complications | watchOS 10+, paired with an iPhone running Meterkat. Complications in four sizes: circular, corner, rectangular and inline |
 | Mac app | macOS 15 Sequoia+, Apple silicon or Intel |
 | Android app | Android 8.0+ |
 | Wear OS app | Wear OS 3+, paired with a phone running Meterkat. Adds a tile and complications (ring, short text, long text) for the most-used limit |
@@ -92,7 +92,7 @@ Homebrew asks you to trust a third-party tap before it installs from it.
 |---|---|
 | `companion/` | The companion: a Python CLI and HTTP server, standard library only |
 | `Mac/`, `MacWidgets/` | Mac app with a menu bar item, a window, and desktop and Notification Center widgets |
-| `App/`, `Watch/`, `Widgets/` | iPhone app, Apple Watch app and widgets |
+| `App/`, `Watch/`, `Widgets/`, `WatchWidgets/` | iPhone app, Apple Watch app, iPhone widgets and Apple Watch complications |
 | `Shared/` | Client code shared by the Apple apps |
 | `Android/` | Android phone and Wear OS apps (Kotlin, Jetpack Compose) |
 | `custom_components/meterkat/` | Home Assistant integration |

@@ -257,6 +257,12 @@ targets:
         CODE_SIGN_IDENTITY: "-"
         DEVELOPMENT_TEAM: ""
 schemes:
+  # The generated scheme would launch the iPhone app as the extension's host,
+  # which no watch destination matches; this one only builds the extension.
+  MeterkatWatchWidgets:
+    build:
+      targets:
+        MeterkatWatchWidgets: all
   SharedTests:
     build:
       targets:

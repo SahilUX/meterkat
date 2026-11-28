@@ -64,6 +64,16 @@ struct WatchCircularView: View {
             .widgetAccentable()
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(WatchComplication.spokenSummary(limit, at: date))
+        } else if entry.usage != nil {
+            // Synced, but the chosen provider reported no limit.
+            Gauge(value: 0, in: 0...100) {
+                Text("N/A")
+            } currentValueLabel: {
+                Text("N/A")
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+            }
+            .gaugeStyle(.accessoryCircularCapacity)
+            .accessibilityLabel(WatchComplication.inlineVariants(limit: nil, choice: entry.choice, isSample: false, at: entry.date)[0])
         } else {
             ZStack {
                 AccessoryWidgetBackground()
@@ -105,9 +115,10 @@ struct WatchCornerView: View {
                 }
                 .accessibilityLabel(WatchComplication.spokenSummary(limit, at: date))
         } else {
-            Image(systemName: "iphone")
+            let text = WatchComplication.inlineVariants(limit: nil, choice: entry.choice, isSample: false, at: entry.date)[0]
+            Image(systemName: entry.usage == nil ? "iphone" : "minus")
                 .font(.system(size: 20))
-                .widgetLabel(WatchComplication.notSynced)
+                .widgetLabel(text)
         }
     }
 }
@@ -115,7 +126,7 @@ struct WatchCornerView: View {
 // MARK: - Rectangular
 
 /// One provider's limits as bars with short labels (5h, Week), under its logo and the time
-/// to the next reset.
+/// to the soonest reset.
 struct WatchRectangularView: View {
     /// Four bars and the header fit; more get a "+N".
     private static let maxRows = 4
@@ -165,7 +176,9 @@ struct WatchRectangularView: View {
                     .labelStyle(.titleAndIcon)
                     .foregroundStyle(.secondary)
             } else if let next {
-                Text("\(WidgetText.shortLabel(next)) \(WidgetText.countdown(next, at: date))")
+                // The soonest reset among the rows.
+                Label(WidgetText.countdown(next, at: date), systemImage: "arrow.clockwise")
+                    .labelStyle(.titleAndIcon)
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
