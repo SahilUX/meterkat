@@ -172,6 +172,8 @@ Take them on an iPhone 18 Pro Max (or any 6.9-inch model) in the simulator or on
 | 5 | Widgets | Home Screen or Lock Screen with Meterkat widgets. Needs real paired data (widgets stay in their not-paired state in the demo), or a Debug build started with `-MeterkatDebugScreen widgets`, which draws the layouts from built-in sample data. | Limits on your Home Screen |
 | 6 | Settings > Providers > a provider | The alert settings: threshold and reset alerts for one provider. | Alerts before you hit a limit |
 
+Captured screens from the simulator in demo mode (1320 × 2868, light) are in `docs/screenshots/app-store/`: `iphone-6.9-1-usage.png`, `-2-detail-sheet.png`, `-3-codex-cost.png`, `-4-settings.png` and `-5-onboarding-pair.png`. They keep the "Sample data" bar, because the app can't hide it and the screenshots must be truthful. The cost-card shot stands in for row 3 and the Settings shot for the Settings screen. Retake them when the UI changes.
+
 Optional: the "Pair with your computer" step (`docs/screenshots/ios-demo/onboarding-pair.png`) if the set needs a screen that explains the setup. It is a good last screenshot.
 
 ### Apple Watch
