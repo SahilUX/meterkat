@@ -459,22 +459,7 @@ private fun RefreshButton() {
 
 @Composable
 private fun ProviderLogo(provider: ProviderUsage, size: Int = 18) {
-    val resource =
-        when (provider.id) {
-            "claude" -> R.drawable.provider_claude
-            "openai" -> R.drawable.provider_openai
-            "opencode" -> R.drawable.provider_opencode
-            "openrouter" -> R.drawable.provider_openrouter
-            "copilot" -> R.drawable.provider_copilot
-            "gemini" -> R.drawable.provider_gemini
-            "cursor" -> R.drawable.provider_cursor
-            "zai" -> R.drawable.provider_zai
-            "kimi" -> R.drawable.provider_kimi
-            "minimax" -> R.drawable.provider_minimax
-            "bailian" -> R.drawable.provider_bailian
-            "deepseek" -> R.drawable.provider_deepseek
-            else -> R.drawable.ic_meterkat
-        }
+    val resource = com.sahil.meterkat.ui.providerLogoResource(provider.id) ?: R.drawable.ic_meterkat
     Image(
         ImageProvider(resource),
         provider.name,
