@@ -187,7 +187,7 @@ Apple Watch screenshots are optional but recommended, because the Watch app ship
 
 Captured screens from a Series 11 46mm simulator in demo mode (416 × 496, an accepted size) are in `docs/screenshots/app-store/`: `watch-1-usage-list.png` (W1), `watch-2-claude-limits.png` and `watch-3-codex-limits.png` (W2). The list and the Codex frame keep the orange "Sample data" label. Retake them when the Watch UI changes.
 
-These frames were taken with `NavigationStack` around the Watch app's root view. Without it, the rows in the 2.4.0 source do not open the provider detail on the watchOS 27.2 simulator, and the list renders dimmed. Check on a watch before relying on the detail frames.
+These frames were taken with `NavigationStack` around the Watch app's root view. Without it, the rows in the Watch source at `bb25a2a` do not open the provider detail on the watchOS 27.2 simulator, and the list renders dimmed. Check on a watch before relying on the detail frames.
 
 ### Before you upload
 
