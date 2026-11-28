@@ -10,15 +10,23 @@ struct DashboardView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if store.isPaired {
+                if store.showsUsage {
                     content
                 } else {
                     NotPairedView()
                 }
             }
+            // Stays under the navigation bar for as long as the demo runs.
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if store.isDemo {
+                    SampleDataBanner { store.endDemo() }
+                }
+            }
             .navigationTitle("Meterkat")
+            // The sample-data banner is pinned under the bar; a large title would sit behind it.
+            .navigationBarTitleDisplayMode(store.isDemo ? .inline : .automatic)
             .toolbar {
-                if store.isPaired {
+                if store.showsUsage {
                     ToolbarItem(placement: .topBarTrailing) {
                         if store.isLoading {
                             ProgressView()
@@ -705,6 +713,39 @@ private struct StatRow<Value: View>: View {
 
 // MARK: - Banners and empty states
 
+/// Pinned to the top of the Usage tab while "Try with sample data" is on, so the
+/// numbers below are never taken for a real account's.
+struct SampleDataBanner: View {
+    let onExit: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Label("Sample data", systemImage: "testtube.2")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.orange)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color.orange.opacity(0.16), in: Capsule())
+            Text("Not from a real account")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 8)
+            Button("Exit demo", action: onExit)
+                .font(.footnote.weight(.semibold))
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .background(.bar)
+        .accessibilityElement(children: .contain)
+    }
+}
+
 struct ErrorBanner: View {
     let message: String
 
@@ -760,6 +801,13 @@ struct NotPairedView: View {
                 showScanner = true
             }
             .buttonStyle(.borderedProminent)
+
+            if store.canStartDemo {
+                Button("Try with sample data", systemImage: "play.circle") {
+                    store.startDemo()
+                }
+                .buttonStyle(.bordered)
+            }
 
             Button("Open setup guide") {
                 store.showOnboarding = true

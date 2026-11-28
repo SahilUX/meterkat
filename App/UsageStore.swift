@@ -29,11 +29,35 @@ final class UsageStore: ObservableObject {
     /// Recorded usage for each window's current cycle, for the graphs.
     @Published var history: UsageHistory? = SharedStore.lastHistory
 
+    /// "Try with sample data" is on. The snapshot and history are then the fixed
+    /// sample from `DemoData`, kept in memory only; nothing of it is saved, so a
+    /// real pairing is never mixed with it and widgets never see it.
+    @Published private(set) var isDemo = false
+
     private var autoRefreshTask: Task<Void, Never>?
     /// The latest alert run; each run waits for the one before it.
     private var alertsTask: Task<Void, Never>?
 
+    init() {
+        guard SharedStore.demoMode else { return }
+        if DemoMode.isActive(flag: true, clients: clients) {
+            isDemo = true
+            showOnboarding = false
+            settings = UsageSettings()
+            loadDemoData()
+        } else {
+            // A real pairing won while the app wasn't running.
+            SharedStore.demoMode = false
+        }
+    }
+
     var isPaired: Bool { clients.contains { $0.config.isComplete } }
+
+    /// There is something to show on the Usage tab: a real client or the sample.
+    var showsUsage: Bool { isPaired || isDemo }
+
+    /// "Try with sample data" may be offered: nothing is paired and the demo isn't running.
+    var canStartDemo: Bool { !isDemo && DemoMode.isAvailable(clients: clients) }
 
     /// Providers from the latest snapshot that are turned on, in `ProviderID` order.
     var visibleProviders: [ProviderUsage] {
@@ -49,17 +73,24 @@ final class UsageStore: ObservableObject {
             .map(\.element)
     }
 
-    /// Saves settings, then re-evaluates alerts and widgets against them.
+    /// Saves settings, then re-evaluates alerts and widgets against them. In the
+    /// demo they last only until it ends: nothing is saved and no alert fires.
     func updateSettings(_ newSettings: UsageSettings) {
         guard newSettings != settings else { return }
-        SharedStore.usageSettings = newSettings
         settings = newSettings
+        if isDemo { return }
+        SharedStore.usageSettings = newSettings
         WidgetCenter.shared.reloadAllTimelines()
         if let snapshot { processAlerts(snapshot) }
     }
 
     /// Fetches from the companion unless a fetch is already running.
     func refresh() async {
+        if isDemo {
+            // No network: the sample is rebuilt so its reset times stay ahead of now.
+            loadDemoData()
+            return
+        }
         guard isPaired, !isLoading else { return }
         _ = await fetchClients()
     }
@@ -74,6 +105,7 @@ final class UsageStore: ObservableObject {
 
     func save(config newConfig: CompanionConfig?, owner: OwnerGrant? = nil) {
         if let newConfig {
+            endDemo(returningToSetup: false)
             if clients.isEmpty {
                 clients = [PairedClient(name: newConfig.name ?? PairedClient.defaultName, config: newConfig)]
             } else {
@@ -98,6 +130,7 @@ final class UsageStore: ObservableObject {
 
     func addClient(_ config: CompanionConfig, name: String, owner: OwnerGrant? = nil) async -> String? {
         if clients.contains(where: { $0.config == config }) { return "This client is already paired." }
+        endDemo(returningToSetup: false)
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let fallback = config.name ?? "Client \(clients.count + 1)"
         let added = PairedClient(name: trimmed.isEmpty ? fallback : trimmed, config: config)
@@ -280,6 +313,50 @@ final class UsageStore: ObservableObject {
         SharedStore.lastHistory = history
         WatchSync.shared.publish(snapshot)
         WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    // MARK: Demo mode
+
+    /// Shows the sample data in place of a companion, for App Review and for trying the app
+    /// before pairing. Does nothing when a client is paired.
+    func startDemo() {
+        guard canStartDemo else { return }
+        SharedStore.demoMode = true
+        isDemo = true
+        // Alerts, provider switches and display choices made here end with the demo.
+        settings = UsageSettings()
+        lastError = nil
+        selectedTab = .dashboard
+        // Closes the setup guide without marking it done: leaving the demo puts it back.
+        showOnboarding = false
+        loadDemoData()
+    }
+
+    /// Back to the not-paired state, with none of the sample data left in the app, the
+    /// saved settings, the widgets or the watch. A no-op outside the demo.
+    /// `returningToSetup`: show the setup guide again if it was never finished, as
+    /// before the demo. A real pairing replacing the demo passes false.
+    func endDemo(returningToSetup: Bool = true) {
+        guard isDemo else { return }
+        SharedStore.demoMode = false
+        isDemo = false
+        snapshot = SharedStore.lastSnapshot
+        history = SharedStore.lastHistory
+        settings = SharedStore.usageSettings
+        if returningToSetup, !SharedStore.hasCompletedOnboarding { showOnboarding = true }
+        // The Usage tab remembers the page it was on; don't keep a sample provider's key.
+        if let key = UserDefaults.standard.string(forKey: "dashboardProvider"), DemoData.isSampleProviderKey(key) {
+            UserDefaults.standard.removeObject(forKey: "dashboardProvider")
+        }
+        WatchSync.shared.clear()
+    }
+
+    private func loadDemoData() {
+        let now = Date.now
+        let demo = DemoData.snapshot(now: now)
+        snapshot = demo
+        history = DemoData.history(now: now)
+        WatchSync.shared.publish(demo, isSample: true)
     }
 
     func completeOnboarding() {

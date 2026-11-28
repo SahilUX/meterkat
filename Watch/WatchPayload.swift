@@ -3,6 +3,9 @@ import Foundation
 struct WatchUsage: Codable {
     var updatedAt: Date
     var providers: [WatchProvider]
+    /// The iPhone is showing its "Try with sample data" demo, not a companion's usage.
+    /// Absent in payloads from earlier builds.
+    var isSample: Bool? = nil
 }
 
 struct WatchProvider: Codable, Identifiable {
@@ -21,7 +24,8 @@ struct WatchWindow: Codable, Identifiable {
 
 #if os(iOS)
 extension WatchUsage {
-    init(snapshot: UsageSnapshot) {
+    init(snapshot: UsageSnapshot, isSample: Bool = false) {
+        self.isSample = isSample ? true : nil
         updatedAt = snapshot.generatedAt
         providers = snapshot.providers.map { provider in
             WatchProvider(id: provider.id, name: provider.name, status: provider.status,

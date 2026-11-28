@@ -417,6 +417,7 @@ enum SharedStore {
     private static let firedThresholdsKey = "firedThresholds"
     private static let lastRouteKey = "lastRoute"
     private static let onboardingKey = "hasCompletedOnboarding"
+    private static let demoKey = "demoModeEnabled"
 
     static var defaults: UserDefaults {
         UserDefaults(suiteName: AppConstants.appGroup) ?? .standard
@@ -493,6 +494,15 @@ enum SharedStore {
     static var hasCompletedOnboarding: Bool {
         get { defaults.bool(forKey: onboardingKey) }
         set { defaults.set(newValue, forKey: onboardingKey) }
+    }
+
+    /// The "Try with sample data" demo is on. Only this flag is saved: the sample
+    /// data itself is rebuilt from `DemoData` each time and never written to the
+    /// snapshot, history or client keys above, so widgets never see it. Read it
+    /// through `DemoMode.isActive`, which ignores the flag next to a real client.
+    static var demoMode: Bool {
+        get { defaults.bool(forKey: demoKey) }
+        set { defaults.set(newValue, forKey: demoKey) }
     }
 
     static var lastHistory: UsageHistory? {
