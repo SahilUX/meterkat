@@ -63,7 +63,9 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.sahil.meterkat.R
 import com.sahil.meterkat.data.MeterkatRepository
+import com.sahil.meterkat.domain.StartScreen
 import com.sahil.meterkat.domain.UsageOutlook
+import com.sahil.meterkat.domain.startScreen
 import com.sahil.meterkat.model.*
 import java.time.Instant
 import java.time.ZoneId
@@ -120,7 +122,8 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
         selection = ""
         detailWindow = null
     }
-    val startDemo: (() -> Unit)? = if (state.clients.isEmpty()) enterDemo else null
+    val screen = startScreen(state, demo)
+    val startDemo: (() -> Unit)? = if (screen == StartScreen.Onboarding) enterDemo else null
     // The page stack: `page` is the visible page, and the transition state follows it. Back
     // gestures seek the same transition by hand, so the page moves with the finger.
     val pageState = remember { SeekableTransitionState(page) }
@@ -300,7 +303,11 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
                                         onRefresh = { model.refresh() },
                                         modifier = Modifier.fillMaxSize(),
                                     ) {
-                                        if (state.clients.isEmpty())
+                                        if (screen == StartScreen.Loading)
+                                            // The system splash screen covers this; it stays blank
+                                            // rather than guess "not paired".
+                                            Box(Modifier.fillMaxSize())
+                                        else if (screen == StartScreen.Onboarding)
                                             SetupScreen(
                                                 scan = { scanPairingCode(context, { pairLink = it }) { scope.launch { snackbar.showSnackbar(it) } } },
                                                 paste = { pairLink = "" },

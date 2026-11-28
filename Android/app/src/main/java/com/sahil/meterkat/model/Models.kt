@@ -221,6 +221,12 @@ data class MeterkatState(
     val loading: Boolean = false,
     val error: String? = null,
     val generatedAt: String? = null,
+    /**
+     * False until the saved clients and settings have been read from storage. An empty
+     * [clients] list means "not paired" only once this is true. Only the repository's first
+     * state is unloaded; every state built from stored data (or from sample data) is loaded.
+     */
+    val loaded: Boolean = true,
 )
 
 object PairingLinks {
