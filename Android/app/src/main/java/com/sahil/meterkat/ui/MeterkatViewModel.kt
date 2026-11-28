@@ -44,6 +44,9 @@ class MeterkatViewModel(val repository: MeterkatRepository) : ViewModel() {
 
     fun exitDemo() = demoMode.exit()
 
+    /** Remembers that first-run onboarding is over, so it never comes back. */
+    fun completeOnboarding() = perform { repository.completeOnboarding() }
+
     /** Refreshes the real clients, or rebuilds the sample data around now. */
     fun refresh() {
         if (demo.value) demoMode.refresh(Instant.now()) else perform { repository.refresh() }

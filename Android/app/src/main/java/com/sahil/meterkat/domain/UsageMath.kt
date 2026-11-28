@@ -9,6 +9,7 @@ object ClientMerge {
         clients: List<ClientRecord>,
         preferences: UsagePreferences,
         loading: Boolean = false,
+        onboardingDone: Boolean = true,
     ): MeterkatState {
         val accounts =
             clients
@@ -89,6 +90,7 @@ object ClientMerge {
                 .takeIf { it.isNotEmpty() }
                 ?.joinToString("\n"),
             generated,
+            onboardingDone = onboardingDone,
         )
     }
 

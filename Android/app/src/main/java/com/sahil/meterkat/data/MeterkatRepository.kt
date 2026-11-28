@@ -1,6 +1,7 @@
 package com.sahil.meterkat.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -25,6 +26,9 @@ class MeterkatRepository(private val context: Context) {
     private val transport = CompanionTransport()
     private val mutex = Mutex()
     private val preferencesKey = stringPreferencesKey("display")
+    private val onboardingKey = booleanPreferencesKey("onboarding_done")
+    /** Set the moment onboarding is completed, so a publish that races the disk write agrees. */
+    @Volatile private var onboardingMarked = false
     private val mutable = MutableStateFlow(MeterkatState(loaded = false))
     val state = mutable.asStateFlow()
     private var ready = false
@@ -34,10 +38,36 @@ class MeterkatRepository(private val context: Context) {
             usageJson.decodeFromString<UsagePreferences>(it)
         } ?: UsagePreferences()
 
+    /**
+     * Whether onboarding is over. A phone that already has a client was paired before this flag
+     * existed (or by a pairing link), so it counts as done and is remembered as such.
+     */
+    private suspend fun onboardingDone(hasClients: Boolean): Boolean {
+        val stored = onboardingMarked || context.preferences.data.first()[onboardingKey] == true
+        if (!stored && hasClients) {
+            onboardingMarked = true
+            context.preferences.edit { it[onboardingKey] = true }
+        }
+        return stored || hasClients
+    }
+
+    /** Records that onboarding is over: for good, and in the state right away. */
+    suspend fun completeOnboarding() {
+        onboardingMarked = true
+        mutable.update { it.copy(onboardingDone = true) }
+        context.preferences.edit { it[onboardingKey] = true }
+    }
+
     private suspend fun publish(loading: Boolean = false) =
         withContext(Dispatchers.IO) {
             val clients = dao.all().map { usageJson.decodeFromString<ClientRecord>(it.payload) }
-            mutable.value = ClientMerge.merge(clients, readPreferences(), loading)
+            mutable.value =
+                ClientMerge.merge(
+                    clients,
+                    readPreferences(),
+                    loading,
+                    onboardingDone(clients.isNotEmpty()),
+                )
             ready = true
             WearUsagePublisher.publish(context, mutable.value)
         }

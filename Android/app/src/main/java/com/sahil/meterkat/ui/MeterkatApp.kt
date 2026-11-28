@@ -14,6 +14,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -122,8 +123,19 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
         selection = ""
         detailWindow = null
     }
-    val screen = startScreen(state, demo)
-    val startDemo: (() -> Unit)? = if (screen == StartScreen.Onboarding) enterDemo else null
+    // Onboarding is decided once, when saved data has loaded: a fresh install gets the walkthrough,
+    // and pairing during it must not end it. Finishing it (or starting the sample data) clears this.
+    var walkthrough by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(state.loaded) {
+        if (state.loaded && walkthrough == null)
+            walkthrough = startScreen(state, demo) == StartScreen.Onboarding
+    }
+    val screen = startScreen(state, demo, walkthrough == true)
+    val startDemo: (() -> Unit)? = if (screen == StartScreen.NotPaired) enterDemo else null
+    val finishOnboarding = {
+        walkthrough = false
+        model.completeOnboarding()
+    }
     // The page stack: `page` is the visible page, and the transition state follows it. Back
     // gestures seek the same transition by hand, so the page moves with the finger.
     val pageState = remember { SeekableTransitionState(page) }
@@ -181,6 +193,27 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
         if (selection.isEmpty()) visible.firstOrNull()
         else visible.firstOrNull { it.identityKey == selection }
     MeterkatTheme(state.preferences.dynamicColor) {
+        Crossfade(screen == StartScreen.Onboarding, animationSpec = tween(300), label = "onboarding") { onboarding ->
+        if (onboarding)
+            OnboardingScreen(
+                state,
+                snackbar,
+                pairingLinkOpen = pairLink != null,
+                probe = { id, route -> repository.probe(id, route) },
+                scan = { scanPairingCode(context, { pairLink = it }) { scope.launch { snackbar.showSnackbar(it) } } },
+                paste = { pairLink = "" },
+                tryDemo =
+                    if (state.clients.isEmpty()) {
+                        {
+                            finishOnboarding()
+                            enterDemo()
+                        }
+                    } else null,
+                savePreferences = { model.savePreferences(it) },
+                notificationsGranted = { action { repository.refresh() } },
+                finish = finishOnboarding,
+            )
+        else
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth >= 700.dp
             val topLevel = page == "usage" || page == "settings"
@@ -307,7 +340,7 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
                                             // The system splash screen covers this; it stays blank
                                             // rather than guess "not paired".
                                             Box(Modifier.fillMaxSize())
-                                        else if (screen == StartScreen.Onboarding)
+                                        else if (screen == StartScreen.NotPaired)
                                             SetupScreen(
                                                 scan = { scanPairingCode(context, { pairLink = it }) { scope.launch { snackbar.showSnackbar(it) } } },
                                                 paste = { pairLink = "" },
@@ -503,6 +536,7 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
                 }
             }
         }
+        }
         pairLink?.let { initial ->
             PairingDialog(
                 initial,
@@ -587,10 +621,6 @@ private fun MainNavigation(page: String, select: (String) -> Unit) {
         }
     }
 }
-
-/** The install line from the README, shown on the not-paired screen. */
-private const val INSTALL_COMMAND =
-    "curl -fsSL https://raw.githubusercontent.com/SahilUX/meterkat/main/install.sh | sh"
 
 /** Opens Google's QR scanner and passes the scanned text on. */
 fun scanPairingCode(context: android.content.Context, found: (String) -> Unit, failed: (String) -> Unit) {
