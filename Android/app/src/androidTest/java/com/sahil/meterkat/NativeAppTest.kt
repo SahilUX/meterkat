@@ -34,6 +34,8 @@ class NativeAppTest {
             repository.initialize()
             repository.state.value.clients.toList().forEach { repository.remove(it.id) }
             repository.updatePreferences(UsagePreferences())
+            // These tests start on the "Pair your computer" screen, not the first-run walkthrough.
+            repository.completeOnboarding()
         }
         server = MockWebServer()
         val now = Instant.now()

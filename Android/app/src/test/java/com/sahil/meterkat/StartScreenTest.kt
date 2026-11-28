@@ -18,11 +18,50 @@ class StartScreenTest {
         assertEquals(StartScreen.Loading, startScreen(unloaded, demo = false))
     }
 
+    private fun fresh(clients: List<ClientRecord> = emptyList(), done: Boolean = false) =
+        ClientMerge.merge(clients, UsagePreferences(), onboardingDone = done)
+
     @Test
     fun freshInstallShowsOnboardingOnceStorageHasLoaded() {
-        val empty = ClientMerge.merge(emptyList(), UsagePreferences())
+        val empty = fresh()
         assertTrue(empty.loaded)
         assertEquals(StartScreen.Onboarding, startScreen(empty, demo = false))
+    }
+
+    @Test
+    fun finishedOnboardingNeverComesBack() {
+        // Nothing is paired, but onboarding is done: the single "Pair your computer" screen.
+        assertEquals(StartScreen.NotPaired, startScreen(fresh(done = true), demo = false))
+        assertEquals(StartScreen.NotPaired, startScreen(fresh(done = true), demo = false, walkthroughInProgress = false))
+    }
+
+    @Test
+    fun aPairedPhoneNeverShowsOnboardingEvenIfTheFlagIsMissing() {
+        // A phone paired before the flag existed has no stored flag.
+        assertEquals(StartScreen.Usage, startScreen(fresh(listOf(client), done = false), demo = false))
+    }
+
+    @Test
+    fun pairingDuringTheWalkthroughDoesNotEndIt() {
+        val paired = fresh(listOf(client), done = true)
+        assertEquals(StartScreen.Onboarding, startScreen(paired, demo = false, walkthroughInProgress = true))
+        assertEquals(StartScreen.Usage, startScreen(paired, demo = false, walkthroughInProgress = false))
+    }
+
+    @Test
+    fun theSplashFixHoldsForOnboardingToo() {
+        // Until storage has loaded nothing is shown, even for a walkthrough that is in progress.
+        val unloaded = MeterkatState(loaded = false, onboardingDone = false)
+        assertEquals(StartScreen.Loading, startScreen(unloaded, demo = false))
+        assertEquals(StartScreen.Loading, startScreen(unloaded, demo = false, walkthroughInProgress = true))
+    }
+
+    @Test
+    fun anUnstoredStateDefaultsToDone() {
+        // Only the repository reports "not done"; a state built anywhere else never shows onboarding.
+        assertTrue(MeterkatState().onboardingDone)
+        assertTrue(DemoData.state(now, UsagePreferences()).onboardingDone)
+        assertTrue(ClientMerge.merge(emptyList(), UsagePreferences()).onboardingDone)
     }
 
     @Test
@@ -42,19 +81,21 @@ class StartScreenTest {
     @Test
     fun sampleDataIsAlwaysUsage() {
         val demoMode = DemoMode()
-        val real = ClientMerge.merge(emptyList(), UsagePreferences())
+        val real = fresh()
         demoMode.enter(real, now)
         assertTrue(demoMode.isActive(real))
         assertEquals(StartScreen.Usage, startScreen(demoMode.overlay(real), demo = true))
+        // Also while a walkthrough is still marked in progress.
+        assertEquals(StartScreen.Usage, startScreen(real, demo = true, walkthroughInProgress = true))
         // Even if the sample state were asked about before storage loaded.
         assertEquals(StartScreen.Usage, startScreen(MeterkatState(loaded = false), demo = true))
     }
 
     @Test
-    fun removingTheLastClientGoesToOnboarding() {
+    fun removingTheLastClientGoesToTheNotPairedScreen() {
         val paired = ClientMerge.merge(listOf(client), UsagePreferences())
         val removed = ClientMerge.merge(emptyList(), UsagePreferences())
         assertEquals(StartScreen.Usage, startScreen(paired, demo = false))
-        assertEquals(StartScreen.Onboarding, startScreen(removed, demo = false))
+        assertEquals(StartScreen.NotPaired, startScreen(removed, demo = false))
     }
 }

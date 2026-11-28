@@ -227,6 +227,12 @@ data class MeterkatState(
      * state is unloaded; every state built from stored data (or from sample data) is loaded.
      */
     val loaded: Boolean = true,
+    /**
+     * Whether first-run onboarding has been completed (or a client was paired, which counts).
+     * True by default so that a state built anywhere else never shows onboarding by mistake; only
+     * the repository reports false, on a fresh install.
+     */
+    val onboardingDone: Boolean = true,
 )
 
 object PairingLinks {
