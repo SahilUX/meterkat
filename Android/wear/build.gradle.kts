@@ -18,8 +18,8 @@ android {
         applicationId = "com.sahil.meterkat.wear"
         minSdk = 30
         targetSdk = 35
-        versionCode = 5
-        versionName = "2.5.0"
+        versionCode = 6
+        versionName = "2.5.1"
     }
     signingConfigs {
         if (releaseStore != null) {
@@ -34,6 +34,13 @@ android {
     buildTypes {
         release {
             if (releaseStore != null) signingConfig = signingConfigs.getByName("release")
+            // Shrinks the APK the watch downloads over Bluetooth when it updates itself.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
     buildFeatures {
