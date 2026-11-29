@@ -68,6 +68,8 @@ import com.sahil.meterkat.domain.StartScreen
 import com.sahil.meterkat.domain.UsageOutlook
 import com.sahil.meterkat.domain.startScreen
 import com.sahil.meterkat.model.*
+import com.sahil.meterkat.update.AppUpdater
+import com.sahil.meterkat.update.CheckOutcome
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -75,13 +77,15 @@ import java.util.Locale
 import kotlinx.coroutines.*
 
 @Composable
-fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -> Unit) {
+fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: String?, consume: () -> Unit) {
     val model: MeterkatViewModel =
         androidx.lifecycle.viewmodel.compose.viewModel(
             factory = MeterkatViewModel.factory(repository)
         )
     val state by model.state.collectAsStateWithLifecycle()
     val demo by model.demo.collectAsStateWithLifecycle()
+    val updates by updater.state.collectAsStateWithLifecycle()
+    var updateSheet by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var page by rememberSaveable { mutableStateOf("usage") }
@@ -116,6 +120,35 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
                     .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
             )
     }
+    // Installing needs "Install unknown apps" for Meterkat. Coming back from that setting carries
+    // on with the update, also if Android restarted the app meanwhile.
+    val unknownSources =
+        rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            val update = updater.state.value.available
+            if (update != null && updater.canInstall()) updater.install(update)
+            else if (update != null) updater.installNotAllowed()
+        }
+    fun startUpdate() {
+        val update = updates.available ?: return
+        if (updater.canInstall()) updater.install(update)
+        else
+            unknownSources.launch(
+                Intent(
+                    android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}"),
+                )
+            )
+    }
+    fun checkForUpdates() {
+        scope.launch {
+            when (val outcome = updater.checkNow()) {
+                CheckOutcome.UpToDate -> snackbar.showSnackbar("Meterkat is up to date.")
+                is CheckOutcome.Found -> updateSheet = true
+                is CheckOutcome.Failed -> snackbar.showSnackbar(outcome.message)
+            }
+        }
+    }
+    LaunchedEffect(updater) { updater.checkIfDue() }
     // Only offered while nothing is paired, and not again while the sample data is showing.
     val enterDemo = {
         model.enterDemo()
@@ -150,6 +183,20 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumed = true }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { resumed = false }
     LaunchedEffect(resumed) { model.foreground(resumed) }
+    // The system's install confirmation opens only while Meterkat is in front.
+    LaunchedEffect(updates.confirmation, resumed) {
+        val confirmation = updates.confirmation
+        if (resumed && confirmation != null) {
+            val opened =
+                try {
+                    context.startActivity(confirmation)
+                    true
+                } catch (_: android.content.ActivityNotFoundException) {
+                    false
+                }
+            updater.confirmationShown(opened)
+        }
+    }
     DisposableEffect(model) { onDispose { model.foreground(false) } }
     LaunchedEffect(resumed) {
         if (resumed)
@@ -363,6 +410,13 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
                                                         ),
                                                     verticalArrangement = Arrangement.spacedBy(14.dp),
                                                 ) {
+                                                    updates.available
+                                                        ?.takeIf { updates.showBanner(now.toEpochMilli()) }
+                                                        ?.let { update ->
+                                                            item {
+                                                                UpdateBanner(update, updates.phase) { updateSheet = true }
+                                                            }
+                                                        }
                                                     state.error?.let { item { Notice(it, true) } }
                                                     next?.let {
                                                         item {
@@ -428,6 +482,10 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
                                         { page = it },
                                         { permission() },
                                         update = { prefs -> model.savePreferences(prefs) },
+                                        updates = updates,
+                                        checkForUpdates = { checkForUpdates() },
+                                        openUpdate = { updateSheet = true },
+                                        setAutoCheck = { updater.setAutoCheck(it) },
                                         onExport = {
                                             action {
                                                 val text =
@@ -572,6 +630,32 @@ fun MeterkatApp(repository: MeterkatRepository, incoming: String?, consume: () -
                     }
                 },
             )
+        }
+        val offered = updates.available
+        if (updateSheet && offered != null) {
+            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            ModalBottomSheet(
+                onDismissRequest = {
+                    updateSheet = false
+                    updater.dismissFailure()
+                },
+                sheetState = sheetState,
+                containerColor = MaterialTheme.colorScheme.background,
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            ) {
+                UpdateSheet(
+                    offered,
+                    com.sahil.meterkat.BuildConfig.VERSION_NAME,
+                    updates.phase,
+                    onUpdate = { startUpdate() },
+                    onCancel = { updater.cancel() },
+                    onLater = {
+                        updater.later()
+                        updater.dismissFailure()
+                        scope.launch { sheetState.hide() }.invokeOnCompletion { updateSheet = false }
+                    },
+                )
+            }
         }
         if (selected != null && detailWindow != null)
             selected.windows
