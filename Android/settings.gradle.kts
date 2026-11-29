@@ -18,3 +18,4 @@ rootProject.name = "Meterkat"
 
 include(":app")
 include(":wear")
+include(":updater")

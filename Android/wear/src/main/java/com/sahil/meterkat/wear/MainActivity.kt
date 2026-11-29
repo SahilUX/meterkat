@@ -21,6 +21,13 @@ import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material.*
+import androidx.wear.compose.navigation.SwipeDismissableNavHost
+import androidx.wear.compose.navigation.composable
+import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.sahil.meterkat.update.AppUpdater
+import com.sahil.meterkat.update.CheckOutcome
+import com.sahil.meterkat.update.UpdateState
 import com.google.android.gms.wearable.*
 import com.sahil.meterkat.wear.R
 import kotlinx.coroutines.tasks.await
@@ -41,23 +48,24 @@ private val inks = mapOf(
     "kimi" to Color(0xFFF25959), "minimax" to Color(0xFF4D85FA),
     "bailian" to Color(0xFFF07833), "deepseek" to Color(0xFF336ED1),
 )
-private val Coral = Color(0xFFD97757)
-private val AccentText = Color(0xFFE8906F)
-private val Ink = Color(0xFFF2F2F7)
-private val Sub = Color(0xFFA1A1A8)
-private val CardColor = Color(0xFF1C1C1E)
-private val Warn = Color(0xFFFF9F0A)
+internal val Coral = Color(0xFFD97757)
+internal val AccentText = Color(0xFFE8906F)
+internal val Ink = Color(0xFFF2F2F7)
+internal val Sub = Color(0xFFA1A1A8)
+internal val CardColor = Color(0xFF1C1C1E)
+internal val Warn = Color(0xFFFF9F0A)
 
 class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener {
     private var providers by mutableStateOf<List<WatchProvider>>(emptyList())
     private var updated by mutableStateOf("")
     private var attached by mutableStateOf(false)
+    private val updater get() = (application as MeterkatWearApplication).updater
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme {
-                WatchDashboard(providers, updated, attached)
+                WatchApp(providers, updated, attached, updater)
             }
         }
     }
@@ -67,6 +75,8 @@ class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener {
         Wearable.getDataClient(this).addListener(this)
         attached = true
         lifecycleScope.launch { readSnapshot() }
+        // At most every 12 hours, release builds only, silent when it fails.
+        lifecycleScope.launch { updater.checkIfDue() }
     }
 
     override fun onPause() {
@@ -89,12 +99,52 @@ class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener {
 }
 
 @Composable
-private fun WatchDashboard(providers: List<WatchProvider>, updated: String, attached: Boolean) {
+private fun WatchApp(providers: List<WatchProvider>, updated: String, attached: Boolean, updater: AppUpdater) {
+    val nav = rememberSwipeDismissableNavController()
+    val updates by updater.state.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var checkNote by remember { mutableStateOf<String?>(null) }
+    SwipeDismissableNavHost(nav, startDestination = "home") {
+        composable("home") {
+            WatchDashboard(
+                providers,
+                updated,
+                attached,
+                updates,
+                checkNote,
+                openUpdate = { nav.navigate("update") },
+                checkForUpdates = {
+                    scope.launch {
+                        checkNote =
+                            when (val outcome = updater.checkNow()) {
+                                CheckOutcome.UpToDate -> "Up to date"
+                                is CheckOutcome.Found -> null.also { nav.navigate("update") }
+                                is CheckOutcome.Failed -> "Couldn't check. Try again."
+                            }
+                    }
+                },
+            )
+        }
+        composable("update") { UpdateScreen(updater, updates, onClose = { nav.popBackStack() }) }
+    }
+}
+
+@Composable
+private fun WatchDashboard(
+    providers: List<WatchProvider>,
+    updated: String,
+    attached: Boolean,
+    updates: UpdateState,
+    checkNote: String?,
+    openUpdate: () -> Unit,
+    checkForUpdates: () -> Unit,
+) {
     val state = rememberScalingLazyListState()
     Scaffold(modifier = Modifier.background(MaterialTheme.colors.background), timeText = { TimeText(timeTextStyle = TimeTextDefaults.timeTextStyle(color = Sub, fontSize = 15.sp)) }) {
         ScalingLazyColumn(state = state, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 24.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
+            updates.available?.let { update -> item(key = "update") { UpdateChip(update, openUpdate) } }
             if (providers.isEmpty()) {
                 item {
                     Column(
@@ -109,6 +159,7 @@ private fun WatchDashboard(providers: List<WatchProvider>, updated: String, atta
                 providers.forEach { provider -> providerItems(provider) }
                 if (updated.isNotBlank()) item { Text("Updated ${relative(updated)}", fontSize = 11.sp, color = Sub) }
             }
+            aboutItems(updates, checkNote, checkForUpdates)
         }
     }
 }

@@ -6,6 +6,9 @@ import kotlinx.serialization.Serializable
 /** The APK the phone app updates from. The release workflow uploads it under this exact name. */
 const val UPDATE_ASSET_NAME = "Meterkat-android.apk"
 
+/** The APK the Wear OS app updates from, uploaded next to the phone APK. */
+const val WEAR_UPDATE_ASSET_NAME = "Meterkat-wear.apk"
+
 /** A version as `major.minor.patch`, with an optional pre-release part (`2.5.0-dev`). */
 data class AppVersion(val major: Int, val minor: Int, val patch: Int, val preRelease: String? = null) :
     Comparable<AppVersion> {
@@ -57,7 +60,7 @@ data class GitHubAsset(
     val size: Long = 0,
 )
 
-/** A release that is newer than the installed app and has the phone APK. */
+/** A release that is newer than the installed app and has its APK. */
 @Serializable
 data class AvailableUpdate(
     val version: String,
@@ -72,12 +75,12 @@ data class AvailableUpdate(
 
 object UpdateSelection {
     /**
-     * The newest release that is published (not a draft), tagged `vX.Y.Z` and carries
-     * [UPDATE_ASSET_NAME], when it is newer than [installed]. Pre-releases count: every release is
+     * The newest release that is published (not a draft), tagged `vX.Y.Z` and carries an asset
+     * named exactly [asset] (the phone APK unless told otherwise), when it is newer than [installed]. Pre-releases count: every release is
      * one for now. Null when the installed version can't be read, so a build with an odd name
      * never offers an update.
      */
-    fun newest(releases: List<GitHubRelease>, installed: String): AvailableUpdate? {
+    fun newest(releases: List<GitHubRelease>, installed: String, asset: String = UPDATE_ASSET_NAME): AvailableUpdate? {
         val current = AppVersion.parse(installed) ?: return null
         return releases
             .asSequence()
@@ -85,7 +88,7 @@ object UpdateSelection {
             .mapNotNull { release ->
                 val version = AppVersion.fromTag(release.tag) ?: return@mapNotNull null
                 val apk =
-                    release.assets.firstOrNull { it.name == UPDATE_ASSET_NAME && it.url.startsWith("https://") }
+                    release.assets.firstOrNull { it.name == asset && it.url.startsWith("https://") }
                         ?: return@mapNotNull null
                 version to AvailableUpdate(version.toString(), release.body.orEmpty().trim(), apk.url, apk.size, release.page)
             }

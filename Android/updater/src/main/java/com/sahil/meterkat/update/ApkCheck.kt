@@ -10,7 +10,6 @@ import android.content.pm.Signature
 import android.os.Build
 import androidx.core.content.IntentCompat
 import androidx.core.content.pm.PackageInfoCompat
-import com.sahil.meterkat.MeterkatApplication
 import com.sahil.meterkat.domain.UpdateSignature
 import java.io.File
 import java.security.MessageDigest
@@ -71,7 +70,7 @@ object ApkCheck {
 /** Gets the system installer's answers for an update session. */
 class UpdateInstallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val updater = (context.applicationContext as MeterkatApplication).updater
+        val updater = (context.applicationContext as? UpdaterOwner)?.updater ?: return
         updater.onInstallStatus(
             intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE),
             intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE),

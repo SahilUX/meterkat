@@ -1,6 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-feature android:name="android.hardware.type.watch" />
-    <application android:label="Meterkat" android:theme="@android:style/Theme.DeviceDefault">
+    <!-- Self-updates from GitHub releases (the updater module adds INTERNET and
+         REQUEST_INSTALL_PACKAGES). This one lets Android 12+ skip the confirmation screen when
+         the app updates itself; watches without that screen can still install. -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <application android:name=".MeterkatWearApplication" android:label="Meterkat" android:theme="@android:style/Theme.DeviceDefault">
         <meta-data android:name="com.google.android.wearable.standalone" android:value="false" />
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>

@@ -6,10 +6,11 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
 import androidx.core.content.edit
-import com.sahil.meterkat.BuildConfig
 import com.sahil.meterkat.domain.AvailableUpdate
 import com.sahil.meterkat.domain.GitHubRelease
+import com.sahil.meterkat.domain.UPDATE_ASSET_NAME
 import com.sahil.meterkat.domain.UpdateSelection
+import com.sahil.meterkat.domain.WEAR_UPDATE_ASSET_NAME
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -43,11 +44,37 @@ sealed interface UpdatePhase {
     /** Handed to the system installer, which may ask the user to confirm. */
     data object Installing : UpdatePhase
 
-    data class Failed(val message: String) : UpdatePhase
+    /**
+     * [refused] is true when the system won't install from this app: installs from it aren't
+     * allowed, or there is no installer screen. The Wear OS app then points to installing from
+     * the phone.
+     */
+    data class Failed(val message: String, val refused: Boolean = false) : UpdatePhase
+}
+
+/** What one app's updater looks for, and how it says who it is. */
+data class UpdaterConfig(
+    /** The release asset to install, such as [UPDATE_ASSET_NAME] or [WEAR_UPDATE_ASSET_NAME]. */
+    val assetName: String,
+    /** The installed version name (the app's `VERSION_NAME`). */
+    val installedVersion: String,
+    /** Debug builds never check on their own. */
+    val debug: Boolean,
+    val userAgent: String,
+    /**
+     * Ask Android 12+ to install without a confirmation screen. It only does so for an app updating
+     * itself that holds `UPDATE_PACKAGES_WITHOUT_USER_ACTION`; otherwise it asks as usual.
+     */
+    val skipUserAction: Boolean = false,
+)
+
+/** The application that owns the process's [AppUpdater], so the install receiver can find it. */
+interface UpdaterOwner {
+    val updater: AppUpdater
 }
 
 data class UpdateState(
-    /** A newer release with the phone APK, from the last check. Kept across launches. */
+    /** A newer release with this app's APK, from the last check. Kept across launches. */
     val available: AvailableUpdate? = null,
     val checking: Boolean = false,
     val autoCheck: Boolean = true,
@@ -72,11 +99,13 @@ sealed interface CheckOutcome {
 }
 
 /**
- * Checks GitHub releases for a newer phone APK, downloads it, checks it is signed with this app's
- * key and hands it to the system installer. One per process, owned by the application.
+ * Checks GitHub releases for a newer APK of this app ([UpdaterConfig.assetName]), downloads it,
+ * checks it is signed with this app's key and hands it to the system installer. One per process,
+ * owned by the application ([UpdaterOwner]).
  */
 class AppUpdater(
     context: Context,
+    private val config: UpdaterConfig,
     private val client: OkHttpClient =
         OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build(),
 ) {
@@ -108,14 +137,14 @@ class AppUpdater(
             } catch (_: Exception) {
                 null
             }
-        }?.takeIf { UpdateSelection.stillNewer(it, BuildConfig.VERSION_NAME) }
+        }?.takeIf { UpdateSelection.stillNewer(it, config.installedVersion) }
 
     /**
      * The launch check: at most every 12 hours, only when turned on, and never in debug builds so
      * development installs don't nag. Failures stay silent.
      */
     suspend fun checkIfDue(now: Long = System.currentTimeMillis()) {
-        if (BuildConfig.DEBUG || !mutable.value.autoCheck) return
+        if (config.debug || !mutable.value.autoCheck) return
         val last = prefs.getLong(LAST_CHECK_KEY, 0)
         if (now - last in 0 until CHECK_INTERVAL_MS) return
         check(now)
@@ -128,7 +157,7 @@ class AppUpdater(
         checkLock.withLock {
             mutable.update { it.copy(checking = true) }
             try {
-                val found = UpdateSelection.newest(fetchReleases(), BuildConfig.VERSION_NAME)
+                val found = UpdateSelection.newest(fetchReleases(), config.installedVersion, config.assetName)
                 prefs.edit {
                     putLong(LAST_CHECK_KEY, now)
                     putString(SAVED_KEY, found?.let { json.encodeToString(AvailableUpdate.serializer(), it) })
@@ -151,7 +180,7 @@ class AppUpdater(
                     .url(RELEASES_URL)
                     .header("Accept", "application/vnd.github+json")
                     .header("X-GitHub-Api-Version", "2022-11-28")
-                    .header("User-Agent", "Meterkat-Android/${BuildConfig.VERSION_NAME}")
+                    .header("User-Agent", config.userAgent)
                     .build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) throw IOException("GitHub returned HTTP ${response.code}")
@@ -180,7 +209,7 @@ class AppUpdater(
     }
 
     /** Came back from "Install unknown apps" without allowing it. Shown in the sheet. */
-    fun installNotAllowed() = fail("Allow Meterkat to install apps, then tap Try again.")
+    fun installNotAllowed() = fail("Allow Meterkat to install apps, then tap Try again.", refused = true)
 
     /** Whether Android lets this app install packages. False until the user allows it in Settings. */
     fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
@@ -228,7 +257,7 @@ class AppUpdater(
             val request =
                 Request.Builder()
                     .url(update.apkUrl)
-                    .header("User-Agent", "Meterkat-Android/${BuildConfig.VERSION_NAME}")
+                    .header("User-Agent", config.userAgent)
                     .build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) throw IOException("Download returned HTTP ${response.code}")
@@ -266,6 +295,8 @@ class AppUpdater(
             PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
                 setAppPackageName(context.packageName)
                 setSize(apk.length())
+                if (config.skipUserAction && Build.VERSION.SDK_INT >= 31)
+                    setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
             }
         val id = installer.createSession(params)
         installer.openSession(id).use { session ->
@@ -296,7 +327,8 @@ class AppUpdater(
     fun onInstallStatus(status: Int, message: String?, confirmation: Intent?) {
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION ->
-                mutable.update { it.copy(confirmation = confirmation, phase = UpdatePhase.Installing) }
+                if (confirmation == null) fail("Couldn't open the installer.", refused = true)
+                else mutable.update { it.copy(confirmation = confirmation, phase = UpdatePhase.Installing) }
             // The app is usually stopped and replaced before this arrives.
             PackageInstaller.STATUS_SUCCESS -> mutable.update { it.copy(phase = UpdatePhase.Idle, confirmation = null) }
             PackageInstaller.STATUS_FAILURE_ABORTED -> mutable.update { it.copy(phase = UpdatePhase.Idle, confirmation = null) }
@@ -304,16 +336,18 @@ class AppUpdater(
                 fail("Not enough storage to install the update.")
             PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
                 fail("Android couldn't install this update over the current app.")
+            PackageInstaller.STATUS_FAILURE_BLOCKED ->
+                fail(message?.takeIf { it.isNotBlank() }?.let { "Install failed: $it" } ?: "Install failed.", refused = true)
             else -> fail(message?.takeIf { it.isNotBlank() }?.let { "Install failed: $it" } ?: "Install failed.")
         }
     }
 
-    private fun fail(message: String) =
-        mutable.update { it.copy(phase = UpdatePhase.Failed(message), confirmation = null) }
+    private fun fail(message: String, refused: Boolean = false) =
+        mutable.update { it.copy(phase = UpdatePhase.Failed(message, refused), confirmation = null) }
 
     /** The confirmation has been opened (or couldn't be); don't open it again. */
     fun confirmationShown(opened: Boolean) {
-        if (opened) mutable.update { it.copy(confirmation = null) } else fail("Couldn't open the installer.")
+        if (opened) mutable.update { it.copy(confirmation = null) } else fail("Couldn't open the installer.", refused = true)
     }
 
     private companion object {
