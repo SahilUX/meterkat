@@ -28,7 +28,7 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         incoming.value = intent.data?.toString()
         setContent {
-            MeterkatApp(repository, incoming.value) {
+            MeterkatApp(repository, (application as MeterkatApplication).updater, incoming.value) {
                 incoming.value = null
             }
         }

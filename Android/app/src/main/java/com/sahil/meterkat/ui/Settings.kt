@@ -25,6 +25,7 @@ import com.sahil.meterkat.domain.reachability
 import com.sahil.meterkat.domain.roleLabel
 import com.sahil.meterkat.domain.systemLabel
 import com.sahil.meterkat.model.*
+import com.sahil.meterkat.update.UpdateState
 import java.time.Instant
 
 @Composable
@@ -34,6 +35,10 @@ fun SettingsScreen(
     onNotifications: () -> Unit,
     onExport: () -> Unit,
     update: (UsagePreferences) -> Unit,
+    updates: UpdateState = UpdateState(),
+    checkForUpdates: () -> Unit = {},
+    openUpdate: () -> Unit = {},
+    setAutoCheck: (Boolean) -> Unit = {},
 ) {
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
@@ -82,6 +87,18 @@ fun SettingsScreen(
                 TextRow("Share Meterkat skill", onClick = onExport)
                 RowDivider()
                 TextRow("Version", value = "${BuildConfig.VERSION_NAME} beta")
+                updates.available?.let {
+                    RowDivider()
+                    TextRow("Update available", value = it.version, accent = true, onClick = openUpdate)
+                }
+                RowDivider()
+                TextRow(
+                    "Check for updates",
+                    value = if (updates.checking) "Checking…" else null,
+                    onClick = if (updates.checking) null else checkForUpdates,
+                )
+                RowDivider()
+                SwitchRow("Check for updates automatically", updates.autoCheck, setAutoCheck)
                 state.clients.firstOrNull()?.snapshot?.companionVersion?.let {
                     RowDivider()
                     TextRow("Companion", value = it)
@@ -132,7 +149,22 @@ private fun Footnote(text: String) {
 }
 
 @Composable
-private fun TextRow(title: String, value: String? = null, onClick: (() -> Unit)? = null) {
+private fun SwitchRow(title: String, value: Boolean, change: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clickable { change(!value) }
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        MeterkatSwitch(value, change)
+    }
+}
+
+@Composable
+private fun TextRow(title: String, value: String? = null, accent: Boolean = false, onClick: (() -> Unit)? = null) {
     Row(
         Modifier.fillMaxWidth()
             .heightIn(min = 52.dp)
@@ -142,7 +174,12 @@ private fun TextRow(title: String, value: String? = null, onClick: (() -> Unit)?
     ) {
         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
         value?.let {
-            Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                it,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = if (accent) FontWeight.SemiBold else null,
+                color = if (accent) MaterialTheme.meterkat.accentText else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
