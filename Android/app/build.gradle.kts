@@ -56,6 +56,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":updater"))
     val composeBom = platform("androidx.compose:compose-bom:2025.08.00")
     implementation(composeBom)
     implementation("androidx.compose.material3:material3")

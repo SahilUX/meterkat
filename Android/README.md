@@ -49,6 +49,11 @@ services; pairing-link paste works when scanning is unavailable.
   and cached-data labels. It receives the phone's latest cached summary through the
   Wear Data Layer; pair and open the phone app first. Build it with
   `./gradlew :wear:assembleDebug`.
+- Both apps update themselves from GitHub releases through the shared `:updater`
+  module: the phone app installs `Meterkat-android.apk`, the watch app
+  `Meterkat-wear.apk`. Release builds check when opened, at most every 12 hours.
+  When a watch won't install from the app, it says to install the APK from the
+  phone (see "Wear OS" in the top-level README).
 - Pairing tokens are encrypted with Android Keystore. Backup and device transfer
   exclude app data. HTTP is supported for LAN/Tailscale companions; tokens are
   never sent across redirects.
