@@ -52,7 +52,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.11"
+VERSION = "2.5.12"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -3570,6 +3570,7 @@ WATCH_DEFAULT_OTHER = 95.0
 WATCH_LIMIT_EXIT = 3
 WATCH_NO_READING_EXIT = 4
 WATCH_WAIT_SECONDS = 300
+WATCH_MAX_READING_AGE = 15 * 60  # older provider data is no usable reading
 WATCH_FALLBACK_SLEEP = 30  # an old companion without long-poll answers at once
 
 
@@ -3611,6 +3612,14 @@ def local_time(iso):
     return t.astimezone().strftime("%Y-%m-%d %H:%M %Z")
 
 
+def watch_reading_age(provider, now):
+    """Seconds since the provider's data was fetched, or None when fetchedAt is
+    missing or unparseable (older companions). Last-good data keeps its
+    original fetchedAt, so this is the real age of the numbers."""
+    fetched = epoch_seconds(provider.get("fetchedAt"))
+    return None if fetched is None else max(0.0, now - fetched)
+
+
 def watch_check(snapshot, provider_id, thresholds, now=None):
     """One reading -> (state key, events). An event is a dict with `event`
     OK | WARN | LIMIT and a human `message`. The key changes only when a
@@ -3642,6 +3651,15 @@ def watch_check(snapshot, provider_id, thresholds, now=None):
                                      % (provider_id, kind, label, pct, limit, local_time(resets), resets)))
     if hits:
         return "limit", hits
+    age = watch_reading_age(p, now)
+    old = age is not None and age > WATCH_MAX_READING_AGE
+    if old:
+        msg = "WARN %s reading is %d min old: %s" % (provider_id, age // 60, ", ".join(parts) or "no limits reported")
+        readings = [{"kind": w.get("kind"), "windowId": w.get("id"), "label": w.get("label"),
+                     "percent": to_float(w.get("percent")) or 0.0, "resetsAt": w.get("resetsAt")}
+                    for w in p.get("windows") or []]
+        return "|".join(key) + (" stale" if stale else "") + " old", [
+            dict(base, event="WARN", stale=stale, readingAgeSeconds=int(age), windows=readings, message=msg)]
     suffix = " STALE" if stale else ""
     if stale and p.get("error"):
         suffix += " (%s)" % p["error"]
@@ -3660,6 +3678,9 @@ def watch_no_reading(snapshot, provider_id):
     if p is None or p.get("status") != "ok" or p.get("stale"):
         return True
     now = time.time()
+    age = watch_reading_age(p, now)
+    if age is not None and age > WATCH_MAX_READING_AGE:
+        return True
     resets = [epoch_seconds(w.get("resetsAt")) for w in p.get("windows") or []]
     return all(r is not None and r <= now for r in resets)
 

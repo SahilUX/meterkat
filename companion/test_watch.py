@@ -233,6 +233,60 @@ class CommandTests(unittest.TestCase):
         sleep.assert_called_with(meterkat.WATCH_FALLBACK_SLEEP)
 
 
+class ReadingAgeTests(unittest.TestCase):
+    NOW = 1_800_000_000.0
+    run_watch = CommandTests.run_watch
+
+    def aged(self, minutes, generated="t1", percent=40):
+        snap = snapshot(generated, [window("five_hour", "session", percent)])
+        if minutes is not None:
+            fetched = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.NOW - minutes * 60))
+            snap["providers"][0]["fetchedAt"] = fetched
+        return (200, snap)
+
+    def run_at(self, responses, *flags):
+        with mock.patch.object(meterkat.time, "time", return_value=self.NOW):
+            return self.run_watch(responses, *flags)
+
+    def test_once_old_reading_exits_4(self):
+        code, lines, _, _ = self.run_at([self.aged(50)], "--once")
+        self.assertEqual(code, 4)
+        self.assertEqual(lines, ["WARN claude reading is 50 min old: five_hour 40%"])
+
+    def test_once_recent_reading_exits_0(self):
+        code, lines, _, _ = self.run_at([self.aged(2)], "--once")
+        self.assertEqual((code, lines), (0, ["OK claude: five_hour 40%"]))
+
+    def test_once_missing_fetched_at_unchanged(self):
+        code, lines, _, _ = self.run_at([self.aged(None)], "--once")
+        self.assertEqual((code, lines), (0, ["OK claude: five_hour 40%"]))
+        snap = self.aged(None)[1]
+        snap["providers"][0]["fetchedAt"] = "garbage"
+        self.assertEqual(self.run_at([(200, snap)], "--once")[0], 0)
+
+    def test_once_old_reading_at_threshold_is_still_limit(self):
+        code, lines, _, _ = self.run_at([self.aged(50, percent=90)], "--once")
+        self.assertEqual(code, 3)
+        self.assertTrue(lines[0].startswith("LIMIT claude session"))
+
+    def test_continuous_warns_once_and_clears(self):
+        responses = [self.aged(2, "t1"), self.aged(16, "t2"), self.aged(20, "t3"), self.aged(1, "t4"),
+                     self.aged(1, "t5", percent=90)]
+        code, lines, paths, _ = self.run_at(responses)
+        self.assertEqual(code, 3)
+        self.assertEqual(len(paths), 5)
+        self.assertEqual(lines[0], "OK claude: five_hour 40%")
+        self.assertEqual(lines[1], "WARN claude reading is 16 min old: five_hour 40%")
+        self.assertEqual(lines[2], "OK claude: five_hour 40%")
+        self.assertTrue(lines[3].startswith("LIMIT claude session"))
+        self.assertEqual(len(lines), 4)
+
+    def test_continuous_json_event(self):
+        code, lines, _, _ = self.run_at([self.aged(30, "t1"), self.aged(30, "t2", percent=90)], "--json")
+        event = json.loads(lines[0])
+        self.assertEqual((event["event"], event["readingAgeSeconds"]), ("WARN", 1800))
+
+
 class WaitNewerTests(unittest.TestCase):
     def test_wakes_on_new_snapshot_and_times_out(self):
         poller = meterkat.Poller(cache_seconds=0)
