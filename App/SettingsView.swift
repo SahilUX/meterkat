@@ -22,14 +22,15 @@ struct SettingsView: View {
 
     @EnvironmentObject private var store: UsageStore
 
-    @State private var path: NavigationPath
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var path: [SettingsPage]
     @State private var pendingAnchor: Anchor?
     @State private var exportingSkill = false
     @State private var skillExportError: String?
 
     /// `initialPath` opens sub-pages right away, e.g. for the debug screen router.
     init(initialPath: [SettingsPage] = [], scrollTo anchor: Anchor? = nil) {
-        _path = State(initialValue: NavigationPath(initialPath))
+        _path = State(initialValue: initialPath)
         _pendingAnchor = State(initialValue: anchor)
     }
 
@@ -57,6 +58,17 @@ struct SettingsView: View {
             }
             .listStyle(.insetGrouped)
             .navigationTitle("Settings")
+            // Settings always opens on its home page: after another tab, after the app
+            // was in the background, and when its tab is tapped again.
+            .onChange(of: store.selectedTab) { _, tab in
+                if tab != .settings { path = [] }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { path = [] }
+            }
+            .onChange(of: store.settingsHomeRequests) {
+                path = []
+            }
             .navigationDestination(for: SettingsPage.self) { page in
                 switch page {
                 case .clients: ClientsView()

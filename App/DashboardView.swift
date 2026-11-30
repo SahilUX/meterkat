@@ -172,7 +172,7 @@ struct ProviderCard: View {
     var style: UsageStyle = .bars
     var barMode: BarMode = .used
     var history: UsageHistory?
-    /// Opens a window's chart and stats. Rows are tappable in the bars style only.
+    /// Opens a window's chart and stats. Rows are tappable in the bars and graph styles.
     var onSelectWindow: ((UsageWindow) -> Void)?
 
     /// Collapsed by default; kept per card, so per provider, across refreshes.
@@ -402,7 +402,7 @@ struct WindowRow: View {
     var onSelect: (() -> Void)?
 
     var body: some View {
-        if style == .bars, let onSelect {
+        if let onSelect {
             Button(action: onSelect) { rowContent }
                 .buttonStyle(.plain)
                 .accessibilityHint("Shows a graph and projection")
@@ -424,7 +424,7 @@ struct WindowRow: View {
                 Text(Self.title(for: window))
                     .font(.subheadline.weight(.semibold))
                 Spacer()
-                if style == .bars, onSelect != nil {
+                if onSelect != nil {
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.tertiary)
@@ -448,6 +448,8 @@ struct WindowRow: View {
             if style == .graph {
                 UsageChartView(window: window, providerID: providerID, mode: barMode, samples: samples, now: now,
                                predictionData: predictionData, isCompact: true)
+                    // The row's button takes the tap; the chart has nothing to touch.
+                    .allowsHitTesting(onSelect == nil)
             } else {
                 PaceBar(window: window, mode: barMode, tint: UsageFormat.providerTint(providerID), at: now,
                         projection: projection)
@@ -584,7 +586,7 @@ struct WindowDetailSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
     }
 
     private func content(provider: ProviderUsage, window: UsageWindow, now: Date) -> some View {

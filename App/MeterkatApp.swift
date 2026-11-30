@@ -69,7 +69,14 @@ struct RootView: View {
     @EnvironmentObject private var store: UsageStore
 
     var body: some View {
-        TabView(selection: $store.selectedTab) {
+        TabView(selection: Binding(
+            get: { store.selectedTab },
+            set: { tab in
+                // Tapping the selected Settings tab again returns to its home page.
+                if tab == store.selectedTab, tab == .settings { store.requestSettingsHome() }
+                store.selectedTab = tab
+            }
+        )) {
             DashboardView()
                 .tabItem { Label("Usage", systemImage: "gauge.with.dots.needle.33percent") }
                 .tag(AppTab.dashboard)

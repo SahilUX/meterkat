@@ -18,6 +18,8 @@ final class UsageStore: ObservableObject {
     /// What each machine says about itself (GET /v1/me). Missing for companions before 2.5.0.
     @Published private(set) var machineInfo: [UUID: MachineMe] = [:]
     @Published var selectedTab: AppTab = .dashboard
+    /// Bumped when the Settings tab is tapped while already selected; Settings pops to its home page.
+    @Published private(set) var settingsHomeRequests = 0
     @Published var pairingMessage: String?
     @Published var pendingPairing: CompanionConfig?
     /// Drives the onboarding full-screen cover. Settings can set it back to true.
@@ -357,6 +359,10 @@ final class UsageStore: ObservableObject {
         snapshot = demo
         history = DemoData.history(now: now)
         WatchSync.shared.publish(demo, isSample: true)
+    }
+
+    func requestSettingsHome() {
+        settingsHomeRequests += 1
     }
 
     func completeOnboarding() {
