@@ -52,7 +52,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.13"
+VERSION = "2.5.14"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -3816,6 +3816,25 @@ def watch_no_reading(snapshot, provider_id, max_age=WATCH_MAX_READING_AGE):
     return all(r is not None and r <= now for r in resets)
 
 
+def watch_provider_list(value):
+    """argparse type for --provider: one id or a comma list. Returns a list of ids."""
+    ids = [x.strip() for x in value.split(",")]
+    for pid in ids:
+        if pid not in PROVIDER_IDS:
+            raise argparse.ArgumentTypeError("invalid provider %r (choose from %s)" % (pid, ", ".join(PROVIDER_IDS)))
+    return ids
+
+
+def watch_providers(args):
+    """The providers to watch, in the order given, each once. Default claude."""
+    out = []
+    for group in args.provider or [["claude"]]:
+        for pid in group:
+            if pid not in out:
+                out.append(pid)
+    return out
+
+
 def cmd_watch(args, cfg):
     """Print when a provider's usage crosses a threshold, riding on the service's own polling."""
     try:
@@ -3823,8 +3842,12 @@ def cmd_watch(args, cfg):
     except ValueError as e:
         print("meterkat watch: %s" % e, file=sys.stderr)
         return 2
+    providers = watch_providers(args)
+    label = ",".join(providers)
     port = args.port or cfg["port"]
-    state, since, warned_poll = None, None, False
+    since, warned_poll, errored = None, False, False
+    states = {}        # provider -> last state key printed
+    tripped = set()    # providers that reached a threshold (continuous mode)
     max_age = WATCH_MAX_READING_AGE
 
     def emit(events):
@@ -3841,34 +3864,47 @@ def cmd_watch(args, cfg):
         if code != 200 or not isinstance(snapshot, dict):
             why = ("the running companion rejected the token; run `meterkat restart`" if code == 401
                    else "usage unavailable on 127.0.0.1:%d; run `meterkat status`" % port)
-            if state != "error":
-                emit([{"event": "ERROR", "provider": args.provider, "message": "ERROR %s" % why}])
-            state, since = "error", None
+            if not errored:
+                emit([{"event": "ERROR", "provider": label, "message": "ERROR %s" % why}])
+            errored, since = True, None
+            states = {}
             if args.once:
                 return 1
             time.sleep(WATCH_FALLBACK_SLEEP)
             continue
+        errored = False
         if not warned_poll:
             warned_poll = True
             _, health = local_get(port, "/health")
             if isinstance(health, dict):
                 max_age = watch_max_age(health.get("pollSeconds"))
             if isinstance(health, dict) and health.get("pollSeconds") == 0:
-                emit([{"event": "WARN", "provider": args.provider,
+                emit([{"event": "WARN", "provider": label,
                        "message": "WARN the service runs with --poll-seconds 0; "
                                   "readings update only when a client asks"}])
-        key, events = watch_check(snapshot, args.provider, thresholds, max_age=max_age)
-        no_reading = args.once and key != "limit" and watch_no_reading(snapshot, args.provider, max_age)
-        if no_reading:  # exit 4 must not come with an OK line
-            events = [dict(ev, event="WARN", message="WARN no usable reading: %s" % ev["message"][len("OK "):])
-                      if ev["event"] == "OK" else ev for ev in events]
-        if key != state:
-            emit(events)
-        state = key
-        if key == "limit":
-            return WATCH_LIMIT_EXIT
+        any_limit, any_no_reading = False, False
+        for pid in providers:
+            if pid in tripped:
+                continue
+            key, events = watch_check(snapshot, pid, thresholds, max_age=max_age)
+            no_reading = args.once and key != "limit" and watch_no_reading(snapshot, pid, max_age)
+            if no_reading:  # exit 4 must not come with an OK line
+                events = [dict(ev, event="WARN", message="WARN no usable reading: %s" % ev["message"][len("OK "):])
+                          if ev["event"] == "OK" else ev for ev in events]
+            if key != states.get(pid):
+                emit(events)
+            states[pid] = key
+            if key == "limit":
+                any_limit = True
+                tripped.add(pid)
+            elif no_reading:
+                any_no_reading = True
         if args.once:
-            return WATCH_NO_READING_EXIT if no_reading else 0
+            if any_limit:
+                return WATCH_LIMIT_EXIT
+            return WATCH_NO_READING_EXIT if any_no_reading else 0
+        if len(tripped) == len(providers) or (any_limit and args.exit_on_any):
+            return WATCH_LIMIT_EXIT
         generated = snapshot.get("generatedAt")
         if since is not None and generated == since and time.monotonic() - started < 1:
             time.sleep(WATCH_FALLBACK_SLEEP)  # a companion without long-poll support
@@ -4718,12 +4754,17 @@ def build_parser():
     p.add_argument("--window", help="include only this window id, such as five_hour or weekly")
     p = sub.add_parser("watch", parents=[common],
                        help="wait until a provider's usage crosses a threshold (exit 3), for agent runs")
-    p.add_argument("--provider", choices=PROVIDER_IDS, default="claude", help="provider to watch (default claude)")
+    p.add_argument("--provider", action="append", type=watch_provider_list, metavar="ID",
+                   help="provider to watch (default claude); repeat or comma-separate to watch several in one "
+                        "process: --provider claude --provider openai")
     p.add_argument("--at", action="append", metavar="[KIND=]PCT",
                    help="threshold in percent used: 85 for every kind, or session=85, weekly=95, "
                         "model=off; repeatable (default session=85, others 95)")
-    p.add_argument("--once", action="store_true", help="check once: exit 0 below every threshold, 3 at one, "
-                                                         "4 with no usable reading")
+    p.add_argument("--once", action="store_true", help="check once, one line per provider: exit 3 if any is at a "
+                                                         "threshold, else 4 if any has no usable reading, else 0")
+    p.add_argument("--exit-on-any", action="store_true",
+                   help="with several providers, exit 3 on the first LIMIT (default: keep watching the others "
+                        "and exit 3 when every provider has tripped)")
     p.add_argument("--json", action="store_true", help="print one JSON event per line")
     sub.add_parser("status", parents=[common], help="show whether the service is installed and running")
     p = sub.add_parser("setup", parents=[common],

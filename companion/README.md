@@ -57,6 +57,7 @@ meterkat usage --provider claude     # include only Claude in the JSON output; a
 meterkat usage --refresh             # request a fresh snapshot (rate-limited by the service)
 meterkat history --provider claude   # read current-cycle history and rate projections
 meterkat history --window five_hour  # include only one window's projection
+meterkat watch --provider claude --provider openai   # one process for several providers; --exit-on-any stops at the first
 meterkat watch --provider claude     # print readings as they change; exit 3 at a threshold (default session 85%, others 95%)
 meterkat watch --at 70 --at model=off --once   # one check: exit 0 below every threshold, 3 at one, 4 with no usable reading
 meterkat serve                       # run in the foreground (default command)
@@ -86,11 +87,13 @@ To let an AI tool read the limits, save `SKILL.md` from Settings in the iPhone o
 
 ### `meterkat watch`
 
-`watch` is for agent runs that must stop before a plan limit. It reads one provider (`--provider`, default `claude`) from the running service and prints a line when the reading moves 10 points, goes stale, or fails: `OK claude: 5-hour 66%, Weekly 23%, Fable 0%`, `WARN …`, or `ERROR …`. When a window reaches its threshold it prints one `LIMIT` line per window and exits 3:
+`watch` is for agent runs that must stop before a plan limit. It reads one or more providers (`--provider`, default `claude`) from the running service and prints a line when the reading moves 10 points, goes stale, or fails: `OK claude: 5-hour 66%, Weekly 23%, Fable 0%`, `WARN …`, or `ERROR …`. When a window reaches its threshold it prints one `LIMIT` line per window and exits 3:
 
 ```text
 LIMIT claude session (5-hour) 86% >= 85%, resets 2026-10-17 00:09 +04 (resetsAt 2026-10-16T20:09:59Z)
 ```
+
+`--provider` repeats, and also takes a comma list, so one process guards several providers: `meterkat watch --provider claude --provider openai`. Each provider keeps its own state and prints only its own changes, and `--at` thresholds apply to every provider. When one provider reaches a threshold, its `LIMIT` lines print and `watch` keeps watching the others; it exits 3 once every provider has tripped, or on the first `LIMIT` with `--exit-on-any`. With `--once`, it prints one line per provider and exits 3 if any is at a threshold, else 4 if any has no usable reading, else 0. The unavailable-service `ERROR` prints once per process. A repeated provider counts once.
 
 `--at PCT` sets every window kind, `--at KIND=PCT` sets one kind, and `--at KIND=off` ignores it. The flag repeats. Without `--at`, `session` is 85% and every other kind is 95%. Windows whose reset time has passed are ignored. `--json` prints one JSON object per line instead, with `event` (`OK`, `WARN`, `ERROR`, `LIMIT`), `provider`, and for `LIMIT` the `kind`, `windowId`, `label`, `percent`, `threshold`, and `resetsAt`. `OK` events carry the current `windows` readings; under `--once`, an `OK` event converted to a no-reading `WARN` also carries `windows` and `stale`.
 

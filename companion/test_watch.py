@@ -233,6 +233,105 @@ class CommandTests(unittest.TestCase):
         sleep.assert_called_with(meterkat.WATCH_FALLBACK_SLEEP)
 
 
+
+def two(generated, claude, openai):
+    """A snapshot carrying both providers; each argument is a percent or a (percent, status) pair."""
+    provs = []
+    for pid, val in (("claude", claude), ("openai", openai)):
+        pct, status = val if isinstance(val, tuple) else (val, "ok")
+        provs.append({"id": pid, "status": status, "stale": False, "error": None,
+                      "windows": [window("five_hour", "session", pct)]})
+    return {"generatedAt": generated, "providers": provs}
+
+
+class MultiProviderTests(unittest.TestCase):
+    run_watch = CommandTests.run_watch
+
+    def test_continuous_one_trips_other_keeps_going(self):
+        responses = [
+            (200, two("t1", 40, 40)),
+            (200, two("t2", 90, 40)),   # claude trips; openai continues
+            (200, two("t3", 90, 50)),   # openai moves 10 points: prints; claude silent
+            (200, two("t4", 90, 90)),   # openai trips: exit 3
+        ]
+        code, lines, paths, _ = self.run_watch(responses, "--provider", "claude", "--provider", "openai")
+        self.assertEqual(code, 3)
+        self.assertEqual(len(paths), 4)
+        self.assertEqual(lines, [
+            "OK claude: five_hour 40%", "OK openai: five_hour 40%",
+            "LIMIT claude session (five_hour) 90%% >= 85%%, resets %s (resetsAt %s)"
+            % (meterkat.local_time(FUTURE), FUTURE),
+            "OK openai: five_hour 50%",
+            "LIMIT openai session (five_hour) 90%% >= 85%%, resets %s (resetsAt %s)"
+            % (meterkat.local_time(FUTURE), FUTURE),
+        ])
+
+    def test_unchanged_provider_prints_once(self):
+        responses = [(200, two("t1", 40, 40)), (200, two("t2", 42, 40)), (200, two("t3", 42, 95)),
+                     (200, two("t4", 95, 95))]
+        code, lines, _, _ = self.run_watch(responses, "--provider", "claude,openai")
+        self.assertEqual(code, 3)
+        self.assertEqual([l.split(":")[0].split(" (")[0] for l in lines],
+                         ["OK claude", "OK openai", "LIMIT openai session", "LIMIT claude session"])
+
+    def test_exit_on_any(self):
+        responses = [(200, two("t1", 40, 40)), (200, two("t2", 40, 90))]
+        code, lines, paths, _ = self.run_watch(responses, "--provider", "claude", "--provider", "openai",
+                                               "--exit-on-any")
+        self.assertEqual(code, 3)
+        self.assertEqual(len(paths), 2)
+        self.assertTrue(lines[-1].startswith("LIMIT openai session"))
+
+    def test_once_precedence(self):
+        both = ("--provider", "claude", "--provider", "openai")
+        code, lines, _, _ = self.run_watch([(200, two("t1", 40, 40))], "--once", *both)
+        self.assertEqual((code, len(lines)), (0, 2))
+        code, lines, _, _ = self.run_watch([(200, two("t1", 40, (40, "error")))], "--once", *both)
+        self.assertEqual(code, 4)
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(lines[0].startswith("OK claude") and lines[1].startswith("WARN openai status error"))
+        code, lines, _, _ = self.run_watch([(200, two("t1", 90, (40, "error")))], "--once", *both)
+        self.assertEqual(code, 3)
+        self.assertEqual(len(lines), 2)
+        code, lines, _, _ = self.run_watch([(200, two("t1", (40, "error"), 90))], "--once", *both)
+        self.assertEqual(code, 3)
+
+    def test_once_unreachable_prints_one_error(self):
+        code, lines, _, _ = self.run_watch([(None, None)], "--once", "--provider", "claude,openai")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("ERROR"))
+
+    def test_json_events_name_provider(self):
+        code, lines, _, _ = self.run_watch([(200, two("t1", 40, 90))], "--once", "--json",
+                                           "--provider", "claude", "--provider", "openai")
+        self.assertEqual(code, 3)
+        self.assertEqual([(json.loads(l)["provider"], json.loads(l)["event"]) for l in lines],
+                         [("claude", "OK"), ("openai", "LIMIT")])
+
+    def test_duplicate_provider_counts_once(self):
+        code, lines, _, _ = self.run_watch([(200, two("t1", 40, 40))], "--once",
+                                           "--provider", "claude", "--provider", "claude,claude")
+        self.assertEqual(code, 0)
+        self.assertEqual(lines, ["OK claude: five_hour 40%"])
+        # one distinct provider: its LIMIT ends the run, no waiting for a second trip
+        code, _, paths, _ = self.run_watch([(200, two("t1", 90, 40))], "--provider", "claude", "--provider", "claude")
+        self.assertEqual((code, len(paths)), (3, 1))
+
+    def test_default_is_claude_only(self):
+        code, lines, _, _ = self.run_watch([(200, two("t1", 40, 90))], "--once")
+        self.assertEqual((code, lines), (0, ["OK claude: five_hour 40%"]))
+
+    def test_unknown_provider_exits_2(self):
+        for flags in (["--provider", "nope"], ["--provider", "claude", "--provider", "nope"],
+                      ["--provider", "claude,nope"]):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+                meterkat.build_parser().parse_args(["watch", *flags])
+            self.assertEqual(cm.exception.code, 2)
+            self.assertIn("nope", err.getvalue())
+
+
 class ReadingAgeTests(unittest.TestCase):
     NOW = 1_800_000_000.0
     run_watch = CommandTests.run_watch
