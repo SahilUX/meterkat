@@ -810,7 +810,7 @@ struct NotPairedView: View {
             }
         }
         // On the iPhone Duo: no wider than a phone column, and off a half-open fold.
-        .fittingBesideFold(maxWidth: 520)
+        .fittingBesideFold(maxWidth: DuoColumn.width)
         .sheet(isPresented: $showScanner) {
             QRScannerSheet { config in
                 Task { await store.connect(config) }
