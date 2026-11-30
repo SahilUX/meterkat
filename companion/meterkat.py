@@ -39,6 +39,7 @@ import sqlite3
 import ssl
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -52,7 +53,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.15"
+VERSION = "2.5.16"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -4124,10 +4125,63 @@ def cmd_status(args, cfg):
     return 0
 
 
+def migrate_launchd_priority():
+    """Switch an installed LaunchAgent from ProcessType Background to Standard and reload it.
+
+    Returns None when nothing was changed (the caller restarts as usual), True when the service
+    is running afterwards (switched, or restored to the old plist after a failed reload), and
+    False when the reload failed and the old plist could not be brought back either.
+    Only a plist whose ProcessType is exactly "Background" is touched; every other key stays.
+    """
+    if not IS_MAC:
+        return None
+    try:
+        with open(LAUNCHD_PLIST, "rb") as f:
+            plist = plistlib.load(f)
+    except Exception:  # missing, unreadable or truncated (expat errors aren't ValueErrors)
+        return None
+    if not isinstance(plist, dict) or plist.get("ProcessType") != "Background":
+        return None
+    original = dict(plist)
+    switched = dict(plist, ProcessType="Standard")
+    try:
+        ok = _launchd_load(LAUNCHD_LABEL, LAUNCHD_PLIST, switched) == 0 and _kickstart(force=False)
+    except Exception:
+        ok = False
+    if ok:
+        print("Switched the service to standard priority (background priority delayed its start by a minute).")
+        return True
+    # The job may be unloaded now. Put the old plist back if we can; either way finish by
+    # bootstrapping whatever valid plist is on disk (writes are atomic) and starting it.
+    try:
+        restored = _launchd_load(LAUNCHD_LABEL, LAUNCHD_PLIST, original) == 0 and _kickstart()
+    except Exception:
+        restored = False
+    if not restored:
+        try:
+            restored = _launchd_bootstrap(LAUNCHD_LABEL, LAUNCHD_PLIST) == 0 and _kickstart()
+        except Exception:
+            restored = False
+    if restored:
+        print("The priority switch failed; the service was restored as it was.")
+    else:
+        print("The priority switch failed and the service isn't running; run `meterkat install`.")
+    return restored
+
+
+def _kickstart(force=True):
+    """`launchctl kickstart` the service (-k restarts a running one). True on success."""
+    cmd = ["launchctl", "kickstart"] + (["-k"] if force else []) + ["gui/%d/%s" % (os.getuid(), LAUNCHD_LABEL)]
+    return subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
 def restart_service():
     """Restart the installed service so it picks up a new token. False if not installed."""
     try:
         if IS_MAC and os.path.exists(LAUNCHD_PLIST):
+            migrated = migrate_launchd_priority()
+            if migrated is not None:  # the reload already restarted it
+                return migrated
             cmd = ["launchctl", "kickstart", "-k", "gui/%d/%s" % (os.getuid(), LAUNCHD_LABEL)]
         elif sys.platform.startswith("linux") and os.path.exists(SYSTEMD_UNIT):
             cmd = ["systemctl", "--user", "restart", SYSTEMD_UNIT_NAME]
@@ -4612,9 +4666,25 @@ def _service_env():
 
 def _launchd_load(label, plist_path, plist):
     """Write a LaunchAgent plist and (re)load it. Returns launchctl's exit code."""
-    os.makedirs(os.path.dirname(plist_path), exist_ok=True)
-    with open(plist_path, "wb") as f:
-        plistlib.dump(plist, f)
+    directory = os.path.dirname(plist_path)
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=".meterkat-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            plistlib.dump(plist, f)
+        os.chmod(tmp_path, 0o644)
+        os.replace(tmp_path, plist_path)
+    except BaseException:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
+    return _launchd_bootstrap(label, plist_path)
+
+
+def _launchd_bootstrap(label, plist_path):
+    """Boot out `label` and bootstrap the plist already on disk. Returns launchctl's exit code."""
     domain = "gui/%d" % os.getuid()
     target = domain + "/" + label
     subprocess.run(["launchctl", "bootout", target],
@@ -4727,7 +4797,8 @@ def install(args, cfg, show_pairing=True):
             "StandardOutPath": LAUNCHD_LOG,
             "StandardErrorPath": LAUNCHD_LOG,
             "EnvironmentVariables": _service_env(),
-            "ProcessType": "Background",
+            # Not Background: its QoS throttles Python's startup so the port opens a minute late.
+            "ProcessType": "Standard",
         }
         code = _launchd_load(LAUNCHD_LABEL, LAUNCHD_PLIST, plist)
         if code != 0:
