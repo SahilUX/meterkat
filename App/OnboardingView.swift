@@ -140,6 +140,8 @@ struct OnboardingView: View {
                 Color.clear.frame(height: 44)
             }
         }
+        // On the iPhone Duo the buttons keep the steps' column width and stay off a half-open fold.
+        .fittingBesideFold(maxWidth: 520 - 48)
         .padding(.horizontal, 24)
         .padding(.top, 8)
         .background(Color(.systemBackground))
