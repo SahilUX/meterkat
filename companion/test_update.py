@@ -52,6 +52,8 @@ class LaunchdPriorityTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.load = mock.patch.object(meterkat, "_launchd_load", return_value=0).start()
+        self.bootstrap = mock.patch.object(meterkat, "_launchd_bootstrap", return_value=0).start()
+        self.kick = mock.patch.object(meterkat, "_kickstart", return_value=True).start()
         self.addCleanup(mock.patch.stopall)
         self.out = mock.patch("sys.stdout").start()
 
@@ -85,6 +87,7 @@ class LaunchdPriorityTests(unittest.TestCase):
         with mock.patch.object(meterkat.subprocess, "run") as run:
             self.assertTrue(meterkat.restart_service())
         self.assertEqual(self.load.call_count, 1)
+        self.kick.assert_called_once_with(force=False)
         run.assert_not_called()
 
     def test_other_plists_are_left_alone(self):
@@ -118,12 +121,11 @@ class LaunchdPriorityTests(unittest.TestCase):
     def test_failed_reload_restores_the_old_plist_and_restarts(self):
         original = self.write(ProcessType="Background")
         self.load.side_effect = [1, 0]
-        with mock.patch.object(meterkat.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
-            self.assertTrue(meterkat.restart_service())
+        self.assertTrue(meterkat.restart_service())
         self.assertEqual(self.load.call_count, 2)
         self.assertEqual(self.load.call_args_list[0][0][2]["ProcessType"], "Standard")
         self.assertEqual(self.load.call_args_list[1][0][2], original)
-        self.assertEqual(run.call_args[0][0][:3], ["launchctl", "kickstart", "-k"])
+        self.kick.assert_called_once_with()
         printed = "".join(c[0][0] for c in self.out.write.call_args_list)
         self.assertIn("restored", printed)
         self.assertNotIn("Switched", printed)
@@ -131,11 +133,26 @@ class LaunchdPriorityTests(unittest.TestCase):
     def test_failed_reload_and_failed_restore_says_to_reinstall(self):
         self.write(ProcessType="Background")
         self.load.return_value = 5
-        with mock.patch.object(meterkat.subprocess, "run") as run:
-            self.assertFalse(meterkat.restart_service())
-        run.assert_not_called()
+        self.bootstrap.return_value = 5
+        self.assertFalse(meterkat.restart_service())
         printed = "".join(c[0][0] for c in self.out.write.call_args_list)
         self.assertIn("meterkat install", printed)
+        self.assertNotIn("Switched", printed)
+
+    def test_failed_rollback_write_still_bootstraps_and_kickstarts(self):
+        self.write(ProcessType="Background")
+        self.load.side_effect = [1, OSError("disk full")]
+        self.assertTrue(meterkat.restart_service())
+        self.bootstrap.assert_called_once_with(meterkat.LAUNCHD_LABEL, self.plist)
+        self.kick.assert_called_once_with()
+
+    def test_kickstart_failure_after_switch_goes_through_restore(self):
+        original = self.write(ProcessType="Background")
+        self.kick.side_effect = [False, True]
+        self.assertTrue(meterkat.restart_service())
+        self.assertEqual(self.load.call_count, 2)
+        self.assertEqual(self.load.call_args_list[1][0][2], original)
+        printed = "".join(c[0][0] for c in self.out.write.call_args_list)
         self.assertNotIn("Switched", printed)
 
     def test_label_comes_from_the_constant_not_the_plist(self):

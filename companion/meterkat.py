@@ -4145,23 +4145,34 @@ def migrate_launchd_priority():
     original = dict(plist)
     switched = dict(plist, ProcessType="Standard")
     try:
-        code = _launchd_load(LAUNCHD_LABEL, LAUNCHD_PLIST, switched)
+        ok = _launchd_load(LAUNCHD_LABEL, LAUNCHD_PLIST, switched) == 0 and _kickstart(force=False)
     except Exception:
-        code = 1
-    if code == 0:
+        ok = False
+    if ok:
         print("Switched the service to standard priority (background priority delayed its start by a minute).")
         return True
-    try:  # the job may be unloaded now: put the old plist back and start it as before
-        restored = _launchd_load(LAUNCHD_LABEL, LAUNCHD_PLIST, original) == 0 and subprocess.run(
-            ["launchctl", "kickstart", "-k", "gui/%d/%s" % (os.getuid(), LAUNCHD_LABEL)],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    # The job may be unloaded now. Put the old plist back if we can; either way finish by
+    # bootstrapping whatever valid plist is on disk (writes are atomic) and starting it.
+    try:
+        restored = _launchd_load(LAUNCHD_LABEL, LAUNCHD_PLIST, original) == 0 and _kickstart()
     except Exception:
         restored = False
+    if not restored:
+        try:
+            restored = _launchd_bootstrap(LAUNCHD_LABEL, LAUNCHD_PLIST) == 0 and _kickstart()
+        except Exception:
+            restored = False
     if restored:
         print("The priority switch failed; the service was restored as it was.")
     else:
         print("The priority switch failed and the service isn't running; run `meterkat install`.")
     return restored
+
+
+def _kickstart(force=True):
+    """`launchctl kickstart` the service (-k restarts a running one). True on success."""
+    cmd = ["launchctl", "kickstart"] + (["-k"] if force else []) + ["gui/%d/%s" % (os.getuid(), LAUNCHD_LABEL)]
+    return subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
 
 def restart_service():
@@ -4669,6 +4680,11 @@ def _launchd_load(label, plist_path, plist):
         except OSError:
             pass
         raise
+    return _launchd_bootstrap(label, plist_path)
+
+
+def _launchd_bootstrap(label, plist_path):
+    """Boot out `label` and bootstrap the plist already on disk. Returns launchctl's exit code."""
     domain = "gui/%d" % os.getuid()
     target = domain + "/" + label
     subprocess.run(["launchctl", "bootout", target],
