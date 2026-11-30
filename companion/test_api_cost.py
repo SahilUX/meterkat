@@ -37,6 +37,31 @@ class APICostTests(unittest.TestCase):
         self.assertAlmostEqual(edge, 100_000 * .01 / 1e6)
         self.assertAlmostEqual(api_cost.claude_cost("claude-haiku-4-5", (200_000, 0, 0, 0, 0)), .2)
 
+    def test_new_openai_models_and_long_context(self):
+        rates = api_cost.OPENAI_RATES
+        # (model, short in/cached/out, long in/cached/out)
+        cases = [("gpt-6.2-astra", (8, .4, 40), (16, .8, 60)),
+                 ("gpt-6.2-sol", (2, .1, 10), (4, .2, 15)),
+                 ("gpt-6.1-terra", (1, .05, 5), (2, .1, 7.5))]
+        for model, short, long in cases:
+            self.assertEqual(api_cost.price_key(model, rates), model)
+            self.assertEqual(api_cost.price_key(model + "-2026-11-17", rates), model)
+            self.assertEqual(api_cost.price_key(model + "-20261117", rates), model)
+            self.assertIsNone(api_cost.price_key(model + "-2", rates))
+            usage = {"input_tokens": 200_000, "cached_input_tokens": 72_000, "output_tokens": 1_000}
+            self.assertAlmostEqual(api_cost.codex_cost(model, usage),
+                                   (128_000 * short[0] + 72_000 * short[1] + 1_000 * short[2]) / 1e6)
+            # Cached input counts toward the threshold: 272,001 is over, 272,000 is not.
+            over = {"input_tokens": 272_001, "cached_input_tokens": 72_000, "output_tokens": 1_000}
+            self.assertAlmostEqual(api_cost.codex_cost(model, over),
+                                   (200_001 * long[0] + 72_000 * long[1] + 1_000 * long[2]) / 1e6)
+            edge = {"input_tokens": 272_000, "cached_input_tokens": 0, "output_tokens": 0}
+            self.assertAlmostEqual(api_cost.codex_cost(model, edge), 272_000 * short[0] / 1e6)
+            written = {"input_tokens": 1_000_000, "cache_write_input_tokens": 1_000_000}
+            self.assertAlmostEqual(api_cost.codex_cost(model, written), long[0])
+        # A model without a long tier keeps one rate at any size.
+        self.assertAlmostEqual(api_cost.codex_cost("gpt-6.1-sol", {"input_tokens": 1_000_000}), 2)
+
     def test_sonnet_5_5_cache_read(self):
         self.assertAlmostEqual(api_cost.claude_cost("claude-sonnet-5-5", (0, 1_000_000, 0, 0, 0)), .1)
 
