@@ -107,6 +107,81 @@ class ClaudeKeychainTests(unittest.TestCase):
         result, _ = self.run_fetch([completed(1, b"", b"x")])
         self.assertEqual(result["status"], "not_signed_in")
 
+    def test_signed_out_with_account_file_is_not_signed_in_without_last_good(self):
+        self.signed_in()
+        miss = completed(44, b"", b"The specified item could not be found in the keychain.\n")
+        with mock.patch.object(meterkat.subprocess, "run", lambda *a, **k: miss):
+            result = meterkat.Poller()._fetch_one("claude", "Claude", meterkat.fetch_claude)
+        self.assertEqual(result["status"], "not_signed_in")
+        self.assertEqual(result["error"], meterkat.CLAUDE_NOT_SIGNED_IN)
+
+    def test_expired_last_good_gives_not_signed_in(self):
+        self.signed_in()
+        poller = meterkat.Poller()
+        good = meterkat.provider_result("claude", "Claude", plan="max")
+        poller.last_good["claude"] = (meterkat.time.monotonic() - meterkat.LAST_GOOD_MAX_AGE - 5, good)
+        with mock.patch.object(meterkat.subprocess, "run", lambda *a, **k: completed(44, b"", b"x")):
+            result = poller._fetch_one("claude", "Claude", meterkat.fetch_claude)
+        self.assertEqual(result["status"], "not_signed_in")
+
+    def test_missing_item_with_account_file_retries_and_serves_last_good(self):
+        self.signed_in()
+        poller = meterkat.Poller()
+        good = meterkat.provider_result("claude", "Claude", plan="max")
+        poller.last_good["claude"] = (meterkat.time.monotonic(), good)
+        calls = []
+
+        def fake_run(args, **kwargs):
+            calls.append(args)
+            return completed(44, b"", b"not found")
+
+        with mock.patch.object(meterkat.subprocess, "run", fake_run):
+            result = poller._fetch_one("claude", "Claude", meterkat.fetch_claude)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(result["status"], "ok")
+
+    def test_unparseable_output_while_signed_in_is_transient(self):
+        self.signed_in()
+        result, _ = self.run_fetch([completed(0, b"not json")])
+        self.assertIsInstance(result, meterkat.ProviderError)
+        self.assertTrue(result.transient)
+        self.assertIn("unparseable", "\n".join(self.logs))
+        self.assertNotIn("not json", "\n".join(self.logs))
+
+    def test_second_service_succeeds_after_first_fails(self):
+        cfg = os.path.join(self.home.name, "cfg")
+        os.makedirs(cfg)
+        with open(os.path.join(cfg, ".claude.json"), "w") as f:
+            json.dump({"oauthAccount": {"emailAddress": "user@example.invalid"}}, f)
+        ok = completed(0, json.dumps(FAKE_CREDS).encode())
+        # Three failures use up the first service's attempts; the second service then reads fine.
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": cfg}):
+            self.assertEqual(len(meterkat.claude_keychain_services()), 2)
+            result, calls = self.run_fetch([completed(1), completed(1), completed(1), ok])
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(len(calls), 4)
+
+    def test_config_dir_hint_ignores_home_file(self):
+        self.signed_in()
+        cfg = os.path.join(self.home.name, "cfg")
+        os.makedirs(cfg)
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": cfg}):
+            self.assertFalse(meterkat.claude_signed_in_hint())
+
+    def test_total_time_is_capped(self):
+        self.signed_in()
+        clock = [0.0]
+        with mock.patch.object(meterkat.time, "monotonic", lambda: clock[0]), \
+                mock.patch.object(meterkat, "KEYCHAIN_TOTAL_SECONDS", 12):
+            def fake_read(args, timeout=10):
+                clock[0] += timeout
+                return None, "timeout"
+            with mock.patch.object(meterkat, "read_secret_cmd", fake_read), \
+                    self.assertRaises(meterkat.ProviderError) as ctx:
+                meterkat.fetch_claude()
+        self.assertTrue(ctx.exception.transient)
+        self.assertLessEqual(clock[0], 12.5)
+
     def test_linux_never_calls_security(self):
         with mock.patch.object(meterkat, "IS_MAC", False):
             result, calls = self.run_fetch([completed(1)])
@@ -171,6 +246,26 @@ class CopilotGhTests(unittest.TestCase):
     def test_gh_failure_without_config_is_not_signed_in(self):
         result, calls = self.fetch([completed(1, b"", b"no oauth token\n")])
         self.assertEqual(result["status"], "not_signed_in")
+        self.assertEqual(len(calls), 1)
+
+    def test_gh_failure_with_login_config_no_last_good_is_not_signed_in(self):
+        self.gh_login()
+        with mock.patch.object(meterkat.subprocess, "run", lambda *a, **k: completed(1, b"", b"busy")):
+            result = meterkat.Poller()._fetch_one("copilot", "GitHub Copilot", meterkat.fetch_copilot)
+        self.assertEqual(result["status"], "not_signed_in")
+
+    def test_login_hint_needs_a_top_level_key(self):
+        d = os.path.join(self.home.name, ".config", "gh")
+        os.makedirs(d)
+        with open(os.path.join(d, "hosts.yml"), "w") as f:
+            f.write("enterprise.example:\n    note: github.com\n")
+        self.assertFalse(meterkat.gh_login_hint())
+
+    def test_detection_does_not_retry(self):
+        self.gh_login()
+        calls = []
+        with mock.patch.object(meterkat.subprocess, "run", lambda a, **k: calls.append(a) or completed(1)):
+            self.assertIsNone(meterkat.github_token_source())
         self.assertEqual(len(calls), 1)
 
     def test_gh_retry_succeeds(self):
