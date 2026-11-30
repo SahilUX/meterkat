@@ -39,6 +39,7 @@ import sqlite3
 import ssl
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -4127,7 +4128,9 @@ def cmd_status(args, cfg):
 def migrate_launchd_priority():
     """Switch an installed LaunchAgent from ProcessType Background to Standard and reload it.
 
-    Returns None when nothing was changed, else launchctl's exit code from the reload.
+    Returns None when nothing was changed (the caller restarts as usual), True when the service
+    is running afterwards (switched, or restored to the old plist after a failed reload), and
+    False when the reload failed and the old plist could not be brought back either.
     Only a plist whose ProcessType is exactly "Background" is touched; every other key stays.
     """
     if not IS_MAC:
@@ -4135,17 +4138,30 @@ def migrate_launchd_priority():
     try:
         with open(LAUNCHD_PLIST, "rb") as f:
             plist = plistlib.load(f)
-    except (OSError, ValueError, plistlib.InvalidFileException):
+    except Exception:  # missing, unreadable or truncated (expat errors aren't ValueErrors)
         return None
     if not isinstance(plist, dict) or plist.get("ProcessType") != "Background":
         return None
-    plist["ProcessType"] = "Standard"
+    original = dict(plist)
+    switched = dict(plist, ProcessType="Standard")
     try:
-        code = _launchd_load(plist.get("Label") or LAUNCHD_LABEL, LAUNCHD_PLIST, plist)
-    except OSError:
-        return None
-    print("Switched the service to standard priority (background priority delayed its start by a minute).")
-    return code
+        code = _launchd_load(LAUNCHD_LABEL, LAUNCHD_PLIST, switched)
+    except Exception:
+        code = 1
+    if code == 0:
+        print("Switched the service to standard priority (background priority delayed its start by a minute).")
+        return True
+    try:  # the job may be unloaded now: put the old plist back and start it as before
+        restored = _launchd_load(LAUNCHD_LABEL, LAUNCHD_PLIST, original) == 0 and subprocess.run(
+            ["launchctl", "kickstart", "-k", "gui/%d/%s" % (os.getuid(), LAUNCHD_LABEL)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    except Exception:
+        restored = False
+    if restored:
+        print("The priority switch failed; the service was restored as it was.")
+    else:
+        print("The priority switch failed and the service isn't running; run `meterkat install`.")
+    return restored
 
 
 def restart_service():
@@ -4154,7 +4170,7 @@ def restart_service():
         if IS_MAC and os.path.exists(LAUNCHD_PLIST):
             migrated = migrate_launchd_priority()
             if migrated is not None:  # the reload already restarted it
-                return migrated == 0
+                return migrated
             cmd = ["launchctl", "kickstart", "-k", "gui/%d/%s" % (os.getuid(), LAUNCHD_LABEL)]
         elif sys.platform.startswith("linux") and os.path.exists(SYSTEMD_UNIT):
             cmd = ["systemctl", "--user", "restart", SYSTEMD_UNIT_NAME]
@@ -4639,9 +4655,20 @@ def _service_env():
 
 def _launchd_load(label, plist_path, plist):
     """Write a LaunchAgent plist and (re)load it. Returns launchctl's exit code."""
-    os.makedirs(os.path.dirname(plist_path), exist_ok=True)
-    with open(plist_path, "wb") as f:
-        plistlib.dump(plist, f)
+    directory = os.path.dirname(plist_path)
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=".meterkat-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            plistlib.dump(plist, f)
+        os.chmod(tmp_path, 0o644)
+        os.replace(tmp_path, plist_path)
+    except BaseException:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
     domain = "gui/%d" % os.getuid()
     target = domain + "/" + label
     subprocess.run(["launchctl", "bootout", target],

@@ -40,9 +40,6 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(meterkat.source_version(os.path.join(HERE, "meterkat.py")), meterkat.VERSION)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class LaunchdPriorityTests(unittest.TestCase):
     def setUp(self):
@@ -77,10 +74,10 @@ class LaunchdPriorityTests(unittest.TestCase):
 
     def test_background_plist_is_rewritten_keeping_other_keys(self):
         original = self.write(ProcessType="Background")
-        self.assertEqual(meterkat.migrate_launchd_priority(), 0)
+        self.assertIs(meterkat.migrate_launchd_priority(), True)
         self.assertEqual(self.load.call_count, 1)
         label, path, plist = self.load.call_args[0]
-        self.assertEqual((label, path), ("test.companion", self.plist))
+        self.assertEqual((label, path), (meterkat.LAUNCHD_LABEL, self.plist))
         self.assertEqual(plist, dict(original, ProcessType="Standard"))
 
     def test_restart_migrates_and_skips_the_kickstart(self):
@@ -109,3 +106,59 @@ class LaunchdPriorityTests(unittest.TestCase):
         with mock.patch.object(meterkat, "IS_MAC", False):
             self.assertIsNone(meterkat.migrate_launchd_priority())
         self.load.assert_not_called()
+
+    def test_restart_survives_truncated_xml(self):
+        with open(self.plist, "wb") as f:
+            f.write(b'<?xml version="1.0"?><plist version="1.0"><dict><key>ProcessType</key>')
+        with mock.patch.object(meterkat.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
+            self.assertTrue(meterkat.restart_service())
+        self.assertEqual(run.call_args[0][0][:2], ["launchctl", "kickstart"])
+        self.load.assert_not_called()
+
+    def test_failed_reload_restores_the_old_plist_and_restarts(self):
+        original = self.write(ProcessType="Background")
+        self.load.side_effect = [1, 0]
+        with mock.patch.object(meterkat.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
+            self.assertTrue(meterkat.restart_service())
+        self.assertEqual(self.load.call_count, 2)
+        self.assertEqual(self.load.call_args_list[0][0][2]["ProcessType"], "Standard")
+        self.assertEqual(self.load.call_args_list[1][0][2], original)
+        self.assertEqual(run.call_args[0][0][:3], ["launchctl", "kickstart", "-k"])
+        printed = "".join(c[0][0] for c in self.out.write.call_args_list)
+        self.assertIn("restored", printed)
+        self.assertNotIn("Switched", printed)
+
+    def test_failed_reload_and_failed_restore_says_to_reinstall(self):
+        self.write(ProcessType="Background")
+        self.load.return_value = 5
+        with mock.patch.object(meterkat.subprocess, "run") as run:
+            self.assertFalse(meterkat.restart_service())
+        run.assert_not_called()
+        printed = "".join(c[0][0] for c in self.out.write.call_args_list)
+        self.assertIn("meterkat install", printed)
+        self.assertNotIn("Switched", printed)
+
+    def test_label_comes_from_the_constant_not_the_plist(self):
+        self.write(ProcessType="Background")
+        meterkat.migrate_launchd_priority()
+        self.assertEqual(self.load.call_args[0][0], meterkat.LAUNCHD_LABEL)
+
+
+class AtomicPlistWriteTests(unittest.TestCase):
+    def test_load_writes_through_a_temp_file_and_cleans_up_on_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "a.plist")
+            with mock.patch.object(meterkat.subprocess, "run", return_value=mock.Mock(returncode=0)), \
+                    mock.patch.object(meterkat.time, "sleep"):
+                meterkat._launchd_load("x", path, {"Label": "x"})
+                self.assertEqual(os.listdir(d), ["a.plist"])
+                with mock.patch.object(meterkat.os, "replace", side_effect=OSError("boom")):
+                    with self.assertRaises(OSError):
+                        meterkat._launchd_load("x", path, {"Label": "y"})
+                self.assertEqual(os.listdir(d), ["a.plist"])
+                with open(path, "rb") as f:
+                    self.assertEqual(meterkat.plistlib.load(f), {"Label": "x"})
+
+
+if __name__ == "__main__":
+    unittest.main()
