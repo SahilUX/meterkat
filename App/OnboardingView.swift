@@ -42,6 +42,8 @@ struct OnboardingView: View {
             footer
         }
         .background(Color(.systemBackground))
+        // Buttons, page dots, back chevron and icons use the app's coral, not system blue.
+        .tint(Color("AccentColor"))
         .interactiveDismissDisabled()
         .task { await refreshNotificationStatus() }
         .confirmsPairingAddition(store)

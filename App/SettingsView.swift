@@ -22,15 +22,28 @@ struct SettingsView: View {
 
     @EnvironmentObject private var store: UsageStore
 
-    @State private var path: NavigationPath
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var path: [SettingsPage]
     @State private var pendingAnchor: Anchor?
     @State private var exportingSkill = false
     @State private var skillExportError: String?
 
     /// `initialPath` opens sub-pages right away, e.g. for the debug screen router.
     init(initialPath: [SettingsPage] = [], scrollTo anchor: Anchor? = nil) {
-        _path = State(initialValue: NavigationPath(initialPath))
+        _path = State(initialValue: initialPath)
         _pendingAnchor = State(initialValue: anchor)
+    }
+
+    /// A pairing or client edit that holds unsaved input or a route check still running.
+    /// Looks at the whole stack: the Devices page opens from a client page, and popping
+    /// it away would drop that client page's state too.
+    private var isEditingClient: Bool {
+        path.contains { page in
+            switch page {
+            case .addClient, .client: return true
+            case .clients, .devices, .display, .provider: return false
+            }
+        }
     }
 
     var body: some View {
@@ -57,6 +70,20 @@ struct SettingsView: View {
             }
             .listStyle(.insetGrouped)
             .navigationTitle("Settings")
+            // Settings opens on its home page after another tab or the background, and when
+            // its tab is tapped again. Deliberate exception: on the Add client and client
+            // pages the typed name, addresses, token, pairing code and route checks live in
+            // view-local state, and people leave the app mid-pairing to copy a token or scan
+            // a code. Those pages, and anything pushed from them, stay put until the user leaves them, or taps the tab again.
+            .onChange(of: store.selectedTab) { _, tab in
+                if tab != .settings, !isEditingClient { path = [] }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background, !isEditingClient { path = [] }
+            }
+            .onChange(of: store.settingsHomeRequests) {
+                path = []
+            }
             .navigationDestination(for: SettingsPage.self) { page in
                 switch page {
                 case .clients: ClientsView()
