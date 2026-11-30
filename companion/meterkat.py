@@ -1341,7 +1341,10 @@ def read_github_token():
         env = (os.environ.get(var) or "").strip()
         if env:
             return env
-    source = github_token_source()
+    source, gh_failed = github_token_lookup()
+    if not source and gh_failed:
+        raise ProviderError("Could not read the GitHub CLI token", transient=True,
+                            fallback_status="not_signed_in", fallback_message=COPILOT_NOT_SIGNED_IN)
     return source[1] if source else None
 
 
@@ -1483,15 +1486,7 @@ COPILOT_NOT_SIGNED_IN = "No GitHub sign-in on this machine — run `gh auth logi
 
 def fetch_copilot():
     name = "GitHub Copilot"
-    token = next(((os.environ.get(v) or "").strip() for v in ("GH_TOKEN", "GITHUB_TOKEN")
-                  if (os.environ.get(v) or "").strip()), None)
-    gh_failed = False
-    if not token:
-        source, gh_failed = github_token_lookup()
-        token = source[1] if source else None
-    if not token and gh_failed:
-        raise ProviderError("Could not read the GitHub CLI token", transient=True,
-                            fallback_status="not_signed_in", fallback_message=COPILOT_NOT_SIGNED_IN)
+    token = read_github_token()
     if not token:
         return provider_result("copilot", name, status="not_signed_in", fetched=False,
                                error=COPILOT_NOT_SIGNED_IN)
