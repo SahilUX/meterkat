@@ -52,7 +52,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.15"
+VERSION = "2.5.16"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -4124,10 +4124,37 @@ def cmd_status(args, cfg):
     return 0
 
 
+def migrate_launchd_priority():
+    """Switch an installed LaunchAgent from ProcessType Background to Standard and reload it.
+
+    Returns None when nothing was changed, else launchctl's exit code from the reload.
+    Only a plist whose ProcessType is exactly "Background" is touched; every other key stays.
+    """
+    if not IS_MAC:
+        return None
+    try:
+        with open(LAUNCHD_PLIST, "rb") as f:
+            plist = plistlib.load(f)
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return None
+    if not isinstance(plist, dict) or plist.get("ProcessType") != "Background":
+        return None
+    plist["ProcessType"] = "Standard"
+    try:
+        code = _launchd_load(plist.get("Label") or LAUNCHD_LABEL, LAUNCHD_PLIST, plist)
+    except OSError:
+        return None
+    print("Switched the service to standard priority (background priority delayed its start by a minute).")
+    return code
+
+
 def restart_service():
     """Restart the installed service so it picks up a new token. False if not installed."""
     try:
         if IS_MAC and os.path.exists(LAUNCHD_PLIST):
+            migrated = migrate_launchd_priority()
+            if migrated is not None:  # the reload already restarted it
+                return migrated == 0
             cmd = ["launchctl", "kickstart", "-k", "gui/%d/%s" % (os.getuid(), LAUNCHD_LABEL)]
         elif sys.platform.startswith("linux") and os.path.exists(SYSTEMD_UNIT):
             cmd = ["systemctl", "--user", "restart", SYSTEMD_UNIT_NAME]
@@ -4727,7 +4754,8 @@ def install(args, cfg, show_pairing=True):
             "StandardOutPath": LAUNCHD_LOG,
             "StandardErrorPath": LAUNCHD_LOG,
             "EnvironmentVariables": _service_env(),
-            "ProcessType": "Background",
+            # Not Background: its QoS throttles Python's startup so the port opens a minute late.
+            "ProcessType": "Standard",
         }
         code = _launchd_load(LAUNCHD_LABEL, LAUNCHD_PLIST, plist)
         if code != 0:
