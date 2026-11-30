@@ -118,7 +118,7 @@ Each provider has `id`, `name`, `plan`, `account`, `status` (`ok`, `no_plan`, `n
 
 | id | Name | Credentials | Windows |
 | --- | --- | --- | --- |
-| `claude` | Claude | Keychain item `Claude Code-credentials` or `~/.claude/.credentials.json` | `five_hour`, `weekly`, `weekly_<model>` |
+| `claude` | Claude | Keychain item `Claude Code-credentials` or `~/.claude/.credentials.json` | `five_hour`, `weekly`, `weekly_<model>`, `weekly_surface__<surface>` (a weekly limit scoped to a surface, `kind` `model`) |
 | `openai` | ChatGPT Codex | `~/.codex/auth.json` | `five_hour`, `daily`, `weekly`, `monthly` by the window's length, `window_<seconds>` for any other length, per-model windows |
 | `opencode` | OpenCode Go (plan `go`, `go plus` or `go teams`) | `$OPENCODE_API_KEY`, or the `opencode-go` / `opencode` API key in `~/.local/share/opencode/auth.json` (the old shape, or the OpenCode 2.1 one with the key under `metadata`) | `five_hour`, `weekly`, `monthly`, plus per-model `five_hour_<model>`, `weekly_<model>`, `monthly_<model>` (kind `model`) |
 | `openrouter` | OpenRouter | `$OPENROUTER_API_KEY`, the key saved with `meterkat config set-key openrouter`, or the `openrouter` API key in `~/.local/share/opencode/auth.json` | `daily`, `key_limit` |
@@ -199,7 +199,7 @@ A provider can carry optional `details`, `breakdown`, and `apiCost` keys. They a
               "rows": [{"key": "claude_code", "label": "Claude Code", "percent": 93.0}]}
 ```
 
-- Claude: `Extra usage` (on or off, why it is off, and this month's spend against the monthly limit), and `Team insights` when claude.ai has a member dashboard. `breakdown` splits the weekly usage by product (Claude Code, chats, Cowork, other) when any of it is used.
+- Claude: `Extra usage` (on or off, why it is off, and this month's spend against the monthly limit; read from `spend`, else `extra_usage`), `<name> allowance` (for example "Up to 50% of weekly", when a scoped limit has a share of the weekly limit), and `Team insights` when claude.ai has a member dashboard. `breakdown` splits the weekly usage by product (Claude Code, chats, Cowork, other) when any of it is used.
 - ChatGPT Codex: `Credits` (a balance or `Unlimited`), `Limit resets available`, `Code review` (its own limit), and `Limit reached`.
 - OpenCode: local usage on this machine, read from OpenCode's database. For each provider OpenCode used in the last 30 days, there is a row per period, for example `Zen on MacBookPro · 7 days: $0.00 · 136.9k tokens`, plus `Last used`. These rows appear even when the status is `no_plan`.
 - OpenRouter: `Spend` (today, this week, this month), `Credits` (left of the total bought), and `Free requests`.

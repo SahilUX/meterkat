@@ -52,7 +52,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.14"
+VERSION = "2.5.15"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -493,6 +493,22 @@ def claude_account_email():
     return None
 
 
+def claude_scope_name(obj, humanize_id=False):
+    """Name of a limit's model or surface: {display_name, id}, or a bare string id. None if there is none."""
+    if isinstance(obj, dict):
+        name, shown = obj.get("display_name"), True
+        if not (isinstance(name, str) and name.strip()):
+            name, shown = obj.get("id"), False
+    else:
+        name, shown = obj, False
+    if not (isinstance(name, str) and name.strip()):
+        return None
+    name = name.strip()
+    if humanize_id and not shown and name == name.lower():
+        return re.sub(r"[_\-\s]+", " ", name).strip().title()  # 'claude_code' -> 'Claude Code'
+    return name
+
+
 def parse_claude_windows(data):
     windows = []
     seen = set()
@@ -520,10 +536,16 @@ def parse_claude_windows(data):
                 add(make_window("weekly", "weekly", "Weekly", pct, resets, ONE_WEEK))
             elif kind == "weekly_scoped":
                 scope = item.get("scope") if isinstance(item.get("scope"), dict) else {}
-                model = scope.get("model") if isinstance(scope.get("model"), dict) else {}
-                name = model.get("display_name") or model.get("id")
+                name = claude_scope_name(scope.get("model"))
                 if name:
-                    add(make_window("weekly_" + slug(name), "model", str(name), pct, resets, ONE_WEEK))
+                    add(make_window("weekly_" + slug(name), "model", name, pct, resets, ONE_WEEK))
+                else:
+                    # A limit scoped to a surface (Claude Code only, say) has no model. Its id has a double
+                    # underscore, which slug() never produces, so it can't collide with a model window.
+                    surface = claude_scope_name(scope.get("surface"), humanize_id=True)
+                    if surface:
+                        add(make_window("weekly_surface__" + slug(surface), "model", surface, pct, resets,
+                                        ONE_WEEK))
 
     # Legacy fields: fill anything the limits array didn't cover.
     legacy = [
@@ -541,35 +563,125 @@ def parse_claude_windows(data):
     return windows
 
 
-def claude_extra_usage(extra):
-    """'Off (out of credits) · $0.00 of $76.26 this month'. Amounts are in minor units."""
-    enabled = bool(extra.get("is_enabled"))
+def claude_extra_text(enabled, limit_reached, reason, used, limit, currency, places):
+    """'Off (out of credits) · $0.00 of $76.26 this month'. `used` and `limit` are in major units."""
     state = "On" if enabled else "Off"
-    if extra.get("spend_limit_reached"):
+    if limit_reached:
         state += " (limit reached)"
-    elif not enabled and extra.get("disabled_reason"):
-        state += " (%s)" % humanize(extra["disabled_reason"])
+    elif not enabled and reason:
+        state += " (%s)" % humanize(reason)
+    if limit is not None:
+        return "%s · %s of %s this month" % (state, format_money(used, currency, places),
+                                              format_money(limit, currency, places))
+    if used:
+        return "%s · %s this month" % (state, format_money(used, currency, places))
+    return state
+
+
+def claude_extra_usage(extra):
+    """Amounts in `extra_usage` are in minor units."""
     places = extra.get("decimal_places")
     places = int(places) if to_float(places) is not None else 2
-    currency = extra.get("currency") or "USD"
-
-    def money(minor):
-        return format_money(minor / 10.0 ** places, currency, places)
-
-    used = to_float(extra.get("used_credits")) or 0.0
+    used = (to_float(extra.get("used_credits")) or 0.0) / 10.0 ** places
     limit = to_float(extra.get("monthly_limit"))
     if limit is not None:
-        return "%s · %s of %s this month" % (state, money(used), money(limit))
-    if used:
-        return "%s · %s this month" % (state, money(used))
-    return state
+        limit /= 10.0 ** places
+    return claude_extra_text(bool(extra.get("is_enabled")), bool(extra.get("spend_limit_reached")),
+                             extra.get("disabled_reason"), used, limit, extra.get("currency") or "USD", places)
+
+
+def claude_money_field(obj):
+    """{amount_minor, exponent[, currency]} -> (major units, exponent, currency), or None."""
+    if not isinstance(obj, dict):
+        return None
+    minor, exp = to_float(obj.get("amount_minor")), to_float(obj.get("exponent"))
+    if minor is None or exp is None or minor < 0 or minor != minor or abs(minor) == float("inf") or not 0 <= exp <= 6 \
+            or exp != int(exp):
+        return None
+    cur = obj.get("currency")
+    return minor / 10.0 ** int(exp), int(exp), cur if isinstance(cur, str) and cur else None
+
+
+def claude_spend(spend, limit_reached=None):
+    """The extra-usage line from the structured `spend` object, or None if it isn't usable.
+
+    `limit_reached` is the server's flag from `extra_usage`; without it, it is derived from the amounts."""
+    if not isinstance(spend, dict) or not isinstance(spend.get("enabled"), bool):
+        return None
+    used = claude_money_field(spend.get("used"))
+    limit = claude_money_field(spend.get("limit"))
+    if used is None:
+        return None
+    if spend.get("limit") is not None and limit is None:
+        return None
+    currency = used[2] or (limit[2] if limit else None) or "USD"
+    if isinstance(limit_reached, bool):
+        reached = limit_reached
+    else:
+        reached = limit is not None and limit[0] > 0 and used[0] >= limit[0]
+    reason = spend.get("disabled_reason")
+    return claude_extra_text(spend["enabled"], reached, reason if isinstance(reason, str) else None,
+                             used[0], limit[0] if limit else None, currency, used[1])
+
+
+def claude_share_details(data):
+    """'Fable allowance: Up to 50% of weekly', from `weekly_scoped_shares` and the limits they point at."""
+    shares, limits = data.get("weekly_scoped_shares"), data.get("limits")
+    if not isinstance(shares, list) or not isinstance(limits, list):
+        return []
+    details = []
+    for share in shares:
+        if not isinstance(share, dict):
+            continue
+        idx, allowance = share.get("limit_index"), to_float(share.get("allowance_percent_of_weekly"))
+        if isinstance(idx, bool) or not isinstance(idx, int) or not 0 <= idx < len(limits):
+            continue
+        if allowance is None or not 0 <= allowance <= 100:
+            continue
+        limit = limits[idx]
+        scope = limit.get("scope") if isinstance(limit, dict) and isinstance(limit.get("scope"), dict) else {}
+        name = claude_scope_name(scope.get("model")) or claude_scope_name(scope.get("surface"), humanize_id=True)
+        if name:
+            details.append((name + " allowance", "Up to %s%% of weekly" % ("%d" % allowance if allowance == int(allowance)
+                                                                          else "%.1f" % allowance)))
+    return details
+
+
+_logged_claude_dollar_windows = set()
+
+
+def log_unknown_claude_windows(data):
+    """Log (once per process) the key names of dollar-denominated windows we don't show. Never values."""
+    for key, obj in data.items():
+        if key in ("five_hour", "seven_day") or not isinstance(obj, dict) or key in _logged_claude_dollar_windows:
+            continue
+        if to_float(obj.get("limit_dollars")) is None and to_float(obj.get("used_dollars")) is None:
+            continue
+        _logged_claude_dollar_windows.add(key)
+        log("Claude usage has an unrecognised dollar window %r with keys %s" % (str(key)[:40], sorted(str(k)[:40] for k in obj)))
 
 
 def parse_claude_details(data):
     details = []
-    extra = data.get("extra_usage")
-    if isinstance(extra, dict):
-        details.append(("Extra usage", claude_extra_usage(extra)))
+    try:
+        log_unknown_claude_windows(data)
+    except Exception:
+        pass
+    text = None
+    try:
+        extra = data.get("extra_usage")
+        flag = extra.get("spend_limit_reached") if isinstance(extra, dict) else None
+        text = claude_spend(data.get("spend"), flag)
+    except (TypeError, ValueError, OverflowError):
+        text = None
+    if text is None and isinstance(data.get("extra_usage"), dict):
+        text = claude_extra_usage(data["extra_usage"])
+    if text is not None:
+        details.append(("Extra usage", text))
+    try:
+        details.extend(claude_share_details(data))
+    except (TypeError, ValueError):
+        pass
     if data.get("member_dashboard_available") is True:
         details.append(("Team insights", "Available on claude.ai"))
     return details
