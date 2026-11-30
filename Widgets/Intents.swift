@@ -93,8 +93,8 @@ struct UsageLimitIntent: WidgetConfigurationIntent {
     /// monthly one), so switching providers never
     /// leaves the widget on "Not on this plan".
     var slot: WindowSlot {
-        let knownSlots = provider.providerID.knownSlots
-        return knownSlots.contains(window.slot) ? window.slot : knownSlots.first ?? window.slot
+        let slots = provider.providerID.widgetSlots
+        return slots.contains(window.slot) ? window.slot : slots.first ?? window.slot
     }
 }
 

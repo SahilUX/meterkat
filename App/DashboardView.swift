@@ -120,7 +120,7 @@ struct DashboardView: View {
             }
         }
         guard let best = UsageProjection.earliestRunOut(items) else { return nil }
-        let title = WindowRow.title(for: best.id.window)
+        let title = WindowRow.title(for: best.id.window, providerID: best.id.provider.id)
         // Name the provider when the window isn't on the page below.
         let isSelected = best.id.provider.identityKey == selected?.identityKey
         let lines = best.projection.bannerLines(
@@ -421,7 +421,7 @@ struct WindowRow: View {
         let percent = window.effectivePercent(at: now)
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(Self.title(for: window))
+                Text(Self.title(for: window, providerID: providerID))
                     .font(.subheadline.weight(.semibold))
                 Spacer()
                 if onSelect != nil {
@@ -471,19 +471,10 @@ struct WindowRow: View {
     }
 
     /// "Current session", "Weekly limit", "Monthly limit", "Free requests today",
-    /// "Key credit limit", "<model> session" or "<model> weekly".
-    static func title(for window: UsageWindow) -> String {
-        switch window.id {
-        case WindowSlot.fiveHour.windowID: return "Current session"
-        case WindowSlot.weekly.windowID: return "Weekly limit"
-        case WindowSlot.monthly.windowID: return "Monthly limit"
-        case WindowSlot.daily.windowID: return "Free requests today"
-        case "key_limit": return "Key credit limit"
-        default:
-            if window.id.hasPrefix("five_hour_") { return "\(window.label) session" }
-            if window.kind == "model" || window.id.hasPrefix("weekly_") { return "\(window.label) weekly" }
-            return window.label
-        }
+    /// "Key credit limit", "<model> session", "<model> weekly" (or daily, monthly),
+    /// or a window named by its length, "3-day limit".
+    static func title(for window: UsageWindow, providerID: String? = nil) -> String {
+        window.displayTitle(providerID: providerID)
     }
 }
 
@@ -580,7 +571,7 @@ struct WindowDetailSheet: View {
                 }
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle(window.map(WindowRow.title(for:)) ?? "Usage")
+            .navigationTitle(window.map { WindowRow.title(for: $0, providerID: provider?.id) } ?? "Usage")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

@@ -232,9 +232,13 @@ struct SingleLimitWidgetLayout: View {
     private var usage: ProviderUsage? { snapshot?.provider(provider) }
     private var isEnabled: Bool { settings.isEnabled(provider.rawValue) }
     /// Nil when the provider is turned off in the app, even if the companion reports it.
-    private var window: UsageWindow? { isEnabled ? usage?.window(slot) : nil }
+    private var window: UsageWindow? { isEnabled ? usage?.widgetWindow(for: slot) : nil }
     private var mode: BarMode { settings.barMode }
     private var tint: Color { UsageFormat.providerTint(provider.rawValue) }
+    /// The chosen slot's names, or the window's own when another window stands in for it.
+    private var longLabel: String { WidgetText.longLabel(slot: slot, window: window) }
+    private var shortLabel: String { window.map { WidgetText.shortLabel($0) } ?? slot.shortLabel }
+    private var tinyLabel: String { window.map { WidgetText.tinyLabel($0) } ?? WidgetText.tinyLabel(slot) }
 
     private var reason: String {
         guard isEnabled else { return WidgetText.turnedOff }
@@ -280,7 +284,7 @@ struct SingleLimitWidgetLayout: View {
                     if isStale { WidgetStaleBadge() }
                 }
                 .foregroundStyle(tint)
-                Text(slot.longLabel)
+                Text(longLabel)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -339,7 +343,7 @@ struct SingleLimitWidgetLayout: View {
         } else if let window {
             let used = window.effectivePercent(at: date)
             Gauge(value: mode.value(used: used), in: 0...100) {
-                Text(WidgetText.tinyLabel(slot))
+                Text(tinyLabel)
             } currentValueLabel: {
                 VStack(spacing: 0) {
                     ProviderLogo(providerID: provider.rawValue)
@@ -347,7 +351,7 @@ struct SingleLimitWidgetLayout: View {
                     Text(UsageFormat.percent(mode.value(used: used)).replacingOccurrences(of: "%", with: ""))
                         .font(.system(size: 17, weight: .semibold))
                         .monospacedDigit()
-                    Text(WidgetText.tinyLabel(slot))
+                    Text(tinyLabel)
                         .font(.system(size: 9, weight: .medium))
                 }
                 .lineLimit(1)
@@ -356,7 +360,7 @@ struct SingleLimitWidgetLayout: View {
             .gaugeStyle(.accessoryCircularCapacity)
             .widgetAccentable()
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(provider.displayName) \(slot.longLabel)")
+            .accessibilityLabel("\(provider.displayName) \(longLabel)")
             .accessibilityValue(mode.percentText(used: used))
         } else {
             ZStack {
@@ -381,12 +385,12 @@ struct SingleLimitWidgetLayout: View {
             let value = WidgetText.summaryPercent(window, mode: mode, at: date)
             let countdown = WidgetText.countdown(window, at: date)
             ViewThatFits {
-                Text("\(provider.displayName) \(slot.shortLabel) \(value) · \(countdown)")
-                Text("\(provider.displayName) \(slot.shortLabel) \(value)")
-                Text("\(slot.shortLabel) \(value) · \(countdown)")
+                Text("\(provider.displayName) \(shortLabel) \(value) · \(countdown)")
+                Text("\(provider.displayName) \(shortLabel) \(value)")
+                Text("\(shortLabel) \(value) · \(countdown)")
             }
         } else {
-            Text("\(provider.displayName) \(slot.shortLabel) \(placeholderValue)")
+            Text("\(provider.displayName) \(shortLabel) \(placeholderValue)")
         }
     }
 }

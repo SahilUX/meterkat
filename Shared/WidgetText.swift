@@ -88,6 +88,13 @@ enum WidgetText {
         return window.id == "key_limit" ? "Key limit" : ownName(window)
     }
 
+    /// The limit's name under a Usage Limit widget: the chosen slot's ("5-hour limit") when
+    /// the window is that slot's, else the window's own ("3-day limit").
+    static func longLabel(slot: WindowSlot, window: UsageWindow?) -> String {
+        guard let window, window.id != slot.windowID else { return slot.longLabel }
+        return WindowSlot(windowID: window.id)?.longLabel ?? window.displayTitle(providerID: nil)
+    }
+
     /// "5h", "Wk", "Fable", "Mo", "Day": Lock Screen rows and gauges.
     static func tinyLabel(_ slot: WindowSlot) -> String {
         switch slot {
@@ -105,11 +112,24 @@ enum WidgetText {
     static func tinyLabel(_ window: UsageWindow) -> String {
         if let slot = WindowSlot(windowID: window.id) { return tinyLabel(slot) }
         if window.id == "key_limit" { return "Key" }
+        // "3-day" is one word: splitting it at the hyphen would show "Day".
+        if let length = lengthAbbreviation(window.label) { return length }
         let words = ownName(window)
             .split(whereSeparator: { $0 == " " || $0 == "-" || $0 == "_" })
             .map(String.init)
         let word = words.last(where: { $0.contains(where: \.isLetter) }) ?? words.last ?? window.label
         return word.count <= 6 ? word.capitalizedFirst : String(word.prefix(5)).capitalizedFirst
+    }
+
+    /// A label that ends in a length the companion built, shortened: "3-day" and
+    /// "Spark 3-day" give "3d", "12-hour" "12h", "30-minute" "30m". Nil otherwise.
+    static func lengthAbbreviation(_ label: String) -> String? {
+        guard let word = label.split(separator: " ").last else { return nil }
+        let parts = word.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 2, let amount = Double(parts[0]), amount.isFinite, amount > 0 else { return nil }
+        let units = ["second": "s", "minute": "m", "hour": "h", "day": "d"]
+        guard let unit = units[String(parts[1])] else { return nil }
+        return "\(parts[0])\(unit)"
     }
 
     /// A window's label without the words its row already implies: the
