@@ -35,10 +35,14 @@ struct SettingsView: View {
     }
 
     /// A pairing or client edit that holds unsaved input or a route check still running.
+    /// Looks at the whole stack: the Devices page opens from a client page, and popping
+    /// it away would drop that client page's state too.
     private var isEditingClient: Bool {
-        switch path.last {
-        case .addClient, .client: return true
-        case .clients, .devices, .display, .provider, nil: return false
+        path.contains { page in
+            switch page {
+            case .addClient, .client: return true
+            case .clients, .devices, .display, .provider: return false
+            }
         }
     }
 
@@ -70,7 +74,7 @@ struct SettingsView: View {
             // its tab is tapped again. Deliberate exception: on the Add client and client
             // pages the typed name, addresses, token, pairing code and route checks live in
             // view-local state, and people leave the app mid-pairing to copy a token or scan
-            // a code. Those pages stay put until the user leaves them, or taps the tab again.
+            // a code. Those pages, and anything pushed from them, stay put until the user leaves them, or taps the tab again.
             .onChange(of: store.selectedTab) { _, tab in
                 if tab != .settings, !isEditingClient { path = [] }
             }

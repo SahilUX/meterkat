@@ -450,6 +450,8 @@ struct WindowRow: View {
                                predictionData: predictionData, isCompact: true)
                     // The row's button takes the tap; the chart has nothing to touch.
                     .allowsHitTesting(onSelect == nil)
+                    // The row's button already reads the chart's summary once.
+                    .accessibilityHidden(onSelect != nil)
             } else {
                 PaceBar(window: window, mode: barMode, tint: UsageFormat.providerTint(providerID), at: now,
                         projection: projection)
