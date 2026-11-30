@@ -390,8 +390,6 @@ class CopilotTests(unittest.TestCase):
         self.assertFalse(meterkat.copilot_metered_seat(data))
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class ClaudeUsageFieldTests(unittest.TestCase):
@@ -570,3 +568,27 @@ class ClaudeUsageFieldTests(unittest.TestCase):
         data["weekly_scoped_shares"] = {"a": 1}
         self.assertEqual(len(self.ids(data)), 3)
         self.assertEqual(meterkat.parse_claude_details(data)[0][0], "Extra usage")
+
+    def test_server_flag_beats_derived_limit_reached(self):
+        data = self.todays()
+        data["spend"]["used"]["amount_minor"] = 7626  # used == limit, enabled false, out_of_credits
+        data["extra_usage"]["used_credits"] = 7626.0
+        data["extra_usage"]["spend_limit_reached"] = False
+        want = ("Extra usage", "Off (out of credits) · $76.26 of $76.26 this month")
+        self.assertEqual(meterkat.parse_claude_details(data)[0], want)
+        data.pop("spend")
+        self.assertEqual(meterkat.parse_claude_details(data)[0], want)
+        data["extra_usage"]["spend_limit_reached"] = True
+        self.assertEqual(meterkat.parse_claude_details(data)[0][1],
+                         "Off (limit reached) · $76.26 of $76.26 this month")
+
+    def test_negative_spend_amount_falls_back_to_extra_usage(self):
+        legacy = meterkat.claude_extra_usage(self.todays()["extra_usage"])
+        for field in ("used", "limit"):
+            data = self.todays()
+            data["spend"][field]["amount_minor"] = -1
+            self.assertEqual(meterkat.parse_claude_details(data)[0], ("Extra usage", legacy), field)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -595,15 +595,17 @@ def claude_money_field(obj):
     if not isinstance(obj, dict):
         return None
     minor, exp = to_float(obj.get("amount_minor")), to_float(obj.get("exponent"))
-    if minor is None or exp is None or minor != minor or abs(minor) == float("inf") or not 0 <= exp <= 6 \
+    if minor is None or exp is None or minor < 0 or minor != minor or abs(minor) == float("inf") or not 0 <= exp <= 6 \
             or exp != int(exp):
         return None
     cur = obj.get("currency")
     return minor / 10.0 ** int(exp), int(exp), cur if isinstance(cur, str) and cur else None
 
 
-def claude_spend(spend):
-    """The extra-usage line from the structured `spend` object, or None if it isn't usable."""
+def claude_spend(spend, limit_reached=None):
+    """The extra-usage line from the structured `spend` object, or None if it isn't usable.
+
+    `limit_reached` is the server's flag from `extra_usage`; without it, it is derived from the amounts."""
     if not isinstance(spend, dict) or not isinstance(spend.get("enabled"), bool):
         return None
     used = claude_money_field(spend.get("used"))
@@ -613,7 +615,10 @@ def claude_spend(spend):
     if spend.get("limit") is not None and limit is None:
         return None
     currency = used[2] or (limit[2] if limit else None) or "USD"
-    reached = limit is not None and limit[0] > 0 and used[0] >= limit[0]
+    if isinstance(limit_reached, bool):
+        reached = limit_reached
+    else:
+        reached = limit is not None and limit[0] > 0 and used[0] >= limit[0]
     reason = spend.get("disabled_reason")
     return claude_extra_text(spend["enabled"], reached, reason if isinstance(reason, str) else None,
                              used[0], limit[0] if limit else None, currency, used[1])
@@ -664,7 +669,9 @@ def parse_claude_details(data):
         pass
     text = None
     try:
-        text = claude_spend(data.get("spend"))
+        extra = data.get("extra_usage")
+        flag = extra.get("spend_limit_reached") if isinstance(extra, dict) else None
+        text = claude_spend(data.get("spend"), flag)
     except (TypeError, ValueError, OverflowError):
         text = None
     if text is None and isinstance(data.get("extra_usage"), dict):
