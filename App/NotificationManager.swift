@@ -173,14 +173,18 @@ enum NotificationManager {
     }
 
     /// "5-hour window", "weekly window", "Fable weekly window", "monthly window",
-    /// "daily window", "<model> 5-hour window".
+    /// "daily window", "<model> 5-hour window", "3-day window".
     private static func windowName(_ window: UsageWindow) -> String {
         if window.id.hasPrefix("five_hour_") { return "\(window.label) 5-hour window" }
         switch window.kind {
         case "weekly": return "weekly window"
         case "monthly": return "monthly window"
         case "daily": return "daily window"
-        case "model": return "\(window.label) weekly window"
+        case "model":
+            // "Fable weekly window", "2.5 Pro daily window"; a window named by its length
+            // ("Spark 3-day") has no period word.
+            guard let period = window.periodWord else { return "\(window.label) window" }
+            return "\(window.label) \(period) window"
         default: return "\(window.label) window"
         }
     }

@@ -112,6 +112,19 @@ struct ProviderUsage: Codable, Equatable, Identifiable {
     func window(_ slot: WindowSlot) -> UsageWindow? {
         windows.first { $0.id == slot.windowID }
     }
+
+    /// The window a widget set to `slot` shows: the one with that id. OpenAI
+    /// changes its Codex window lengths, so when it no longer reports that id
+    /// the window closest in length stands in (a Daily widget moves to the
+    /// 5-hour window rather than going blank). Other providers don't fall back.
+    func widgetWindow(for slot: WindowSlot) -> UsageWindow? {
+        if let exact = window(slot) { return exact }
+        guard providerID == .openai, let target = slot.nominalSeconds else { return nil }
+        let candidates = windows.filter { $0.kind != "model" && ($0.windowSeconds ?? 0) > 0 }
+        return candidates.min { lhs, rhs in
+            abs(log(Double(lhs.windowSeconds ?? 1) / target)) < abs(log(Double(rhs.windowSeconds ?? 1) / target))
+        }
+    }
 }
 
 struct APICost: Codable, Equatable {
@@ -276,6 +289,40 @@ struct UsageWindow: Codable, Equatable, Identifiable {
     var resetsAt: Date?
     var windowSeconds: Int?
 
+    /// How the window's own words name its period. `daily_*`, `monthly_*` and
+    /// `weekly_*` are per-model windows ("Fable weekly"); a `window_<seconds>`
+    /// one has no name, and its label already carries the length ("Spark 3-day").
+    /// Nil for `window_*`. Anything else is read as weekly, as it always was.
+    var periodWord: String? {
+        if id.hasPrefix("daily_") { return "daily" }
+        if id.hasPrefix("monthly_") { return "monthly" }
+        if id.hasPrefix("window_") { return nil }
+        return "weekly"
+    }
+
+    /// The row and sheet title: "Current session", "Weekly limit", "Fable weekly",
+    /// "Gemini 2.5 Pro daily", or a window the companion named by length, "3-day limit".
+    /// `providerID` matters for `daily`: OpenRouter's and Gemini's reads "Free requests
+    /// today", Codex's is a plain daily limit.
+    func displayTitle(providerID: String? = nil) -> String {
+        switch id {
+        case WindowSlot.fiveHour.windowID: return "Current session"
+        case WindowSlot.weekly.windowID: return "Weekly limit"
+        case WindowSlot.monthly.windowID: return "Monthly limit"
+        case WindowSlot.daily.windowID:
+            return providerID == ProviderID.openai.rawValue ? "Daily limit" : "Free requests today"
+        case "key_limit": return "Key credit limit"
+        default:
+            if id.hasPrefix("five_hour_") { return "\(label) session" }
+            if kind == "model" || id.hasPrefix("weekly_") {
+                guard let period = periodWord else { return label }
+                return "\(label) \(period)"
+            }
+            if id.hasPrefix("window_"), !label.isEmpty { return "\(label) limit" }
+            return label
+        }
+    }
+
     /// A window whose reset time has passed is back to 0% even if we
     /// haven't fetched since.
     func isReset(at date: Date = .now) -> Bool {
@@ -365,6 +412,98 @@ enum WindowSlot: String, CaseIterable, Codable, Identifiable {
         case .monthly: return "Monthly limit"
         case .daily: return "Daily limit"
         }
+    }
+
+    /// "5-hour reset", "Weekly reset", "Fable weekly reset", "Monthly reset", "Daily reset".
+    var resetAlertTitle: String {
+        switch self {
+        case .fiveHour: return "5-hour reset"
+        case .weekly: return "Weekly reset"
+        case .fable: return "Fable weekly reset"
+        case .monthly: return "Monthly reset"
+        case .daily: return "Daily reset"
+        }
+    }
+
+    /// The short name on a reset-alert chip.
+    var chipTitle: String {
+        switch self {
+        case .fiveHour: return "5h"
+        case .weekly: return "Weekly"
+        case .fable: return "Fable"
+        case .monthly: return "Monthly"
+        case .daily: return "Daily"
+        }
+    }
+
+    /// The window length it names, for finding the nearest live window. Nil for a per-model one.
+    var nominalSeconds: Double? {
+        switch self {
+        case .fiveHour: return 5 * 3600
+        case .daily: return 86_400
+        case .weekly: return 7 * 86_400
+        case .monthly: return 30 * 86_400
+        case .fable: return nil
+        }
+    }
+}
+
+/// One reset-alert toggle in settings: a window id and how to name it. Stored
+/// choices are window ids (`ProviderSettings.resetAlertWindows`), so a new
+/// window length needs no migration.
+struct ResetAlertOption: Equatable, Identifiable {
+    var windowID: String
+    /// "Weekly reset"
+    var title: String
+    /// "Weekly"
+    var chip: String
+
+    var id: String { windowID }
+
+    init(windowID: String, title: String, chip: String) {
+        self.windowID = windowID
+        self.title = title
+        self.chip = chip
+    }
+
+    init(slot: WindowSlot) {
+        self.init(windowID: slot.windowID, title: slot.resetAlertTitle, chip: slot.chipTitle)
+    }
+
+    init(window: UsageWindow) {
+        if let slot = WindowSlot(windowID: window.id) {
+            self.init(slot: slot)
+        } else {
+            self.init(windowID: window.id, title: "\(window.label) reset", chip: window.label)
+        }
+    }
+}
+
+extension ProviderID {
+    /// The reset-alert toggles to offer. Codex's window lengths change, so
+    /// OpenAI's follow the windows the companion reports (shortest first,
+    /// per-model ones left out), and fall back to `knownSlots` until it
+    /// reports any. Every other provider offers `knownSlots`.
+    func resetAlertOptions(in snapshot: UsageSnapshot?) -> [ResetAlertOption] {
+        let fallback = knownSlots.map(ResetAlertOption.init(slot:))
+        guard self == .openai, let snapshot else { return fallback }
+        var seen = Set<String>()
+        let live = snapshot.providers
+            .filter { $0.id == rawValue }
+            .flatMap(\.windows)
+            .filter { $0.kind != "model" && seen.insert($0.id).inserted }
+        guard !live.isEmpty else { return fallback }
+        let ordered = live.enumerated().sorted {
+            ($0.element.windowSeconds ?? .max, $0.offset) < ($1.element.windowSeconds ?? .max, $1.offset)
+        }
+        return ordered.map { ResetAlertOption(window: $0.element) }
+    }
+
+    /// The limits a "Usage Limit" widget can be set to. Codex's windows come and go,
+    /// so any of its four named lengths is accepted (and shows the nearest live
+    /// window, see `ProviderUsage.widgetWindow(for:)`).
+    var widgetSlots: [WindowSlot] {
+        self == .openai ? [.fiveHour, .weekly, .daily, .monthly] : knownSlots
     }
 }
 

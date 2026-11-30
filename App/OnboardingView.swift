@@ -812,9 +812,9 @@ private struct ProviderAlertCard: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     HStack(spacing: 8) {
-                        ForEach(provider.knownSlots) { slot in
-                            SelectableChip(title: chipTitle(slot), isSelected: settings.announcesReset(of: slot.windowID)) {
-                                toggleReset(slot)
+                        ForEach(provider.resetAlertOptions(in: store.snapshot)) { option in
+                            SelectableChip(title: option.chip, isSelected: settings.announcesReset(of: option.windowID)) {
+                                toggleReset(option.windowID)
                             }
                         }
                     }
@@ -828,19 +828,9 @@ private struct ProviderAlertCard: View {
         .tint(UsageFormat.providerTint(provider.rawValue))
     }
 
-    private func toggleReset(_ slot: WindowSlot) {
-        let reset = store.resetBinding(provider, slot)
+    private func toggleReset(_ windowID: String) {
+        let reset = store.resetBinding(provider, windowID)
         reset.wrappedValue = !reset.wrappedValue
-    }
-
-    private func chipTitle(_ slot: WindowSlot) -> String {
-        switch slot {
-        case .fiveHour: return "5h"
-        case .weekly: return "Weekly"
-        case .fable: return "Fable"
-        case .monthly: return "Monthly"
-        case .daily: return "Daily"
-        }
     }
 }
 

@@ -80,8 +80,8 @@ struct ProviderSettingsView: View {
 
     private var resetSection: some View {
         Section {
-            ForEach(provider.knownSlots) { slot in
-                Toggle(slot.resetAlertTitle, isOn: store.resetBinding(provider, slot))
+            ForEach(provider.resetAlertOptions(in: store.snapshot)) { option in
+                Toggle(option.title, isOn: store.resetBinding(provider, option.windowID))
             }
         } header: {
             Text("Reset alerts")
@@ -165,16 +165,16 @@ extension UsageStore {
         }
     }
 
-    /// Whether resets of `slot` are announced for `provider`.
-    func resetBinding(_ provider: ProviderID, _ slot: WindowSlot) -> Binding<Bool> {
+    /// Whether resets of the window with this id are announced for `provider`.
+    func resetBinding(_ provider: ProviderID, _ windowID: String) -> Binding<Bool> {
         Binding {
-            self.settings[provider].announcesReset(of: slot.windowID)
+            self.settings[provider].announcesReset(of: windowID)
         } set: { isOn in
             self.updateSettings(for: provider) { settings in
                 if isOn {
-                    settings.resetAlertWindows.insert(slot.windowID)
+                    settings.resetAlertWindows.insert(windowID)
                 } else {
-                    settings.resetAlertWindows.remove(slot.windowID)
+                    settings.resetAlertWindows.remove(windowID)
                 }
             }
         }
@@ -217,19 +217,6 @@ extension ProviderID {
             return self == .opencode ? "No Go plan" : "No plan with limits"
         default:
             return "Couldn't fetch usage"
-        }
-    }
-}
-
-extension WindowSlot {
-    /// "5-hour reset", "Weekly reset", "Fable weekly reset", "Monthly reset", "Daily reset".
-    var resetAlertTitle: String {
-        switch self {
-        case .fiveHour: return "5-hour reset"
-        case .weekly: return "Weekly reset"
-        case .fable: return "Fable weekly reset"
-        case .monthly: return "Monthly reset"
-        case .daily: return "Daily reset"
         }
     }
 }
