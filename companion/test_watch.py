@@ -98,7 +98,7 @@ class CommandTests(unittest.TestCase):
         def fake_get(port, path, token=None, timeout=3):
             calls.append(path)
             if path == "/health":
-                return 200, {"ok": True, "pollSeconds": 120}
+                return 200, getattr(self, "health", {"ok": True, "pollSeconds": 120})
             return responses.pop(0)
 
         out = io.StringIO()
@@ -231,6 +231,109 @@ class CommandTests(unittest.TestCase):
         code, _, _, sleep = self.run_watch(responses)
         self.assertEqual(code, 3)
         sleep.assert_called_with(meterkat.WATCH_FALLBACK_SLEEP)
+
+
+class ReadingAgeTests(unittest.TestCase):
+    NOW = 1_800_000_000.0
+    run_watch = CommandTests.run_watch
+
+    def aged(self, minutes, generated="t1", percent=40):
+        snap = snapshot(generated, [window("five_hour", "session", percent)])
+        if minutes is not None:
+            fetched = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.NOW - minutes * 60))
+            snap["providers"][0]["fetchedAt"] = fetched
+        return (200, snap)
+
+    def run_at(self, responses, *flags):
+        with mock.patch.object(meterkat.time, "time", return_value=self.NOW):
+            return self.run_watch(responses, *flags)
+
+    def test_once_old_reading_exits_4(self):
+        code, lines, _, _ = self.run_at([self.aged(50)], "--once")
+        self.assertEqual(code, 4)
+        self.assertEqual(lines, ["WARN claude reading is 50 min old: five_hour 40%"])
+
+    def test_once_recent_reading_exits_0(self):
+        code, lines, _, _ = self.run_at([self.aged(2)], "--once")
+        self.assertEqual((code, lines), (0, ["OK claude: five_hour 40%"]))
+
+    def test_once_missing_fetched_at_unchanged(self):
+        code, lines, _, _ = self.run_at([self.aged(None)], "--once")
+        self.assertEqual((code, lines), (0, ["OK claude: five_hour 40%"]))
+        snap = self.aged(None)[1]
+        snap["providers"][0]["fetchedAt"] = "garbage"
+        self.assertEqual(self.run_at([(200, snap)], "--once")[0], 0)
+
+    def test_once_old_reading_at_threshold_is_still_limit(self):
+        code, lines, _, _ = self.run_at([self.aged(50, percent=90)], "--once")
+        self.assertEqual(code, 3)
+        self.assertTrue(lines[0].startswith("LIMIT claude session"))
+
+    def test_continuous_warns_once_and_clears(self):
+        responses = [self.aged(2, "t1"), self.aged(16, "t2"), self.aged(20, "t3"), self.aged(1, "t4"),
+                     self.aged(1, "t5", percent=90)]
+        code, lines, paths, _ = self.run_at(responses)
+        self.assertEqual(code, 3)
+        self.assertEqual(len(paths), 5)
+        self.assertEqual(lines[0], "OK claude: five_hour 40%")
+        self.assertEqual(lines[1], "WARN claude reading is 16 min old: five_hour 40%")
+        self.assertEqual(lines[2], "OK claude: five_hour 40%")
+        self.assertTrue(lines[3].startswith("LIMIT claude session"))
+        self.assertEqual(len(lines), 4)
+
+    def aged_stale(self, minutes, generated="t1"):
+        code, snap = self.aged(minutes, generated)
+        snap["providers"][0].update(stale=True, error="Token expired; run claude to sign in again")
+        return code, snap
+
+    def test_stale_old_keeps_stale_line_once(self):
+        code, lines, _, _ = self.run_at([self.aged_stale(50)], "--once")
+        self.assertEqual(code, 4)
+        self.assertEqual(lines, ["WARN no usable reading: claude STALE (Token expired; run claude to sign in again): "
+                                 "five_hour 40%"])
+
+    def test_stale_old_continuous_keeps_error_and_json(self):
+        code, lines, _, _ = self.run_at([self.aged_stale(50, "t1"), self.aged_stale(51, "t2"),
+                                         self.aged(1, "t3", percent=90)])
+        self.assertEqual(lines[0], "OK claude STALE (Token expired; run claude to sign in again): five_hour 40%")
+        self.assertTrue(lines[1].startswith("LIMIT"))
+        code, lines, _, _ = self.run_at([self.aged_stale(50, "t1"), self.aged(1, "t2", percent=90)], "--json")
+        event = json.loads(lines[0])
+        self.assertEqual((event["event"], event["stale"]), ("OK", True))
+        self.assertIn("Token expired", event["error"])
+
+    def test_limit_scales_with_poll_interval(self):
+        self.health = {"ok": True, "pollSeconds": 1800}  # limit 90 min
+        self.assertEqual(self.run_at([self.aged(50)], "--once")[0], 0)
+        self.assertEqual(self.run_at([self.aged(100)], "--once")[0], 4)
+
+    def test_age_rule_off_when_polling_off_default_when_unreported(self):
+        self.health = {"ok": True, "pollSeconds": 0}
+        code, lines, _, _ = self.run_at([self.aged(500)], "--once")
+        self.assertEqual(code, 0)
+        self.assertTrue(lines[0].startswith("WARN the service runs with --poll-seconds 0"))
+        self.health = {"ok": True}
+        self.assertEqual(self.run_at([self.aged(50)], "--once")[0], 4)
+        self.assertEqual(self.run_at([self.aged(5)], "--once")[0], 0)
+
+    def test_watch_max_age(self):
+        self.assertEqual(meterkat.watch_max_age(120), 900)
+        self.assertEqual(meterkat.watch_max_age(600), 1800)
+        self.assertIsNone(meterkat.watch_max_age(0))
+        self.assertEqual(meterkat.watch_max_age(None), 900)
+
+    def test_age_crosses_limit_with_same_percent(self):
+        code, lines, _, _ = self.run_at([self.aged(14, "t1"), self.aged(16, "t2"), self.aged(17, "t3"),
+                                         self.aged(1, "t4"), self.aged(1, "t5", percent=90)])
+        self.assertEqual(code, 3)
+        self.assertEqual(lines[:3], ["OK claude: five_hour 40%", "WARN claude reading is 16 min old: five_hour 40%",
+                                     "OK claude: five_hour 40%"])
+        self.assertEqual(len(lines), 4)
+
+    def test_continuous_json_event(self):
+        code, lines, _, _ = self.run_at([self.aged(30, "t1"), self.aged(30, "t2", percent=90)], "--json")
+        event = json.loads(lines[0])
+        self.assertEqual((event["event"], event["readingAgeSeconds"]), ("WARN", 1800))
 
 
 class WaitNewerTests(unittest.TestCase):
