@@ -128,7 +128,7 @@ Each provider has `id`, `name`, `plan`, `account`, `status` (`ok`, `no_plan`, `n
 | `bailian` | Alibaba Coding Plan | Console access token in `~/.bailian/config.json`, created by `bl auth login --console` | `five_hour`, `weekly`, `monthly` |
 | `deepseek` | DeepSeek API | `$DEEPSEEK_API_KEY` or the key saved with `meterkat config set-key deepseek` | Available balance in account currencies (no plan windows) |
 
-Gemini CLI, Cursor, and Z.ai are implemented from public reverse-engineering and are not yet verified against live accounts. Their parsers accept several shapes. When a response doesn't match, the provider reports `status: "error"` (for example `Unrecognised Gemini quota response`), and the log lists the response's top-level keys (never the values). Missing credentials report `not_signed_in` without any network call.
+Gemini CLI, Cursor, and Z.ai are implemented from public reverse-engineering and are not yet verified against live accounts. Their parsers accept several shapes. When a response doesn't match, the provider reports `status: "error"` (for example `Unrecognised Gemini quota response`), and the log lists the response's top-level keys (never the values). Missing credentials report `not_signed_in` without any network call. A failed keychain or `gh auth token` read (retried three times) on a machine that still shows a signed-in account is treated as transient: the last good reading is served, up to an hour, instead of `not_signed_in`.
 
 ### Moonshot Kimi
 
