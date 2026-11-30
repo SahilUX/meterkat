@@ -52,7 +52,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.12"
+VERSION = "2.5.13"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -63,6 +63,9 @@ RESET_CATCHUP_SECONDS = 300  # after a window's reset time, refetch until its ne
 RESET_RETRY_SECONDS = 30     # ...at most this often
 HTTP_TIMEOUT = 15
 COST_SCAN_SECONDS = 300
+KEYCHAIN_ATTEMPTS = 3  # reads of a credential store before giving up
+KEYCHAIN_RETRY_DELAY = 1.0  # seconds between them
+KEYCHAIN_TOTAL_SECONDS = 20  # most time one fetch spends on credential-store reads
 LAST_GOOD_MAX_AGE = 3600  # serve last good provider data on transient errors
 EXPIRED_LAST_GOOD_MAX_AGE = 7 * 86400  # ...and, marked stale, while the CLI's token is expired
 
@@ -221,6 +224,50 @@ def run_cmd(args, timeout=5):
         return None
 
 
+def _one_line(text, limit=200):
+    return " ".join((text or "").split())[:limit]
+
+
+def read_secret_cmd(args, timeout=10):
+    """Run a command that prints a secret. Returns (stdout, failure): failure is None on success,
+    else a short description ("exit 1: <stderr on one line>" or "timeout"). Never includes stdout."""
+    try:
+        out = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return None, "timeout"
+    except Exception as e:
+        return None, "could not run (%s)" % type(e).__name__
+    if out.returncode != 0:
+        return None, "exit %d: %s" % (out.returncode, _one_line(out.stderr.decode("utf-8", "replace")))
+    return out.stdout.decode("utf-8", "replace"), None
+
+
+def read_secret_with_retry(args, what, timeout=10, expected=None, deadline=None):
+    """read_secret_cmd, up to KEYCHAIN_ATTEMPTS times, KEYCHAIN_RETRY_DELAY apart. Returns
+    (stdout, failure). A failure for which `expected(failure)` is true (a plain "not found") is
+    returned at once, unretried and unlogged; any other final failure is logged once. No attempt
+    starts, or runs past, the monotonic time `deadline`."""
+    failure = None
+    for attempt in range(KEYCHAIN_ATTEMPTS):
+        if attempt:
+            if deadline is not None and time.monotonic() + KEYCHAIN_RETRY_DELAY >= deadline:
+                break
+            time.sleep(KEYCHAIN_RETRY_DELAY)
+        left = timeout if deadline is None else min(timeout, deadline - time.monotonic())
+        if left <= 0:
+            failure = failure or "timeout"
+            break
+        out, failure = read_secret_cmd(args, timeout=left)
+        if failure is None and not out.strip():
+            failure = "exit 0: empty output"
+        if failure is None:
+            return out, None
+        if expected and expected(failure):
+            return None, failure
+    log("%s: read failed: %s" % (what, failure))
+    return None, failure
+
+
 def read_json_file(path):
     try:
         with open(path, "r", encoding="utf-8") as f:
@@ -247,8 +294,11 @@ SSL_CONTEXT = _ssl_context()
 
 class ProviderError(Exception):
     def __init__(self, message, status="error", transient=False, rate_limited=False, retry_after=None,
-                 http_code=None, body=None):
+                 http_code=None, body=None, fallback_status=None, fallback_message=None):
         super().__init__(message)
+        # What to report when a transient error has no last good reading to serve.
+        self.fallback_status = fallback_status
+        self.fallback_message = fallback_message
         self.status = status
         self.transient = transient
         self.rate_limited = rate_limited
@@ -387,17 +437,45 @@ def claude_keychain_services():
     return services
 
 
+KEYCHAIN_ITEM_MISSING = 44  # `security`: "The specified item could not be found in the keychain."
+
+
+def claude_signed_in_hint():
+    """True when .claude.json records a signed-in account: the one in CLAUDE_CONFIG_DIR when that
+    is set, else ~/.claude.json."""
+    env = os.environ.get("CLAUDE_CONFIG_DIR")
+    base = os.path.expanduser(env) if env else os.path.expanduser("~")
+    data = read_json_file(os.path.join(base, ".claude.json"))
+    return isinstance(data, dict) and isinstance(data.get("oauthAccount"), dict) and bool(data["oauthAccount"])
+
+
+def read_claude_credentials_checked():
+    """(credentials or None, keychain_failed). `keychain_failed` is True when a macOS keychain
+    read failed for a reason other than a missing item, or the item is missing while
+    ~/.claude.json shows an account (Claude Code may be rewriting it)."""
+    failed = False
+    if IS_MAC:
+        hint = claude_signed_in_hint()
+        missing = "exit %d:" % KEYCHAIN_ITEM_MISSING
+        deadline = time.monotonic() + KEYCHAIN_TOTAL_SECONDS
+        for service in claude_keychain_services():
+            out, failure = read_secret_with_retry(
+                ["security", "find-generic-password", "-s", service, "-w"], "Claude keychain item",
+                expected=None if hint else (lambda f: f.startswith(missing)), deadline=deadline)
+            if failure is None:
+                try:
+                    return json.loads(out.strip()), False
+                except ValueError:
+                    failure = "unparseable output"
+                    log("Claude keychain item: %s" % failure)
+            if hint or not failure.startswith(missing):
+                failed = True
+    return read_json_file(os.path.join(claude_config_dir(), ".credentials.json")), failed
+
+
 def read_claude_credentials():
     """Return the parsed credentials JSON, or None if not signed in."""
-    if IS_MAC:
-        for service in claude_keychain_services():
-            out = run_cmd(["security", "find-generic-password", "-s", service, "-w"], timeout=10)
-            if out and out.strip():
-                try:
-                    return json.loads(out.strip())
-                except ValueError:
-                    pass
-    return read_json_file(os.path.join(claude_config_dir(), ".credentials.json"))
+    return read_claude_credentials_checked()[0]
 
 
 def claude_account_email():
@@ -515,13 +593,21 @@ def parse_claude_breakdown(data):
             "asOf": normalize_time(split.get("as_of")), "rows": rows}
 
 
+CLAUDE_NOT_SIGNED_IN = "Claude Code is not signed in on this machine — run `claude` and log in."
+
+
 def fetch_claude():
     name = "Claude"
-    creds = read_claude_credentials()
+    creds, keychain_failed = read_claude_credentials_checked()
     oauth = creds.get("claudeAiOauth") if isinstance(creds, dict) else None
     if not isinstance(oauth, dict) or not oauth.get("accessToken"):
+        if keychain_failed and claude_signed_in_hint():
+            # Claude Code rewrites the item when it renews its token, so one read can fail while the
+            # user is still signed in. Let the Poller serve the last good reading.
+            raise ProviderError("Could not read Claude Code's credentials from the keychain", transient=True,
+                                fallback_status="not_signed_in", fallback_message=CLAUDE_NOT_SIGNED_IN)
         return provider_result("claude", name, status="not_signed_in", fetched=False,
-                               error="Claude Code is not signed in on this machine — run `claude` and log in.")
+                               error=CLAUDE_NOT_SIGNED_IN)
     plan = oauth.get("subscriptionType") or None
     account = claude_account_email()
     expires = to_float(oauth.get("expiresAt"))
@@ -1255,21 +1341,48 @@ def read_github_token():
         env = (os.environ.get(var) or "").strip()
         if env:
             return env
-    source = github_token_source()
+    source, gh_failed = github_token_lookup()
+    if not source and gh_failed:
+        raise ProviderError("Could not read the GitHub CLI token", transient=True,
+                            fallback_status="not_signed_in", fallback_message=COPILOT_NOT_SIGNED_IN)
     return source[1] if source else None
+
+
+def gh_login_hint():
+    """True when gh's own config (hosts.yml) records a github.com login."""
+    env = os.environ.get("GH_CONFIG_DIR")
+    path = os.path.join(os.path.expanduser(env) if env else os.path.join(xdg_config_home(), "gh"), "hosts.yml")
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return re.search(r"(?m)^github\.com:", f.read()) is not None
+    except OSError:
+        return False
 
 
 def github_token_source():
     """(where, token) for the first GitHub token the service can read, or None. Skips the env vars,
     which the service doesn't see."""
+    return github_token_lookup(retry=False)[0]
+
+
+def github_token_lookup(retry=True):
+    """(source, gh_failed): github_token_source's answer, and whether `gh auth token` failed even
+    though gh's config shows a login (a read that probably works again shortly)."""
     saved = saved_api_key("copilot")
     if saved:
-        return "saved key", saved
+        return ("saved key", saved), False
+    gh_failed = False
     gh = gh_binary()
     if gh:
-        out = run_cmd([gh, "auth", "token", "--hostname", "github.com"], timeout=5)
-        if out and out.strip():
-            return "GitHub CLI (gh)", out.strip()
+        args = [gh, "auth", "token", "--hostname", "github.com"]
+        if retry and gh_login_hint():
+            out, failure = read_secret_with_retry(
+                args, "gh auth token", timeout=5, deadline=time.monotonic() + KEYCHAIN_TOTAL_SECONDS)
+        else:
+            out, failure = read_secret_cmd(args, timeout=5)
+        if failure is None:
+            return ("GitHub CLI (gh)", out.strip()), False
+        gh_failed = gh_login_hint()
     directory = os.path.join(xdg_config_home(), "github-copilot")
     for fname in ("apps.json", "hosts.json"):
         data = read_json_file(os.path.join(directory, fname))
@@ -1278,8 +1391,8 @@ def github_token_source():
         # Keys are "github.com" (hosts.json) or "github.com:<app id>" (apps.json); prefer github.com.
         for _, entry in sorted(data.items(), key=lambda kv: not str(kv[0]).startswith("github.com")):
             if isinstance(entry, dict) and entry.get("oauth_token"):
-                return "Copilot editor plugin", str(entry["oauth_token"])
-    return None
+                return ("Copilot editor plugin", str(entry["oauth_token"])), gh_failed
+    return None, gh_failed
 
 
 def copilot_plan(data):
@@ -1368,12 +1481,15 @@ def parse_copilot(data):
     return windows, details
 
 
+COPILOT_NOT_SIGNED_IN = "No GitHub sign-in on this machine — run `gh auth login`."
+
+
 def fetch_copilot():
     name = "GitHub Copilot"
     token = read_github_token()
     if not token:
         return provider_result("copilot", name, status="not_signed_in", fetched=False,
-                               error="No GitHub sign-in on this machine — run `gh auth login`.")
+                               error=COPILOT_NOT_SIGNED_IN)
     headers = {
         "Authorization": "token " + token,
         "Accept": "application/json",
@@ -2533,6 +2649,9 @@ class Poller:
                 log("%s: %s (serving last good data)" % (pid, e))
                 return good[1]
             log("%s: %s" % (pid, e))
+            if e.transient and e.fallback_status:
+                return provider_result(pid, name, status=e.fallback_status, fetched=False,
+                                       error=e.fallback_message or str(e))
             return provider_result(pid, name, status=e.status, error=str(e))
         except Exception as e:  # never let one provider break the snapshot
             log("%s: unexpected error: %r" % (pid, e))
