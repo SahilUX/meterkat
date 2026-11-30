@@ -1,7 +1,7 @@
 """Estimate standard API cost from local Claude Code and Codex token logs.
 
 Prices are USD per million tokens, checked 2026-11-23 against
-https://platform.claude.com/docs/en/about-claude/pricing (OpenAI: 2026-10-09,
+https://platform.claude.com/docs/en/about-claude/pricing (OpenAI: 2026-11-30,
 https://developers.openai.com/api/docs/pricing ).
 """
 
@@ -37,6 +37,10 @@ CLAUDE_LONG_RATES = {
 }
 # OpenAI: input, cached input, cache write, output.
 OPENAI_RATES = {
+    # No cache-write price is listed for these three; writes are billed as input.
+    "gpt-6.2-astra": (8, .4, 8, 40),
+    "gpt-6.2-sol": (2, .1, 2, 10),
+    "gpt-6.1-terra": (1, .05, 1, 5),
     "gpt-6.1-sol": (2, .1, 2.5, 10),
     "gpt-6-astra": (10, 1, 12.5, 50),
     "gpt-6-sol": (2, .2, 2.5, 10),
@@ -47,6 +51,16 @@ OPENAI_RATES = {
     "gpt-5.5": (5, .5, 6.25, 30),
     # No cache-write price is listed; writes are billed as input.
     "gpt-5.3-codex": (1.75, .175, 1.75, 14),
+}
+
+# The gpt-6.2 and gpt-6.1-terra models price each request by its input length
+# (input, cached input and cache writes). A request over the threshold uses these
+# rates for all of its tokens. Standard tier only; the logs record no service tier.
+OPENAI_LONG_PROMPT = 272_000
+OPENAI_LONG_RATES = {
+    "gpt-6.2-astra": (16, .8, 16, 60),
+    "gpt-6.2-sol": (4, .2, 4, 15),
+    "gpt-6.1-terra": (2, .1, 2, 7.5),
 }
 
 DATE_SUFFIX = re.compile(r"-(\d{8}|\d{4}-\d{2}-\d{2})")
@@ -124,10 +138,17 @@ def codex_tokens(usage):
 
 
 def codex_cost(model, usage):
+    """`usage` is one request's token counts. The log parser passes the increase between
+    two token_count events, which is one request; a caller with only aggregate totals gets
+    the short-context rates here, like the Claude side."""
     rates = rate_for(model, OPENAI_RATES)
     if not rates:
         return None
-    return sum(n * rate for n, rate in zip(codex_tokens(usage), rates)) / 1_000_000
+    tokens = codex_tokens(usage)
+    long_rates = OPENAI_LONG_RATES.get(price_key(model, OPENAI_RATES))
+    if long_rates and sum(tokens[:3]) > OPENAI_LONG_PROMPT:
+        rates = long_rates
+    return sum(n * rate for n, rate in zip(tokens, rates)) / 1_000_000
 
 
 def log_files(root, cutoff):
