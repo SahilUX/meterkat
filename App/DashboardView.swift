@@ -103,6 +103,7 @@ struct DashboardView: View {
                 ProviderBar(providers: providers, selection: selected?.identityKey ?? "") { key in
                     selectedKey = key
                 }
+                .avoidingFold()
             }
         }
     }
@@ -808,6 +809,8 @@ struct NotPairedView: View {
                 store.showOnboarding = true
             }
         }
+        // On the iPhone Duo: no wider than a phone column, and off a half-open fold.
+        .fittingBesideFold(maxWidth: DuoColumn.width)
         .sheet(isPresented: $showScanner) {
             QRScannerSheet { config in
                 Task { await store.connect(config) }

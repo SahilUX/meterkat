@@ -140,6 +140,8 @@ struct OnboardingView: View {
                 Color.clear.frame(height: 44)
             }
         }
+        // On the iPhone Duo the buttons keep the steps' column width and stay off a half-open fold.
+        .fittingBesideFold(maxWidth: DuoColumn.width - 2 * DuoColumn.padding)
         .padding(.horizontal, 24)
         .padding(.top, 8)
         .background(Color(.systemBackground))
@@ -893,7 +895,7 @@ private struct StepScroll<Content: View>: View {
             }
             .padding(.horizontal, 24)
             .padding(.vertical, 16)
-            .frame(maxWidth: 520)
+            .frame(maxWidth: DuoColumn.width)
             .frame(maxWidth: .infinity)
         }
         .scrollBounceBehavior(.basedOnSize)
