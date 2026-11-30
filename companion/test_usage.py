@@ -392,3 +392,181 @@ class CopilotTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ClaudeUsageFieldTests(unittest.TestCase):
+    RESET = "2100-01-01T00:00:00.000000+00:00"
+
+    def setUp(self):
+        logged = mock.patch.object(meterkat, "log")
+        self.log = logged.start()
+        self.addCleanup(logged.stop)
+        seen = mock.patch.object(meterkat, "_logged_claude_dollar_windows", set())
+        seen.start()
+        self.addCleanup(seen.stop)
+
+    def todays(self):
+        """The live response shape of 2026-11-30, with fake numbers."""
+        def window(pct):
+            return {"utilization": pct, "resets_at": self.RESET, "limit_dollars": None,
+                    "used_dollars": None, "remaining_dollars": None, "locked_reason": None}
+        return {
+            "five_hour": window(12.0), "seven_day": window(34.0), "seven_day_opus": None,
+            "seven_day_sonnet": None, "iguana_necktie": None,
+            "extra_usage": {"is_enabled": False, "monthly_limit": 7626, "used_credits": 0.0, "currency": "USD",
+                            "decimal_places": 2, "disabled_reason": "out_of_credits", "spend_limit_reached": False},
+            "limits": [
+                {"kind": "session", "group": "session", "percent": 12, "severity": "normal",
+                 "resets_at": self.RESET, "scope": None, "is_active": False},
+                {"kind": "weekly_all", "group": "weekly", "percent": 34, "severity": "normal",
+                 "resets_at": self.RESET, "scope": None, "is_active": True},
+                {"kind": "weekly_scoped", "group": "weekly", "percent": 5, "severity": "normal",
+                 "resets_at": self.RESET, "scope": {"model": {"id": None, "display_name": "Fable"},
+                                                    "surface": None}, "is_active": False},
+            ],
+            "spend": {"used": {"amount_minor": 0, "currency": "USD", "exponent": 2},
+                      "limit": {"amount_minor": 7626, "currency": "USD", "exponent": 2}, "percent": 0,
+                      "severity": "normal", "enabled": False, "disabled_reason": "out_of_credits",
+                      "cap": {"money": None, "credits": {"amount_minor": 7626, "exponent": 2}},
+                      "balance": None, "auto_reload": None},
+            "member_dashboard_available": False,
+            "weekly_scoped_shares": [{"limit_index": 2, "used_percent_of_weekly": 3,
+                                      "allowance_percent_of_weekly": 50}],
+        }
+
+    def ids(self, data):
+        return [(w["id"], w["kind"], w["label"], w["percent"]) for w in meterkat.parse_claude_windows(data)]
+
+    def test_todays_response_gives_todays_windows(self):
+        self.assertEqual(self.ids(self.todays()), [
+            ("five_hour", "session", "5-hour", 12.0), ("weekly", "weekly", "Weekly", 34.0),
+            ("weekly_fable", "model", "Fable", 5.0)])
+
+    def test_surface_scoped_limit_becomes_a_window(self):
+        data = self.todays()
+        data["limits"].append({"kind": "weekly_scoped", "percent": 20, "resets_at": self.RESET,
+                               "scope": {"model": None, "surface": {"id": "claude_code", "display_name": None}}})
+        data["limits"].append({"kind": "weekly_scoped", "percent": 7, "resets_at": self.RESET,
+                               "scope": {"surface": {"id": "cowork", "display_name": "Co-work app"}}})
+        data["limits"].append({"kind": "weekly_scoped", "percent": 8, "resets_at": self.RESET,
+                               "scope": {"surface": "chat"}})
+        got = self.ids(data)[3:]
+        self.assertEqual(got, [("weekly_surface__claude_code", "model", "Claude Code", 20.0),
+                               ("weekly_surface__co_work_app", "model", "Co-work app", 7.0),
+                               ("weekly_surface__chat", "model", "Chat", 8.0)])
+
+    def test_surface_id_cannot_collide_with_a_model_window(self):
+        data = self.todays()
+        data["limits"][2]["scope"]["model"]["display_name"] = "Surface Claude Code"
+        data["limits"].append({"kind": "weekly_scoped", "percent": 20, "resets_at": self.RESET,
+                               "scope": {"surface": {"id": "claude_code"}}})
+        ids = [w[0] for w in self.ids(data)]
+        self.assertEqual(ids, ["five_hour", "weekly", "weekly_surface_claude_code", "weekly_surface__claude_code"])
+
+    def test_model_wins_over_surface_when_both_are_set(self):
+        data = self.todays()
+        data["limits"][2]["scope"]["surface"] = {"id": "claude_code"}
+        self.assertEqual(self.ids(data)[2], ("weekly_fable", "model", "Fable", 5.0))
+
+    def test_scoped_limit_with_no_usable_scope_is_skipped(self):
+        for scope in (None, {}, {"model": None, "surface": None}, {"surface": {"id": 5}}, {"surface": ""}, "x"):
+            data = self.todays()
+            data["limits"].append({"kind": "weekly_scoped", "percent": 20, "resets_at": self.RESET, "scope": scope})
+            self.assertEqual(len(self.ids(data)), 3, scope)
+
+    def test_share_becomes_a_detail(self):
+        details = meterkat.parse_claude_details(self.todays())
+        self.assertIn(("Fable allowance", "Up to 50% of weekly"), details)
+        data = self.todays()
+        data["weekly_scoped_shares"][0]["allowance_percent_of_weekly"] = 12.5
+        self.assertIn(("Fable allowance", "Up to 12.5% of weekly"), meterkat.parse_claude_details(data))
+
+    def test_malformed_shares_are_ignored(self):
+        bad = [None, "x", [None, 3, "a"], [{}], [{"limit_index": 9, "allowance_percent_of_weekly": 50}],
+               [{"limit_index": -1, "allowance_percent_of_weekly": 50}],
+               [{"limit_index": True, "allowance_percent_of_weekly": 50}],
+               [{"limit_index": "2", "allowance_percent_of_weekly": 50}],
+               [{"limit_index": 2, "allowance_percent_of_weekly": "lots"}],
+               [{"limit_index": 2, "allowance_percent_of_weekly": 500}],
+               [{"limit_index": 0, "allowance_percent_of_weekly": 50}]]  # limit 0 has no scope
+        for shares in bad:
+            data = self.todays()
+            data["weekly_scoped_shares"] = shares
+            details = meterkat.parse_claude_details(data)
+            self.assertEqual([d[0] for d in details], ["Extra usage"], shares)
+            self.assertEqual(len(self.ids(data)), 3)
+
+    def test_spend_matches_the_extra_usage_text(self):
+        data = self.todays()
+        legacy = meterkat.claude_extra_usage(data["extra_usage"])
+        self.assertEqual(legacy, "Off (out of credits) · $0.00 of $76.26 this month")
+        self.assertEqual(meterkat.parse_claude_details(data)[0], ("Extra usage", legacy))
+        data.pop("spend")
+        self.assertEqual(meterkat.parse_claude_details(data)[0], ("Extra usage", legacy))
+
+    def test_spend_amounts_use_their_exponent(self):
+        data = self.todays()
+        data["spend"].update({"enabled": True, "disabled_reason": None,
+                              "used": {"amount_minor": 12345, "currency": "USD", "exponent": 2},
+                              "limit": {"amount_minor": 50000, "currency": "USD", "exponent": 2}})
+        self.assertEqual(meterkat.parse_claude_details(data)[0],
+                         ("Extra usage", "On · $123.45 of $500.00 this month"))
+        data["spend"]["used"] = {"amount_minor": 1234, "currency": "USD", "exponent": 0}
+        data["spend"]["limit"] = None
+        self.assertEqual(meterkat.parse_claude_details(data)[0], ("Extra usage", "On · $1234 this month"))
+
+    def test_spend_limit_reached_and_equivalent_legacy_text(self):
+        spend = {"enabled": True, "used": {"amount_minor": 5000, "exponent": 2, "currency": "EUR"},
+                 "limit": {"amount_minor": 5000, "exponent": 2, "currency": "EUR"}}
+        legacy = {"is_enabled": True, "used_credits": 5000, "monthly_limit": 5000, "currency": "EUR",
+                  "decimal_places": 2, "spend_limit_reached": True}
+        self.assertEqual(meterkat.claude_spend(spend), meterkat.claude_extra_usage(legacy))
+
+    def test_malformed_spend_falls_back_to_extra_usage(self):
+        legacy = meterkat.claude_extra_usage(self.todays()["extra_usage"])
+        for spend in ("x", 5, [], {}, {"enabled": "yes"}, {"enabled": True}, {"enabled": True, "used": 5},
+                      {"enabled": True, "used": {"amount_minor": "a", "exponent": 2}},
+                      {"enabled": True, "used": {"amount_minor": 1, "exponent": 99}},
+                      {"enabled": True, "used": {"amount_minor": 1, "exponent": 2}, "limit": {"amount_minor": None}},
+                      {"enabled": True, "used": {"amount_minor": float("nan"), "exponent": 2}}):
+            data = self.todays()
+            data["spend"] = spend
+            self.assertEqual(meterkat.parse_claude_details(data)[0], ("Extra usage", legacy), spend)
+
+    def test_spend_alone_is_enough(self):
+        data = self.todays()
+        data.pop("extra_usage")
+        self.assertEqual(meterkat.parse_claude_details(data)[0][0], "Extra usage")
+
+    def test_unknown_dollar_window_is_logged_once_and_not_shown(self):
+        data = self.todays()
+        data["iguana_necktie"] = {"limit_dollars": 100.0, "used_dollars": 31.5, "resets_at": self.RESET,
+                                  "utilization": 31.5}
+        before = self.ids(data)
+        self.assertEqual(before, self.ids(self.todays()))
+        meterkat.parse_claude_details(data)
+        meterkat.parse_claude_details(data)
+        self.assertEqual(self.log.call_count, 1)
+        text = self.log.call_args[0][0]
+        self.assertIn("iguana_necktie", text)
+        self.assertIn("limit_dollars", text)
+        self.assertNotIn("31.5", text)
+        self.assertNotIn("100", text)
+
+    def test_null_and_known_dollar_windows_are_not_logged(self):
+        data = self.todays()
+        data["five_hour"]["limit_dollars"] = 10.0
+        data["tangelo"] = {"utilization": 3, "limit_dollars": None, "used_dollars": None}
+        meterkat.parse_claude_details(data)
+        self.log.assert_not_called()
+
+    def test_severity_group_and_garbage_fields_do_not_break_windows(self):
+        data = self.todays()
+        data["limits"][0]["severity"] = {"x": 1}
+        data["limits"][1]["group"] = 5
+        data["limits"][2]["is_active"] = "maybe"
+        data["iguana_necktie"] = [1, 2]
+        data["spend"] = {"used": []}
+        data["weekly_scoped_shares"] = {"a": 1}
+        self.assertEqual(len(self.ids(data)), 3)
+        self.assertEqual(meterkat.parse_claude_details(data)[0][0], "Extra usage")
