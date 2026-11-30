@@ -34,6 +34,14 @@ struct SettingsView: View {
         _pendingAnchor = State(initialValue: anchor)
     }
 
+    /// A pairing or client edit that holds unsaved input or a route check still running.
+    private var isEditingClient: Bool {
+        switch path.last {
+        case .addClient, .client: return true
+        case .clients, .devices, .display, .provider, nil: return false
+        }
+    }
+
     var body: some View {
         NavigationStack(path: $path) {
             ScrollViewReader { proxy in
@@ -58,13 +66,16 @@ struct SettingsView: View {
             }
             .listStyle(.insetGrouped)
             .navigationTitle("Settings")
-            // Settings always opens on its home page: after another tab, after the app
-            // was in the background, and when its tab is tapped again.
+            // Settings opens on its home page after another tab or the background, and when
+            // its tab is tapped again. Deliberate exception: on the Add client and client
+            // pages the typed name, addresses, token, pairing code and route checks live in
+            // view-local state, and people leave the app mid-pairing to copy a token or scan
+            // a code. Those pages stay put until the user leaves them, or taps the tab again.
             .onChange(of: store.selectedTab) { _, tab in
-                if tab != .settings { path = [] }
+                if tab != .settings, !isEditingClient { path = [] }
             }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .background { path = [] }
+                if phase == .background, !isEditingClient { path = [] }
             }
             .onChange(of: store.settingsHomeRequests) {
                 path = []
