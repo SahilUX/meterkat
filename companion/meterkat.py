@@ -3620,7 +3620,18 @@ def watch_reading_age(provider, now):
     return None if fetched is None else max(0.0, now - fetched)
 
 
-def watch_check(snapshot, provider_id, thresholds, now=None):
+def watch_max_age(poll_seconds):
+    """Oldest reading the watch accepts, given /health's pollSeconds: 15 minutes or
+    three poll intervals, whichever is longer. None (no age rule) when polling is
+    off; the default when the service doesn't report it."""
+    if isinstance(poll_seconds, bool) or not isinstance(poll_seconds, (int, float)):
+        return WATCH_MAX_READING_AGE
+    if poll_seconds <= 0:
+        return None
+    return max(WATCH_MAX_READING_AGE, 3 * poll_seconds)
+
+
+def watch_check(snapshot, provider_id, thresholds, now=None, max_age=WATCH_MAX_READING_AGE):
     """One reading -> (state key, events). An event is a dict with `event`
     OK | WARN | LIMIT and a human `message`. The key changes only when a
     line is worth printing: a 10-point step, staleness, or a status change."""
@@ -3652,14 +3663,15 @@ def watch_check(snapshot, provider_id, thresholds, now=None):
     if hits:
         return "limit", hits
     age = watch_reading_age(p, now)
-    old = age is not None and age > WATCH_MAX_READING_AGE
+    old = not stale and max_age is not None and age is not None and age > max_age
     if old:
         msg = "WARN %s reading is %d min old: %s" % (provider_id, age // 60, ", ".join(parts) or "no limits reported")
         readings = [{"kind": w.get("kind"), "windowId": w.get("id"), "label": w.get("label"),
                      "percent": to_float(w.get("percent")) or 0.0, "resetsAt": w.get("resetsAt")}
                     for w in p.get("windows") or []]
         return "|".join(key) + (" stale" if stale else "") + " old", [
-            dict(base, event="WARN", stale=stale, readingAgeSeconds=int(age), windows=readings, message=msg)]
+            dict(base, event="WARN", stale=stale, error=p.get("error"), readingAgeSeconds=int(age),
+                  windows=readings, message=msg)]
     suffix = " STALE" if stale else ""
     if stale and p.get("error"):
         suffix += " (%s)" % p["error"]
@@ -3667,11 +3679,11 @@ def watch_check(snapshot, provider_id, thresholds, now=None):
     readings = [{"kind": w.get("kind"), "windowId": w.get("id"), "label": w.get("label"),
                  "percent": to_float(w.get("percent")) or 0.0, "resetsAt": w.get("resetsAt")}
                 for w in p.get("windows") or []]
-    return "|".join(key) + (" stale" if stale else ""), [dict(base, event="OK", stale=stale, windows=readings,
-                                                              message=msg)]
+    return "|".join(key) + (" stale" if stale else ""), [dict(base, event="OK", stale=stale, error=p.get("error"),
+                                                              windows=readings, message=msg)]
 
 
-def watch_no_reading(snapshot, provider_id):
+def watch_no_reading(snapshot, provider_id, max_age=WATCH_MAX_READING_AGE):
     """True when the snapshot can't show this provider is below its limits:
     absent, status not ok, stale, no windows, or every window already reset."""
     p = next((x for x in snapshot.get("providers") or [] if x.get("id") == provider_id), None)
@@ -3679,7 +3691,7 @@ def watch_no_reading(snapshot, provider_id):
         return True
     now = time.time()
     age = watch_reading_age(p, now)
-    if age is not None and age > WATCH_MAX_READING_AGE:
+    if max_age is not None and age is not None and age > max_age:
         return True
     resets = [epoch_seconds(w.get("resetsAt")) for w in p.get("windows") or []]
     return all(r is not None and r <= now for r in resets)
@@ -3694,6 +3706,7 @@ def cmd_watch(args, cfg):
         return 2
     port = args.port or cfg["port"]
     state, since, warned_poll = None, None, False
+    max_age = WATCH_MAX_READING_AGE
 
     def emit(events):
         for ev in events:
@@ -3719,12 +3732,14 @@ def cmd_watch(args, cfg):
         if not warned_poll:
             warned_poll = True
             _, health = local_get(port, "/health")
+            if isinstance(health, dict):
+                max_age = watch_max_age(health.get("pollSeconds"))
             if isinstance(health, dict) and health.get("pollSeconds") == 0:
                 emit([{"event": "WARN", "provider": args.provider,
                        "message": "WARN the service runs with --poll-seconds 0; "
                                   "readings update only when a client asks"}])
-        key, events = watch_check(snapshot, args.provider, thresholds)
-        no_reading = args.once and key != "limit" and watch_no_reading(snapshot, args.provider)
+        key, events = watch_check(snapshot, args.provider, thresholds, max_age=max_age)
+        no_reading = args.once and key != "limit" and watch_no_reading(snapshot, args.provider, max_age)
         if no_reading:  # exit 4 must not come with an OK line
             events = [dict(ev, event="WARN", message="WARN no usable reading: %s" % ev["message"][len("OK "):])
                       if ev["event"] == "OK" else ev for ev in events]
