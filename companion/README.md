@@ -66,7 +66,7 @@ meterkat config set remote-url URL   # override an auto-detected address; also l
 meterkat config unset remote-url     # go back to auto-detection
 meterkat config disable opencode     # stop fetching and serving a provider; any provider id below
 meterkat config enable opencode      # turn it back on
-meterkat config set-key openrouter   # save a key for the service (prompts, or reads stdin); also zai, copilot, deepseek
+meterkat config set-key openrouter   # save a key for the service (prompts, or reads stdin); also zai, copilot, deepseek, tokenharbor
 meterkat config unset-key openrouter # delete the saved key
 meterkat config rotate-token         # new shared token; restarts the service; every client holding it must pair again
 meterkat config announce off         # stop announcing _meterkat._tcp on the local network (on turns it back on)
@@ -130,6 +130,7 @@ Each provider has `id`, `name`, `plan`, `account`, `status` (`ok`, `no_plan`, `n
 | `minimax` | MiniMax | OAuth or API key in `~/.mmx/config.json` | `five_hour`, `weekly`; API keys can report an account balance |
 | `bailian` | Alibaba Coding Plan | Console access token in `~/.bailian/config.json`, created by `bl auth login --console` | `five_hour`, `weekly`, `monthly` |
 | `deepseek` | DeepSeek API | `$DEEPSEEK_API_KEY` or the key saved with `meterkat config set-key deepseek` | Available balance in account currencies (no plan windows) |
+| `tokenharbor` | Token Harbor | `$TOKEN_HARBOR_API_KEY` or the key saved with `meterkat config set-key tokenharbor` | `weekly` (the Pass allowance, or the free-model allowance on an account without a Pass) |
 
 Gemini CLI, Cursor, and Z.ai are implemented from public reverse-engineering and are not yet verified against live accounts. Their parsers accept several shapes. When a response doesn't match, the provider reports `status: "error"` (for example `Unrecognised Gemini quota response`), and the log lists the response's top-level keys (never the values). Missing credentials report `not_signed_in` without any network call. A failed keychain or `gh auth token` read (retried three times) on a machine that still shows a signed-in account is treated as transient: the last good reading is served, up to an hour, instead of `not_signed_in`.
 
@@ -148,6 +149,10 @@ The companion reads the console access token from `~/.bailian/config.json` and q
 ### DeepSeek API
 
 The companion reads `$DEEPSEEK_API_KEY` or a key saved with `meterkat config set-key deepseek`, then calls DeepSeek's `GET /user/balance` endpoint. It reports available balances by currency. DeepSeek does not expose subscription quota windows through this endpoint.
+
+### Token Harbor
+
+The companion reads `$TOKEN_HARBOR_API_KEY` or a key saved with `meterkat config set-key tokenharbor`, then calls `GET https://tokenharbor.ai/api/cli/free-tier`. The call is read-only and doesn't count against Token Harbor's rate limits or your allowance. It reports one `weekly` window: the Pass allowance when the account holds a Pass (the free-model allowance goes in the details), otherwise the free-model allowance. `resetsAt` is the endpoint's `reset_at`, and stays empty until the first request starts the 7-day window. An exhausted flag reads as 100%. The endpoint gives percentages only, and no endpoint reads the wallet balance, so there are no dollar amounts. An account with no Pass and free models turned off reports `no_plan`. An unverified email address makes the endpoint answer HTTP 403, which the provider reports as an error. This provider is written from Token Harbor's documentation and not yet verified against a live account.
 
 OpenCode Zen is pay-as-you-go and has no limits. A Zen-only key reports `status: "no_plan"` with an explanation in `error`. The OpenCode Go usage response is not documented, so the parser accepts several shapes. Go limits are per model (each model's 5-hour window is 20% of its monthly dollar limit, its weekly window 50%). When the response lists windows per model, each becomes a `model` window and the worst one of each period is the headline `five_hour`, `weekly` or `monthly` window; the old single-allowance shape still works. If it can't find any window, the provider reports `Unrecognised OpenCode usage response`, and the log lists the response's top-level keys (never the values).
 
@@ -235,7 +240,7 @@ The companion opens `~/.local/share/opencode/opencode.db` (honors `$XDG_DATA_HOM
 
 `meterkat config disable <id>` stores the id in `disabledProviders` in `config.json`. A disabled provider is not fetched and is left out of `/v1/usage` and `/v1/history`. The running service reads the setting on every refresh, so you don't need to restart it: a disabled provider disappears at once, and an enabled one comes back within a couple of minutes.
 
-The background service does not see `$OPENCODE_API_KEY`, `$OPENROUTER_API_KEY`, `$ZAI_API_KEY`, `$DEEPSEEK_API_KEY`, or `$GH_TOKEN` from your shell, because the key would be written into the service definition, which other users can read. It reads OpenCode's `auth.json`, `gh auth token`, and the keys saved in `config.json`. Each key is sent only to its own provider: OpenCode to `opencode.ai`, OpenRouter to `openrouter.ai`, GitHub to `api.github.com`, Gemini to `cloudcode-pa.googleapis.com`, Cursor to `cursor.com`, Z.ai to `api.z.ai`, and DeepSeek to `api.deepseek.com`. To give the service an OpenRouter key, run `meterkat config set-key openrouter` and paste the key, or pipe it in: `printenv OPENROUTER_API_KEY | meterkat config set-key openrouter`. Z.ai and DeepSeek work the same way with `meterkat config set-key zai` and `meterkat config set-key deepseek`. The service reads saved keys on every refresh, so you don't need to restart it. `meterkat install` reminds you when `$OPENROUTER_API_KEY`, `$ZAI_API_KEY`, or `$DEEPSEEK_API_KEY` is set but no key is saved.
+The background service does not see `$OPENCODE_API_KEY`, `$OPENROUTER_API_KEY`, `$ZAI_API_KEY`, `$DEEPSEEK_API_KEY`, `$TOKEN_HARBOR_API_KEY`, or `$GH_TOKEN` from your shell, because the key would be written into the service definition, which other users can read. It reads OpenCode's `auth.json`, `gh auth token`, and the keys saved in `config.json`. Each key is sent only to its own provider: OpenCode to `opencode.ai`, OpenRouter to `openrouter.ai`, GitHub to `api.github.com`, Gemini to `cloudcode-pa.googleapis.com`, Cursor to `cursor.com`, Z.ai to `api.z.ai`, and DeepSeek to `api.deepseek.com`. To give the service an OpenRouter key, run `meterkat config set-key openrouter` and paste the key, or pipe it in: `printenv OPENROUTER_API_KEY | meterkat config set-key openrouter`. Z.ai and DeepSeek work the same way with `meterkat config set-key zai` and `meterkat config set-key deepseek`. The service reads saved keys on every refresh, so you don't need to restart it. `meterkat install` reminds you when `$OPENROUTER_API_KEY`, `$ZAI_API_KEY`, or `$DEEPSEEK_API_KEY` is set but no key is saved.
 
 ## Local and remote links
 
