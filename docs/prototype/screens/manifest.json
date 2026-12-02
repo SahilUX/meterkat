@@ -1,0 +1,277 @@
+{
+  "viewport": {
+    "width": 390,
+    "height": 844
+  },
+  "scale": 2,
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "screens": [
+    {
+      "id": "usage",
+      "title": "iPhone / Usage"
+    },
+    {
+      "id": "remaining",
+      "title": "iPhone / Remaining mode"
+    },
+    {
+      "id": "detail",
+      "title": "iPhone / Window detail"
+    },
+    {
+      "id": "openai",
+      "title": "OpenAI / Provider selection"
+    },
+    {
+      "id": "copilot",
+      "title": "Copilot / Provider selection"
+    },
+    {
+      "id": "openrouter",
+      "title": "OpenRouter / Provider selection"
+    },
+    {
+      "id": "settings",
+      "title": "Settings / Shared order"
+    },
+    {
+      "id": "about",
+      "title": "About / Creator marks"
+    },
+    {
+      "id": "appearance",
+      "title": "Appearance / Display controls"
+    },
+    {
+      "id": "connection",
+      "title": "Connection / Clients and routes"
+    },
+    {
+      "id": "devices",
+      "title": "Connection / Device management"
+    },
+    {
+      "id": "revoke",
+      "title": "Connection / Revoke confirmation"
+    },
+    {
+      "id": "providers",
+      "title": "Providers / Accounts"
+    },
+    {
+      "id": "alerts",
+      "title": "Providers / Alerts"
+    },
+    {
+      "id": "support",
+      "title": "Help / Support and export"
+    },
+    {
+      "id": "credits",
+      "title": "About / Source and acknowledgements"
+    },
+    {
+      "id": "welcome",
+      "title": "Onboarding / Introduce"
+    },
+    {
+      "id": "privacy",
+      "title": "Onboarding / Where data stays"
+    },
+    {
+      "id": "setup",
+      "title": "Onboarding / Choose companion"
+    },
+    {
+      "id": "pair",
+      "title": "Onboarding / Pair confirmation"
+    },
+    {
+      "id": "first-reading",
+      "title": "Onboarding / First reading"
+    },
+    {
+      "id": "live",
+      "title": "State / Live reading"
+    },
+    {
+      "id": "loading",
+      "title": "State / Loading"
+    },
+    {
+      "id": "cached",
+      "title": "State / Offline with cache"
+    },
+    {
+      "id": "stale",
+      "title": "State / Stale provider"
+    },
+    {
+      "id": "signed-out",
+      "title": "State / Signed out"
+    },
+    {
+      "id": "no-plan",
+      "title": "State / No plan"
+    },
+    {
+      "id": "no-windows",
+      "title": "State / No windows"
+    },
+    {
+      "id": "no-history",
+      "title": "State / No history"
+    },
+    {
+      "id": "limit",
+      "title": "State / Limit reached"
+    },
+    {
+      "id": "reset-passed",
+      "title": "State / Reset passed"
+    },
+    {
+      "id": "sample",
+      "title": "State / Sample data"
+    },
+    {
+      "id": "zero",
+      "title": "State / Zero usage"
+    },
+    {
+      "id": "over-limit",
+      "title": "State / Above the limit"
+    },
+    {
+      "id": "long-label",
+      "title": "State / Long provider and window names"
+    },
+    {
+      "id": "states",
+      "title": "Review / State matrix"
+    },
+    {
+      "id": "android",
+      "title": "Android / Brand palette"
+    },
+    {
+      "id": "android-system",
+      "title": "Android / System colours on"
+    },
+    {
+      "id": "android-settings",
+      "title": "Android / Platform settings"
+    },
+    {
+      "id": "mac-menu",
+      "title": "Mac / Menu bar and popover"
+    },
+    {
+      "id": "mac-window",
+      "title": "Mac / Main window"
+    },
+    {
+      "id": "mac-cost",
+      "title": "Mac / Cost and product breakdown"
+    },
+    {
+      "id": "mac-settings",
+      "title": "Mac / Settings and setup"
+    },
+    {
+      "id": "mac-offline",
+      "title": "Mac / Start-companion recovery"
+    },
+    {
+      "id": "watch",
+      "title": "Apple Watch / Provider list"
+    },
+    {
+      "id": "watch-detail",
+      "title": "Apple Watch / Provider detail"
+    },
+    {
+      "id": "watch-empty",
+      "title": "Apple Watch / Phone sync needed"
+    },
+    {
+      "id": "wear",
+      "title": "Wear OS / App and tile"
+    },
+    {
+      "id": "wear-tile",
+      "title": "Wear OS / Tile"
+    },
+    {
+      "id": "wear-recovery",
+      "title": "Wear OS / Update and attachment"
+    },
+    {
+      "id": "widgets",
+      "title": "Widgets / Family index"
+    },
+    {
+      "id": "widget-small",
+      "title": "Widget / Usage Limit"
+    },
+    {
+      "id": "widget-provider",
+      "title": "Widget / Provider Limits"
+    },
+    {
+      "id": "widget-medium",
+      "title": "Widget / Usage Overview"
+    },
+    {
+      "id": "widget-large",
+      "title": "Widget / All Limits"
+    },
+    {
+      "id": "accessories",
+      "title": "iPhone / Lock-screen accessories"
+    },
+    {
+      "id": "complications",
+      "title": "Watch / Four complication families"
+    },
+    {
+      "id": "widget-mac",
+      "title": "Mac / Tinted desktop widget"
+    },
+    {
+      "id": "widget-android",
+      "title": "Android / Home widgets"
+    },
+    {
+      "id": "widget-config",
+      "title": "Widgets / Configure selection"
+    },
+    {
+      "id": "ha",
+      "title": "Home Assistant / Native recipe"
+    },
+    {
+      "id": "ha-config",
+      "title": "Home Assistant / Native config flow"
+    },
+    {
+      "id": "icon",
+      "title": "Identity / Approved icon"
+    },
+    {
+      "id": "plan",
+      "title": "Review / Phase order"
+    },
+    {
+      "id": "detail-weekly",
+      "title": "iPhone / Weekly limit detail"
+    },
+    {
+      "id": "detail-sonnet",
+      "title": "iPhone / Sonnet weekly detail"
+    }
+  ]
+}

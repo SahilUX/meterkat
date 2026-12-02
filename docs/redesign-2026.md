@@ -4,7 +4,7 @@ Status: proposed for Sahil's review, 2 December 2026.
 
 This proposal brings Meterkat's apps into Sahil's personal brand. Meterkat owns amber. The same typography, signature marks, and shared screens must make its authorship recognisable beside his other apps.
 
-**No implementation or app build starts until Sahil agrees this design and explicitly says go.** Approval of this document alone does not authorise a build. This PR changes only this document. It does not supply artwork, change app behaviour, or schedule a release.
+**No implementation or app build starts until Sahil agrees this design and explicitly says go.** Approval of this document alone does not authorise a build. This PR contains this proposal and a clickable design prototype at `docs/prototype/index.html`, with screen exports in `docs/prototype/screens/`. It does not change app behaviour or schedule a release.
 
 ## Current apps and constraints
 
@@ -186,9 +186,9 @@ Support uses the same creator stamp and plain help rows. No paywall is introduce
 
 ## Gauge icon and export plan
 
-The new meter/gauge glyph is being drawn separately. Its exact geometry is pending, not an asset supplied by this PR. Style 2 means a simple black gauge on an amber tile with a small black "S." at bottom-right. Keep the mark inside the visible safe area and subordinate to the gauge. Do not add a meerkat, pink ring, beta tag, text label, or signature line to the icon.
+The approved icon is the existing Meterkat SVG from Sahil's personal site, `public/icons/apps/meterkat.svg`. The prototype embeds that SVG unchanged. It has an amber `#FFB000` rounded tile, a black `#111111` semicircular arc, one needle and a circular hub, no tick marks, and a small handwritten black "S." at bottom-right. Do not substitute the older gauge or add a meerkat, pink ring, beta tag, or signature line.
 
-Keep one editable vector master with separate tile, gauge, and outlined "S." elements. Supply a 1024 × 1024 review PNG and light, dark, and monochrome proofs. Preserve amber for the normal tile in both themes. A dark appearance may use a black tile with an amber glyph if Sahil approves that variant. OS-requested tinting may replace those colours.
+Keep the approved SVG as the vector master. Its "S." uses an embedded Gochi font. Any platform conversion must preserve the approved appearance. Supply a 1024 × 1024 review PNG and light, dark, and monochrome proofs during approved implementation. Preserve amber for the normal tile in both themes. A black tile with an amber glyph is a separate, unapproved dark alternative. OS-requested tinting may replace those colours. Watch masking and optical changes require a separate proof rather than an unreviewed change to the master.
 
 The following is an export and inspection checklist. The active SDK and its asset validation decide the required slots at implementation time, particularly for watch sizes.
 
@@ -208,11 +208,11 @@ Check the icon at actual display size, in light/dark/tinted appearances, with ci
 
 ## Phases and effort
 
-An agent-hour is one hour of active implementation, review, or test work. These ranges are planning estimates, not elapsed dates. They exclude Sahil's review time, waiting for artwork, store review, and release coordination. Work can be split by platform after approval; existing data contracts stay shared.
+An agent-hour is one hour of active implementation, review, or test work. These ranges are planning estimates, not elapsed dates. They exclude Sahil's review time, platform artwork conversion, store review, and release coordination. Work can be split by platform after approval; existing data contracts stay shared.
 
 | Phase | Proposed work and exit evidence | Agent-hours |
 | --- | --- | --- |
-| 0. Agree the design | Sahil reviews this document, resolves the decisions below, and accepts the incoming gauge artwork. Record agreement, then wait for his explicit go before implementation or builds. | 3–5 |
+| 0. Agree the design | Sahil reviews this document, resolves the decisions below, and reviews the approved gauge in context. Record agreement, then wait for his explicit go before implementation or builds. | 3–5 |
 | 1. Prove the visual system | After go, create tokens, licensed font assets, component proofs, icon exports, and the shared-screen specification. Review light/dark, large text, condensed numerals, and monochrome proofs before broad adoption. | 8–12 |
 | 2. macOS | Menu-bar glyph and existing stacks, popover, main window, Settings/About, and local setup. Native build and keyboard/accessibility checks. | 12–18 |
 | 3. iPhone | Usage instrument and details, provider selection, shared screens, onboarding, pairing, alerts, and sample states. Build and SharedTests, then simulator checks. | 14–20 |
@@ -246,7 +246,7 @@ The proposed defaults are amber instruments, white/black owned content, a gauge 
 | A single number hides a more urgent allowance | Keep the next-limit notice and all-window rows. Always label the primary provider/window. Do not auto-switch selection during refresh. |
 | New styling changes the meaning of used, remaining, or pace | Reuse existing calculations, reset times, and prediction uncertainty. Test both modes and unavailable data against the same fixtures. |
 | Custom fonts or artwork fail in widgets and tiles | Keep native text fallbacks, static meters, spoken summaries, and current timeline budgets. No new polling to support animation. |
-| Tiny "S." clips or becomes noise | Review circular and adaptive masks at actual size. Obtain approval for any simplified optical variant. Final artwork is an external dependency. |
+| Tiny "S." clips or becomes noise | Review circular and adaptive masks at actual size. Obtain approval for any simplified optical variant. The approved master exists; platform optical adjustments still need review. |
 | Shared screens drift across apps | Keep the information order and component specification stable, then apply separately in each app's repo. No cross-repo implementation is part of this task. |
 | HA cannot match app typography and geometry | Accept native forms and user themes. Ship brand assets and a native card recipe; seek separate approval for a custom card. |
 | Beta users lose configuration or device access | Keep IDs, stored tokens, widget kinds, and preference keys. Test upgrading a paired installation. Any unavoidable migration gets its own design review. |
