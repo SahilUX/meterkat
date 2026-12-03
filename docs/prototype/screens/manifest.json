@@ -39,7 +39,7 @@
     },
     {
       "id": "about",
-      "title": "About / Creator marks"
+      "title": "About / iOS standard contents"
     },
     {
       "id": "appearance",
@@ -175,7 +175,7 @@
     },
     {
       "id": "mac-cost",
-      "title": "Mac / Cost and product breakdown"
+      "title": "Mac / Product breakdown drawer"
     },
     {
       "id": "mac-settings",
@@ -288,6 +288,30 @@
     {
       "id": "detail-openrouter",
       "title": "OpenRouter / Monthly budget drawer"
+    },
+    {
+      "id": "about-mac",
+      "title": "About / mac"
+    },
+    {
+      "id": "about-android",
+      "title": "About / android"
+    },
+    {
+      "id": "about-watch",
+      "title": "About / watch"
+    },
+    {
+      "id": "about-wear",
+      "title": "About / wear"
+    },
+    {
+      "id": "watch-settings",
+      "title": "Settings / Watch"
+    },
+    {
+      "id": "wear-settings",
+      "title": "Settings / Wear"
     }
   ]
 }

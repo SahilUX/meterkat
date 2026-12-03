@@ -1,6 +1,6 @@
 # Meterkat redesign, 2026
 
-Status: revised after Sahil's visual review, 3 December 2026. Card treatment remains a visual decision; app implementation still needs an explicit go.
+Status: revised after Sahil's third visual review, 4 December 2026. Card treatment remains a visual decision; app implementation still needs an explicit go.
 
 This proposal brings Meterkat's apps into Sahil's personal brand. Meterkat owns amber. The same typography, signature marks, and shared screens must make its authorship recognisable beside his other apps.
 
@@ -10,7 +10,7 @@ This proposal brings Meterkat's apps into Sahil's personal brand. Meterkat owns 
 
 The 3 December review replaces the single selected instrument and segmented bars with graphs for every reported limit on the selected provider's main screen. One Remaining / Used switch changes every graph, value, axis, projection, and spoken label together. Tapping a limit opens a bottom drawer over the same screen, without changing provider, scroll position, or graph mode.
 
-Read the existing app before changing an interaction. `App/DashboardView.swift` already loops through every provider window, renders `UsageChartView` in graph mode, keeps refresh and next-limit warnings, and presents `WindowDetailSheet` with `.sheet(item:)`. `App/DisplaySettingsView.swift` stores one `barMode` through `store.updateSettings`. `Shared/ProviderSections.swift` pins a provider selector that supports tap and finger scrubbing. `App/ProviderPage.swift` keeps product insights below usage. Preserve these foundations and move the shared value switch onto Usage rather than inventing a second preference. Android's `UsageScreen.kt` already supplies window charts and a provider selector; keep Compose navigation and use its native bottom-sheet components for the revised details interaction.
+Read the existing app before changing an interaction. `App/DashboardView.swift` already loops through every provider window, renders `UsageChartView` in graph mode, keeps refresh and next-limit warnings, and presents `WindowDetailSheet` with `.sheet(item:)`. `App/DisplaySettingsView.swift` stores one `barMode` through `store.updateSettings`. `Shared/ProviderSections.swift` pins a provider selector that supports tap and finger scrubbing. `App/ProviderPage.swift` keeps product insights below usage. Preserve its calculations, but show the breakdown immediately inside the limit drawer rather than adding a disclosure and second button. Preserve these foundations and move the shared value switch onto Usage rather than inventing a second preference. Android's `UsageScreen.kt` already supplies window charts and a provider selector; keep Compose navigation and use its native bottom-sheet components for the revised details interaction.
 
 This revision was checked against source on Linux. No iOS runtime or fresh installed-app screenshots were available. Browser proofs validate the design artifact, not the native applications.
 
@@ -46,19 +46,21 @@ The early `card-styles` prototype screen compares the same session graph in thre
 
 | Token | Use in Meterkat |
 | --- | --- |
-| Amber `#FFB000` | Product colour. Graph accents where contrast permits, primary buttons, selected chips, necessary alert or drawer surfaces, and app-icon tile. Black text on amber. Never amber text on white. |
+| Amber `#FFB000` | Product colour. Graph accents where contrast permits, selected controls and necessary alert or drawer surfaces, and app-icon tile. Black text on amber. Never amber text on white. |
 | Black `#111111` | Light-mode text, graph strokes on amber, the outlined-card proof, and signature. Dark-mode ground. |
 | Cobalt `#1F35C9` | Light-mode links and keyboard focus where contrast passes. Underline links. On dark ground use a white focus outline and white link text instead. |
-| Pink `#FF2E88` | The brand ring and the small "made by Sahil" stamp. It is not an extra usage warning colour. Use black text inside a pink-filled stamp. |
+| Pink `#FF2E88` | Decorative rings, underlines, and small accents. It is not an extra usage warning colour. Use it for decorative marks and small highlights, never a fill behind text or a primary button. |
 | Lime `#C6E33A` | Optional filled "Connected" chip with black text. Never lime text on white. Use sparingly so amber remains dominant. |
 
 Provider names and logos identify providers. Existing window charts sit directly on the content ground with contrasting strokes and readable labels. The redesign removes usage progress bars. Keep official provider logo artwork recognisable; do not recolour a logo into a new unofficial mark. Replace coloured provider headings with neutral text. Preserve old display preferences or migrate them explicitly; never silently reset a user's selected provider or used/remaining mode.
 
-Use a short hand-drawn line under the Meterkat title on onboarding and About. Put the pink ring beside the creator stamp there. The beta stage is a luggage-shaped tag with a punched hole. Its text says "Beta" in regular Archivo; Gochi Hand can add a short note such as "still tuning". Keep the hole decorative and hide decorative marks from assistive technology. Do not repeat stamps in every provider row.
+Use hand-drawn SVG strokes for decorative underlines and circles. Do not put words in a handwritten face or print text over pink fills. Primary action buttons use `#111111` with white text. Amber and lime fills always use `#111111` text. The approved icon remains unchanged; its small embedded "S." is existing artwork, not a UI text style.
+
+Do not use eyebrow text above headings or sections. Remove decorative uppercase labels. Fold useful information into headings or normal body paragraphs. Keep the sample-data disclosure as body copy below the screen heading, never as an eyebrow.
 
 ### Type and spacing
 
-Archivo at width 62% and weight 900 is the display face. Set the font's width axis, not a horizontal transform on rendered text. Archivo regular at width 100% is the UI face. The [Google Fonts Archivo metadata](https://raw.githubusercontent.com/google/fonts/main/ofl/archivo/METADATA.pb) confirms width 62–125 and weight 100–900. Gochi Hand is a temporary handwriting face for short nonessential notes. Bundle licensed font files and notices during approved implementation; no runtime font download.
+Archivo at width 62% and weight 900 is the display face. Set the font's width axis, not a horizontal transform on rendered text. Archivo regular at width 100% is the UI face. The [Google Fonts Archivo metadata](https://raw.githubusercontent.com/google/fonts/main/ofl/archivo/METADATA.pb) confirms width 62–125 and weight 100–900. Do not use a handwritten typeface for words, including headings, notes, captions, or callouts. Use normal Archivo for all text. Hand-drawn circles, underlines, arrows, and scribbles may use decorative SVG strokes. Bundle licensed font files and notices during approved implementation; no runtime font download.
 
 These are proposed base sizes, in pt on Apple platforms and sp on Android. They scale with the user's text settings. They are not fixed-size containers.
 
@@ -69,7 +71,6 @@ These are proposed base sizes, in pt on Apple platforms and sp on Android. They 
 | Section heading, Archivo regular | 20 | 18 / 15 | 17 | 16 |
 | UI body, Archivo regular | 17 | 14 / 13 | 16 | 14 |
 | Metadata, Archivo regular | 14 | 12 / 12 | 14 | 12 |
-| Hand note, Gochi Hand | 18 | 18 / omit | Omit | Omit |
 
 OS-owned menus, navigation chrome, complication text, and permission dialogs retain their native fonts. Use native numerals in an extension if its rendering API cannot support Archivo reliably. At accessibility sizes, stack labels, allow vertical growth, and replace condensed headings with regular-width Archivo if needed. Never shrink a reset time to fit a fixed row.
 
@@ -83,7 +84,11 @@ Remove segmented meters and other usage progress bars. The graph is the usage in
 
 Place one Remaining / Used switch above the limit list. It changes every window's value, graph, axes, prediction, and accessibility summary together. Preserve that setting across provider changes, drawer presentation, refresh, and navigation. Reuse the existing shared `barMode` setting during implementation. Removing the saved bars renderer needs an explicit migration to graphs while preserving the selected provider and value mode; do not silently reset other preferences.
 
-Tapping any limit or the next-limit notice opens a native bottom sheet or drawer over the current Usage screen. Keep reset time, current versus even pace, recorded history, freshness, and the existing prediction explanation there. Done, Escape, and native dismissal return to the same provider, scroll position, and mode. Detail presentations never push a new page. The prototype's indexed drawer routes are screenshot entry points that render the dashboard underneath the drawer.
+Use the exact provider-logo vector paths already shipped in `Android/app/src/main/res/drawable/provider_*.xml`, matching `Shared/ProviderLogo.swift`. The pinned switcher shows those marks with accessible provider names, not text pills. The bottom Usage and Settings tabs each have an icon, label, and clear selected state at the bottom edge, following the current app's gauge and gear tabs.
+
+A shared time-range switch offers 24h, 7 days, 30 days, and All time. It changes every graph's sample selection together, including the product breakdown graph. Label the selected range and show unavailable history honestly. The prototype uses explicit demonstration series, not live cost or history calculations.
+
+Tapping any limit or the next-limit notice opens a native bottom sheet or drawer over the current Usage screen. Show product breakdown and its own API-rate estimate graph immediately in the drawer, with no collapsed disclosure and no View breakdown button. Keep reset time, current versus even pace, recorded history, freshness, and the existing prediction explanation there. Make clear that provider-level product activity is not a share of the selected allowance, and API-rate estimates are not actual billed spend. Done, Escape, and native dismissal return to the same provider, scroll position, and mode. Detail presentations never push a new page. The prototype's indexed drawer routes are screenshot entry points that render the dashboard underneath the drawer.
 
 Keep the existing next-limit warning only when the current calculation warrants it. Use a filled alert without a coloured left stripe. State the provider and window. Keep freshness and a short reset summary readable on the main graph cards; the drawer contains the fuller explanation. Cached or unavailable data takes priority over a pace claim. Use text and graph patterns so colour never carries meaning alone.
 
@@ -110,7 +115,7 @@ The following opaque sRGB ratios were calculated with the WCAG relative-luminanc
 | White on cobalt | 8.71:1 | Cobalt button if used; cobalt links on white also pass |
 | Cobalt on black | 2.17:1 | Reject essential text and focus outlines |
 | Pink on white | 3.50:1 | Decorative ring; reject small text |
-| Pink on black | 5.39:1 | Passes normal text, but keep stamp text black on pink for consistency |
+| Pink on black | 5.39:1 | AA contrast alone does not approve pink text fills. Keep pink decorative; primary buttons are ink with white text |
 
 Target at least 4.5:1 for normal text and 3:1 for qualifying large text under [WCAG contrast guidance](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html). Target 3:1 for essential control outlines and chart marks. Recheck composited colours, disabled states, and system tinting during implementation. The table proves these pairs only, not a complete UI.
 
@@ -128,7 +133,7 @@ Keep useful live quota information and the combined/separate setting for existin
 
 In the popover, use a 24 pt display title, a labelled connection pill, the shared Remaining / Used switch, and a graph for each reported window. Clicking a limit opens its detail drawer over the popover. A provider change preserves scroll position where possible; background refresh never changes the selection. Keep refresh, open-window, and Settings actions reachable in a fixed footer, plus the existing offline/start-companion recovery.
 
-The main window lists all selected-provider limit graphs with their labelled values and the shared mode switch. Other providers, cost estimates, product breakdown, and machine management remain available below or through their existing destinations. Do not present API-rate cost as actual billed spend. Use the shared About and Settings structure below, with Mac-only companion and menu-bar controls.
+The main window lists all selected-provider limit graphs with their labelled values and the shared mode switch. Other providers and machine management remain reachable. Product breakdown and its graph appear immediately in each limit drawer, without a disclosure or a second button. Do not present API-rate cost as actual billed spend. Use the shared About and Settings structure below, with Mac-only companion and menu-bar controls.
 
 Retain AppKit status items, native menus, keyboard shortcuts, window behaviour, login-item controls, and macOS Settings access. Use exact white or black in owned content; let macOS draw window frames and menu materials.
 
@@ -144,7 +149,7 @@ Onboarding uses the shared sequence below. All content grounds become white or b
 
 Keep the provider list. Details open over it rather than pushing a replacement page. Give the selected provider's first instrument a 36 pt value without a segmented progress bar. Keep other providers as compact rows; show every window in provider detail. Do not add a phone-sized history chart. The status row includes sync age, sample-data status, or "Open Meterkat on iPhone" as appropriate.
 
-Use white text on `#111111` in owned app content. Preserve Digital Crown scrolling, native navigation and focus behaviour, and the phone-sync model. Keep About to name, version, and creator text, with fuller help on the phone. Watch settings contain only applicable options, not disabled copies of phone controls. Complications follow the widget rules below.
+Use white text on `#111111` in owned app content. Preserve Digital Crown scrolling, native navigation and focus behaviour, and the phone-sync model. Use the standard About contents and order, with watch-native scrolling and links. Keep account management on the paired phone. Watch settings contain only applicable options, not disabled copies of phone controls. Complications follow the widget rules below.
 
 ### Android phone and Wear OS
 
@@ -180,15 +185,20 @@ No extension displays a fake chart if its stored payload lacks history. Do not a
 
 Shared screens use the same information order, labels, spacing rhythm, marks, and colour roles across Sahil's apps. Native navigation and the available capabilities differ. This document defines the Meterkat instance; it does not authorise changes in other repositories or a new shared UI service.
 
-About has this order:
+Reach About from Settings on every app. Use the same contents in this order:
 
-1. Gauge tile, Meterkat title, and the punched "Beta" tag.
-2. "AI plan usage, at a glance."
-3. The hand-drawn line, pink ring, and "made by Sahil" stamp.
-4. App version and build, then companion version when available.
-5. How it works, privacy, source and licence, acknowledgements, and support links.
+1. App icon and name.
+2. Version and build.
+3. One plain sentence: "Tracks your AI plan usage."
+4. "Made by Sahil Saleem", linked to `https://sahilsaleem.com`.
+5. Privacy policy, linked to the public `docs/privacy.md` in this repository.
+6. Send feedback, using `mailto:hello@sahilsaleem.com`, never a phone number.
+7. Open-source licences.
+8. The GitHub mark and an outward arrow, linked to the public `SahilUX/meterkat` repository.
 
-Keep the current explanation that provider credentials remain on the companion computer. Pairing credentials remain private. Never include them in diagnostic previews, screenshots, or support exports. Font acknowledgements belong here. Use only verified support destinations during implementation.
+Meterkat may also link to `https://pay.ziina.com/sahil` after these standard rows on non-iOS platforms. Never include Ziina in an iOS build. The prototype also omits it from Apple Watch. The Mac, Android, and Wear About proofs include it. Placement is a review decision; the iOS exclusion is a requirement.
+
+Keep the current explanation that provider credentials remain on the companion computer in help or below the standard About contents. Pairing credentials remain private. Never include them in diagnostic previews, screenshots, or support exports. Acknowledgements use Archivo for UI text; retain the approved icon artwork exactly.
 
 Settings uses this order on phone and desktop:
 
@@ -202,9 +212,9 @@ Settings uses this order on phone and desktop:
 
 Use a single-column list on phone and a native Settings window on Mac. A common header has the title and a small amber gauge. Do not put a giant percentage on a settings screen. Destructive revoke/remove actions retain native confirmation and clear consequences.
 
-Onboarding has a consistent sequence: introduce the instrument, explain where data stays, set up or choose a companion, pair with confirmation, then show the first reading. Keep "Try with sample data" accessible before pairing. Mac substitutes local companion setup for scanning. Watches direct the user to the paired phone. One Gochi Hand note can say "your numbers stay yours" only beside an accurate privacy explanation; it must not imply there is no provider communication.
+Onboarding has a consistent sequence: introduce the instrument, explain where data stays, set up or choose a companion, pair with confirmation, then show the first reading. Keep "Try with sample data" accessible before pairing. Mac substitutes local companion setup for scanning. Watches direct the user to the paired phone. A normal Archivo body sentence can say "your numbers stay yours" only beside an accurate privacy explanation; it must not imply there is no provider communication.
 
-Support uses the same creator stamp and plain help rows. No paywall is introduced by this redesign. If Sahil later chooses paid features or donations, use the family layout with a short offer, explicit price and terms, native purchase controls, and restore/manage actions where applicable. That commercial decision is outside this approval.
+Support uses the linked creator name and plain help rows. No paywall is introduced by this redesign. If Sahil later chooses paid features or donations, use the family layout with a short offer, explicit price and terms, native purchase controls, and restore/manage actions where applicable. That commercial decision is outside this approval.
 
 ## Gauge icon and export plan
 
@@ -255,7 +265,7 @@ Use a state matrix across affected screens: live, loading, offline with cache, s
 The revised defaults are all-window graphs, uncontained content by default, white/black owned content, a gauge tile with "S.", and the existing navigation with bottom drawers for details. Before implementation, Sahil needs to agree:
 
 - The graph for every limit, one shared Remaining / Used switch, and bottom-drawer details, as requested in the review. Compare the uncontained, filled, and outlined treatments on the early prototype decision screen.
-- Shared About/Settings order and how the creator marks appear.
+- Standard About contents and Settings placement, plus the Ziina row placement on non-iOS platforms. iOS must never include Ziina. Creator attribution links to Sahil's site in normal type.
 - Whether Android keeps its optional system-colour setting.
 - Icon artwork, dark variant, and optical treatment of "S." on Watch.
 - The platform-native exceptions for HA, OS-tinted widgets, complications, menu bars, and system chrome.
