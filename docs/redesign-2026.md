@@ -1,10 +1,18 @@
 # Meterkat redesign, 2026
 
-Status: proposed for Sahil's review, 2 December 2026.
+Status: revised after Sahil's visual review, 3 December 2026. Card treatment remains a visual decision; app implementation still needs an explicit go.
 
 This proposal brings Meterkat's apps into Sahil's personal brand. Meterkat owns amber. The same typography, signature marks, and shared screens must make its authorship recognisable beside his other apps.
 
 **No implementation or app build starts until Sahil agrees this design and explicitly says go.** Approval of this document alone does not authorise a build. This PR contains this proposal and a clickable design prototype at `docs/prototype/index.html`, with screen exports in `docs/prototype/screens/`. It does not change app behaviour or schedule a release.
+
+## Review changes and source baseline
+
+The 3 December review replaces the single selected instrument and segmented bars with graphs for every reported limit on the selected provider's main screen. One Remaining / Used switch changes every graph, value, axis, projection, and spoken label together. Tapping a limit opens a bottom drawer over the same screen, without changing provider, scroll position, or graph mode.
+
+Read the existing app before changing an interaction. `App/DashboardView.swift` already loops through every provider window, renders `UsageChartView` in graph mode, keeps refresh and next-limit warnings, and presents `WindowDetailSheet` with `.sheet(item:)`. `App/DisplaySettingsView.swift` stores one `barMode` through `store.updateSettings`. `Shared/ProviderSections.swift` pins a provider selector that supports tap and finger scrubbing. `App/ProviderPage.swift` keeps product insights below usage. Preserve these foundations and move the shared value switch onto Usage rather than inventing a second preference. Android's `UsageScreen.kt` already supplies window charts and a provider selector; keep Compose navigation and use its native bottom-sheet components for the revised details interaction.
+
+This revision was checked against source on Linux. No iOS runtime or fresh installed-app screenshots were available. Browser proofs validate the design artifact, not the native applications.
 
 ## Current apps and constraints
 
@@ -30,17 +38,21 @@ The redesign preserves existing settings, pairing, cached snapshots, alerts, dee
 
 ### Colour and marks
 
-Use pure white `#FFFFFF` for app content in light mode and black `#111111` in dark mode. Do not replace white with cream or off-white. Cards use the same ground with spacing and outlines to separate them. Neutral derived strokes are allowed for decoration; essential boundaries use a tested contrasting stroke.
+Use pure white `#FFFFFF` for app content in light mode and black `#111111` in dark mode. Do not replace white with cream or off-white. Prefer spacing and type hierarchy over boxes. Content tiles led by an image have no container: the image's edge is the tile's edge, with title and subtitle directly below. Do not add a panel, padding box, fill, or outline around image-led content. The approved app icon is already its own amber tile; give it no extra card.
+
+No container is the default for graphs, ordinary rows, and content groups. A solid colour-filled block is appropriate only where an image-free group really needs a surface, such as a primary stat, alert, or sheet. Never put a coloured stripe down a card's left edge. Thin 1px outlines on rounded boxes are excluded. Provider controls follow the same rule: no outlined capsules, and only the selected provider needs a filled highlight.
+
+The early `card-styles` prototype screen compares the same session graph in three treatments: no container, an amber filled block, and a white card with a 2px `#111111` outline and hard `8px 8px 0 #111111` shadow. No container is the default. Only the decision proof uses the outlined treatment, including in dark mode. Essential graph marks and focus indicators keep their contrasting strokes.
 
 | Token | Use in Meterkat |
 | --- | --- |
-| Amber `#FFB000` | Product colour. Filled meter segments, primary button backgrounds, selected chips, and app-icon tile. Black text on amber. Never amber text on white. |
-| Black `#111111` | Light-mode text, meter outlines, ticks, and signature. Dark-mode ground. |
+| Amber `#FFB000` | Product colour. Graph accents where contrast permits, primary buttons, selected chips, necessary stat or alert surfaces, and app-icon tile. Black text on amber. Never amber text on white. |
+| Black `#111111` | Light-mode text, graph strokes on amber, the outlined-card proof, and signature. Dark-mode ground. |
 | Cobalt `#1F35C9` | Light-mode links and keyboard focus where contrast passes. Underline links. On dark ground use a white focus outline and white link text instead. |
 | Pink `#FF2E88` | The brand ring and the small "made by Sahil" stamp. It is not an extra usage warning colour. Use black text inside a pink-filled stamp. |
 | Lime `#C6E33A` | Optional filled "Connected" chip with black text. Never lime text on white. Use sparingly so amber remains dominant. |
 
-Provider names and logos identify providers. Existing multicolour usage bars become amber with black or white labels. Keep official provider logo artwork recognisable; do not recolour a logo into a new unofficial mark. Replace coloured provider headings with neutral text. Preserve old display preferences or migrate them explicitly; never silently reset a user's selected provider or used/remaining mode.
+Provider names and logos identify providers. Existing window charts sit directly on the content ground with contrasting strokes and readable labels. The redesign removes usage progress bars. Keep official provider logo artwork recognisable; do not recolour a logo into a new unofficial mark. Replace coloured provider headings with neutral text. Preserve old display preferences or migrate them explicitly; never silently reset a user's selected provider or used/remaining mode.
 
 Use a short hand-drawn line under the Meterkat title on onboarding and About. Put the pink ring beside the creator stamp there. The beta stage is a luggage-shaped tag with a punched hole. Its text says "Beta" in regular Archivo; Gochi Hand can add a short note such as "still tuning". Keep the hole decorative and hide decorative marks from assistive technology. Do not repeat stamps in every provider row.
 
@@ -52,7 +64,7 @@ These are proposed base sizes, in pt on Apple platforms and sp on Android. They 
 
 | Role | Phone | Mac window / popover | Watch app | Widget |
 | --- | --- | --- | --- | --- |
-| Primary percentage, Archivo 900, width 62 | 64 | 64 / 40 | 36 | 36 small; 44 medium or large |
+| Window percentage, Archivo 900, width 62 | 32 on the graph list; 56 in details | 32 / 32 | 36 | 36 small; 44 medium or large |
 | Screen heading, same display face | 32 | 32 / 24 | 24 | 20 when space permits |
 | Section heading, Archivo regular | 20 | 18 / 15 | 17 | 16 |
 | UI body, Archivo regular | 17 | 14 / 13 | 16 | 14 |
@@ -63,15 +75,25 @@ OS-owned menus, navigation chrome, complication text, and permission dialogs ret
 
 Use an 8-unit spacing rhythm: 16-unit phone margins, 24-unit major section gaps, and 8-unit label gaps. Start the Mac popover at its existing 320 pt width. Confirm it with large text before changing its width. Corners and control sizes follow the platform; the luggage tag is the one deliberately unusual shape.
 
-### One number and one instrument
+### Every limit gets a graph
 
-Each selected usage window has one primary value, for example `68% used`, with provider and actual window label above it. Do not sum allowances across providers or assume every provider has a five-hour window. Honour used/remaining mode in the value, meter, legend, and spoken label together.
+Show every reported window of the selected provider on the main Usage screen: session, weekly, and model-specific limits. Each has its own labelled number and graph at equal visual priority. Do not hide other windows behind compact percentage-only rows or require a tap to see their history. Vertical scrolling is acceptable. Do not sum allowances or assume every provider has a five-hour window.
 
-Below the number, show a ten-segment horizontal meter with a continuous fill inside partially filled segments. Place an elapsed-time tick on the same scale when the window has a known duration and reset. This distinguishes quota consumption from time elapsed. Outline amber fill in black on white because amber alone has insufficient contrast. On dark ground, use amber segments and white ticks. Clamp the drawing to the track, but show a reported value above 100% honestly in text.
+Remove segmented meters and other usage progress bars. The graph is the usage instrument. Use a continuous actual-history line with no smoothing, a dashed projection, and a dotted even-pace reference with a text legend. Uncontained graphs use black strokes on white and white strokes on black. A necessary amber stat surface uses black strokes and text in both themes. Show reported values above 100% honestly and expand the graph scale to include them. A missing history shows "Not enough history", never a fabricated trend or zero reading.
 
-A small history chart sits below the meter on the selected phone or desktop window. Use amber fill with a contrasting actual-value stroke, a dashed projection, and a labelled even-pace line. Avoid smoothing that invents data. The expanded detail retains the existing history and prediction explanation. Show "Not enough history" when appropriate; never draw a fictional trend. Widgets and watches omit the chart when their data or space cannot support it.
+Place one Remaining / Used switch above the limit list. It changes every window's value, graph, axes, prediction, and accessibility summary together. Preserve that setting across provider changes, drawer presentation, refresh, and navigation. Reuse the existing shared `barMode` setting during implementation. Removing the saved bars renderer needs an explicit migration to graphs while preserving the selected provider and value mode; do not silently reset other preferences.
 
-Use one status pill per instrument: "On pace", "Ahead of pace", "Limit reached", "Cached", or "Unavailable". Derive pace from existing calculations rather than inventing thresholds for the redesign. An error or cached state takes priority over a pace claim. Add text and an icon or pattern so colour never carries meaning alone. Reset time and last-updated age remain visible.
+Tapping any limit or the next-limit notice opens a native bottom sheet or drawer over the current Usage screen. Keep reset time, current versus even pace, recorded history, freshness, and the existing prediction explanation there. Done, Escape, and native dismissal return to the same provider, scroll position, and mode. Detail presentations never push a new page. The prototype's indexed drawer routes are screenshot entry points that render the dashboard underneath the drawer.
+
+Keep the existing next-limit warning only when the current calculation warrants it. Use a filled alert without a coloured left stripe. State the provider and window. Keep freshness and a short reset summary readable on the main graph cards; the drawer contains the fuller explanation. Cached or unavailable data takes priority over a pace claim. Use text and graph patterns so colour never carries meaning alone.
+
+Widgets, watch apps, complications, and tiles keep readable values where recorded history or space does not support a graph. Do not invent a chart or add networking for decoration. Native circular gauges are platform exceptions, not segmented progress bars.
+
+### Actions and detail presentation
+
+Pin Back, Next, Continue, Save, Cancel, and Done controls to a stable bottom action area outside the screen's scrolling content. Keep the existing provider selector and Usage/Settings tabs pinned at the bottom of Usage. Sheets have their own pinned Done action. The safe area remains clear and focused controls stay reachable at large text sizes.
+
+If an existing list allows reordering, keep its drag handle and native gesture. Never replace it with up and down arrows or add a new reorder system just for the redesign. Provider selection is a selection action, not reordering.
 
 ### Dark mode, contrast, and access
 
@@ -96,41 +118,41 @@ Give each instrument a combined spoken summary, for example "Claude, weekly limi
 
 ### Motion
 
-Animate a user-triggered meter update or number flip for 300–500 ms. A beta tag may swing once when onboarding finishes. Keep the surrounding layout still. Do not replay flourishes on background refresh, shift controls under a pointer, or animate a countdown every second. Reduced motion uses an immediate change or short opacity transition. Widgets, complications, tiles, and always-on screens use static states and platform refresh budgets.
+Animate a user-triggered graph mode change or number flip for 300–500 ms. A beta tag may swing once when onboarding finishes. Keep the surrounding layout still. Do not replay flourishes on background refresh, shift controls under a pointer, or animate a countdown every second. Reduced motion uses an immediate change or short opacity transition. Widgets, complications, tiles, and always-on screens use static states and platform refresh budgets.
 
 ## Proposed screens by platform
 
 ### macOS menu bar and window
 
-Keep the compact usage stacks and combined/separate setting for existing users. Add the new gauge as the app-identification glyph and as the empty-state icon. Do not replace a useful live usage stack with a decorative app tile. The menu-bar version is monochrome and contains no "S." stamp.
+Keep useful live quota information and the combined/separate setting for existing users. Use compact numeric readouts in the prototype instead of progress-bar stacks. Add the new gauge as the app-identification glyph and as the empty-state icon. Do not replace useful live quota information with a decorative app tile. The menu-bar version is monochrome and contains no "S." stamp.
 
-In the popover, use a 24 pt display title, a labelled connection pill, then a 40 pt primary number for the selected provider window. Other windows stay compact rows. A click opens the existing graph or detail. A provider change preserves scroll position where possible; background refresh never changes the selection. Keep refresh, open-window, and Settings actions reachable in a fixed footer, plus the existing offline/start-companion recovery.
+In the popover, use a 24 pt display title, a labelled connection pill, the shared Remaining / Used switch, and a graph for each reported window. Clicking a limit opens its detail drawer over the popover. A provider change preserves scroll position where possible; background refresh never changes the selection. Keep refresh, open-window, and Settings actions reachable in a fixed footer, plus the existing offline/start-companion recovery.
 
-The main window expands the same instrument to 64 pt and provides the small chart. Other providers, cost estimates, product breakdown, and machine management remain available below or through their existing destinations. Do not present API-rate cost as actual billed spend. Use the shared About and Settings structure below, with Mac-only companion and menu-bar controls.
+The main window lists all selected-provider limit graphs with their labelled values and the shared mode switch. Other providers, cost estimates, product breakdown, and machine management remain available below or through their existing destinations. Do not present API-rate cost as actual billed spend. Use the shared About and Settings structure below, with Mac-only companion and menu-bar controls.
 
 Retain AppKit status items, native menus, keyboard shortcuts, window behaviour, login-item controls, and macOS Settings access. Use exact white or black in owned content; let macOS draw window frames and menu materials.
 
 ### iPhone
 
-Keep Usage and Settings tabs and the provider selector. Usage shows provider name and window label, one 64 pt percentage, the segmented meter, reset time, one status pill, and a compact chart. Other windows are 20 pt summaries that open the existing full detail sheet. Keep the next-limit notice above the instrument only when the existing projection warrants it. Make the provider and window explicit in the notice.
+Keep Usage and Settings tabs and the pinned provider selector. Usage shows the provider, the shared Remaining / Used switch, and a graph with its value for every reported session, weekly, and model limit. No progress bars or percentage-only secondary-window rows remain. Tapping a graph opens the existing detail-sheet interaction with reset, pace, history, and prediction information. Keep the next-limit notice above the graphs only when the existing projection warrants it. Make the provider and window explicit in the notice.
 
-Keep pull-to-refresh, the refresh button, navigation stacks, safe areas, native sheets, scanner permissions, sharing, pairing confirmation, and biometric prompts. The UI must preserve the existing fold-avoidance behaviour without redesigning hardware-specific navigation here. Allow a narrow layout to stack meter and labels. Sample data has a persistent text label on every relevant screen; it never implies a live connection.
+Keep pull-to-refresh, the refresh button, navigation stacks, safe areas, native sheets, scanner permissions, sharing, pairing confirmation, and biometric prompts. The UI must preserve the existing fold-avoidance behaviour without redesigning hardware-specific navigation here. Allow a narrow layout to stack graph labels and values. Sample data has a persistent text label on every relevant screen; it never implies a live connection.
 
 Onboarding uses the shared sequence below. All content grounds become white or black, including owned Settings content. Amber buttons have black labels; plain links are cobalt on white and white on dark.
 
 ### Apple Watch
 
-Keep the provider list and detail navigation. Give the selected provider's first instrument a 36 pt value and a short amber segmented meter. Keep other providers as compact rows; show every window in provider detail. Do not add a phone-sized history chart. The status row includes sync age, sample-data status, or "Open Meterkat on iPhone" as appropriate.
+Keep the provider list. Details open over it rather than pushing a replacement page. Give the selected provider's first instrument a 36 pt value without a segmented progress bar. Keep other providers as compact rows; show every window in provider detail. Do not add a phone-sized history chart. The status row includes sync age, sample-data status, or "Open Meterkat on iPhone" as appropriate.
 
 Use white text on `#111111` in owned app content. Preserve Digital Crown scrolling, native navigation and focus behaviour, and the phone-sync model. Keep About to name, version, and creator text, with fuller help on the phone. Watch settings contain only applicable options, not disabled copies of phone controls. Complications follow the widget rules below.
 
 ### Android phone and Wear OS
 
-The phone uses the same content order, type scale, amber meters, status pills, and shared screen copy as iPhone. Keep Compose, Material navigation, predictive back, system insets, native switches, scanner and permission flows, biometric protection, updater, and device revocation. Use native sheets for details. Preserve saved bars/graphs and used/remaining preferences; the branded segmented treatment is the bars renderer.
+The phone uses the same all-window graphs, shared Remaining / Used switch, uncontained content, and bottom drawers as iPhone. Keep Compose, Material navigation, predictive back, system insets, native switches, scanner and permission flows, biometric protection, updater, and device revocation. Use native sheets for details. Migrate the old bars renderer explicitly to graphs, preserving the shared used/remaining preference and provider selection.
 
 Propose the fixed brand palette as the default. If wallpaper-based colours remain an option, label it "Use system colours" and explain that the option changes app accents. Keep primary data instruments amber where the user has not explicitly chosen system recolouring. This preference decision needs Sahil's agreement because a current display option exists.
 
-Wear OS uses the Watch type scale, dark ground, and one primary amber instrument. Keep phone attachment, cached-state messages, round-screen insets, rotary scrolling, tile selection, complications, and update recovery. The tile shows one chosen window with a value, short meter, reset, and timestamp or cached label. It does not run a looping dial animation. Use system typography in tile and complication layouts where custom-font support is insufficient.
+Wear OS uses the Watch type scale, dark ground, and one primary usage value without a progress bar. Keep phone attachment, cached-state messages, round-screen insets, rotary scrolling, tile selection, complications, and update recovery. The tile shows one chosen window with a value, reset, and timestamp or cached label. It does not run a looping dial animation. Use system typography in tile and complication layouts where custom-font support is insufficient.
 
 ### Home Assistant
 
@@ -142,15 +164,15 @@ Offer a documented dashboard recipe later: a native gauge for one selected used 
 
 | Placement | Proposed treatment and native exception |
 | --- | --- |
-| Apple small Usage Limit | One 36 pt number, a segmented meter, provider/window label, and reset or cache age. No chart. |
+| Apple small Usage Limit | One 36 pt number, provider/window label, and reset or cache age. No progress bar or invented chart. |
 | Apple small Provider Limits | One leading number with compact remaining-window rows. Never hide which window owns the leading value. |
-| Apple medium Usage Overview | One selected primary number, compact other-provider meters, and a small chart only if layout and available history allow it. |
+| Apple medium Usage Overview | One selected primary number, compact other-provider values, and a small chart only if layout and available history allow it. |
 | Apple large All Limits | Primary instrument and a compact list of all windows with reset times. Preserve access to every provider. |
-| iPhone accessories | Circular gauge, rectangular labelled meter, or inline value and reset. Use system tinting, typography, and background. No stamp, hand note, or forced amber. |
-| Watch complications | Preserve circular, corner, rectangular, and inline families and intent selection. Use a static gauge or meter appropriate to the family, with spoken units. Respect the watch-face tint and always-on rendering. |
+| iPhone accessories | Circular gauge, rectangular labelled value, or inline value and reset. Use system tinting, typography, and background. No stamp, hand note, or forced amber. |
+| Watch complications | Preserve circular, corner, rectangular, and inline families and intent selection. Use a native static gauge or labelled value appropriate to the family, with spoken units. Respect the watch-face tint and always-on rendering. |
 | macOS widgets | Reuse the Apple home-widget design and shared views. Respect desktop vibrancy and the user's monochrome/tinted mode. Keep the configured window and deep link. |
-| Android home widgets | Keep all four existing widget identities, resizing, and configuration. Use one primary number with amber meter artwork, white or black ground in full-colour mode, readable fallback text, and refresh/configuration actions. Custom type may need static numeric artwork; keep live text for accessibility and never rasterise the whole widget. |
-| Wear tile and complications | Compact value, short meter, and explicit provider/window. Honour system colour and ambient limits. Keep phone-sync freshness visible. |
+| Android home widgets | Keep all four existing widget identities, resizing, and configuration. Use one primary number without a progress bar, white or black ground in full-colour mode, readable fallback text, and refresh/configuration actions. An amber block is optional only when the primary stat needs a surface. Custom type may need static numeric artwork; keep live text for accessibility and never rasterise the whole widget. |
+| Wear tile and complications | Compact value and explicit provider/window, without a progress bar. Honour system colour and ambient limits. Keep phone-sync freshness visible. |
 
 No extension displays a fake chart if its stored payload lacks history. Do not add networking or expand watch payloads just to decorate a widget. Background refresh and OS tinting take priority over exact colour matching.
 
@@ -174,7 +196,7 @@ Settings uses this order on phone and desktop:
 | --- | --- |
 | Connection | Clients or machines, default client, pairing, routes, status, last update, and device management. Mac also has companion install/start/update controls. |
 | Providers and alerts | Provider visibility, per-provider notifications, and current account status. Preserve existing alert semantics. |
-| Appearance and usage | Used or remaining, bars or graphs, supported theme preference, and widget guidance. Mac adds menu-bar visibility, combined/separate, and logo/colour options. |
+| Appearance and usage | The shared Remaining / Used graph mode, supported theme preference, and widget guidance. Mac adds menu-bar visibility, combined/separate readouts, and logo/colour options. |
 | Platform | Mac login behaviour; Android update and biometric controls; phone-specific notification permissions. Show only supported rows. |
 | Help and About | Setup guide, sample data, skill export, privacy, support, versions, and About. |
 
@@ -230,9 +252,9 @@ Use a state matrix across affected screens: live, loading, offline with cache, s
 
 ## Decisions for Sahil and risks
 
-The proposed defaults are amber instruments, white/black owned content, a gauge tile with "S.", and native navigation. Before implementation, Sahil needs to agree:
+The revised defaults are all-window graphs, uncontained content by default, white/black owned content, a gauge tile with "S.", and the existing navigation with bottom drawers for details. Before implementation, Sahil needs to agree:
 
-- The single-primary-number hierarchy and segmented meter, including compact rows for other windows.
+- The graph for every limit, one shared Remaining / Used switch, and bottom-drawer details, as requested in the review. Compare the uncontained, filled, and outlined treatments on the early prototype decision screen.
 - Shared About/Settings order and how the creator marks appear.
 - Whether Android keeps its optional system-colour setting.
 - Icon artwork, dark variant, and optical treatment of "S." on Watch.
@@ -242,10 +264,10 @@ The proposed defaults are amber instruments, white/black owned content, a gauge 
 | Risk | Response and evidence needed |
 | --- | --- |
 | Dense percentages and condensed type become hard to read | Proof real provider labels and three-digit values with Archivo at 62%. Test at large text sizes; use regular width when required. Font rendering and bundled file support are unproven until implementation. |
-| Amber disappears on white; pink looks like an alert | Use contrasting meter outlines and black button text. Reserve pink for authorship. Test rendered contrast, not just palette swatches. |
-| A single number hides a more urgent allowance | Keep the next-limit notice and all-window rows. Always label the primary provider/window. Do not auto-switch selection during refresh. |
+| Amber disappears on white; pink looks like an alert | Use contrasting graph strokes on the content ground and black text on necessary amber surfaces. Reserve pink for authorship. Test rendered contrast, not just palette swatches. |
+| A more urgent allowance is overlooked | Keep the next-limit notice and a visible graph for every reported window. Always label the provider and window. Do not auto-switch selection during refresh. |
 | New styling changes the meaning of used, remaining, or pace | Reuse existing calculations, reset times, and prediction uncertainty. Test both modes and unavailable data against the same fixtures. |
-| Custom fonts or artwork fail in widgets and tiles | Keep native text fallbacks, static meters, spoken summaries, and current timeline budgets. No new polling to support animation. |
+| Custom fonts or artwork fail in widgets and tiles | Keep native text fallbacks, static values or supported native gauges, spoken summaries, and current timeline budgets. No new polling to support animation. |
 | Tiny "S." clips or becomes noise | Review circular and adaptive masks at actual size. Obtain approval for any simplified optical variant. The approved master exists; platform optical adjustments still need review. |
 | Shared screens drift across apps | Keep the information order and component specification stable, then apply separately in each app's repo. No cross-repo implementation is part of this task. |
 | HA cannot match app typography and geometry | Accept native forms and user themes. Ship brand assets and a native card recipe; seek separate approval for a custom card. |

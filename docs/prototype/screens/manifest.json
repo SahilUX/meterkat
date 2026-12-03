@@ -11,27 +11,27 @@
   "screens": [
     {
       "id": "usage",
-      "title": "iPhone / Usage"
+      "title": "iPhone / Every limit graph"
+    },
+    {
+      "id": "card-styles",
+      "title": "Decision / Three content treatments"
     },
     {
       "id": "remaining",
-      "title": "iPhone / Remaining mode"
-    },
-    {
-      "id": "detail",
-      "title": "iPhone / Window detail"
+      "title": "iPhone / All graphs remaining"
     },
     {
       "id": "openai",
-      "title": "OpenAI / Provider selection"
+      "title": "OpenAI / Provider graphs"
     },
     {
       "id": "copilot",
-      "title": "Copilot / Provider selection"
+      "title": "Copilot / Provider graphs"
     },
     {
       "id": "openrouter",
-      "title": "OpenRouter / Provider selection"
+      "title": "OpenRouter / Provider graphs"
     },
     {
       "id": "settings",
@@ -43,7 +43,7 @@
     },
     {
       "id": "appearance",
-      "title": "Appearance / Display controls"
+      "title": "Appearance / Shared graph mode"
     },
     {
       "id": "connection",
@@ -155,11 +155,11 @@
     },
     {
       "id": "android",
-      "title": "Android / Brand palette"
+      "title": "Android / All limit graphs"
     },
     {
       "id": "android-system",
-      "title": "Android / System colours on"
+      "title": "Android / System-colour graphs"
     },
     {
       "id": "android-settings",
@@ -167,11 +167,11 @@
     },
     {
       "id": "mac-menu",
-      "title": "Mac / Menu bar and popover"
+      "title": "Mac / Graph popover"
     },
     {
       "id": "mac-window",
-      "title": "Mac / Main window"
+      "title": "Mac / All limit graphs"
     },
     {
       "id": "mac-cost",
@@ -266,12 +266,28 @@
       "title": "Review / Phase order"
     },
     {
+      "id": "detail",
+      "title": "Claude / Session limit drawer"
+    },
+    {
       "id": "detail-weekly",
-      "title": "iPhone / Weekly limit detail"
+      "title": "Claude / Weekly limit drawer"
     },
     {
       "id": "detail-sonnet",
-      "title": "iPhone / Sonnet weekly detail"
+      "title": "Claude / Sonnet weekly drawer"
+    },
+    {
+      "id": "detail-openai",
+      "title": "OpenAI / Weekly limit drawer"
+    },
+    {
+      "id": "detail-copilot",
+      "title": "Copilot / Premium requests drawer"
+    },
+    {
+      "id": "detail-openrouter",
+      "title": "OpenRouter / Monthly budget drawer"
     }
   ]
 }
