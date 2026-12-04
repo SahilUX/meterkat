@@ -321,6 +321,7 @@ struct ProviderSection: View {
                     .background(Capsule().fill(tint.opacity(0.15)))
                     .foregroundStyle(tint)
             }
+            if provider.isUntested { UntestedBadge() }
         }
     }
 

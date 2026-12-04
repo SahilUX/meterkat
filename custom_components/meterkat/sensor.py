@@ -88,6 +88,7 @@ class StatusSensor(MeterkatEntity, SensorEntity):
         return {
             "plan": provider.get("plan"),
             "plan_name": provider.get("planName"),
+            "untested": bool(provider.get("untested")),
             "error": provider.get("error"),
             "stale": bool(provider.get("stale")),
             "fetched_at": provider.get("fetchedAt"),

@@ -248,7 +248,10 @@ private fun ProviderRow(
     ) {
         ProviderMark(id, 36)
         Column(Modifier.weight(1f)) {
-            Text(name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                if (provider?.untested == true) UntestedBadge()
+            }
             Text(
                 status,
                 style = MaterialTheme.typography.bodySmall,
