@@ -1,10 +1,12 @@
 # Meterkat redesign, 2026
 
-Status: revised after Sahil's third visual review, 4 December 2026. Card treatment remains a visual decision; app implementation still needs an explicit go.
+This redesign is a steer for the lead, not a spec. Use the recommended default on each decision tag and polish beyond the prototype. Earlier visual treatments are recommendations, not a requirement to reproduce the prototype. The Mac all-provider requirement below is mandatory.
+
+Status: design steer updated after Sahil's review, 5 December 2026. App implementation and builds still need an explicit go.
 
 This proposal brings Meterkat's apps into Sahil's personal brand. Meterkat owns amber. The same typography, signature marks, and shared screens must make its authorship recognisable beside his other apps.
 
-**No implementation or app build starts until Sahil agrees this design and explicitly says go.** Approval of this document alone does not authorise a build. This PR contains this proposal and a clickable design prototype at `docs/prototype/index.html`, with screen exports in `docs/prototype/screens/`. It does not change app behaviour or schedule a release.
+**Merging this PR authorises design documentation only. App implementation and builds still require Sahil's explicit go.** Do not wait for another decision-tag review once implementation is authorised; use the recommended defaults and the lead's judgment. This PR contains this proposal and a clickable design prototype at `docs/prototype/index.html`, with screen exports in `docs/prototype/screens/`. It does not change app behaviour or schedule a release.
 
 ## Review changes and source baseline
 
@@ -86,7 +88,7 @@ Use an 8-unit spacing rhythm: 16-unit phone margins, 24-unit major section gaps,
 
 ### Every limit gets a graph
 
-Show every reported window of the selected provider on the main Usage screen: session, weekly, and model-specific limits. Each has its own labelled number and graph at equal visual priority. Do not hide other windows behind compact percentage-only rows or require a tap to see their history. Vertical scrolling is acceptable. Do not sum allowances or assume every provider has a five-hour window.
+On phone, show every reported window of the selected provider on the main Usage screen: session, weekly, and model-specific limits. Mac instead shows every enabled provider together, as required below. Each limit has its own labelled number and graph at equal visual priority. Do not hide other windows behind compact percentage-only rows or require a tap to see their history. Vertical scrolling is acceptable. Do not sum allowances or assume every provider has a five-hour window.
 
 Remove segmented meters and other usage progress bars. The graph is the usage instrument. Use a continuous actual-history line with no smoothing, a dashed projection, and a dotted even-pace reference with a text legend. Uncontained graphs use black strokes on white and white strokes on black. Graph-led content never gains a filled stat surface. The comparison screen is the sole graph-container exception. Show reported values above 100% honestly and expand the graph scale to include them. A missing history shows "Not enough history", never a fabricated trend or zero reading.
 
@@ -137,11 +139,13 @@ Animate a user-triggered graph mode change or number flip for 300–500 ms. A be
 
 ### macOS menu bar and window
 
+**Hard requirement from Sahil, 5 December 2026: both the Mac popover and main window show all enabled providers at once. No per-provider tabs or exclusive provider selector.** Users must be able to compare providers without switching tabs. Show each provider's reported limits and freshness or unavailable status together; scrolling is acceptable when needed. The prototype's Mac provider tabs are superseded and are not an implementation reference.
+
 Keep useful live quota information and the combined/separate setting for existing users. Use compact numeric readouts in the prototype instead of progress-bar stacks. Add the new gauge as the app-identification glyph and as the empty-state icon. Do not replace useful live quota information with a decorative app tile. The menu-bar version is monochrome and contains no "S." stamp.
 
-In the popover, use a 24 pt display title, a labelled connection pill, the Settings value preference, and a graph for each reported window. Clicking a limit opens its detail drawer over the popover. A provider change preserves scroll position where possible; background refresh never changes the selection. Keep refresh, open-window, and Settings actions reachable in a fixed footer, plus the existing offline/start-companion recovery.
+In the popover, use a 24 pt display title, a labelled connection pill, the Settings value preference, and a graph for each reported window. Clicking a limit opens its detail drawer over the popover. Keep provider groups in a stable order and preserve scroll position on background refresh. Keep refresh, open-window, and Settings actions reachable in a fixed footer, plus the existing offline/start-companion recovery.
 
-The main window lists all selected-provider limit graphs with their labelled values, using the value preference from Settings. Other providers and machine management remain reachable. An API costs and tokens button opens a separate drawer containing monetary and token figures and their history; plan-limit drawers contain only allowance details. Do not present API-rate cost as actual billed spend. Use the shared About and Settings structure below, with Mac-only companion and menu-bar controls.
+The main window lists all enabled providers and their limit graphs together, using the value preference from Settings. Machine management remains reachable. An API costs and tokens button opens a separate drawer containing monetary and token figures and their history; plan-limit drawers contain only allowance details. Do not present API-rate cost as actual billed spend. Use the shared About and Settings structure below, with Mac-only companion and menu-bar controls.
 
 Retain AppKit status items, native menus, keyboard shortcuts, window behaviour, login-item controls, and macOS Settings access. Use exact white or black in owned content; let macOS draw window frames and menu materials.
 
@@ -252,7 +256,7 @@ An agent-hour is one hour of active implementation, review, or test work. These 
 
 | Phase | Proposed work and exit evidence | Agent-hours |
 | --- | --- | --- |
-| 0. Agree the design | Sahil reviews this document, resolves the decisions below, and reviews the approved gauge in context. Record agreement, then wait for his explicit go before implementation or builds. | 3–5 |
+| 0. Agree the design | Use this steer and the recommended defaults below. Polish the implementation rather than copying the prototype. Wait for an explicit implementation go; individual decision tags do not need another approval round. | 3–5 |
 | 1. Prove the visual system | After go, create tokens, licensed font assets, component proofs, icon exports, and the shared-screen specification. Review light/dark, large text, condensed numerals, and monochrome proofs before broad adoption. | 8–12 |
 | 2. macOS | Menu-bar glyph and existing stacks, popover, main window, Settings/About, and local setup. Native build and keyboard/accessibility checks. | 12–18 |
 | 3. iPhone | Usage instrument and details, provider selection, shared screens, onboarding, pairing, alerts, and sample states. Build and SharedTests, then simulator checks. | 14–20 |
@@ -268,16 +272,18 @@ For approved implementation, run the repository's applicable real paths: compani
 
 Use a state matrix across affected screens: live, loading, offline with cache, stale provider, signed out, no plan, no windows, no history, reached limit, reset passed, sample data, and long labels. Include 0%, 100%, reported values above 100%, and both used/remaining modes. Test refresh without focus loss and preference continuity across an app update. Acceptance requires readable data in full colour and monochrome, not just a polished happy-path screen.
 
-## Decisions for Sahil and risks
+## Recommended defaults and risks
 
-The revised defaults are all-window graphs, uncontained content by default, white/black owned content, a gauge tile with "S.", and the existing navigation with bottom drawers for details. Before implementation, Sahil needs to agree:
+Take the recommended default on each decision tag and improve the finish beyond the prototype. These defaults guide the lead once implementation is authorised; they do not require another round of design sign-off.
 
-- The graph for every limit, one shared Remaining / Used preference in Settings, and bottom-drawer details, as requested in the review. Compare the uncontained, filled, and outlined treatments on the early prototype decision screen.
-- Standard About contents and Settings placement, plus the Ziina row placement on non-iOS platforms. iOS must never include Ziina. Creator attribution links to Sahil's site in normal type.
-- Whether Android keeps its optional system-colour setting.
-- Icon artwork, dark variant, and optical treatment of "S." on Watch.
-- The platform-native exceptions for HA, OS-tinted widgets, complications, menu bars, and system chrome.
-- The phase order and available effort. Approval of these choices still needs an explicit go before building.
+- Provider layout: all enabled providers together in both Mac popover and window, with no provider tabs. This is Sahil's hard requirement. Phone may keep its provider selector.
+- Usage and card treatment: graphs for limits, Used/Remaining in Settings, separate API costs and tokens drawer, and no containers on graph or image tiles. Choose the uncontained option on the card comparison.
+- About: the standard contents reached from Settings. Place Ziina after the standard rows on supported non-iOS platforms and omit it in iOS.
+- Android colours: keep the existing optional system-colour preference, with the brand palette as the default for new users.
+- Icon: use the approved amber master in both themes. Keep native optical adjustments small and prove their legibility instead of adding a new dark variant.
+- Platform exceptions: prefer native navigation, system chrome, widget tinting, complications, and HA controls where those improve usability.
+- Updates: prefer one clear update-ready message and one confirmation for app and companion, with separate component status and recovery. Prove the update mechanics during implementation.
+- Phase order and effort: use the proposed sequence as a starting point and adjust it as implementation reveals better choices. The estimates are planning guidance, not a fixed scope.
 
 | Risk | Response and evidence needed |
 | --- | --- |
