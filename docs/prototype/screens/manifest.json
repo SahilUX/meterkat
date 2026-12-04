@@ -1,317 +1,739 @@
 {
-  "viewport": {
-    "width": 390,
-    "height": 844
-  },
   "scale": 2,
   "themes": [
     "light",
     "dark"
   ],
+  "defaultDevice": "mac",
   "screens": [
     {
       "id": "usage",
-      "title": "iPhone / Every limit graph"
+      "title": "iPhone / Every limit graph",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "card-styles",
-      "title": "Decision / Three content treatments"
+      "title": "Decision / Three content treatments",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "remaining",
-      "title": "iPhone / All graphs remaining"
+      "title": "iPhone / All graphs remaining",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "openai",
-      "title": "OpenAI / Provider graphs"
+      "title": "OpenAI / Provider graphs",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "copilot",
-      "title": "Copilot / Provider graphs"
+      "title": "Copilot / Provider graphs",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "openrouter",
-      "title": "OpenRouter / Provider graphs"
+      "title": "OpenRouter / Provider graphs",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "settings",
-      "title": "Settings / Shared order"
+      "title": "Settings / Shared order",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "about",
-      "title": "About / iOS standard contents"
+      "title": "About / iOS standard contents",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "appearance",
-      "title": "Appearance / Shared graph mode"
+      "title": "Appearance / Shared graph mode",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "connection",
-      "title": "Connection / Clients and routes"
+      "title": "Connection / Clients and routes",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "devices",
-      "title": "Connection / Device management"
+      "title": "Connection / Device management",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "revoke",
-      "title": "Connection / Revoke confirmation"
+      "title": "Connection / Revoke confirmation",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "providers",
-      "title": "Providers / Accounts"
+      "title": "Providers / Accounts",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "alerts",
-      "title": "Providers / Alerts"
+      "title": "Providers / Alerts",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "support",
-      "title": "Help / Support and export"
+      "title": "Help / Support and export",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "credits",
-      "title": "About / Source and acknowledgements"
+      "title": "About / Source and acknowledgements",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "welcome",
-      "title": "Onboarding / Introduce"
+      "title": "Onboarding / Introduce",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "privacy",
-      "title": "Onboarding / Where data stays"
+      "title": "Onboarding / Where data stays",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "setup",
-      "title": "Onboarding / Choose companion"
+      "title": "Onboarding / Choose companion",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "pair",
-      "title": "Onboarding / Pair confirmation"
+      "title": "Onboarding / Pair confirmation",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "first-reading",
-      "title": "Onboarding / First reading"
+      "title": "Onboarding / First reading",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "live",
-      "title": "State / Live reading"
+      "title": "State / Live reading",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "loading",
-      "title": "State / Loading"
+      "title": "State / Loading",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "cached",
-      "title": "State / Offline with cache"
+      "title": "State / Offline with cache",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "stale",
-      "title": "State / Stale provider"
+      "title": "State / Stale provider",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "signed-out",
-      "title": "State / Signed out"
+      "title": "State / Signed out",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "no-plan",
-      "title": "State / No plan"
+      "title": "State / No plan",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "no-windows",
-      "title": "State / No windows"
+      "title": "State / No windows",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "no-history",
-      "title": "State / No history"
+      "title": "State / No history",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "limit",
-      "title": "State / Limit reached"
+      "title": "State / Limit reached",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "reset-passed",
-      "title": "State / Reset passed"
+      "title": "State / Reset passed",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "sample",
-      "title": "State / Sample data"
+      "title": "State / Sample data",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "zero",
-      "title": "State / Zero usage"
+      "title": "State / Zero usage",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "over-limit",
-      "title": "State / Above the limit"
+      "title": "State / Above the limit",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "long-label",
-      "title": "State / Long provider and window names"
+      "title": "State / Long provider and window names",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "states",
-      "title": "Review / State matrix"
+      "title": "Review / State matrix",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "android",
-      "title": "Android / All limit graphs"
+      "title": "Android / All limit graphs",
+      "device": "android",
+      "viewport": {
+        "width": 412,
+        "height": 860
+      }
     },
     {
       "id": "android-system",
-      "title": "Android / System-colour graphs"
+      "title": "Android / System-colour graphs",
+      "device": "android",
+      "viewport": {
+        "width": 412,
+        "height": 860
+      }
     },
     {
       "id": "android-settings",
-      "title": "Android / Platform settings"
+      "title": "Android / Platform settings",
+      "device": "android",
+      "viewport": {
+        "width": 412,
+        "height": 860
+      }
     },
     {
       "id": "mac-menu",
-      "title": "Mac / Graph popover"
+      "title": "Mac / Menu bar popover",
+      "device": "mac",
+      "viewport": {
+        "width": 1100,
+        "height": 760
+      }
     },
     {
       "id": "mac-window",
-      "title": "Mac / All limit graphs"
+      "title": "Mac / All limit graphs",
+      "device": "mac",
+      "viewport": {
+        "width": 1100,
+        "height": 760
+      }
     },
     {
       "id": "mac-cost",
-      "title": "API / Cost and tokens drawer"
+      "title": "API / Cost and tokens drawer",
+      "device": "mac",
+      "viewport": {
+        "width": 1100,
+        "height": 760
+      }
     },
     {
       "id": "mac-settings",
-      "title": "Mac / Settings and setup"
+      "title": "Mac / Settings and setup",
+      "device": "mac",
+      "viewport": {
+        "width": 1100,
+        "height": 760
+      }
     },
     {
       "id": "mac-offline",
-      "title": "Mac / Start-companion recovery"
+      "title": "Mac / Start-companion recovery",
+      "device": "mac",
+      "viewport": {
+        "width": 1100,
+        "height": 760
+      }
     },
     {
       "id": "watch",
-      "title": "Apple Watch / Provider list"
+      "title": "Apple Watch / Provider list",
+      "device": "watch",
+      "viewport": {
+        "width": 260,
+        "height": 340
+      }
     },
     {
       "id": "watch-detail",
-      "title": "Apple Watch / Provider detail"
+      "title": "Apple Watch / Provider detail",
+      "device": "watch",
+      "viewport": {
+        "width": 260,
+        "height": 340
+      }
     },
     {
       "id": "watch-empty",
-      "title": "Apple Watch / Phone sync needed"
+      "title": "Apple Watch / Phone sync needed",
+      "device": "watch",
+      "viewport": {
+        "width": 260,
+        "height": 340
+      }
     },
     {
       "id": "wear",
-      "title": "Wear OS / App and tile"
+      "title": "Wear OS / App and tile",
+      "device": "wear",
+      "viewport": {
+        "width": 320,
+        "height": 320
+      }
     },
     {
       "id": "wear-tile",
-      "title": "Wear OS / Tile"
+      "title": "Wear OS / Tile",
+      "device": "wear",
+      "viewport": {
+        "width": 320,
+        "height": 320
+      }
     },
     {
       "id": "wear-recovery",
-      "title": "Wear OS / Update and attachment"
+      "title": "Wear OS / Update and attachment",
+      "device": "wear",
+      "viewport": {
+        "width": 320,
+        "height": 320
+      }
     },
     {
       "id": "widgets",
-      "title": "Widgets / Family index"
+      "title": "Widgets / Family index",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "widget-small",
-      "title": "Widget / Usage Limit"
+      "title": "Widget / Usage Limit",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "widget-provider",
-      "title": "Widget / Provider Limits"
+      "title": "Widget / Provider Limits",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "widget-medium",
-      "title": "Widget / Usage Overview"
+      "title": "Widget / Usage Overview",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "widget-large",
-      "title": "Widget / All Limits"
+      "title": "Widget / All Limits",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "accessories",
-      "title": "iPhone / Lock-screen accessories"
+      "title": "iPhone / Lock-screen accessories",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "complications",
-      "title": "Watch / Four complication families"
+      "title": "Watch / Four complication families",
+      "device": "watch",
+      "viewport": {
+        "width": 260,
+        "height": 340
+      }
     },
     {
       "id": "widget-mac",
-      "title": "Mac / Tinted desktop widget"
+      "title": "Mac / Tinted desktop widget",
+      "device": "mac",
+      "viewport": {
+        "width": 1100,
+        "height": 760
+      }
     },
     {
       "id": "widget-android",
-      "title": "Android / Home widgets"
+      "title": "Android / Home widgets",
+      "device": "android",
+      "viewport": {
+        "width": 412,
+        "height": 860
+      }
     },
     {
       "id": "widget-config",
-      "title": "Widgets / Configure selection"
+      "title": "Widgets / Configure selection",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "ha",
-      "title": "Home Assistant / Native recipe"
+      "title": "Home Assistant / Native recipe",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "ha-config",
-      "title": "Home Assistant / Native config flow"
+      "title": "Home Assistant / Native config flow",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "icon",
-      "title": "Identity / Approved icon"
+      "title": "Identity / Approved icon",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "plan",
-      "title": "Review / Phase order"
+      "title": "Review / Phase order",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "detail",
-      "title": "Claude / Session limit drawer"
+      "title": "Claude / Session limit drawer",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "detail-weekly",
-      "title": "Claude / Weekly limit drawer"
+      "title": "Claude / Weekly limit drawer",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "detail-sonnet",
-      "title": "Claude / Sonnet weekly drawer"
+      "title": "Claude / Sonnet weekly drawer",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "detail-openai",
-      "title": "OpenAI / Weekly limit drawer"
+      "title": "OpenAI / Weekly limit drawer",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "detail-copilot",
-      "title": "Copilot / Premium requests drawer"
+      "title": "Copilot / Premium requests drawer",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "detail-openrouter",
-      "title": "OpenRouter / Monthly budget drawer"
+      "title": "OpenRouter / Monthly budget drawer",
+      "device": "iphone",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      }
     },
     {
       "id": "about-mac",
-      "title": "About / mac"
+      "title": "About / mac",
+      "device": "mac",
+      "viewport": {
+        "width": 1100,
+        "height": 760
+      }
     },
     {
       "id": "about-android",
-      "title": "About / android"
+      "title": "About / android",
+      "device": "android",
+      "viewport": {
+        "width": 412,
+        "height": 860
+      }
     },
     {
       "id": "about-watch",
-      "title": "About / watch"
+      "title": "About / watch",
+      "device": "watch",
+      "viewport": {
+        "width": 260,
+        "height": 340
+      }
     },
     {
       "id": "about-wear",
-      "title": "About / wear"
+      "title": "About / wear",
+      "device": "wear",
+      "viewport": {
+        "width": 320,
+        "height": 320
+      }
     },
     {
       "id": "watch-settings",
-      "title": "Settings / Watch"
+      "title": "Settings / Watch",
+      "device": "watch",
+      "viewport": {
+        "width": 260,
+        "height": 340
+      }
     },
     {
       "id": "wear-settings",
-      "title": "Settings / Wear"
+      "title": "Settings / Wear",
+      "device": "wear",
+      "viewport": {
+        "width": 320,
+        "height": 320
+      }
+    },
+    {
+      "id": "updates",
+      "title": "Mac / Update ready",
+      "device": "mac",
+      "viewport": {
+        "width": 1100,
+        "height": 760
+      }
+    },
+    {
+      "id": "updates-progress",
+      "title": "Mac / Update progress",
+      "device": "mac",
+      "viewport": {
+        "width": 1100,
+        "height": 760
+      }
+    },
+    {
+      "id": "updates-done",
+      "title": "Mac / Update done",
+      "device": "mac",
+      "viewport": {
+        "width": 1100,
+        "height": 760
+      }
+    },
+    {
+      "id": "updates-partial",
+      "title": "Mac / Update partial",
+      "device": "mac",
+      "viewport": {
+        "width": 1100,
+        "height": 760
+      }
+    },
+    {
+      "id": "updates-error",
+      "title": "Mac / Update error",
+      "device": "mac",
+      "viewport": {
+        "width": 1100,
+        "height": 760
+      }
     }
   ]
 }

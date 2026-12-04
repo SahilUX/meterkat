@@ -14,6 +14,14 @@ Read the existing app before changing an interaction. `App/DashboardView.swift` 
 
 This revision was checked against source on Linux. No iOS runtime or fresh installed-app screenshots were available. Browser proofs validate the design artifact, not the native applications.
 
+## Platform review and unified updates
+
+The prototype opens on Mac and exposes Mac, iPhone, Android, Watch, and Wear OS in a visible segmented device picker. Screen selection does not put other platforms inside a phone. Mac uses an 1100 by 760 desktop canvas: a real menu bar anchors a 360-wide popover, while the main app and Settings occupy desktop windows with title bars and side navigation. Apple Watch uses a 260 by 340 round-rect face; Wear OS uses a 320 by 320 round face. Android has its own status and system-navigation bars. iPhone retains its own frame and home indicator. The owned light content ground stays pure white; dark watch faces and native device chrome are platform exceptions.
+
+On a phone, Fit scales the complete Mac canvas to the viewport. The visible 100% control switches to full-size inspection with horizontal and vertical scrolling. Switching back to Fit restores the complete view. Device controls stay outside the artwork and remain usable at 390 px.
+
+TASK-2026-00459 is a design decision in Mac Updates, reachable from the platform navigation and Settings. The proposed flow presents one update-ready message and one action for both the app and the background companion on this Mac. It shows each component's progress, reconnects after both succeed, and distinguishes download failure from partial success. A partial failure keeps the successful app update and retries only the companion. The ready, progress, complete, partial-failure, and download-failure states are clickable prototype screens with sample versions. One click simulates the update; it never runs an installer or updates a companion. Release-channel support, restart handling, compatibility, and recovery remain implementation decisions to prove after approval.
+
 ## Current apps and constraints
 
 This inventory comes from source inspection, not a fresh device or screenshot audit. Paths below are relative to the repository root. The branch's installed builds may differ. Before implementation, compare approved designs with screenshots from the release being updated.
@@ -220,7 +228,7 @@ Support uses the linked creator name and plain help rows. No paywall is introduc
 
 The approved icon is the existing Meterkat SVG from Sahil's personal site, `public/icons/apps/meterkat.svg`. The prototype embeds that SVG unchanged. It has an amber `#FFB000` rounded tile, a black `#111111` semicircular arc, one needle and a circular hub, no tick marks, and a small handwritten black "S." at bottom-right. Do not substitute the older gauge or add a meerkat, pink ring, beta tag, or signature line.
 
-Keep the approved SVG as the vector master. Its "S." uses an embedded Gochi font. Any platform conversion must preserve the approved appearance. Supply a 1024 × 1024 review PNG and light, dark, and monochrome proofs during approved implementation. Preserve amber for the normal tile in both themes. A black tile with an amber glyph is a separate, unapproved dark alternative. OS-requested tinting may replace those colours. Watch masking and optical changes require a separate proof rather than an unreviewed change to the master.
+Keep the approved SVG as the vector master. Its "S." is outlined vector artwork and needs no embedded font. Any platform conversion must preserve the approved appearance. Supply a 1024 × 1024 review PNG and light, dark, and monochrome proofs during approved implementation. Preserve amber for the normal tile in both themes. A black tile with an amber glyph is a separate, unapproved dark alternative. OS-requested tinting may replace those colours. Watch masking and optical changes require a separate proof rather than an unreviewed change to the master.
 
 The following is an export and inspection checklist. The active SDK and its asset validation decide the required slots at implementation time, particularly for watch sizes.
 
