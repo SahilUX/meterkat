@@ -124,14 +124,14 @@ Each provider has `id`, `name`, `plan`, an optional `planName` (see [Plan names]
 | `claude` | `max` | `rateLimitTier` contains `max_20x` | Ultra |
 | `claude` | `max` | any other `rateLimitTier` (`…_max_5x`) | Max |
 | `claude` | `ultra`, `team`, `enterprise`, `free` | | Ultra, Team, Enterprise, Free |
-| `openai` | `prolite`, `pro`, `promax` | | Pro, Pro (More), Pro (Max) |
+| `openai` | `prolite`, `pro`, `promax` | | Pro Lite, Pro, Pro Max |
 | `openai` | `free`, `go`, `plus`, `team`, `business`, `enterprise` | | Free, Go, Plus, Team, Business, Enterprise |
-| `openai` | `self_serve_business_prolite`, `self_serve_business_usage_based` | | Business (Pro), Business (usage-based) |
+| `openai` | `self_serve_business_prolite`, `self_serve_business_usage_based` | | Business Pro Lite, Business (usage-based) |
 | `openai` | `enterprise_cbp_usage_based`, `edu`, `edu_plus`, `edu_pro` | | Enterprise (usage-based), Edu, Edu Plus, Edu Pro |
 
-`rateLimitTier` comes from Claude Code's stored credentials. The Codex names follow Codex CLI's labels for the Pro tiers.
+`rateLimitTier` comes from Claude Code's stored credentials. The Codex names spell out the `plan_type` id; `pro` stays "Pro", as clients showed it before.
 
-Not every plan has a 5-hour window. Claude Ultra reports only `weekly` and its `weekly_<model>` windows; Codex Pro tiers report only `weekly`. Pro and Max (Claude) and Plus (Codex) report both `five_hour` and `weekly`. Clients list the windows a provider reports and leave out any it doesn't, so a weekly-only plan shows no empty 5-hour row. Where a client shows one headline window, it takes the session window when there is one, else the weekly. An iPhone or Mac widget set to the 5-hour limit shows the provider's nearest window, labelled with that window's own name, when the provider has no session window.
+Not every plan has a 5-hour window. Claude Ultra reports only `weekly` and its `weekly_<model>` windows; Codex Pro tiers report only `weekly`. Pro and Max (Claude) and Plus (Codex) report both `five_hour` and `weekly`. Clients list the windows a provider reports and leave out any it doesn't, so a weekly-only plan shows no empty 5-hour row. Where a client shows one headline window, it takes the session window when there is one, else the weekly. A Claude widget (iPhone, Mac or Android) or Watch complication set to the 5-hour limit shows the weekly limit, labelled as such, when Claude reports no session window (Ultra). Codex widgets already move to the nearest-length window; other providers don't fall back.
 
 ## Providers
 

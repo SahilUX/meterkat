@@ -187,7 +187,7 @@ class WatchUsageLogicTest {
         assertFalse(tile.stale)
     }
 
-    /** Claude Ultra and Codex Pro report no 5-hour window: the weekly leads, then the model window. */
+    /** Claude Ultra and the Codex Pro tiers report no 5-hour window: the weekly leads, then the model window. */
     @Test fun weeklyOnlyPlanLeadsWithTheWeekly() {
         val ultra = provider("claude", "Claude", window("weekly_fable", 9.0), window("weekly", 9.0))
         assertEquals(listOf("weekly", "weekly_fable"), ultra.windows.sortedBy { windowRank(it.id) }.map { it.id })

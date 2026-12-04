@@ -24,7 +24,7 @@ final class PlanNameTests: XCTestCase {
     }
 
     func testPlanNameIsShownAsWritten() throws {
-        XCTAssertEqual(try decodeProvider(#""plan": "promax", "planName": "Pro (Max)","#).planLabel, "Pro (Max)")
+        XCTAssertEqual(try decodeProvider(#""plan": "promax", "planName": "Pro Max","#).planLabel, "Pro Max")
         XCTAssertEqual(try decodeProvider(#""plan": "self_serve_business_usage_based", "planName": "Business (usage-based)","#).planLabel,
                        "Business (usage-based)")
     }

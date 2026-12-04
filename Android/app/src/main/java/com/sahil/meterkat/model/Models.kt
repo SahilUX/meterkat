@@ -27,7 +27,7 @@ data class ProviderUsage(
     val id: String,
     val name: String,
     val plan: String? = null,
-    /** The plan's display name ("Ultra", "Pro (Max)"). Companion 2.5.18+, Claude and Codex only. */
+    /** The plan's display name ("Ultra", "Pro Max"). Companion 2.5.18+, Claude and Codex only. */
     val planName: String? = null,
     val account: String? = null,
     val status: String,
@@ -47,6 +47,15 @@ data class ProviderUsage(
         get() =
             planName?.trim()?.takeIf { it.isNotEmpty() }
                 ?: plan?.takeIf { it.isNotEmpty() }?.replaceFirstChar(Char::uppercase)
+
+    /**
+     * The window a single-limit widget set to [windowId] shows: that window, or for a Claude
+     * 5-hour widget on a plan without a session window (Ultra) the weekly limit, as on iPhone.
+     */
+    fun widgetWindow(windowId: String?): UsageWindow? =
+        windows.find { it.id == windowId }
+            ?: windows.takeIf { id == "claude" && windowId == "five_hour" && it.none { w -> w.kind == "session" } }
+                ?.find { it.id == "weekly" }
 
     val identityKey: String
         get() =

@@ -265,7 +265,7 @@ private fun WidgetContent(
                     else "This account is unavailable. Edit this widget to choose another.",
                 )
             kind == WidgetKind.SINGLE -> {
-                val window = account!!.windows.find { it.id == selection.window }
+                val window = account!!.widgetWindow(selection.window)
                 if (window == null)
                     EmptyWidget(
                         context,

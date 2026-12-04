@@ -150,6 +150,24 @@ final class WatchComplicationTests: XCTestCase {
         XCTAssertEqual(fable.window.id, "weekly_fable")
     }
 
+    func testClaudeFiveHourOnAWeeklyOnlyPlanShowsTheWeekly() throws {
+        // Claude Ultra: no 5-hour window, and Fable is used more than the weekly. The 5-hour
+        // choice shows the weekly, as the Home Screen widget does, not the most-used Fable.
+        let ultra = WatchUsage(updatedAt: in_(-60), providers: [
+            WatchProvider(id: "claude", name: "Claude", status: "ok", windows: [
+                watchWindow("weekly_fable", "Fable", 80, resetsIn: 3 * 86_400),
+                watchWindow("weekly", "Weekly", 30, resetsIn: 3 * 86_400)
+            ])
+        ])
+        let limit = try XCTUnwrap(resolve(WatchLimitChoice(provider: .claude, slot: .fiveHour), ultra))
+        XCTAssertEqual(limit.window.id, "weekly")
+        // A Fable choice still shows Fable; "most used" still picks Fable.
+        XCTAssertEqual(try XCTUnwrap(resolve(WatchLimitChoice(provider: .claude, slot: .fable), ultra)).window.id,
+                       "weekly_fable")
+        XCTAssertEqual(try XCTUnwrap(resolve(WatchLimitChoice(provider: .claude, slot: nil), ultra)).window.id,
+                       "weekly_fable")
+    }
+
     func testLimitTheProviderLacksFallsBackToItsMostUsed() throws {
         // Copilot has only a monthly limit, so a 5-hour choice shows that instead of a blank.
         let limit = try XCTUnwrap(resolve(WatchLimitChoice(provider: .copilot, slot: .fiveHour), usage()))

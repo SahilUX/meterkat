@@ -107,8 +107,8 @@ class ClaudePlanNameTests(unittest.TestCase):
 
 class OpenAIPlanNameTests(unittest.TestCase):
     def test_names(self):
-        cases = {"plus": "Plus", "prolite": "Pro", "pro": "Pro (More)", "promax": "Pro (Max)",
-                 "self_serve_business_prolite": "Business (Pro)",
+        cases = {"plus": "Plus", "prolite": "Pro Lite", "pro": "Pro", "promax": "Pro Max",
+                 "self_serve_business_prolite": "Business Pro Lite",
                  "self_serve_business_usage_based": "Business (usage-based)",
                  "free": "Free", "go": "Go", "team": "Team", "business": "Business", "enterprise": "Enterprise",
                  "edu": "Edu", "PLUS": "Plus", "ent26": None, "brand_new": None, None: None}
@@ -123,13 +123,13 @@ class OpenAIPlanNameTests(unittest.TestCase):
     def test_pro_has_only_a_weekly_window(self):
         # The weekly limit arrives as the primary window; its length names it.
         res = fetch_openai("prolite", codex_window(604800, 22.0))
-        self.assertEqual((res["status"], res["plan"], res["planName"]), ("ok", "prolite", "Pro"))
+        self.assertEqual((res["status"], res["plan"], res["planName"]), ("ok", "prolite", "Pro Lite"))
         self.assertEqual(window_ids(res), [("weekly", "weekly")])
         self.assertEqual(res["windows"][0]["percent"], 22.0)
 
     def test_pro_weekly_as_secondary_only(self):
         res = fetch_openai("promax", None, codex_window(604800, 3.0))
-        self.assertEqual(res["planName"], "Pro (Max)")
+        self.assertEqual(res["planName"], "Pro Max")
         self.assertEqual(window_ids(res), [("weekly", "weekly")])
 
     def test_unknown_plan_has_no_plan_name(self):

@@ -22,7 +22,7 @@ from .const import (
     LOGGER,
 )
 from .coordinator import MeterkatConfigEntry, MeterkatCoordinator
-from .entity import async_register_hub
+from .entity import async_register_hub, async_track_plan_models
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR]
 
@@ -48,6 +48,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeterkatConfigEntry) -> 
     async_register_hub(hass, entry)
     _update_shared_token_issue(hass, entry, coordinator)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    async_track_plan_models(hass, entry)
     entry.async_create_background_task(hass, coordinator.async_watch(), "meterkat long-poll")
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     return True

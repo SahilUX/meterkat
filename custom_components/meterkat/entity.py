@@ -46,6 +46,43 @@ def async_register_hub(hass: HomeAssistant, entry: MeterkatConfigEntry) -> None:
     entry.runtime_data.hub_device_id = device.id
 
 
+def plan_model(provider: dict[str, Any]) -> str | None:
+    """The provider device's model: "Ultra plan" from `planName` (companion 2.5.18+), shown as
+    written, else "Max plan" from `plan`."""
+    plan_name = provider.get("planName")
+    if isinstance(plan_name, str) and plan_name.strip():
+        return "%s plan" % plan_name.strip()
+    plan = provider.get("plan")
+    return ("%s plan" % plan.title()) if isinstance(plan, str) and plan else None
+
+
+def async_track_plan_models(hass: HomeAssistant, entry: MeterkatConfigEntry) -> None:
+    """Keep each provider device's model in step with its plan: the device info is only read
+    when an entity is added, so a plan change (or a companion that starts sending planName)
+    would otherwise show only after a restart."""
+    coordinator = entry.runtime_data
+
+    @callback
+    def update() -> None:
+        registry = dr.async_get(hass)
+        # This entry's devices by identifier; works on every supported release.
+        devices = {
+            ident: device
+            for device in dr.async_entries_for_config_entry(registry, entry.entry_id)
+            for ident in device.identifiers
+        }
+        for provider in (coordinator.data or {}).get("providers", []):
+            pid = provider.get("id")
+            if not isinstance(pid, str):
+                continue
+            device = devices.get((DOMAIN, "%s_%s" % (entry_uid(entry), pid)))
+            model = plan_model(provider)
+            if device is not None and device.model != model:
+                registry.async_update_device(device.id, model=model)
+
+    entry.async_on_unload(coordinator.async_add_listener(update))
+
+
 def _via_hub(entry: MeterkatConfigEntry) -> dict[str, Any]:
     # Home Assistant 2026.8 links devices by device ID (via_device_id) and
     # deprecates the identifier form that older releases need.
@@ -133,17 +170,11 @@ class MeterkatEntity(CoordinatorEntity[MeterkatCoordinator]):
         uid = entry_uid(entry)
         self._attr_unique_id = "%s_%s_%s" % (uid, provider_id, key)
         provider = coordinator.provider(provider_id) or {}
-        plan = provider.get("plan")
-        plan_name = provider.get("planName")
-        if isinstance(plan_name, str) and plan_name.strip():
-            plan = plan_name.strip()  # companion 2.5.18+: shown as written
-        elif isinstance(plan, str):
-            plan = plan.title()
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, "%s_%s" % (uid, provider_id))},
             name=provider.get("name") or provider_id.title(),
             manufacturer="Meterkat",
-            model=("%s plan" % plan) if isinstance(plan, str) and plan else None,
+            model=plan_model(provider),
             **_via_hub(entry),
         )
 

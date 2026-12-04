@@ -946,12 +946,12 @@ def parse_openai_details(data):
     return details
 
 
-# plan_type -> display name, as Codex CLI names the Pro tiers. Unknown values get no planName.
+# plan_type -> display name: the plan id in words ("pro" stays "Pro"). Unknown values get no planName.
 OPENAI_PLAN_NAMES = {
     "free": "Free", "go": "Go", "plus": "Plus",
-    "prolite": "Pro", "pro": "Pro (More)", "promax": "Pro (Max)",
+    "prolite": "Pro Lite", "pro": "Pro", "promax": "Pro Max",
     "team": "Team", "business": "Business",
-    "self_serve_business_prolite": "Business (Pro)",
+    "self_serve_business_prolite": "Business Pro Lite",
     "self_serve_business_usage_based": "Business (usage-based)",
     "enterprise": "Enterprise", "enterprise_cbp_usage_based": "Enterprise (usage-based)",
     "edu": "Edu", "edu_plus": "Edu Plus", "edu_pro": "Edu Pro",
