@@ -1998,7 +1998,7 @@ def fetch_deepseek():
 # Token Harbor (hosted API gateway). GET /api/cli/free-tier returns the Pass and free-model
 # allowance as whole percentages of one 7-day window (docs: tokenharbor.ai/docs/api/allowance).
 # It has no dollar amounts, and no endpoint reads the wallet balance, so only percentages are shown.
-# UNVERIFIED: written from the documented response; not yet run against a live key.
+# Verified 2026-12-05 against a live free-tier key; a Pass account's response is untested.
 TOKEN_HARBOR_REJECTED = ("Token Harbor key rejected — check $TOKEN_HARBOR_API_KEY or the key saved with "
                          "`meterkat config set-key tokenharbor`.")
 TOKEN_HARBOR_UNVERIFIED_EMAIL = ("Token Harbor wants the account's email address verified before API keys "
