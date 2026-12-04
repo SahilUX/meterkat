@@ -50,7 +50,7 @@ class CursorSealedTokenTests(unittest.TestCase):
         result, http, detected = self.fetch("not-a-jwt")
         self.assertEqual(result["error"], "Unrecognised Cursor session token — sign in to Cursor again.")
         http.assert_not_called()
-        self.assertEqual(detected, (None, meterkat.CURSOR_UNSUPPORTED))
+        self.assertEqual(detected, ("Cursor app", None))
 
 
 class CursorUnsupportedPlanTests(unittest.TestCase):
@@ -59,15 +59,30 @@ class CursorUnsupportedPlanTests(unittest.TestCase):
         token = "e30." + claims + ".sig"
         # Today's plans return dollar pools or a weekly pool, not {model: {numRequests, ...}}.
         pools = {"cursorModels": {"usedCents": 120, "limitCents": 2000}, "otherModels": {"usedCents": 0}}
-        with tempfile.TemporaryDirectory() as folder:
-            path = make_db(folder, token)
-            with mock.patch.object(meterkat, "cursor_state_db", return_value=path), \
-                    mock.patch.object(meterkat, "http_get_json", side_effect=[pools, {}]), \
-                    mock.patch.object(meterkat, "log_shape_once"):
-                result = meterkat.fetch_cursor()
+        result, logged = self.fetch(token, pools)
         self.assertEqual(result["status"], "error")
         self.assertEqual(result["error"], meterkat.CURSOR_UNSUPPORTED)
         self.assertEqual(result["account"], "fake@example.com")
+        logged.assert_called_once()
+
+    def test_request_count_plan_still_parses(self):
+        claims = base64.urlsafe_b64encode(b'{"sub": "auth0|user_fake", "exp": 4102444800}').decode().rstrip("=")
+        token = "e30." + claims + ".sig"
+        counts = {"gpt-4": {"numRequests": 120, "maxRequestUsage": 500}}
+        result, logged = self.fetch(token, counts)
+        self.assertEqual(result["status"], "ok")
+        self.assertTrue(result["windows"])
+        logged.assert_not_called()
+
+    def fetch(self, token, usage):
+        def http(url, *_):  # the usage call and the optional Stripe call, in either order
+            return usage if url.startswith(meterkat.CURSOR_USAGE_URL) else {}
+        with tempfile.TemporaryDirectory() as folder:
+            path = make_db(folder, token)
+            with mock.patch.object(meterkat, "cursor_state_db", return_value=path), \
+                    mock.patch.object(meterkat, "http_get_json", side_effect=http), \
+                    mock.patch.object(meterkat, "log_shape_once") as logged:
+                return meterkat.fetch_cursor(), logged
 
 
 if __name__ == "__main__":
