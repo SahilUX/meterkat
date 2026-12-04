@@ -3,6 +3,7 @@ import io
 import json
 import os
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -280,6 +281,70 @@ class OpenAIWindowTests(unittest.TestCase):
         meterkat.log_shape_once("fake", "first", {})
         meterkat.log_shape_once("fake", "second", {})
         self.assertEqual(self.log.call_count, 1)
+
+    LIVE_NULLS = {
+        "code_review_rate_limit": None, "additional_rate_limits": None, "model_usage": {},
+        "spend_control": {"reached": False, "individual_limit": None},
+        "rate_limit_reached_type": None, "promo": None,
+        "rate_limit_reset_credits": {"available_count": 2, "applicable_available_count": 0},
+        "credits": {"has_credits": False, "unlimited": False, "balance": "0", "approx_local_messages": [0, 0]},
+    }
+
+    def test_live_shaped_response_adds_nothing(self):
+        plain = self.parse(self.win(18000, 12.5), self.win(604800, 40.0))
+        live = self.parse(self.win(18000, 12.5), self.win(604800, 40.0), **self.LIVE_NULLS)
+        self.assertEqual(plain, live)
+        data = dict(self.LIVE_NULLS, rate_limit={})
+        self.assertEqual(meterkat.parse_openai_details(data), [])
+        self.log.assert_not_called()
+
+    def test_reset_credits_prefer_applicable_count(self):
+        def shown(resets):
+            return meterkat.parse_openai_details({"rate_limit_reset_credits": resets})
+        self.assertEqual(shown({"available_count": 2, "applicable_available_count": 1}),
+                         [("Limit resets available", "1 available")])
+        self.assertEqual(shown({"available_count": 2}), [("Limit resets available", "2 available")])
+        self.assertEqual(shown({"available_count": 2, "applicable_available_count": None}),
+                         [("Limit resets available", "2 available")])
+        self.assertEqual(shown("junk"), [])
+
+    def test_individual_spend_limit_window(self):
+        limit = {"limit": 50, "used": 10, "remaining": 40, "used_percent": 20.0, "reset_at": self.RESET_EPOCH}
+        windows = self.parse(self.win(18000), spend_control={"reached": False, "individual_limit": limit})
+        spend = windows[-1]
+        self.assertEqual((spend["id"], spend["kind"], spend["label"], spend["percent"], spend["resetsAt"]),
+                         ("spend_limit", "monthly", "Monthly spend limit", 20.0, self.RESET_ISO))
+        # Percent from used/limit; no reset time means a plain credit cap.
+        derived = self.parse(spend_control={"individual_limit": {"limit": 50, "used": 10}})
+        self.assertEqual((derived[0]["kind"], derived[0]["percent"], derived[0]["resetsAt"]), ("credit", 20.0, None))
+        self.assertEqual(len({w["id"] for w in windows}), len(windows))
+
+    def test_spend_control_reached_and_reason_details(self):
+        details = meterkat.parse_openai_details({
+            "spend_control": {"reached": True},
+            "rate_limit_reached_type": {"type": "workspace_owner_credits_depleted"}})
+        self.assertIn(("Spend limit", "Reached"), details)
+        self.assertIn(("Limit reason", "Workspace credits used up"), details)
+        self.log.assert_not_called()
+        unknown = meterkat.parse_openai_details({"rate_limit_reached_type": {"type": "brand_new_thing"}})
+        self.assertEqual(unknown, [("Limit reason", "Brand new thing")])
+        self.assertEqual(self.log.call_count, 1)
+
+    def test_unavailable_models_get_a_detail(self):
+        later = meterkat.normalize_time(time.time() + 7200 + 30)
+        details = meterkat.parse_openai_details({"model_usage": {
+            "model-a": {"available": False, "available_at": later, "credits_would_enable": True},
+            "model-b": {"available": False, "available_at": None},
+            "model-c": {"available": True}, "model-d": "junk"}})
+        self.assertEqual(details, [("model-a", "Unavailable · back in 2h 0m"), ("model-b", "Unavailable")])
+
+    def test_new_fields_tolerate_wrong_types(self):
+        junk = {"spend_control": "x", "model_usage": [1], "rate_limit_reached_type": "x",
+                "rate_limit_reset_credits": [], "credits": 5}
+        self.assertEqual(meterkat.parse_openai_windows(dict(junk, rate_limit={})), [])
+        self.assertEqual(meterkat.parse_openai_details(junk), [])
+        for bad in ("x", [], {"used_percent": "n/a"}, {}):
+            self.assertEqual(meterkat.parse_openai_windows({"spend_control": {"individual_limit": bad}}), [])
 
     def test_code_review_details_ignore_window_length(self):
         details = meterkat.parse_openai_details({"code_review_rate_limit": {"primary_window": self.win(3 * self.DAY, 20.0)}})

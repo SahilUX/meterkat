@@ -915,7 +915,66 @@ def parse_openai_windows(data):
                 windows.append(make_window(wid, "model", shown, pct, resets, secs))
         except Exception:
             continue
+    spend = openai_spend_window(data, seen)
+    if spend:
+        windows.append(spend)
     return windows
+
+
+def openai_spend_window(data, seen):
+    """A Business/Enterprise admin-set per-user spend limit (spend_control.individual_limit), or None."""
+    control = data.get("spend_control")
+    limit = control.get("individual_limit") if isinstance(control, dict) else None
+    if limit is None:
+        return None
+    pct = to_float(limit.get("used_percent")) if isinstance(limit, dict) else None
+    if isinstance(limit, dict) and pct is None:
+        total, used = to_float(limit.get("limit")), to_float(limit.get("used"))
+        if total and total > 0 and used is not None:
+            pct = used / total * 100.0
+    if pct is None or not math.isfinite(pct) or "spend_limit" in seen:
+        log_shape_once("openai", "spend limit", data, once_key="openai:spend")
+        return None
+    seen["spend_limit"] = ONE_MONTH
+    resets = normalize_time(limit.get("reset_at"))
+    # With a reset time it's a monthly limit; without one it's a plain credit cap.
+    kind = "monthly" if resets else "credit"
+    return make_window("spend_limit", kind, "Monthly spend limit", min(max(pct, 0.0), 100.0), resets, ONE_MONTH)
+
+
+OPENAI_REACHED_REASONS = {
+    "rate_limit_reached": "usage limit reached",
+    "workspace_owner_credits_depleted": "workspace credits used up",
+    "workspace_member_credits_depleted": "workspace credits used up (ask the workspace owner)",
+    "workspace_owner_usage_limit_reached": "workspace usage limit reached",
+    "workspace_member_usage_limit_reached": "workspace usage limit reached (ask the workspace owner)",
+}
+
+
+def openai_extra_details(data):
+    """Details from rate_limit_reached_type, spend_control.reached and model_usage."""
+    details = []
+    reached = data.get("rate_limit_reached_type")
+    kind = reached.get("type") if isinstance(reached, dict) else None
+    if isinstance(kind, str) and kind:
+        reason = OPENAI_REACHED_REASONS.get(kind)
+        if reason is None:
+            reason = kind.replace("_", " ")
+            log_shape_once("openai", "rate_limit_reached_type", data, once_key="openai:reached")
+        details.append(("Limit reason", reason.capitalize()))
+    control = data.get("spend_control")
+    if isinstance(control, dict) and control.get("reached") is True:
+        details.append(("Spend limit", "Reached"))
+    usage = data.get("model_usage")
+    if isinstance(usage, dict):
+        for model, entry in usage.items():
+            if not isinstance(entry, dict) or entry.get("available") is not False:
+                continue
+            until = normalize_time(entry.get("available_at"))
+            left = _time_left(until) if until else None
+            text = "Unavailable" + (" · back in %s" % left if left else "")
+            details.append((str(model), text))
+    return details
 
 
 def parse_openai_details(data):
@@ -931,7 +990,12 @@ def parse_openai_details(data):
         elif credits.get("has_credits") or balance:
             details.append(("Credits", format_money(balance or 0.0)))
     resets = data.get("rate_limit_reset_credits")
-    count = to_float(resets.get("available_count")) if isinstance(resets, dict) else None
+    count = None
+    if isinstance(resets, dict):
+        # applicable_available_count is what can be used now; available_count may be higher.
+        count = to_float(resets.get("applicable_available_count"))
+        if count is None:
+            count = to_float(resets.get("available_count"))
     if count and count > 0:
         details.append(("Limit resets available", "%d available" % count))
     review = data.get("code_review_rate_limit")
@@ -943,7 +1007,7 @@ def parse_openai_details(data):
             text = "%.0f%% used" % parsed[1]
             left = _time_left(parsed[2])
             details.append(("Code review", text + (" · resets in %s" % left if left else "")))
-    return details
+    return details + openai_extra_details(data)
 
 
 # plan_type -> display name: the plan id in words ("pro" stays "Pro"). Unknown values get no planName.

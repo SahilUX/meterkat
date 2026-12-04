@@ -226,7 +226,7 @@ A provider can carry optional `details`, `breakdown`, and `apiCost` keys. They a
 ```
 
 - Claude: `Extra usage` (on or off, why it is off, and this month's spend against the monthly limit; read from `spend`, else `extra_usage`), `<name> allowance` (for example "Up to 50% of weekly", when a scoped limit has a share of the weekly limit), and `Team insights` when claude.ai has a member dashboard. `breakdown` splits the weekly usage by product (Claude Code, chats, Cowork, other) when any of it is used.
-- ChatGPT Codex: `Credits` (a balance or `Unlimited`), `Limit resets available`, `Code review` (its own limit), and `Limit reached`.
+- ChatGPT Codex: `Credits` (a balance or `Unlimited`), `Limit resets available` (the count usable now), `Code review` (its own limit), `Limit reached`, `Limit reason` (why, such as workspace credits used up), `Spend limit` (admin cap reached) and one row per model that is unavailable. A Business or Enterprise admin-set per-user spend cap shows as a `Monthly spend limit` window.
 - OpenCode: local usage on this machine, read from OpenCode's database. For each provider OpenCode used in the last 30 days, there is a row per period, for example `Zen on MacBookPro · 7 days: $0.00 · 136.9k tokens`, plus `Last used`. These rows appear even when the status is `no_plan`.
 - OpenRouter: `Spend` (today, this week, this month), `Credits` (left of the total bought), and `Free requests`.
 - GitHub Copilot: `AI Credits` (`155 of 200 used ($1.55 of $2.00)`, at $0.01 per credit) or, on legacy billing, `Premium requests` (`0 of 200 used`), plus an overage row when there is overage.
