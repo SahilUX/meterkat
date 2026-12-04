@@ -46,6 +46,7 @@ struct MeterkatMacApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var model = CompanionModel()
     @StateObject private var machines = MachinesModel()
+    @Environment(\.openWindow) private var openWindow
     @AppStorage(Prefs.showInMenuBar) private var showInMenuBar = true
     @AppStorage(Prefs.showInDock) private var showInDock = true
     @AppStorage(Prefs.iconStyle) private var iconStyle = IconStyle.combined
@@ -55,6 +56,9 @@ struct MeterkatMacApp: App {
     @AppStorage(Prefs.hiddenProviders) private var hiddenProviders = ""
 
     var body: some Scene {
+        // Lets the app delegate open the window when the app is launched
+        // again while it's running (Spotlight, Raycast, Finder, `open -a`).
+        let _ = AppDelegate.registerMainWindowOpener { [openWindow] in openWindow(id: MainWindow.id) }
         Window("Meterkat", id: MainWindow.id) {
             DashboardView().environmentObject(model)
         }
@@ -183,6 +187,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     static func applyActivationPolicy() {
         NSApp.setActivationPolicy(showInDock || hasOpenWindow() ? .regular : .accessory)
+    }
+
+    @MainActor private static var openMainWindow: (() -> Void)?
+
+    @MainActor
+    static func registerMainWindowOpener(_ open: @escaping () -> Void) {
+        openMainWindow = open
+    }
+
+    /// Launching the app while it's running (Spotlight, Raycast, Finder,
+    /// `open -a`) opens the main window, as clicking a Dock icon does.
+    /// Without this, a menu bar only app came forward with a Dock icon and
+    /// no window.
+    @MainActor
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard !Self.hasOpenWindow(), let open = Self.openMainWindow else { return true }
+        Self.present(open)
+        return false
     }
 
     /// Opens the main window or Settings from the menu bar panel.
