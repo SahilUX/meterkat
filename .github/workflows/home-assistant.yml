@@ -2,9 +2,9 @@ name: Home Assistant
 on:
   push:
     branches: [main]
-    paths: ['custom_components/**', 'tests/ha_meterkat/**', 'hacs.json', '.github/workflows/home-assistant.yml']
+    paths: ['custom_components/**', 'tests/ha_meterkat/**', 'tests/fixtures/**', 'hacs.json', '.github/workflows/home-assistant.yml']
   pull_request:
-    paths: ['custom_components/**', 'tests/ha_meterkat/**', 'hacs.json', '.github/workflows/home-assistant.yml']
+    paths: ['custom_components/**', 'tests/ha_meterkat/**', 'tests/fixtures/**', 'hacs.json', '.github/workflows/home-assistant.yml']
 jobs:
   test:
     runs-on: ubuntu-latest

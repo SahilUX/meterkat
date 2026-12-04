@@ -2,9 +2,9 @@ name: Companion
 on:
   push:
     branches: [main]
-    paths: ['companion/**', '.github/workflows/companion.yml']
+    paths: ['companion/**', 'tests/fixtures/**', '.github/workflows/companion.yml']
   pull_request:
-    paths: ['companion/**', '.github/workflows/companion.yml']
+    paths: ['companion/**', 'tests/fixtures/**', '.github/workflows/companion.yml']
 jobs:
   test:
     runs-on: ${{ matrix.os }}

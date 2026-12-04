@@ -53,6 +53,8 @@ android {
         }
     }
     testOptions { unitTests.isReturnDefaultValues = true }
+    // The shared /v1/usage golden file the companion writes (companion/test_v1_fixture.py).
+    sourceSets.getByName("test").resources.srcDir("../../tests/fixtures")
 }
 
 dependencies {
