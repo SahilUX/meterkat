@@ -46,6 +46,7 @@ struct MeterkatMacApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var model = CompanionModel()
     @StateObject private var machines = MachinesModel()
+    @Environment(\.openWindow) private var openWindow
     @AppStorage(Prefs.showInMenuBar) private var showInMenuBar = true
     @AppStorage(Prefs.showInDock) private var showInDock = true
     @AppStorage(Prefs.iconStyle) private var iconStyle = IconStyle.combined
@@ -55,6 +56,9 @@ struct MeterkatMacApp: App {
     @AppStorage(Prefs.hiddenProviders) private var hiddenProviders = ""
 
     var body: some Scene {
+        // Lets the app delegate open the window when the app is launched
+        // again while it's running (Spotlight, Raycast, Finder, `open -a`).
+        let _ = AppDelegate.registerMainWindowOpener { [openWindow] in openWindow(id: MainWindow.id) }
         Window("Meterkat", id: MainWindow.id) {
             DashboardView().environmentObject(model)
         }
@@ -185,6 +189,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(showInDock || hasOpenWindow() ? .regular : .accessory)
     }
 
+    /// Set from the App's body, which has SwiftUI's `openWindow`; the
+    /// delegate has no other way to open a scene.
+    @MainActor private static var openMainWindow: (() -> Void)?
+
+    @MainActor
+    static func registerMainWindowOpener(_ open: @escaping () -> Void) {
+        openMainWindow = open
+    }
+
+    /// Launching the app while it's running (Spotlight, Raycast, Finder,
+    /// `open -a`) opens the main window, as clicking a Dock icon does.
+    /// Without this, a menu bar only app came forward with a Dock icon and
+    /// no window.
+    @MainActor
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        // Settings alone, or a minimized main window, still opens the main one.
+        let mainShowing = Self.openWindows().contains { Self.isMainWindow($0) && $0.isVisible }
+        guard !mainShowing, let open = Self.openMainWindow else { return true }
+        Self.present(open)
+        return false
+    }
+
     /// Opens the main window or Settings from the menu bar panel.
     ///
     /// A menu bar only app (`.accessory`) can't open a window from its panel:
@@ -276,6 +302,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     private static func isDocument(_ window: NSWindow) -> Bool {
         !(window is NSPanel) && window.styleMask.contains(.titled)
+    }
+
+    /// SwiftUI names the `Window` scene's NSWindow after its id.
+    @MainActor
+    private static func isMainWindow(_ window: NSWindow) -> Bool {
+        window.identifier?.rawValue.hasPrefix(MainWindow.id) == true
     }
 
     @MainActor
