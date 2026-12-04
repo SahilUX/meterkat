@@ -34,6 +34,7 @@ async def test_golden_snapshot_loads(hass: HomeAssistant, config_entry, aioclien
         "claude", "openai", "openrouter", "cursor", "copilot", "zai"
     ]
     assert coordinator.window("claude", "weekly")["percent"] == 38.5
+    assert coordinator.provider("claude")["planName"] == "Max"
     assert coordinator.window("openrouter", "key_limit")["kind"] == "credit"
     assert isinstance(coordinator.provider("claude")["apiCost"]["periods"], dict)
 

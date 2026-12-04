@@ -23,6 +23,7 @@ class V1FixtureTest {
     fun decodesWindowKindsAndPercents() {
         val claude = snapshot.providers.single { it.id == "claude" }
         assertEquals(listOf("session", "weekly", "model"), claude.windows.map { it.kind })
+        assertEquals("Max", claude.planName)
         assertEquals(38.5, claude.windows.single { it.id == "weekly" }.percent, 0.0)
         assertEquals("Current session", claude.windows.first().title)
         assertEquals(setOf("monthly"), snapshot.providers.single { it.id == "cursor" }.windows.map { it.kind }.toSet())

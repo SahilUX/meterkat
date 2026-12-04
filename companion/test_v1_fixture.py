@@ -67,7 +67,7 @@ def fake_providers():
 
     def claude():
         return meterkat.provider_result(
-            "claude", "Claude", plan="max", account="claude@example.com",
+            "claude", "Claude", plan="max", plan_name="Max", account="claude@example.com",
             windows=[window("five_hour", "session", "5-hour", 38.0, "2026-10-25T01:40:00Z", 18000),
                      window("weekly", "weekly", "Weekly", 38.5, "2026-10-29T16:59:59Z", 604800),
                      window("weekly_fable", "model", "Fable", 0.0, "2026-10-29T17:00:00Z", 604800)],

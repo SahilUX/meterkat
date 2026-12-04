@@ -24,6 +24,7 @@ final class V1FixtureTests: XCTestCase {
         let snapshot = try loadSnapshot()
         let claude = try XCTUnwrap(snapshot.provider(.claude))
         XCTAssertEqual(claude.windows.map(\.kind), ["session", "weekly", "model"])
+        XCTAssertEqual(claude.planName, "Max")
         XCTAssertEqual(claude.windows[1].percent, 38.5)
         XCTAssertEqual(claude.windows[0].resetsAt, date("2026-10-25T01:40:00Z"))
         XCTAssertEqual(claude.details?.first?.label, "Extra usage")
