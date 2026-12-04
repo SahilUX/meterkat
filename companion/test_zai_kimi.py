@@ -1,0 +1,139 @@
+"""Z.ai and Kimi Code parsers, on fake responses in the shapes other trackers read (see meterkat.py)."""
+import time
+import unittest
+
+import meterkat
+
+
+def ms_from_now(seconds):
+    return int((time.time() + seconds) * 1000)
+
+
+def iso_from_now(seconds):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + seconds))
+
+
+def by_id(windows):
+    return {w["id"]: w for w in windows}
+
+
+class ZaiTests(unittest.TestCase):
+    def test_credit_windows_five_hour_and_weekly(self):
+        payload = {"code": 200, "success": True, "data": {"level": "pro", "limits": [
+            {"type": "CREDIT_LIMIT", "unit": 6, "number": 1, "usage": 60000, "currentValue": 15000,
+             "remaining": 45000, "percentage": 25, "nextResetTime": 1790000000000},
+            {"type": "CREDIT_LIMIT", "unit": 3, "number": 5, "usage": 12000, "currentValue": 3000,
+             "remaining": 9000, "percentage": 25, "nextResetTime": 1789000000000},
+            {"type": "TIME_LIMIT", "unit": 5, "number": 1, "usage": 1000, "currentValue": 280,
+             "remaining": 720, "percentage": 28, "nextResetTime": 1772615765983},
+        ]}}
+        windows, details, plan = meterkat.parse_zai(payload)
+        self.assertEqual(plan, "pro")
+        w = by_id(windows)
+        self.assertEqual(set(w), {"weekly", "five_hour", "monthly"})
+        self.assertEqual((w["weekly"]["kind"], w["weekly"]["percent"], w["weekly"]["windowSeconds"]),
+                         ("weekly", 25.0, 604800))
+        self.assertEqual((w["five_hour"]["kind"], w["five_hour"]["windowSeconds"]), ("session", 18000))
+        self.assertEqual(w["five_hour"]["resetsAt"], meterkat.normalize_time(1789000000000))
+        self.assertEqual((w["monthly"]["label"], w["monthly"]["kind"], w["monthly"]["percent"]),
+                         ("MCP tool calls", "monthly", 28.0))
+        details = dict(details)
+        self.assertEqual(details["Weekly credits"], "15,000 of 60,000 used")
+        self.assertEqual(details["5-hour credits"], "3,000 of 12,000 used")
+        self.assertEqual(details["MCP tool calls"], "280 of 1000 used")
+
+    def test_percentage_only_tokens_and_weekly_kept(self):
+        # Older responses: the 5-hour entry carries only `percentage`, the weekly one has counts.
+        payload = {"data": {"level": "lite", "limits": [
+            {"type": "TOKENS_LIMIT", "unit": 3, "number": 5, "percentage": 1, "nextResetTime": 1771073738808},
+            {"type": "TOKENS_LIMIT", "unit": 6, "usage": 500000, "currentValue": 120000, "percentage": 24,
+             "nextResetTime": 1744137600000},
+        ]}}
+        windows, _, _ = meterkat.parse_zai(payload)
+        w = by_id(windows)
+        self.assertEqual(w["five_hour"]["percent"], 1.0)
+        self.assertEqual(w["weekly"]["percent"], 24.0)
+
+    def test_unknown_unit_classed_by_reset(self):
+        payload = {"limits": [
+            {"type": "CREDIT_LIMIT", "percentage": 10, "nextResetTime": ms_from_now(2 * 3600)},
+            {"type": "CREDIT_LIMIT", "percentage": 20, "nextResetTime": ms_from_now(5 * 86400)},
+            {"type": "CREDIT_LIMIT", "unit": 9, "percentage": 30, "nextResetTime": ms_from_now(25 * 86400)},
+        ]}
+        windows, _, _ = meterkat.parse_zai(payload)
+        w = by_id(windows)
+        self.assertEqual(w["five_hour"]["percent"], 10.0)
+        self.assertEqual(w["weekly"]["percent"], 20.0)
+        self.assertEqual((w["monthly"]["kind"], w["monthly"]["label"], w["monthly"]["percent"]),
+                         ("monthly", "Monthly", 30.0))
+
+    def test_second_entry_for_same_window_kept(self):
+        payload = {"limits": [
+            {"type": "TOKENS_LIMIT", "unit": 3, "number": 5, "percentage": 10},
+            {"type": "CREDIT_LIMIT", "unit": 3, "number": 5, "percentage": 40},
+        ]}
+        windows, _, _ = meterkat.parse_zai(payload)
+        self.assertEqual([w["id"] for w in windows], ["five_hour", "five_hour_credit_limit"])
+
+    def test_no_limits_is_none(self):
+        self.assertIsNone(meterkat.parse_zai({"code": 200, "data": {}}))
+        self.assertIsNone(meterkat.parse_zai({"limits": [{"type": "TOKENS_LIMIT"}]}))
+
+    def test_result_is_marked_untested(self):
+        result = meterkat.provider_result("zai", "Z.ai GLM", status="error", error="x")
+        self.assertIs(result["untested"], True)
+        self.assertNotIn("untested", meterkat.provider_result("claude", "Claude"))
+
+
+class KimiTests(unittest.TestCase):
+    def test_new_ratio_pools_monthly_without_weekly(self):
+        payload = {"usages": {
+            "limit_5h": {"used_ratio": 0.25, "reset_time": iso_from_now(3 * 3600)},
+            "limit_month_total": {"used_ratio": 0.4, "reset_time": "2026-12-20T00:00:00Z"},
+            "limit_month_code": {"used_ratio": 0.3, "reset_time": "2026-12-20T00:00:00Z"},
+        }}
+        w = by_id(meterkat.parse_kimi(payload))
+        self.assertEqual(set(w), {"five_hour", "monthly"})
+        self.assertEqual((w["five_hour"]["kind"], w["five_hour"]["percent"]), ("session", 25.0))
+        self.assertEqual((w["monthly"]["kind"], w["monthly"]["label"], w["monthly"]["percent"]),
+                         ("monthly", "Monthly", 40.0))
+        self.assertEqual(w["monthly"]["resetsAt"], "2026-12-20T00:00:00Z")
+        self.assertEqual(w["monthly"]["windowSeconds"], 30 * 86400)
+
+    def test_ratio_pools_with_weekly(self):
+        payload = {"usages": {"limit_5h": {"used_ratio": 1.2}, "limit_7d": {"used_ratio": 0.5}}}
+        w = by_id(meterkat.parse_kimi(payload))
+        self.assertEqual(w["five_hour"]["percent"], 100.0)
+        self.assertEqual((w["weekly"]["kind"], w["weekly"]["percent"]), ("weekly", 50.0))
+
+    def test_older_count_shape_still_weekly_and_five_hour(self):
+        payload = {
+            "usage": {"limit": "2048", "used": "214", "remaining": "1834", "resetTime": iso_from_now(4 * 86400)},
+            "limits": [{"window": {"duration": 300, "timeUnit": "TIME_UNIT_MINUTE"},
+                        "detail": {"limit": "200", "used": "50", "remaining": "150",
+                                   "resetTime": "2026-01-06T13:33:02.717479433Z"}}],
+        }
+        w = by_id(meterkat.parse_kimi(payload))
+        self.assertEqual(set(w), {"weekly", "five_hour"})
+        self.assertEqual(w["weekly"]["percent"], round(214 / 2048 * 100, 1))
+        self.assertEqual(w["five_hour"]["percent"], 25.0)
+        self.assertEqual(w["five_hour"]["resetsAt"], "2026-01-06T13:33:02Z")
+
+    def test_top_level_usage_with_month_away_reset_is_monthly(self):
+        payload = {"usage": {"limit": 100, "used": 10, "resetTime": iso_from_now(20 * 86400)}}
+        w = by_id(meterkat.parse_kimi(payload))
+        self.assertEqual(list(w), ["monthly"])
+        self.assertEqual(w["monthly"]["kind"], "monthly")
+
+    def test_named_monthly_usage(self):
+        payload = {"usage": {"name": "Monthly quota", "limit": 100, "remaining": 60}}
+        w = by_id(meterkat.parse_kimi(payload))
+        self.assertEqual((w["monthly"]["label"], w["monthly"]["percent"]), ("Monthly quota", 40.0))
+
+    def test_nothing_readable_is_none(self):
+        self.assertIsNone(meterkat.parse_kimi({"usages": {"limit_5h": {}}}))
+        self.assertIsNone(meterkat.parse_kimi([]))
+
+
+if __name__ == "__main__":
+    unittest.main()

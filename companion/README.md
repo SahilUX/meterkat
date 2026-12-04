@@ -101,7 +101,7 @@ LIMIT claude session (5-hour) 86% >= 85%, resets 2026-10-17 00:09 +04 (resetsAt 
 
 ## Snapshot format
 
-Each provider has `id`, `name`, `plan`, an optional `planName` (see [Plan names](#plan-names)), `account`, `status` (`ok`, `no_plan`, `not_signed_in`, `error`), `error`, `fetchedAt`, `stale` (always `true` or `false`), and `windows`. Each window has:
+Each provider has `id`, `name`, `plan`, an optional `planName` (see [Plan names](#plan-names)), `account`, `status` (`ok`, `no_plan`, `not_signed_in`, `error`), `error`, `fetchedAt`, `stale` (always `true` or `false`), and `windows`. A provider whose numbers no tester has checked against a real account also has `"untested": true` (companion 2.5.21+); the key is absent for the others. See [Untested providers](#untested-providers). Each window has:
 
 - `id`: unique within the provider, for example `five_hour` or `weekly_fable`.
 - `kind`: one of a fixed set. Match on it rather than on `label`, which is display text and can change.
@@ -116,7 +116,7 @@ Each provider has `id`, `name`, `plan`, an optional `planName` (see [Plan names]
 
 ### Plan names
 
-`plan` is the provider's raw plan id and never changes meaning. `planName` (companion 2.5.18+) is the plan's display name. It is set for `claude` and `openai` only, and only for a plan id the companion knows; otherwise the key is absent. Clients show `planName` when present, else `plan` as before.
+`plan` is the provider's raw plan id and never changes meaning. `planName` (companion 2.5.18+) is the plan's display name. It is set for `claude` and `openai` when the companion knows the plan id, and for `cursor` when Cursor names the plan (`planName` from `GetPlanInfo`, untested); otherwise the key is absent. Clients show `planName` when present, else `plan` as before.
 
 | Provider | `plan` | Also read | `planName` |
 | --- | --- | --- | --- |
@@ -143,19 +143,27 @@ Not every plan has a 5-hour window. Claude Ultra reports only `weekly` and its `
 | `openrouter` | OpenRouter | `$OPENROUTER_API_KEY`, the key saved with `meterkat config set-key openrouter`, or the `openrouter` API key in `~/.local/share/opencode/auth.json` | `daily`, `key_limit` |
 | `copilot` | GitHub Copilot | `$GH_TOKEN` / `$GITHUB_TOKEN`, the token saved with `meterkat config set-key copilot`, `gh auth token`, or `oauth_token` in `~/.config/github-copilot/apps.json` / `hosts.json` | `monthly`, `monthly_chat`, `monthly_completions` |
 | `gemini` | Gemini CLI | `~/.gemini/oauth_creds.json` | `daily`, `daily_<model>` |
-| `cursor` | Cursor | `cursorAuth/accessToken` in Cursor's `state.vscdb` | `monthly`, `monthly_<model>` |
-| `zai` | Z.ai GLM | `$ZAI_API_KEY` / `$Z_AI_API_KEY`, the key saved with `meterkat config set-key zai`, or the `zai-coding-plan` / `zai` / `zhipuai-coding-plan` API key in `~/.local/share/opencode/auth.json` | `five_hour`, `monthly` |
-| `kimi` | Moonshot Kimi | Kimi Code OAuth token in `~/.kimi/credentials/kimi-code.json` | `five_hour`, `weekly`, and any additional windows returned by Kimi Code |
+| `cursor` | Cursor | `cursorAuth/accessToken` in Cursor's `state.vscdb` | `weekly` (The X Subscription), `monthly_cursor_models`, `monthly_other_models` (legacy dollar pools), or `monthly`, `monthly_<model>` (request counts) |
+| `zai` | Z.ai GLM | `$ZAI_API_KEY` / `$Z_AI_API_KEY`, the key saved with `meterkat config set-key zai`, or the `zai-coding-plan` / `zai` / `zhipuai-coding-plan` API key in `~/.local/share/opencode/auth.json` | `five_hour`, `weekly`, `monthly` (MCP tool calls) |
+| `kimi` | Moonshot Kimi | Kimi Code OAuth token in `~/.kimi/credentials/kimi-code.json` | `five_hour`, `weekly`, `monthly`, by each window's length |
 | `minimax` | MiniMax | OAuth or API key in `~/.mmx/config.json` | `five_hour`, `weekly`; API keys can report an account balance |
 | `bailian` | Alibaba Coding Plan | Console access token in `~/.bailian/config.json`, created by `bl auth login --console` | `five_hour`, `weekly`, `monthly` |
 | `deepseek` | DeepSeek API | `$DEEPSEEK_API_KEY` or the key saved with `meterkat config set-key deepseek` | Available balance in account currencies (no plan windows) |
 | `tokenharbor` | Token Harbor | `$TOKEN_HARBOR_API_KEY` or the key saved with `meterkat config set-key tokenharbor` | `weekly` (the Pass allowance, or the free-model allowance on an account without a Pass) |
 
-Gemini CLI, Cursor, and Z.ai are implemented from public reverse-engineering and are not yet verified against live accounts. Their parsers accept several shapes. When a response doesn't match, the provider reports `status: "error"` (for example `Unrecognised Gemini quota response`), and the log lists the response's top-level keys (never the values). Missing credentials report `not_signed_in` without any network call. A failed keychain or `gh auth token` read (retried three times) on a machine that still shows a signed-in account is treated as transient: the last good reading is served, up to an hour, instead of `not_signed_in`.
+Missing credentials report `not_signed_in` without any network call. A failed keychain or `gh auth token` read (retried three times) on a machine that still shows a signed-in account is treated as transient: the last good reading is served, up to an hour, instead of `not_signed_in`.
 
-### Moonshot Kimi
+### Untested providers
 
-The companion reads Kimi Code CLI's OAuth token from `~/.kimi/credentials/kimi-code.json` and requests `GET https://api.kimi.com/coding/v1/usages`. It reports the weekly summary and each returned limit. It does not refresh or modify the CLI's credentials. `KIMI_SHARE_DIR` changes the credentials directory when you configure Kimi Code to use a custom share directory. The pay-as-you-go Moonshot API is separate and does not provide these Kimi Code plan limits.
+Cursor, Z.ai, Kimi Code, Gemini CLI and Antigravity are untested: no tester has an account to check them against. Their parsers are built from other open-source trackers' readings of each provider's API, and their numbers may be wrong (a pool missing, a window labelled with the wrong length, or a percentage that doesn't match the provider's own page). Each of them has `"untested": true` in `/v1/usage`.
+
+If one of them looks wrong, or reports `status: "error"`, please open an issue at <https://github.com/SahilUX/meterkat/issues>. Include what the provider's own usage page shows and the line the companion logged for it, which names the response's top-level keys and never their values, for example `cursor: unrecognised usage response, top-level keys: [...]`. Don't paste tokens, API keys, cookies or the raw response.
+
+Their parsers accept several shapes. When a response doesn't match, the provider reports `status: "error"` (for example `Unrecognised Gemini quota response`), and the log lists the response's top-level keys (never the values).
+
+### Moonshot Kimi (untested)
+
+The companion reads Kimi Code CLI's OAuth token from `~/.kimi/credentials/kimi-code.json` and requests `GET https://api.kimi.com/coding/v1/usages`. Each window is named by its length, never assumed weekly: up to 6 hours is `five_hour` (kind `session`), up to 8 days `weekly`, longer `monthly`. The length comes from the window's `duration` and `timeUnit`, from the pool's name, or else from how far off its reset is. The plans Kimi introduced around late September 2026 (Go, Plus, Pro, Max, Ultra) reportedly have a monthly pool and no weekly window; their `usages` pools (`limit_5h`, `limit_7d`, `limit_month_total`, each a `used_ratio` from 0 to 1) are read first. `limit_month_code`, Kimi Code's share of the monthly total, isn't a separate limit and isn't shown. Older responses (a top-level `usage` count and a `limits` list) still work. It does not refresh or modify the CLI's credentials. `KIMI_SHARE_DIR` changes the credentials directory when you configure Kimi Code to use a custom share directory. The pay-as-you-go Moonshot API is separate and does not provide these Kimi Code plan limits.
 
 ### MiniMax
 
@@ -194,26 +202,32 @@ The companion reads `GET https://api.github.com/copilot_internal/user`, the endp
 
 `plan` is `education` for the free educational SKU, `free` for Copilot Free, and otherwise GitHub's `copilot_plan` (for example `individual` or `business`). `account` is the GitHub login. HTTP 401 reports `GitHub token rejected`; HTTP 404 reports `status: "no_plan"` (no Copilot on the account).
 
-### Gemini CLI (not yet verified)
+### Gemini CLI (untested)
 
 Reads `~/.gemini/oauth_creds.json`. If `expiry_date` has passed, the provider reports `Gemini token expired` and does not refresh it: Gemini CLI access tokens last about an hour, so run `gemini` to refresh. It posts to `https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist` for the project and tier, then to `:retrieveUserQuota`. The most-constrained quota bucket is `daily` (label `Daily requests`, 86400 s); each model also gets a `daily_<model>` window. `plan` is the current tier's name.
 
-### Cursor (not yet verified)
+### Cursor (untested)
 
-Reads `cursorAuth/accessToken`, `cursorAuth/cachedEmail`, and `cursorAuth/stripeMembershipType` from Cursor's `state.vscdb` (`~/Library/Application Support/Cursor/User/globalStorage/` on macOS, `~/.config/Cursor/User/globalStorage/` on Linux). The database is opened read-only with a 2-second lock timeout. The companion calls `GET https://cursor.com/api/usage` and, for the plan, `GET /api/auth/stripe`, using the session cookie the Cursor dashboard uses.
+Reads `cursorAuth/accessToken`, `cursorAuth/cachedEmail`, and `cursorAuth/stripeMembershipType` from Cursor's `state.vscdb` (`~/Library/Application Support/Cursor/User/globalStorage/` on macOS, `~/.config/Cursor/User/globalStorage/` on Linux). The database is opened read-only with a 2-second lock timeout.
 
 Since Cursor 3.27, `cursor.storage.authTokenEncryptionAtRest` can store the token as `cursor-safe-storage:v1:<base64>` (Electron safeStorage output) instead of a JWT. Signing in again doesn't change that. The companion recognises it without any network call and reports `status: "error"` with `Cursor stores its login encrypted; Meterkat can't read it yet.` (plan and account are kept), and `meterkat setup` lists Cursor as not found with the same hint. Reading the encrypted token is not supported yet.
 
-Cursor's current plans aren't supported yet. In October 2026 Cursor moved to The X Subscription (one weekly pool shared with Grok) and to legacy plans with two monthly dollar pools. These reportedly don't return the request counts this parser reads, which is unconfirmed because nobody has shared a response. `meterkat setup` still offers a signed-in Cursor, because it can't tell old plans from new ones. When the usage response isn't recognised, Cursor reports `status: "error"` with `Cursor's usage response wasn't recognised. Its current plans (The X Subscription and the legacy dollar pools) aren't supported yet, or the response format changed.`, and the log lists the response's top-level keys once.
+Since October 2026 Cursor sells The X Subscription (Plus, Premium, Super, Ultra: one weekly pool shared with Grok) and keeps legacy Hobby, Pro, Pro+ and Ultra plans with two monthly dollar pools, "Cursor Models" and "Other Models". The companion tries, in order:
 
-- `monthly` (label `Included requests`): premium (`gpt-4`) requests against the included amount. It resets one month after `startOfMonth`.
-- `monthly_<model>` (kind `model`): other models that report a request limit.
+1. `POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage`, `GetPlanInfo` and `GetSandUsageStatus` with the token as a Bearer token. `GetPlanInfo` gives `planName` and whether the plan's included usage is weekly or monthly.
+   - The X Subscription: `weekly` (label `Weekly (shared with Grok)`) from `GetSandUsageStatus` when it reports the pool as Cursor's own. Without it, a weekly plan's total becomes `weekly`.
+   - Legacy plans: `monthly_cursor_models` (label `Cursor models`) and `monthly_other_models` (label `Other models`), kind `monthly`, resetting at the end of the billing cycle. When only a total is given, it becomes `monthly` (label `Included usage`).
+2. `GET https://cursor.com/api/usage-summary` with the dashboard's session cookie, read the same way, when the first call gives nothing readable.
+3. `GET https://cursor.com/api/usage` (request counts on older plans) and, for the plan, `GET /api/auth/stripe`:
+   - `monthly` (label `Included requests`): premium (`gpt-4`) requests against the included amount. It resets one month after `startOfMonth`.
+   - `monthly_<model>` (kind `model`): other models that report a request limit.
+   - A usage-based plan with no request limit reports `status: "no_plan"`, with `Requests this month` in `details`.
 
-A usage-based plan with no request limit reports `status: "no_plan"`, with `Requests this month` in `details`.
+When none of them is recognised, Cursor reports `status: "error"` with `Cursor's usage response wasn't recognised. Meterkat's support for Cursor's current plans is untested, or the response format changed.`, and the log lists each response's top-level keys once.
 
-### Z.ai GLM (not yet verified)
+### Z.ai GLM (untested)
 
-Calls `GET https://api.z.ai/api/monitor/usage/quota/limit` with the raw key in `Authorization`, and retries with `Bearer` on HTTP 401. `TOKENS_LIMIT` becomes `five_hour` (kind `session`) and `TIME_LIMIT` becomes `monthly` (label `Tool calls`), each resetting at its `nextResetTime` when given.
+Calls `GET https://api.z.ai/api/monitor/usage/quota/limit` with the raw key in `Authorization`, and retries with `Bearer` on HTTP 401. Z.ai's limits are credits with a 5-hour and a weekly window (Lite 2,000 and 10,000, Pro 12,000 and 60,000, Max 28,000 and 140,000), plus a monthly allowance of MCP tool calls. Every entry is kept and named by its window length, read from its `unit` and `number` (3 is hours, 6 weeks, 5 months) or else from how far off its reset is: up to 6 hours is `five_hour` (kind `session`), up to 8 days `weekly`, longer `monthly`. `TIME_LIMIT` is `monthly` (label `MCP tool calls`). Each resets at its `nextResetTime` when given. A second entry for the same window gets its own id, such as `five_hour_credit_limit`.
 
 ### Details and breakdown
 
@@ -230,8 +244,8 @@ A provider can carry optional `details`, `breakdown`, and `apiCost` keys. They a
 - OpenCode: local usage on this machine, read from OpenCode's database. For each provider OpenCode used in the last 30 days, there is a row per period, for example `Zen on MacBookPro · 7 days: $0.00 · 136.9k tokens`, plus `Last used`. These rows appear even when the status is `no_plan`.
 - OpenRouter: `Spend` (today, this week, this month), `Credits` (left of the total bought), and `Free requests`.
 - GitHub Copilot: `AI Credits` (`155 of 200 used ($1.55 of $2.00)`, at $0.01 per credit) or, on legacy billing, `Premium requests` (`0 of 200 used`), plus an overage row when there is overage.
-- Cursor: `Included requests`, or `Requests this month` on a usage-based plan.
-- Z.ai: `Tool calls` (used of the monthly allowance).
+- Cursor: `Included usage` (dollars used of the included amount) and `On-demand` (spend, and its limit when set) on current plans; `Included requests`, or `Requests this month` on a usage-based plan, on older ones.
+- Z.ai: `5-hour credits` and `Weekly credits` (used of the allowance; `tokens` instead of `credits` on older responses) and `MCP tool calls` (used of the monthly allowance).
 
 Labels are unique within a provider. `percent` in a breakdown row is the product's share of the window's usage, not of the limit.
 
@@ -261,7 +275,7 @@ The companion opens `~/.local/share/opencode/opencode.db` (honors `$XDG_DATA_HOM
 
 `meterkat config disable <id>` stores the id in `disabledProviders` in `config.json`. A disabled provider is not fetched and is left out of `/v1/usage` and `/v1/history`. The running service reads the setting on every refresh, so you don't need to restart it: a disabled provider disappears at once, and an enabled one comes back within a couple of minutes.
 
-The background service does not see `$OPENCODE_API_KEY`, `$OPENROUTER_API_KEY`, `$ZAI_API_KEY`, `$DEEPSEEK_API_KEY`, `$TOKEN_HARBOR_API_KEY`, or `$GH_TOKEN` from your shell, because the key would be written into the service definition, which other users can read. It reads OpenCode's `auth.json`, `gh auth token`, and the keys saved in `config.json`. Each key is sent only to its own provider: OpenCode to `opencode.ai`, OpenRouter to `openrouter.ai`, GitHub to `api.github.com`, Gemini to `cloudcode-pa.googleapis.com`, Cursor to `cursor.com`, Z.ai to `api.z.ai`, and DeepSeek to `api.deepseek.com`. To give the service an OpenRouter key, run `meterkat config set-key openrouter` and paste the key, or pipe it in: `printenv OPENROUTER_API_KEY | meterkat config set-key openrouter`. Z.ai and DeepSeek work the same way with `meterkat config set-key zai` and `meterkat config set-key deepseek`. The service reads saved keys on every refresh, so you don't need to restart it. `meterkat install` reminds you when `$OPENROUTER_API_KEY`, `$ZAI_API_KEY`, or `$DEEPSEEK_API_KEY` is set but no key is saved.
+The background service does not see `$OPENCODE_API_KEY`, `$OPENROUTER_API_KEY`, `$ZAI_API_KEY`, `$DEEPSEEK_API_KEY`, `$TOKEN_HARBOR_API_KEY`, or `$GH_TOKEN` from your shell, because the key would be written into the service definition, which other users can read. It reads OpenCode's `auth.json`, `gh auth token`, and the keys saved in `config.json`. Each key is sent only to its own provider: OpenCode to `opencode.ai`, OpenRouter to `openrouter.ai`, GitHub to `api.github.com`, Gemini to `cloudcode-pa.googleapis.com`, Cursor to `cursor.com` and `api2.cursor.sh`, Z.ai to `api.z.ai`, and DeepSeek to `api.deepseek.com`. To give the service an OpenRouter key, run `meterkat config set-key openrouter` and paste the key, or pipe it in: `printenv OPENROUTER_API_KEY | meterkat config set-key openrouter`. Z.ai and DeepSeek work the same way with `meterkat config set-key zai` and `meterkat config set-key deepseek`. The service reads saved keys on every refresh, so you don't need to restart it. `meterkat install` reminds you when `$OPENROUTER_API_KEY`, `$ZAI_API_KEY`, or `$DEEPSEEK_API_KEY` is set but no key is saved.
 
 ## Local and remote links
 

@@ -53,7 +53,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.20"
+VERSION = "2.5.21"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -113,6 +113,8 @@ GEMINI_LOAD_URL = "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist
 GEMINI_QUOTA_URL = "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota"
 CURSOR_USAGE_URL = "https://cursor.com/api/usage"
 CURSOR_STRIPE_URL = "https://cursor.com/api/auth/stripe"
+CURSOR_SUMMARY_URL = "https://cursor.com/api/usage-summary"
+CURSOR_DASHBOARD_URL = "https://api2.cursor.sh/aiserver.v1.DashboardService/"  # + GetCurrentPeriodUsage etc.
 ZAI_QUOTA_URL = "https://api.z.ai/api/monitor/usage/quota/limit"
 KIMI_USAGE_URL = "https://api.kimi.com/coding/v1/usages"
 MINIMAX_USAGE_BASES = {"global": "https://api.minimax.io", "cn": "https://api.minimax.cn"}
@@ -364,10 +366,17 @@ def make_window(wid, kind, label, percent, resets_at, window_seconds):
     }
 
 
+# Providers whose parsers no tester has checked against a real account. Each of their provider objects
+# carries `"untested": true` in /v1/usage (the key is left out for verified providers), so clients can say
+# the numbers may be wrong. Remove a provider once someone confirms its numbers match the provider's own page.
+UNTESTED_PROVIDERS = frozenset({"cursor", "zai", "kimi", "gemini", "antigravity"})
+
+
 def provider_result(pid, name, status="ok", plan=None, account=None, error=None, windows=None, fetched=True,
                     details=None, breakdown=None, plan_name=None):
     """`details` is a list of (label, value) pairs; it and `breakdown` are left out when empty.
-    `plan_name` is the plan's display name (`planName`), left out when unknown; `plan` stays the raw id."""
+    `plan_name` is the plan's display name (`planName`), left out when unknown; `plan` stays the raw id.
+    Providers in UNTESTED_PROVIDERS get `"untested": true`, whatever the status."""
     result = {
         "id": pid,
         "name": name,
@@ -386,6 +395,8 @@ def provider_result(pid, name, status="ok", plan=None, account=None, error=None,
         result["details"] = [{"label": label, "value": value} for label, value in details]
     if breakdown:
         result["breakdown"] = breakdown
+    if pid in UNTESTED_PROVIDERS:
+        result["untested"] = True
     return result
 
 
@@ -1848,20 +1859,38 @@ def fetch_gemini():
 
 # --------------------------------------------------------------------------
 # Cursor
-# UNVERIFIED: implemented from community reverse-engineering of cursor.com's
-# dashboard API; not yet tested against a live account. Tolerant parsing.
+# UNTESTED: no tester has a Cursor account; built from other open-source trackers' readings of
+# Cursor's dashboard API. Tolerant parsing. Current plans (since about 2026-10-12): "The X
+# Subscription" (Plus/Premium/Super/Ultra) with one weekly pool shared with Grok, and legacy
+# Hobby/Pro/Pro+/Ultra with two monthly dollar pools, "Cursor Models" and "Other Models".
+# Sources (read 2026-12-05):
+# - POST api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage and GetPlanInfo, Bearer token,
+#   Connect-Protocol-Version 1, body {}: https://github.com/wakamex/clanker-usage
+#   (src/clanker_usage/providers/cursor.py) and https://github.com/junhoyeo/tokscale
+#   (crates/tokscale-cli/src/commands/usage/cursor.rs): billingCycleStart/End (ms), planUsage
+#   {autoPercentUsed, apiPercentUsed, totalPercentUsed, limit, remaining, includedSpend} (money in
+#   cents), spendLimitUsage {individualUsed, individualLimit}; planInfo {planName, includedUsagePeriod
+#   (1 or ..._MONTHLY, 2 or ..._WEEKLY), includedUsageResetsAt}.
+# - POST .../GetSandUsageStatus: the weekly pool Cursor shares with Grok. usagePercent (0-100),
+#   nextResetTimestampUtc, isUnified, hasNonZeroIncludedLimit, usesPooledEnterpriseAllowance:
+#   tokscale (above) and https://github.com/getagentseal/codeburn (docs/providers/grokbot.md).
+# - GET cursor.com/api/usage-summary with the session cookie: individualUsage.plan {used, limit,
+#   autoPercentUsed, apiPercentUsed, totalPercentUsed}, individualUsage.onDemand: https://github.com/stablyai/orca
+#   (src/main/rate-limits/providers/cursor/cursor-usage-mapping.ts, which also names autoPercentUsed
+#   "Cursor Models" and apiPercentUsed "Other Models") and https://github.com/CursorToys/cursor-toys
+#   (src/cursorUsage/types.ts).
+# - GET cursor.com/api/usage request counts (older plans): kept as the last fallback.
 # --------------------------------------------------------------------------
 
 CURSOR_REJECTED = "Cursor session rejected — sign in to Cursor again."
 CURSOR_EXPIRED = "Cursor token expired — open Cursor once to refresh it."
 CURSOR_NO_LIMIT = "Cursor reports no included-request limit (usage-based); requests are in the details."
 CURSOR_SEALED = "Cursor stores its login encrypted; Meterkat can't read it yet."
-# Cursor moved to The X Subscription (one weekly pool shared with Grok) and legacy dollar pools in
-# October 2026, reportedly without the request counts parse_cursor_usage reads. Nobody with a Cursor
-# account has shared a response yet, so an unreadable response says that instead of a bare parse error.
-# Detection can't tell old plans from new ones, so setup still offers a signed-in Cursor.
-CURSOR_UNSUPPORTED = ("Cursor's usage response wasn't recognised. Its current plans (The X Subscription "
-                      "and the legacy dollar pools) aren't supported yet, or the response format changed.")
+# None of Cursor's usage responses had a shape Meterkat knows. Its support for Cursor's current plans
+# is untested, so the error says that instead of a bare parse error.
+CURSOR_UNSUPPORTED = ("Cursor's usage response wasn't recognised. Meterkat's support for Cursor's current "
+                      "plans is untested, or the response format changed.")
+CURSOR_UNLIMITED_CENTS = 2147483647  # int32 max: "no limit" in spendLimitUsage
 CURSOR_SEALED_PREFIX = "cursor-safe-storage:"  # Cursor 3.27+ with authTokenEncryptionAtRest: Electron safeStorage output
 CURSOR_KEYS = ("cursorAuth/accessToken", "cursorAuth/cachedEmail", "cursorAuth/stripeMembershipType")
 
@@ -1923,6 +1952,141 @@ def parse_cursor_usage(data):
     return windows, details
 
 
+def _cursor_percent(value):
+    pct = to_float(value)
+    if pct is None or pct != pct or pct < 0:  # NaN or negative
+        return None
+    return min(pct, 100.0)
+
+
+def _cursor_period(info):
+    """'weekly', 'monthly' or None from planInfo.includedUsagePeriod (an enum name or number)."""
+    raw = info.get("includedUsagePeriod") if isinstance(info, dict) else None
+    text = str(raw).upper() if raw is not None and not isinstance(raw, bool) else ""
+    if text in ("2", "WEEKLY") or text.endswith("_WEEKLY"):
+        return "weekly"
+    if text in ("1", "MONTHLY") or text.endswith("_MONTHLY"):
+        return "monthly"
+    return None
+
+
+def _cursor_money(cents):
+    return format_money(cents / 100.0)
+
+
+def _cursor_sand(sand):
+    """(percent, resets, is_unified) from GetSandUsageStatus, or None when there is no own weekly pool."""
+    if not isinstance(sand, dict) or sand.get("usesPooledEnterpriseAllowance") is True \
+            or sand.get("hasNonZeroIncludedLimit") is False:
+        return None
+    pct = _cursor_percent(sand.get("usagePercent"))
+    if pct is None:
+        return None
+    unified = sand.get("isUnified") if isinstance(sand.get("isUnified"), bool) else None
+    return pct, normalize_time(sand.get("nextResetTimestampUtc")), unified
+
+
+def parse_cursor_plan(usage, plan_info=None, sand=None):
+    """(windows, details, plan_name) from Cursor's current-plan responses, or None if none is readable.
+    `usage` is GetCurrentPeriodUsage ({"planUsage": {...}}) or /api/usage-summary
+    ({"individualUsage": {"plan": {...}}}); `plan_info` is GetPlanInfo; `sand` is GetSandUsageStatus.
+    Percent fields are 0-100; money is in cents. See the sources in the section comment."""
+    usage = usage if isinstance(usage, dict) else {}
+    info = plan_info.get("planInfo") if isinstance(plan_info, dict) else None
+    info = info if isinstance(info, dict) else {}
+    plan_name = first_value(info, "planName")
+    plan_name = str(plan_name).strip() if plan_name else None
+
+    pool = usage.get("planUsage") if isinstance(usage.get("planUsage"), dict) else None
+    on_demand = None
+    individual = usage.get("individualUsage")
+    if pool is None and isinstance(individual, dict):
+        plan_pool, overall = individual.get("plan"), individual.get("overall")
+        # Team-limited members report their allowance as `overall`; a disabled `plan` mustn't hide it.
+        if isinstance(plan_pool, dict) and not (plan_pool.get("enabled") is False and isinstance(overall, dict)):
+            pool = plan_pool
+        elif isinstance(overall, dict):
+            pool = overall
+        on_demand = individual.get("onDemand") if isinstance(individual.get("onDemand"), dict) else None
+    if pool is not None and (pool.get("enabled") is False or usage.get("enabled") is False):
+        pool = None
+
+    start = normalize_time(usage.get("billingCycleStart"))
+    resets = normalize_time(usage.get("billingCycleEnd"))
+    secs = None
+    if start and resets:
+        secs = int((datetime.strptime(resets, "%Y-%m-%dT%H:%M:%SZ")
+                    - datetime.strptime(start, "%Y-%m-%dT%H:%M:%SZ")).total_seconds()) or None
+    period = _cursor_period(info)
+    if period is None and secs:
+        period = "weekly" if secs <= 8 * ONE_DAY else "monthly"
+    if period == "weekly":
+        resets = normalize_time(info.get("includedUsageResetsAt")) or resets
+        secs = ONE_WEEK
+    elif not secs:
+        secs = month_before_seconds(resets) or ONE_MONTH
+
+    windows, details = [], []
+    weekly = _cursor_sand(sand)
+    # The X Subscription: one weekly pool shared with Grok. Older responses omit isUnified; then a
+    # weekly plan period says the pool is Cursor's own.
+    if weekly and (weekly[2] is True or (weekly[2] is None and period == "weekly")):
+        windows.append(make_window("weekly", "weekly", "Weekly (shared with Grok)", weekly[0],
+                                   weekly[1] or (resets if period == "weekly" else None), ONE_WEEK))
+    elif pool is not None:
+        auto = _cursor_percent(pool.get("autoPercentUsed"))
+        api = _cursor_percent(pool.get("apiPercentUsed"))
+        total = _cursor_percent(pool.get("totalPercentUsed"))
+        limit = to_float(pool.get("limit"))
+        used = to_float(pool.get("used"))
+        if used is None and limit is not None and to_float(pool.get("remaining")) is not None:
+            used = limit - to_float(pool.get("remaining"))
+        if total is None and used is not None and limit:
+            total = _cursor_percent(used / limit * 100.0)
+        if period == "weekly":
+            if total is not None:
+                windows.append(make_window("weekly", "weekly", "Weekly", total, resets, secs))
+            else:
+                for wid, label, pct in (("weekly_cursor_models", "Cursor models", auto),
+                                        ("weekly_other_models", "Other models", api)):
+                    if pct is not None:
+                        windows.append(make_window(wid, "weekly", label, pct, resets, secs))
+        else:
+            # Legacy Hobby/Pro/Pro+/Ultra: two monthly dollar pools.
+            for wid, label, pct in (("monthly_cursor_models", "Cursor models", auto),
+                                    ("monthly_other_models", "Other models", api)):
+                if pct is not None:
+                    windows.append(make_window(wid, "monthly", label, pct, resets, secs))
+            if not windows and total is not None:
+                windows.append(make_window("monthly", "monthly", "Included usage", total, resets, secs))
+        spent = used if used is not None else to_float(pool.get("includedSpend"))
+        if windows and spent is not None and limit and limit > 0:
+            details.append(("Included usage", "%s of %s" % (_cursor_money(spent), _cursor_money(limit))))
+    if not windows:
+        return None
+
+    spend = usage.get("spendLimitUsage") if isinstance(usage.get("spendLimitUsage"), dict) else None
+    od_used = od_limit = None
+    if spend:
+        od_used, od_limit = to_float(spend.get("individualUsed")), to_float(spend.get("individualLimit"))
+    elif on_demand and on_demand.get("enabled") is not False:
+        od_used, od_limit = to_float(on_demand.get("used")), to_float(on_demand.get("limit"))
+    if od_used is not None:
+        if od_limit and 0 < od_limit < CURSOR_UNLIMITED_CENTS:
+            details.append(("On-demand", "%s of %s" % (_cursor_money(od_used), _cursor_money(od_limit))))
+        else:
+            details.append(("On-demand", _cursor_money(od_used)))
+    return windows, details, plan_name
+
+
+def _cursor_try(url, headers, json_body=None):
+    """One of the dashboard calls, or None when it fails; the legacy call reports the error."""
+    try:
+        return http_get_json(url, headers, CURSOR_REJECTED, json_body=json_body)
+    except ProviderError:
+        return None
+
+
 def fetch_cursor():
     name = "Cursor"
     path = cursor_state_db()
@@ -1955,6 +2119,26 @@ def fetch_cursor():
         "Accept": "application/json",
         "User-Agent": "meterkat/" + VERSION,
     }
+    bearer = {"Authorization": "Bearer " + token, "Connect-Protocol-Version": "1",
+              "Accept": "application/json", "User-Agent": "meterkat/" + VERSION}
+
+    # Current plans: the dashboard API first, then the web dashboard's summary.
+    period_usage = _cursor_try(CURSOR_DASHBOARD_URL + "GetCurrentPeriodUsage", bearer, {})
+    plan_info = _cursor_try(CURSOR_DASHBOARD_URL + "GetPlanInfo", bearer, {})
+    sand = _cursor_try(CURSOR_DASHBOARD_URL + "GetSandUsageStatus", bearer, {})
+    parsed = parse_cursor_plan(period_usage, plan_info, sand)
+    summary = None
+    if parsed is None:
+        summary = _cursor_try(CURSOR_SUMMARY_URL, headers)
+        parsed = parse_cursor_plan(summary, plan_info, sand)
+        if parsed and isinstance(summary, dict) and summary.get("membershipType") and not plan:
+            plan = str(summary["membershipType"])
+    if parsed is not None:
+        windows, details, plan_name = parsed
+        return provider_result("cursor", name, plan=plan, account=account, windows=windows, details=details,
+                               plan_name=plan_name)
+
+    # Older plans: request counts.
     data = http_get_json(CURSOR_USAGE_URL + "?user=" + urllib.parse.quote(user_id, safe=""), headers,
                          CURSOR_REJECTED)
     try:
@@ -1966,6 +2150,10 @@ def fetch_cursor():
     parsed = parse_cursor_usage(data)
     if parsed is None:
         log_shape_once("cursor", "usage response", data)
+        for what, response in (("GetCurrentPeriodUsage", period_usage), ("GetPlanInfo", plan_info),
+                               ("GetSandUsageStatus", sand), ("usage-summary", summary)):
+            if response is not None:
+                log_shape_once("cursor", what + " response", response, once_key="cursor:" + what)
         return provider_result("cursor", name, status="error", plan=plan, account=account,
                                error=CURSOR_UNSUPPORTED)
     windows, details = parsed
@@ -1977,8 +2165,15 @@ def fetch_cursor():
 
 # --------------------------------------------------------------------------
 # Z.ai GLM Coding Plan
-# UNVERIFIED: implemented from community reverse-engineering of the Z.ai
-# dashboard API; not yet tested against a live key. Tolerant parsing.
+# UNTESTED: no tester has a Z.ai key; built from other open-source trackers' readings of the Z.ai
+# dashboard API. Tolerant parsing. Limits are credits with a 5-hour and a weekly window (Lite
+# 2,000/10,000, Pro 12,000/60,000, Max 28,000/140,000) plus a monthly MCP tool-call allowance.
+# Each limits[] entry: type (CREDIT_LIMIT, TOKENS_LIMIT, TIME_LIMIT), unit + number (unit 3 = hours,
+# 5 = months, 6 = weeks: 3/5 is the 5-hour window, 6/1 the weekly one, 5/1 the monthly tool calls),
+# usage (allowance), currentValue (used), remaining, percentage, nextResetTime (epoch ms); data.level
+# is the plan. Sources (read 2026-12-05): https://github.com/wakamex/clanker-usage
+# (src/clanker_usage/providers/zcode.py), https://github.com/TopiCsarno/yapcap (fixtures/zai/),
+# https://github.com/jukanntenn/glm-plan-usage (specs/api.md).
 # --------------------------------------------------------------------------
 
 ZAI_REJECTED = ("Z.ai key rejected — check $ZAI_API_KEY, the key saved with `meterkat config set-key zai`, "
@@ -2000,9 +2195,32 @@ def _zai_envelope_rejected(payload):
     return isinstance(payload, dict) and str(payload.get("code")) in ("401", "403")
 
 
+ZAI_UNIT_SECONDS = {3: 3600, 5: ONE_MONTH, 6: ONE_WEEK}  # the API's `unit` codes; see the section comment
+
+
+def _zai_window_seconds(item, resets):
+    """The entry's window length: from unit/number when the unit is known, else from how far off its reset is."""
+    unit, number = to_float(item.get("unit")), to_float(item.get("number"))
+    if unit is not None and int(unit) in ZAI_UNIT_SECONDS:
+        if int(unit) == 5:
+            return month_before_seconds(resets) or ONE_MONTH
+        return int(ZAI_UNIT_SECONDS[int(unit)] * (number if number and number > 0 else 1))
+    if resets:
+        left = (datetime.strptime(resets, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+                - datetime.now(timezone.utc)).total_seconds()
+        if left <= 6 * 3600:
+            return FIVE_HOURS
+        if left <= 8 * ONE_DAY:
+            return ONE_WEEK
+        return month_before_seconds(resets) or ONE_MONTH
+    return None
+
+
 def parse_zai(payload):
     """(windows, details, plan) from the quota/limit response, or None if no limit is readable.
-    Accepts {"data": {"limits": [...]}} (with code/success envelope keys) or {"limits": [...]}."""
+    Accepts {"data": {"limits": [...]}} (with code/success envelope keys) or {"limits": [...]}.
+    Every entry is kept, classed by its window length: up to 6 hours is the 5-hour window, up to
+    8 days weekly, longer monthly. TIME_LIMIT is the monthly MCP tool-call allowance."""
     data = payload.get("data") if isinstance(payload, dict) and isinstance(payload.get("data"), dict) else payload
     limits = data.get("limits") if isinstance(data, dict) else None
     if not isinstance(limits, list):
@@ -2014,21 +2232,40 @@ def parse_zai(payload):
         kind = str(item.get("type") or "").upper()
         total = to_float(item.get("usage"))           # the allowance
         current = to_float(item.get("currentValue"))  # used so far
-        pct = to_float(item.get("percentage"))
-        if pct is None and total and current is not None:
-            pct = current / total * 100.0
+        if current is None and total is not None and to_float(item.get("remaining")) is not None:
+            current = total - to_float(item.get("remaining"))
+        pct = None
+        if total and total > 0 and current is not None:
+            pct = max(0.0, min(100.0, current / total * 100.0))  # exact; `percentage` is rounded
+        if pct is None:
+            pct = to_float(item.get("percentage"))
         if pct is None:
             continue
         resets = normalize_time(item.get("nextResetTime"))
-        if kind == "TOKENS_LIMIT" and "five_hour" not in seen:
-            seen.add("five_hour")
-            windows.append(make_window("five_hour", "session", "5-hour", pct, resets, FIVE_HOURS))
-        elif kind == "TIME_LIMIT" and "monthly" not in seen:
-            seen.add("monthly")
-            windows.append(make_window("monthly", "monthly", "Tool calls", pct, resets,
-                                       month_before_seconds(resets) or ONE_MONTH))
-            if total and current is not None:
-                details.append(("Tool calls", "%d of %d used" % (current, total)))
+        secs = _zai_window_seconds(item, resets)
+        if kind == "TIME_LIMIT":
+            wid, wkind, label, noun = "monthly", "monthly", "MCP tool calls", "MCP tool calls"
+            secs = secs or month_before_seconds(resets) or ONE_MONTH
+        elif secs is None or secs <= 6 * 3600:
+            wid, wkind, label, noun = "five_hour", "session", "5-hour", "5-hour"
+            secs = secs or FIVE_HOURS
+        elif secs <= 8 * ONE_DAY:
+            wid, wkind, label, noun = "weekly", "weekly", "Weekly", "Weekly"
+        else:
+            wid, wkind, label, noun = "monthly", "monthly", "Monthly", "Monthly"
+        unit_word = "credits" if kind == "CREDIT_LIMIT" else ("tokens" if kind == "TOKENS_LIMIT" else None)
+        if wid in seen:  # a second entry for the same window: keep it under its own id
+            wid = "%s_%s" % (wid, slug(kind or "limit"))
+            if wid in seen:
+                continue
+        seen.add(wid)
+        windows.append(make_window(wid, wkind, label, pct, resets, secs))
+        if total and current is not None:
+            if kind == "TIME_LIMIT":
+                details.append((noun, "%d of %d used" % (current, total)))
+            else:
+                details.append(("%s %s" % (noun, unit_word or "usage"),
+                                "{:,.0f} of {:,.0f} used".format(current, total)))
     if not windows:
         return None
     plan = first_value(data, "planName", "plan", "level", "packageName")
@@ -2209,50 +2446,110 @@ def _kimi_used_percent(item):
     return None
 
 
+def _kimi_reset(item):
+    return normalize_time(first_value(item, "resetTime", "reset_time", "resetAt", "reset_at"))
+
+
+def _kimi_seconds_from_reset(resets):
+    """A window length guessed from how far off its reset is: up to 6 hours, 8 days, or a month."""
+    if not resets:
+        return None
+    left = (datetime.strptime(resets, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            - datetime.now(timezone.utc)).total_seconds()
+    if left <= 6 * 3600:
+        return FIVE_HOURS
+    if left <= 8 * ONE_DAY:
+        return ONE_WEEK
+    return month_before_seconds(resets) or ONE_MONTH
+
+
+def _kimi_class(seconds):
+    """(id, kind, label) for a window of `seconds`."""
+    if seconds <= 6 * 3600:
+        return "five_hour", "session", "5-hour"
+    if seconds <= 8 * ONE_DAY:
+        return "weekly", "weekly", "Weekly"
+    return "monthly", "monthly", "Monthly"
+
+
 def parse_kimi(payload):
-    """Parse Kimi Code's weekly summary and per-window usage limits."""
+    """Parse Kimi Code's usage response. Windows are classed by length or reset time, never assumed weekly:
+    the plans from about late September 2026 (Go/Plus/Pro/Max/Ultra) reportedly have a monthly pool and
+    no weekly window. Shapes (UNTESTED; read 2026-12-05 from https://github.com/steipete/CodexBar
+    docs/kimi.md and Sources/CodexBarCore/Providers/Kimi/KimiModels.swift, and
+    https://github.com/Javis603/token-monitor src/shared/providers/kimi/limits.js):
+    - older: top-level `usage` {limit, used, remaining, resetTime} (was the weekly quota) and
+      `limits[]` [{window: {duration, timeUnit: "TIME_UNIT_MINUTE"}, detail: {limit, used, remaining, resetTime}}];
+    - newer: `usages` {limit_5h, limit_7d, limit_month_total, limit_month_code}, each {used_ratio (0-1),
+      reset_time}. limit_month_code is Kimi Code's share of the monthly total, not its own limit."""
     if not isinstance(payload, dict):
         return None
     windows, seen = [], set()
+
+    def add(wid, kind, label, pct, resets, seconds):
+        if wid in seen:
+            return
+        seen.add(wid)
+        windows.append(make_window(wid, kind, label, pct, resets, int(seconds)))
+
+    pools = payload.get("usages")
+    if isinstance(pools, dict):
+        for key, seconds in (("limit_5h", FIVE_HOURS), ("limit_7d", ONE_WEEK), ("limit_month_total", None)):
+            pool = pools.get(key)
+            ratio = to_float(pool.get("used_ratio", pool.get("usedRatio"))) if isinstance(pool, dict) else None
+            if ratio is None or ratio < 0:
+                continue
+            resets = _kimi_reset(pool)
+            seconds = seconds or month_before_seconds(resets) or ONE_MONTH
+            wid, kind, label = _kimi_class(seconds)
+            add(wid, kind, label, min(100.0, ratio * 100.0), resets, seconds)
     usage = payload.get("usage")
     if isinstance(usage, dict):
         pct = _kimi_used_percent(usage)
         if pct is not None:
-            resets = normalize_time(usage.get("reset_at") or usage.get("resetAt"))
-            windows.append(make_window("weekly", "weekly", str(usage.get("name") or "Weekly"), pct,
-                                       resets, ONE_WEEK))
-            seen.add("weekly")
+            resets = _kimi_reset(usage)
+            name = str(usage.get("name") or "").strip()
+            lowered = name.lower()
+            if "month" in lowered:
+                seconds = month_before_seconds(resets) or ONE_MONTH
+            elif "week" in lowered:
+                seconds = ONE_WEEK
+            else:
+                seconds = _kimi_seconds_from_reset(resets) or ONE_WEEK  # older responses: the weekly quota
+            wid, kind, label = _kimi_class(seconds)
+            add(wid, kind, name or label, pct, resets, seconds)
     limits = payload.get("limits")
     if isinstance(limits, list):
-        for index, item in enumerate(limits):
+        for item in limits:
             if not isinstance(item, dict):
                 continue
             detail = item.get("detail") if isinstance(item.get("detail"), dict) else item
             pct = _kimi_used_percent(detail)
             if pct is None:
                 continue
+            resets = _kimi_reset(detail)
             window = item.get("window") if isinstance(item.get("window"), dict) else {}
             duration = to_float(window.get("duration") or item.get("duration") or detail.get("duration"))
             time_unit = str(window.get("timeUnit") or item.get("timeUnit") or detail.get("timeUnit") or "").upper()
             if duration is None:
-                seconds = FIVE_HOURS
+                seconds = _kimi_seconds_from_reset(resets) or FIVE_HOURS
             elif "MINUTE" in time_unit:
                 seconds = duration * 60
             elif "HOUR" in time_unit:
                 seconds = duration * 3600
             elif "DAY" in time_unit:
                 seconds = duration * ONE_DAY
+            elif "WEEK" in time_unit:
+                seconds = duration * ONE_WEEK
+            elif "MONTH" in time_unit:
+                seconds = month_before_seconds(resets) or duration * ONE_MONTH
             else:
                 seconds = duration
-            label = str(item.get("name") or item.get("title") or detail.get("name") or
-                        ("5-hour" if seconds <= FIVE_HOURS else "Usage"))
-            kind = "session" if seconds <= FIVE_HOURS else "model"
-            wid = "five_hour" if seconds <= FIVE_HOURS else "kimi_" + slug(label)
-            if wid in seen:
-                continue
-            resets = normalize_time(detail.get("reset_at") or detail.get("resetAt"))
-            windows.append(make_window(wid, kind, label, pct, resets, int(seconds)))
-            seen.add(wid)
+            wid, kind, label = _kimi_class(seconds)
+            name = item.get("name") or item.get("title") or detail.get("name")
+            if wid in seen and name:
+                wid = "kimi_" + slug(name)
+            add(wid, kind, str(name or label), pct, resets, seconds)
     return windows or None
 
 
