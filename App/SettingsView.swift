@@ -211,6 +211,14 @@ struct SettingsView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
+            Link(destination: URL(string: "mailto:support@sahilsaleem.com?subject=Meterkat%20feedback")!) {
+                Label("Send feedback", systemImage: "envelope")
+            }
+
+            Link(destination: URL(string: "https://sahilsaleem.com/apps/meterkat/privacy")!) {
+                Label("Privacy policy", systemImage: "hand.raised")
+            }
+
             VStack(alignment: .leading, spacing: 8) {
                 Text("How it works")
                     .font(.headline)
