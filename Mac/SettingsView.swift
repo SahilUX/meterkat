@@ -95,6 +95,10 @@ struct GeneralSettings: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            Section("About") {
+                Link("Send feedback", destination: URL(string: "mailto:support@sahilsaleem.com?subject=Meterkat%20feedback")!)
+                Link("Privacy policy", destination: URL(string: "https://sahilsaleem.com/apps/meterkat/privacy")!)
+            }
         }
         .formStyle(.grouped)
         .onChange(of: panelStyle) { Task { await model.loadHistoryIfStale() } }

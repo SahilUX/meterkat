@@ -26,6 +26,12 @@ import com.sahil.meterkat.domain.roleLabel
 import com.sahil.meterkat.domain.systemLabel
 import com.sahil.meterkat.model.*
 import com.sahil.meterkat.update.UpdateState
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
 import java.time.Instant
 
 @Composable
@@ -40,6 +46,7 @@ fun SettingsScreen(
     openUpdate: () -> Unit = {},
     setAutoCheck: (Boolean) -> Unit = {},
 ) {
+    val context = LocalContext.current
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -86,6 +93,20 @@ fun SettingsScreen(
                 RowDivider()
                 TextRow("Share Meterkat skill", onClick = onExport)
                 RowDivider()
+                TextRow("Send feedback", onClick = {
+                    openLink(
+                        context,
+                        Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:support@sahilsaleem.com?subject=Meterkat%20feedback")),
+                    )
+                })
+                RowDivider()
+                TextRow("Privacy policy", onClick = {
+                    openLink(
+                        context,
+                        Intent(Intent.ACTION_VIEW, Uri.parse("https://sahilsaleem.com/apps/meterkat/privacy")),
+                    )
+                })
+                RowDivider()
                 TextRow("Version", value = "${BuildConfig.VERSION_NAME} beta")
                 updates.available?.let {
                     RowDivider()
@@ -110,6 +131,15 @@ fun SettingsScreen(
                 "Meterkat reads usage summaries from your clients. Provider credentials stay there. This phone stores a pairing token for each client."
             )
         }
+    }
+}
+
+/** Starts [intent]; says so instead of crashing when no app can handle it. */
+private fun openLink(context: Context, intent: Intent) {
+    try {
+        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, "No app can open this link", Toast.LENGTH_SHORT).show()
     }
 }
 
