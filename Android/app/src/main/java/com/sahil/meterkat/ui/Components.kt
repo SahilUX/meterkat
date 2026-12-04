@@ -39,6 +39,7 @@ fun providerLogoResource(id: String): Int? =
         "minimax" -> R.drawable.provider_minimax
         "bailian" -> R.drawable.provider_bailian
         "deepseek" -> R.drawable.provider_deepseek
+        "tokenharbor" -> R.drawable.provider_tokenharbor
         else -> null
     }
 

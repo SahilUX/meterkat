@@ -101,6 +101,7 @@ struct MeterkatMacApp: App {
         providerItem("minimax")
         providerItem("bailian")
         providerItem("deepseek")
+        providerItem("tokenharbor")
     }
 
     /// Command-dragging the item out of the menu bar turns "Show in menu

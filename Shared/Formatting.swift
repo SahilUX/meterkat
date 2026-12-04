@@ -75,6 +75,7 @@ enum UsageFormat {
         case .minimax: return Color(red: 0.30, green: 0.52, blue: 0.98) // MiniMax blue
         case .bailian: return Color(red: 0.94, green: 0.47, blue: 0.20) // Alibaba orange
         case .deepseek: return Color(red: 0.20, green: 0.43, blue: 0.82) // DeepSeek blue
+        case .tokenharbor: return Color(red: 0.93, green: 0.28, blue: 0.60) // #EC4899
         case nil: return .accentColor
         }
     }
