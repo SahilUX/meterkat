@@ -52,7 +52,7 @@ struct GeneralSettings: View {
                 Toggle("Show in Dock", isOn: $showInDock)
                     .disabled(!showInMenuBar)
             } footer: {
-                Text("One of these stays on so you can always reach Meterkat.")
+                Text("One of these stays on so you can always reach Meterkat. With Show in Dock off, the Dock icon appears only while a Meterkat window is open.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -82,8 +82,7 @@ struct GeneralSettings: View {
                 LabeledContent("Setup") {
                     Button("Run Setup Again…") {
                         setupDone = false
-                        openWindow(id: MainWindow.id)
-                        NSApp.activate()
+                        AppDelegate.present { openWindow(id: MainWindow.id) }
                     }
                 }
                 LabeledContent("Log") {
