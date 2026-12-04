@@ -11,7 +11,7 @@ struct DetectedProvider: Decodable, Identifiable, Equatable {
     /// What to do when they aren't found.
     var hint: String?
     var enabled: Bool
-    /// Takes a key from `meterkat config set-key` (OpenRouter, Z.ai, DeepSeek, Copilot).
+    /// Takes a key from `meterkat config set-key` (OpenRouter, Z.ai, DeepSeek, Token Harbor, Copilot).
     var takesKey: Bool
     var savedKey: Bool
 }

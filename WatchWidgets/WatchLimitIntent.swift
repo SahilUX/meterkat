@@ -17,6 +17,7 @@ enum WatchProviderChoice: String, AppEnum {
     case minimax
     case bailian
     case deepseek
+    case tokenharbor
 
     static var typeDisplayRepresentation: TypeDisplayRepresentation = "Provider"
     static var caseDisplayRepresentations: [WatchProviderChoice: DisplayRepresentation] = [
@@ -32,7 +33,8 @@ enum WatchProviderChoice: String, AppEnum {
         .kimi: "Moonshot Kimi",
         .minimax: "MiniMax",
         .bailian: "Alibaba Coding Plan",
-        .deepseek: "DeepSeek API"
+        .deepseek: "DeepSeek API",
+        .tokenharbor: "Token Harbor"
     ]
 
     /// Nil for "Most used".

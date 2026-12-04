@@ -199,7 +199,7 @@ extension ProviderID {
     /// Providers the companion reads an API key or token for, rather than
     /// an app's login.
     var usesAPIKey: Bool {
-        self == .openrouter || self == .zai || self == .deepseek
+        self == .openrouter || self == .zai || self == .deepseek || self == .tokenharbor
     }
 
     /// One line for settings rows, e.g. "Max plan" or "Not signed in on companion".

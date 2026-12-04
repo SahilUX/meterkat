@@ -47,6 +47,7 @@ private val inks = mapOf(
     "cursor" to Color(0xFF8C8C94), "zai" to Color(0xFF14B8A6),
     "kimi" to Color(0xFFF25959), "minimax" to Color(0xFF4D85FA),
     "bailian" to Color(0xFFF07833), "deepseek" to Color(0xFF336ED1),
+    "tokenharbor" to Color(0xFFEC4899),
 )
 internal val Coral = Color(0xFFD97757)
 internal val AccentText = Color(0xFFE8906F)

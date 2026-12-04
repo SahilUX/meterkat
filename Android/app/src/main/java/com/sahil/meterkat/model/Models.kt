@@ -308,6 +308,7 @@ val providerNames =
         "minimax" to "MiniMax",
         "bailian" to "Alibaba Coding Plan",
         "deepseek" to "DeepSeek API",
+        "tokenharbor" to "Token Harbor",
     )
 val providerSlots =
     mapOf(
@@ -323,4 +324,5 @@ val providerSlots =
         "minimax" to listOf("five_hour", "weekly"),
         "bailian" to listOf("five_hour", "weekly", "monthly"),
         "deepseek" to emptyList(),
+        "tokenharbor" to listOf("weekly"),
     )

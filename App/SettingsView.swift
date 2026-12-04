@@ -214,7 +214,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("How it works")
                     .font(.headline)
-                Text("Each companion reads the logins on its computer for Claude Code, Codex, OpenCode, GitHub Copilot, Gemini CLI, Cursor, Kimi Code, MiniMax and Alibaba Model Studio (and OpenRouter, Z.ai, or DeepSeek API keys, if you add them). It asks each provider for usage and serves a summary to this phone over your local network or Tailscale. Provider tokens stay on their computers; the phone stores a pairing token for each client.")
+                Text("Each companion reads the logins on its computer for Claude Code, Codex, OpenCode, GitHub Copilot, Gemini CLI, Cursor, Kimi Code, MiniMax and Alibaba Model Studio (and OpenRouter, Z.ai, DeepSeek, or Token Harbor API keys, if you add them). It asks each provider for usage and serves a summary to this phone over your local network or Tailscale. Provider tokens stay on their computers; the phone stores a pairing token for each client.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }

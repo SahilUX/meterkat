@@ -144,7 +144,8 @@ final class CompanionModel: ObservableObject {
     var host: String? { pairing?.host ?? snapshot?.host }
 
     /// Providers in display order: Claude, OpenAI, OpenCode, OpenRouter,
-    /// Copilot, Gemini, Cursor, Z.ai, Kimi, MiniMax, Alibaba, DeepSeek, then any others.
+    /// Copilot, Gemini, Cursor, Z.ai, Kimi, MiniMax, Alibaba, DeepSeek, Token
+    /// Harbor, then any others.
     var providers: [ProviderUsage] { ProviderUsage.sorted(snapshot?.providers ?? []) }
 
     /// Menu bar stacks for the providers that have limits to show and aren't hidden.

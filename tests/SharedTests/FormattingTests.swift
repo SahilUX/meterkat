@@ -107,6 +107,7 @@ final class FormattingTests: XCTestCase {
 
     func testProviderTint() {
         XCTAssertEqual(UsageFormat.providerTint("claude"), Color(red: 0.85, green: 0.47, blue: 0.34))
+        XCTAssertEqual(UsageFormat.providerTint("tokenharbor"), Color(red: 0.93, green: 0.28, blue: 0.60))
         XCTAssertEqual(UsageFormat.providerTint("not-a-provider"), .accentColor)
     }
 

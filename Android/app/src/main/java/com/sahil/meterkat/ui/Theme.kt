@@ -35,6 +35,7 @@ fun providerColor(id: String): Color =
         "minimax" -> Color(0xFF4D85FA)
         "bailian" -> Color(0xFFF07833)
         "deepseek" -> Color(0xFF336ED1)
+        "tokenharbor" -> Color(0xFFEC4899)
         else -> Coral
     }
 
