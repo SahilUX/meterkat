@@ -19,8 +19,8 @@ android {
         applicationId = "com.sahil.meterkat"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "2.6.0"
+        versionCode = 8
+        versionName = "2.6.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
