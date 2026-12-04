@@ -14,7 +14,7 @@ final class V1FixtureTests: XCTestCase {
 
     func testDecodesEnvelopeAndProviders() throws {
         let snapshot = try loadSnapshot()
-        XCTAssertEqual(snapshot.companionVersion, "2.6.1")
+        XCTAssertEqual(snapshot.companionVersion, "2.5.17")
         XCTAssertEqual(snapshot.host, "testbox")
         XCTAssertEqual(snapshot.generatedAt, date("2026-10-24T21:50:51Z"))
         XCTAssertEqual(snapshot.providers.map(\.id), ["claude", "openai", "openrouter", "cursor", "copilot", "zai"])

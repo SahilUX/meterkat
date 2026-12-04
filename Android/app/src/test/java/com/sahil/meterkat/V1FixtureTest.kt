@@ -13,7 +13,7 @@ class V1FixtureTest {
 
     @Test
     fun decodesTheEnvelope() {
-        assertEquals("2.6.1", snapshot.companionVersion)
+        assertEquals("2.5.17", snapshot.companionVersion)
         assertEquals("testbox", snapshot.host)
         assertNotNull(instant(snapshot.generatedAt))
         assertEquals(listOf("claude", "openai", "openrouter", "cursor", "copilot", "zai"), snapshot.providers.map { it.id })

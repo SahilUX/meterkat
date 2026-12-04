@@ -1,7 +1,7 @@
 {
   "generatedAt": "2026-10-24T21:50:51Z",
   "host": "testbox",
-  "companionVersion": "2.6.1",
+  "companionVersion": "2.5.17",
   "providers": [
     {
       "id": "claude",
@@ -341,5 +341,5 @@
       "stale": false
     }
   ],
-  "companionId": "00000000-0000-4000-8000-000000000001"
+  "companionId": "0123456789ab"
 }

@@ -26,7 +26,7 @@ FIXTURE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardi
 NOW = "2026-10-24T21:50:51Z"
 NOW_EPOCH = 1792878651  # NOW as a Unix time
 FETCHED = "2026-10-24T21:50:46Z"
-VERSION = "2.6.1"  # pinned, so a release bump doesn't churn the fixture
+VERSION = "2.5.17"  # frozen at the companion version the fixture was made with, so a VERSION bump does not churn it
 
 
 def write_rows(root, name, rows):
@@ -122,7 +122,8 @@ def build_v1_usage():
     snapshot["generatedAt"] = NOW
     snapshot = meterkat.without_providers(snapshot, set())
     # The handler adds this before it answers.
-    return dict(snapshot, companionId="00000000-0000-4000-8000-000000000001")
+    # Same shape as the real secrets.token_hex(6). Copied from the HTTP handler: keep in step with it.
+    return dict(snapshot, companionId="0123456789ab")
 
 
 def render(snapshot):

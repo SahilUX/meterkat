@@ -28,7 +28,7 @@ async def test_golden_snapshot_loads(hass: HomeAssistant, config_entry, aioclien
     assert config_entry.state is ConfigEntryState.LOADED
 
     coordinator = config_entry.runtime_data
-    assert coordinator.data["companionVersion"] == "2.6.1"
+    assert coordinator.data["companionVersion"] == "2.5.17"
     assert supports_device_tokens(coordinator.data["companionVersion"])
     assert [p["id"] for p in coordinator.data["providers"]] == [
         "claude", "openai", "openrouter", "cursor", "copilot", "zai"
