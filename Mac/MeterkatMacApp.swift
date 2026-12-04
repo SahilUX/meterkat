@@ -189,6 +189,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(showInDock || hasOpenWindow() ? .regular : .accessory)
     }
 
+    /// Set from the App's body, which has SwiftUI's `openWindow`; the
+    /// delegate has no other way to open a scene.
     @MainActor private static var openMainWindow: (() -> Void)?
 
     @MainActor
@@ -202,7 +204,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// no window.
     @MainActor
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        guard !Self.hasOpenWindow(), let open = Self.openMainWindow else { return true }
+        // Settings alone, or a minimized main window, still opens the main one.
+        let mainShowing = Self.openWindows().contains { Self.isMainWindow($0) && $0.isVisible }
+        guard !mainShowing, let open = Self.openMainWindow else { return true }
         Self.present(open)
         return false
     }
@@ -298,6 +302,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     private static func isDocument(_ window: NSWindow) -> Bool {
         !(window is NSPanel) && window.styleMask.contains(.titled)
+    }
+
+    /// SwiftUI names the `Window` scene's NSWindow after its id.
+    @MainActor
+    private static func isMainWindow(_ window: NSWindow) -> Bool {
+        window.identifier?.rawValue.hasPrefix(MainWindow.id) == true
     }
 
     @MainActor
