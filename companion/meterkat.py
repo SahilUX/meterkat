@@ -53,7 +53,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.16"
+VERSION = "2.5.17"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -99,7 +99,8 @@ OLD_MAC_APPS = ["/Applications/AI Usage.app",
 # `meterkat config set/unset` names -> config.json keys.
 URL_KEYS = {"local-url": "localURL", "remote-url": "remoteURL"}
 # `meterkat config set-key/unset-key` providers -> config.json keys.
-API_KEY_KEYS = {"openrouter": "openrouterKey", "zai": "zaiKey", "copilot": "copilotToken", "deepseek": "deepseekKey"}
+API_KEY_KEYS = {"openrouter": "openrouterKey", "zai": "zaiKey", "copilot": "copilotToken", "deepseek": "deepseekKey",
+                "tokenharbor": "tokenHarborKey"}
 LOOPBACK = ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 
 CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
@@ -117,6 +118,7 @@ KIMI_USAGE_URL = "https://api.kimi.com/coding/v1/usages"
 MINIMAX_USAGE_BASES = {"global": "https://api.minimax.io", "cn": "https://api.minimax.cn"}
 BAILIAN_CODING_PLAN_API = "zeldaEasy.broadscope-bailian.codingPlan.queryCodingPlanInstanceInfoV2"
 DEEPSEEK_BALANCE_URL = "https://api.deepseek.com/user/balance"
+TOKEN_HARBOR_URL = "https://tokenharbor.ai/api/cli/free-tier"
 
 FIVE_HOURS = 18000
 ONE_DAY = 86400
@@ -1993,6 +1995,89 @@ def fetch_deepseek():
     return provider_result("deepseek", name, plan="API", details=details)
 
 
+# Token Harbor (hosted API gateway). GET /api/cli/free-tier returns the Pass and free-model
+# allowance as whole percentages of one 7-day window (docs: tokenharbor.ai/docs/api/allowance).
+# It has no dollar amounts, and no endpoint reads the wallet balance, so only percentages are shown.
+# Verified 2026-12-05 against a live free-tier key; a Pass account's response is untested.
+TOKEN_HARBOR_REJECTED = ("Token Harbor key rejected — check $TOKEN_HARBOR_API_KEY or the key saved with "
+                         "`meterkat config set-key tokenharbor`.")
+TOKEN_HARBOR_UNVERIFIED_EMAIL = ("Token Harbor wants the account's email address verified before API keys "
+                                 "work (HTTP 403) — verify it in the dashboard.")
+TOKEN_HARBOR_NO_LIMITS = ("No Token Harbor Pass, and free models are turned off for this account, so there "
+                          "is no allowance to track.")
+
+
+def read_token_harbor_key():
+    """$TOKEN_HARBOR_API_KEY, else the key saved with `meterkat config set-key tokenharbor`."""
+    return (os.environ.get("TOKEN_HARBOR_API_KEY") or "").strip() or saved_api_key("tokenharbor")
+
+
+def _token_harbor_percent(used, exhausted):
+    """0-100 from a whole-number percentage; the exhausted flag wins, as the docs say the two
+    don't always flip on the same request."""
+    if exhausted is True:
+        return 100.0
+    pct = to_float(used)
+    return None if pct is None else max(0.0, min(100.0, pct))
+
+
+def parse_token_harbor(payload):
+    """(windows, details, plan) from the allowance response, or None if it isn't one. A Pass
+    account gets a "Pass" window with the free allowance in the details; any other account gets
+    the free allowance as the window. No window means free models are off and there's no Pass."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("on_plan"), bool):
+        return None
+    on_plan = payload["on_plan"]
+    name = payload.get("plan_name")
+    plan = name.strip() if isinstance(name, str) and name.strip() else ("Pass" if on_plan else "Free")
+    free_on = payload.get("models_enabled") is not False
+    free_pct = _token_harbor_percent(payload.get("used_pct"), payload.get("exhausted"))
+    plan_pct = _token_harbor_percent(payload.get("plan_used_pct"), payload.get("plan_exhausted"))
+    resets = normalize_time(payload.get("reset_at") or payload.get("period_ends_at"))
+    details = []
+    if on_plan:
+        pct, label = plan_pct, "Pass"
+        if free_on and free_pct is not None:
+            details.append(("Free models", "%d%% of this week used" % round(free_pct)))
+    else:
+        pct, label = (free_pct if free_on else None), "Free models"
+    if on_plan and pct is None:
+        return None
+    if not on_plan and free_on and pct is None:
+        return None
+    if not free_on and not on_plan:
+        details.append(("Free models", "Turned off for this account"))
+    if payload.get("activated") is False:
+        details.append(("Window", "Starts with your first request"))
+    windows = [] if pct is None else [make_window("weekly", "weekly", label, pct, resets, ONE_WEEK)]
+    return windows, details, plan
+
+
+def fetch_token_harbor():
+    name = "Token Harbor"
+    key = read_token_harbor_key()
+    if not key:
+        return provider_result("tokenharbor", name, status="not_signed_in", fetched=False,
+                               error="No Token Harbor key — run `meterkat config set-key tokenharbor`.")
+    headers = {"Authorization": "Bearer " + key, "Accept": "application/json",
+               "User-Agent": "meterkat/" + VERSION}
+    try:
+        payload = http_get_json(TOKEN_HARBOR_URL, headers, TOKEN_HARBOR_REJECTED)
+    except ProviderError as e:
+        if e.http_code == 403 and "email_verification_required" in (e.body or ""):
+            raise ProviderError(TOKEN_HARBOR_UNVERIFIED_EMAIL, http_code=403)
+        raise
+    parsed = parse_token_harbor(payload)
+    if parsed is None:
+        log_shape_once("tokenharbor", "allowance response", payload)
+        return provider_result("tokenharbor", name, status="error", error="Unrecognised Token Harbor allowance response")
+    windows, details, plan = parsed
+    if not windows:
+        return provider_result("tokenharbor", name, status="no_plan", plan=plan, error=TOKEN_HARBOR_NO_LIMITS,
+                               details=details)
+    return provider_result("tokenharbor", name, plan=plan, windows=windows, details=details)
+
+
 # Kimi Code (Moonshot's subscription coding plan)
 def read_kimi_token():
     """Read Kimi Code CLI's OAuth access token without changing its credentials."""
@@ -2501,6 +2586,7 @@ PROVIDERS = [
     ("minimax", "MiniMax", fetch_minimax),
     ("bailian", "Alibaba Coding Plan", fetch_bailian_coding_plan),
     ("deepseek", "DeepSeek API", fetch_deepseek),
+    ("tokenharbor", "Token Harbor", fetch_token_harbor),
 ]
 PROVIDER_IDS = [pid for pid, _, _ in PROVIDERS]
 
@@ -2644,6 +2730,7 @@ DETECTORS = {
     "minimax": _detect_minimax,
     "bailian": _detect_bailian_coding_plan,
     "deepseek": lambda: ("saved key", None) if saved_api_key("deepseek") else (None, _env_hint("deepseek", "DEEPSEEK_API_KEY") or "Add a DeepSeek API key."),
+    "tokenharbor": lambda: ("saved key", None) if saved_api_key("tokenharbor") else (None, _env_hint("tokenharbor", "TOKEN_HARBOR_API_KEY") or "Add a Token Harbor API key."),
 }
 
 
@@ -4846,7 +4933,7 @@ def install(args, cfg, show_pairing=True):
         print("install is supported on macOS and Linux only.")
         return 1
     for var, pid in (("OPENROUTER_API_KEY", "openrouter"), ("ZAI_API_KEY", "zai"),
-                    ("DEEPSEEK_API_KEY", "deepseek")):
+                    ("DEEPSEEK_API_KEY", "deepseek"), ("TOKEN_HARBOR_API_KEY", "tokenharbor")):
         if (os.environ.get(var) or "").strip() and not cfg.get(API_KEY_KEYS[pid]):
             print("")
             print("$%s is set in this shell, but the background service can't see it. Save it:" % var)

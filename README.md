@@ -13,7 +13,7 @@
 
 Meterkat shows your session and weekly limits, a usage chart for the current window, where you are against an even pace, and API cost estimates. It runs on iPhone, Apple Watch, Mac, Android, Wear OS and Home Assistant.
 
-**Providers:** Claude Code, Codex, GitHub Copilot, Gemini CLI, Cursor, OpenCode Go, Kimi Code, MiniMax, Alibaba Model Studio, OpenRouter, Z.ai and DeepSeek.
+**Providers:** Claude Code, Codex, GitHub Copilot, Gemini CLI, Cursor, OpenCode Go, Kimi Code, MiniMax, Alibaba Model Studio, OpenRouter, Z.ai, DeepSeek and Token Harbor.
 
 > [!NOTE]
 > Meterkat is in beta. Expect rough edges, and report them in [Issues](https://github.com/SahilUX/meterkat/issues).
