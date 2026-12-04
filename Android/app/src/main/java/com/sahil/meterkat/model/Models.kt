@@ -27,6 +27,8 @@ data class ProviderUsage(
     val id: String,
     val name: String,
     val plan: String? = null,
+    /** The plan's display name ("Ultra", "Pro (Max)"). Companion 2.5.18+, Claude and Codex only. */
+    val planName: String? = null,
     val account: String? = null,
     val status: String,
     val error: String? = null,
@@ -40,6 +42,12 @@ data class ProviderUsage(
     val sourceClientName: String? = null,
     val sourceIsStale: Boolean = false,
 ) {
+    /** The plan as shown: [planName] as written, else [plan] with a capital first letter. */
+    val planLabel: String?
+        get() =
+            planName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: plan?.takeIf { it.isNotEmpty() }?.replaceFirstChar(Char::uppercase)
+
     val identityKey: String
         get() =
             "$id|${account?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: sourceClientId?.let { "unknown@$it" } ?: "unknown"}"

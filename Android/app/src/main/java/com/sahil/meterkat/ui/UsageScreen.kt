@@ -152,9 +152,9 @@ fun ProviderCard(
                     color = providerTextColor(provider.id),
                     maxLines = 1,
                 )
-                provider.plan?.let {
+                provider.planLabel?.let {
                     Text(
-                        it.replaceFirstChar(Char::uppercase),
+                        it,
                         Modifier.clip(CircleShape)
                             .background(tint.copy(alpha = .15f))
                             .padding(horizontal = 9.dp, vertical = 3.dp),

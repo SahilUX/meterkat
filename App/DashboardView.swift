@@ -305,8 +305,8 @@ struct ProviderCard: View {
 
     @ViewBuilder
     private var planBadge: some View {
-        if let plan = provider.plan, !plan.isEmpty {
-            Text(plan.capitalized)
+        if let plan = provider.planLabel {
+            Text(plan)
                 .font(.caption.weight(.semibold))
                 .lineLimit(1)
                 .padding(.horizontal, 8)

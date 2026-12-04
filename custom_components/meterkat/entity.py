@@ -134,11 +134,16 @@ class MeterkatEntity(CoordinatorEntity[MeterkatCoordinator]):
         self._attr_unique_id = "%s_%s_%s" % (uid, provider_id, key)
         provider = coordinator.provider(provider_id) or {}
         plan = provider.get("plan")
+        plan_name = provider.get("planName")
+        if isinstance(plan_name, str) and plan_name.strip():
+            plan = plan_name.strip()  # companion 2.5.18+: shown as written
+        elif isinstance(plan, str):
+            plan = plan.title()
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, "%s_%s" % (uid, provider_id))},
             name=provider.get("name") or provider_id.title(),
             manufacturer="Meterkat",
-            model=("%s plan" % plan.title()) if isinstance(plan, str) and plan else None,
+            model=("%s plan" % plan) if isinstance(plan, str) and plan else None,
             **_via_hub(entry),
         )
 

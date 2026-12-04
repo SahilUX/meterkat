@@ -101,7 +101,7 @@ LIMIT claude session (5-hour) 86% >= 85%, resets 2026-10-17 00:09 +04 (resetsAt 
 
 ## Snapshot format
 
-Each provider has `id`, `name`, `plan`, `account`, `status` (`ok`, `no_plan`, `not_signed_in`, `error`), `error`, `fetchedAt`, `stale` (always `true` or `false`), and `windows`. Each window has:
+Each provider has `id`, `name`, `plan`, an optional `planName` (see [Plan names](#plan-names)), `account`, `status` (`ok`, `no_plan`, `not_signed_in`, `error`), `error`, `fetchedAt`, `stale` (always `true` or `false`), and `windows`. Each window has:
 
 - `id`: unique within the provider, for example `five_hour` or `weekly_fable`.
 - `kind`: one of a fixed set. Match on it rather than on `label`, which is display text and can change.
@@ -113,6 +113,25 @@ Each provider has `id`, `name`, `plan`, `account`, `status` (`ok`, `no_plan`, `n
 - `percent`: percent used, 0–100, rounded to one decimal.
 - `resetsAt`: UTC, or null.
 - `windowSeconds`: window length, or null.
+
+### Plan names
+
+`plan` is the provider's raw plan id and never changes meaning. `planName` (companion 2.5.18+) is the plan's display name. It is set for `claude` and `openai` only, and only for a plan id the companion knows; otherwise the key is absent. Clients show `planName` when present, else `plan` as before.
+
+| Provider | `plan` | Also read | `planName` |
+| --- | --- | --- | --- |
+| `claude` | `pro` | | Pro |
+| `claude` | `max` | `rateLimitTier` contains `max_20x` | Ultra |
+| `claude` | `max` | any other `rateLimitTier` (`…_max_5x`) | Max |
+| `claude` | `ultra`, `team`, `enterprise`, `free` | | Ultra, Team, Enterprise, Free |
+| `openai` | `prolite`, `pro`, `promax` | | Pro, Pro (More), Pro (Max) |
+| `openai` | `free`, `go`, `plus`, `team`, `business`, `enterprise` | | Free, Go, Plus, Team, Business, Enterprise |
+| `openai` | `self_serve_business_prolite`, `self_serve_business_usage_based` | | Business (Pro), Business (usage-based) |
+| `openai` | `enterprise_cbp_usage_based`, `edu`, `edu_plus`, `edu_pro` | | Enterprise (usage-based), Edu, Edu Plus, Edu Pro |
+
+`rateLimitTier` comes from Claude Code's stored credentials. The Codex names follow Codex CLI's labels for the Pro tiers.
+
+Not every plan has a 5-hour window. Claude Ultra reports only `weekly` and its `weekly_<model>` windows; Codex Pro tiers report only `weekly`. Pro and Max (Claude) and Plus (Codex) report both `five_hour` and `weekly`. Clients list the windows a provider reports and leave out any it doesn't, so a weekly-only plan shows no empty 5-hour row. Where a client shows one headline window, it takes the session window when there is one, else the weekly. An iPhone or Mac widget set to the 5-hour limit shows the provider's nearest window, labelled with that window's own name, when the provider has no session window.
 
 ## Providers
 
@@ -378,7 +397,7 @@ There is one device per provider, linked to a device for the companion. A provid
 | `<window> resets` | `sensor.claude_5_hour_resets` | Reset time (timestamp). Unknown when the provider gives none. |
 | `<window> projected at reset` | `sensor.claude_5_hour_projected_at_reset` | Where the current rate of use ends at the reset, in percent (over 100 means the limit is hit first). Unknown until the companion has a prediction. Attributes: `points` (`[[epoch ms, percent used], …]` for the current cycle, not stored in the database), `window_start`, `resets_at`, `rate_per_hour`, `basis`. These are what a chart of the cycle needs. |
 | `<window> runs out` | `sensor.claude_5_hour_runs_out` | When the window hits its limit at the current rate (timestamp). Unknown when it won't before the reset. |
-| `Status` | `sensor.claude_status` | `ok`, `no_plan`, `not_signed_in`, or `error`. Attributes: `plan`, `error`, `stale`, `fetched_at`. |
+| `Status` | `sensor.claude_status` | `ok`, `no_plan`, `not_signed_in`, or `error`. Attributes: `plan`, `plan_name` (the companion's `planName`, or null), `error`, `stale`, `fetched_at`. The device model is `planName`, else `plan`, followed by "plan". |
 | `Problem` | `binary_sensor.claude_problem` | On when the status isn't `ok`, the reading is stale (flagged by the companion, or fetched over 15 minutes ago), or the companion is unreachable. Attribute `reasons` lists which. |
 | `Last snapshot` | `sensor.meterkat_companion_<host>_last_snapshot` | When the companion built the snapshot (diagnostic). |
 

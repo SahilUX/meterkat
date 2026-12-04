@@ -109,7 +109,7 @@ private struct MachineRow: View {
 
     private func providerSummary(_ status: MachinesModel.Status) -> String? {
         let parts = status.providers.filter(\.isOK).compactMap { provider -> String? in
-            guard let window = provider.windows.first(where: { $0.kind == "session" }) ?? provider.windows.first else { return nil }
+            guard let window = WidgetText.headline(of: provider) else { return nil }
             return "\(provider.name) \(Int(window.effectivePercent().rounded()))%"
         }
         return parts.isEmpty ? nil : parts.prefix(4).joined(separator: " · ")

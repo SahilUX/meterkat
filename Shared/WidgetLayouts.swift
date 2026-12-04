@@ -546,8 +546,8 @@ struct ProviderLimitsWidgetLayout: View {
                         .font(.caption.bold())
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
-                    if let plan = usage?.plan {
-                        Text(plan.capitalized)
+                    if let plan = usage?.planLabel {
+                        Text(plan)
                             .font(.system(size: 9, weight: .medium))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -750,8 +750,8 @@ private struct OverviewColumn: View {
                 }
                 Spacer(minLength: 2)
                 WidgetMoreBadge(count: allWindows.count - windows.count)
-                if density != .compact, let plan = usage?.plan {
-                    Text(plan.capitalized)
+                if density != .compact, let plan = usage?.planLabel {
+                    Text(plan)
                         .font(.system(size: 9, weight: .medium))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -898,8 +898,8 @@ private struct ProviderSummaryRow: View {
                 }
                 .foregroundStyle(tint)
                 HStack(spacing: 3) {
-                    if let plan = usage?.plan {
-                        Text(plan.capitalized)
+                    if let plan = usage?.planLabel {
+                        Text(plan)
                             .foregroundStyle(.secondary)
                     }
                     WidgetMoreBadge(count: allWindows.count - windows.count)
@@ -978,8 +978,8 @@ private struct ProviderSection: View {
                         .lineLimit(1)
                 }
                 .foregroundStyle(tint)
-                if let plan = usage?.plan {
-                    Text(plan.capitalized)
+                if let plan = usage?.planLabel {
+                    Text(plan)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }

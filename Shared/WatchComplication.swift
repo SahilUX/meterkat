@@ -11,7 +11,9 @@ extension WatchUsage {
         updatedAt = snapshot.generatedAt
         providers = snapshot.providers.map { provider in
             WatchProvider(id: provider.id, name: provider.name, status: provider.status,
-                          windows: provider.windows.map {
+                          // Display order, so the Watch app's headline (its first window) is the
+                          // session, or the weekly limit on a plan without one.
+                          windows: WidgetText.windows(of: provider).map {
                 WatchWindow(id: $0.id, label: $0.label, percent: $0.effectivePercent(at: now), resetsAt: $0.resetsAt)
             })
         }

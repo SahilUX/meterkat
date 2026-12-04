@@ -235,7 +235,7 @@ private fun ProviderRow(
                 provider.error ?: provider.status.replace('_', ' ').replaceFirstChar(Char::uppercase)
             else ->
                 listOfNotNull(
-                        provider.plan?.replaceFirstChar(Char::uppercase),
+                        provider.planLabel,
                         if (prefs.limitAlerts) "alert at ${prefs.limitThreshold.toInt()}%" else null,
                     )
                     .joinToString(" · ")

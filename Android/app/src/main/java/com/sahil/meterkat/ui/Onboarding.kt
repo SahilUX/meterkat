@@ -859,7 +859,7 @@ private fun providerSummary(id: String, state: MeterkatState): String {
     val usage = state.providers.firstOrNull { it.id == id && it.status != "not_signed_in" }
         ?: return "Not reported by companion"
     return when (usage.status) {
-        "ok" -> usage.plan?.takeIf { it.isNotEmpty() }?.let { "${it.replaceFirstChar(Char::uppercase)} plan" } ?: "Signed in"
+        "ok" -> usage.planLabel?.let { "$it plan" } ?: "Signed in"
         "no_plan" -> "Signed in, no plan with limits"
         else -> usage.error ?: usage.status.replace('_', ' ').replaceFirstChar(Char::uppercase)
     }

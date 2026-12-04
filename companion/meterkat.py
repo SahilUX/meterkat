@@ -53,7 +53,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.17"
+VERSION = "2.5.18"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -365,18 +365,23 @@ def make_window(wid, kind, label, percent, resets_at, window_seconds):
 
 
 def provider_result(pid, name, status="ok", plan=None, account=None, error=None, windows=None, fetched=True,
-                    details=None, breakdown=None):
-    """`details` is a list of (label, value) pairs; it and `breakdown` are left out when empty."""
+                    details=None, breakdown=None, plan_name=None):
+    """`details` is a list of (label, value) pairs; it and `breakdown` are left out when empty.
+    `plan_name` is the plan's display name (`planName`), left out when unknown; `plan` stays the raw id."""
     result = {
         "id": pid,
         "name": name,
         "plan": plan,
+    }
+    if plan_name:
+        result["planName"] = plan_name
+    result.update({
         "account": account,
         "status": status,
         "error": error,
         "fetchedAt": now_iso() if fetched else None,
         "windows": windows or [],
-    }
+    })
     if details:
         result["details"] = [{"label": label, "value": value} for label, value in details]
     if breakdown:
@@ -710,6 +715,19 @@ def parse_claude_breakdown(data):
 
 CLAUDE_NOT_SIGNED_IN = "Claude Code is not signed in on this machine — run `claude` and log in."
 
+# subscriptionType -> display name. "max" covers Max (5x) and Ultra (20x); rateLimitTier tells them apart.
+CLAUDE_PLAN_NAMES = {"free": "Free", "pro": "Pro", "max": "Max", "ultra": "Ultra", "team": "Team",
+                     "enterprise": "Enterprise"}
+
+
+def claude_plan_name(subscription, tier):
+    """The plan's display name ("Pro", "Max", "Ultra"), or None for a value we don't know."""
+    plan = str(subscription or "").strip().lower()
+    if plan == "max" and "max_20x" in str(tier or "").lower():
+        return "Ultra"
+    return CLAUDE_PLAN_NAMES.get(plan)
+
+
 
 def fetch_claude():
     name = "Claude"
@@ -724,10 +742,12 @@ def fetch_claude():
         return provider_result("claude", name, status="not_signed_in", fetched=False,
                                error=CLAUDE_NOT_SIGNED_IN)
     plan = oauth.get("subscriptionType") or None
+    plan_name = claude_plan_name(plan, oauth.get("rateLimitTier"))
     account = claude_account_email()
     expires = to_float(oauth.get("expiresAt"))
     if expires and expires / 1000.0 < time.time():
-        return provider_result("claude", name, status="error", plan=plan, account=account, error=CLAUDE_EXPIRED)
+        return provider_result("claude", name, status="error", plan=plan, account=account, error=CLAUDE_EXPIRED,
+                               plan_name=plan_name)
     headers = {
         "Authorization": "Bearer " + oauth["accessToken"],
         "anthropic-beta": "oauth-2025-04-20",
@@ -738,7 +758,8 @@ def fetch_claude():
     if not isinstance(data, dict):
         raise ProviderError("Unexpected response from Claude usage endpoint", transient=True)
     return provider_result("claude", name, plan=plan, account=account, windows=parse_claude_windows(data),
-                           details=parse_claude_details(data), breakdown=parse_claude_breakdown(data))
+                           details=parse_claude_details(data), breakdown=parse_claude_breakdown(data),
+                           plan_name=plan_name)
 
 
 # --------------------------------------------------------------------------
@@ -925,6 +946,22 @@ def parse_openai_details(data):
     return details
 
 
+# plan_type -> display name, as Codex CLI names the Pro tiers. Unknown values get no planName.
+OPENAI_PLAN_NAMES = {
+    "free": "Free", "go": "Go", "plus": "Plus",
+    "prolite": "Pro", "pro": "Pro (More)", "promax": "Pro (Max)",
+    "team": "Team", "business": "Business",
+    "self_serve_business_prolite": "Business (Pro)",
+    "self_serve_business_usage_based": "Business (usage-based)",
+    "enterprise": "Enterprise", "enterprise_cbp_usage_based": "Enterprise (usage-based)",
+    "edu": "Edu", "edu_plus": "Edu Plus", "edu_pro": "Edu Pro",
+}
+
+
+def openai_plan_name(plan_type):
+    return OPENAI_PLAN_NAMES.get(str(plan_type or "").strip().lower())
+
+
 def fetch_openai():
     name = "ChatGPT Codex"
     auth = read_json_file(os.path.join(codex_home(), "auth.json"))
@@ -944,7 +981,8 @@ def fetch_openai():
     account = id_claims.get("email") if isinstance(id_claims, dict) else None
     exp = to_float(jwt_claims(access).get("exp"))
     if exp and exp < time.time():
-        return provider_result("openai", name, status="error", plan=plan, account=account, error=OPENAI_EXPIRED)
+        return provider_result("openai", name, status="error", plan=plan, account=account, error=OPENAI_EXPIRED,
+                               plan_name=openai_plan_name(plan))
     headers = {
         "Authorization": "Bearer " + access,
         "User-Agent": "codex_cli_rs/0.50.0",
@@ -955,7 +993,8 @@ def fetch_openai():
     data = http_get_json(OPENAI_USAGE_URL, headers, OPENAI_EXPIRED)
     if not isinstance(data, dict):
         raise ProviderError("Unexpected response from ChatGPT usage endpoint", transient=True)
-    return provider_result("openai", name, plan=data.get("plan_type") or plan,
+    plan = data.get("plan_type") or plan
+    return provider_result("openai", name, plan=plan, plan_name=openai_plan_name(plan),
                            account=data.get("email") or account, windows=parse_openai_windows(data),
                            details=parse_openai_details(data))
 
@@ -4163,8 +4202,8 @@ def _time_left(iso):
 
 def usage_summary(provider):
     head = str(provider.get("name") or provider.get("id"))
-    if provider.get("plan"):
-        head += " (%s)" % provider["plan"]
+    if provider.get("planName") or provider.get("plan"):
+        head += " (%s)" % (provider.get("planName") or provider["plan"])
     if provider.get("status") != "ok":
         return "%s: %s" % (head, provider.get("error") or provider.get("status"))
     if provider.get("stale"):
