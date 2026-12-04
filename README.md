@@ -6,7 +6,7 @@
 
 <p align="center">
   How much of your AI coding plans you have left, and when each limit resets.<br>
-  <a href="https://meterkat.sahilsaleem.com">meterkat.sahilsaleem.com</a> ·
+  <a href="https://sahilsaleem.com/apps/meterkat">sahilsaleem.com/apps/meterkat</a> ·
   <a href="https://github.com/SahilUX/meterkat/releases">Downloads</a> ·
   <a href="companion/README.md">Companion guide</a>
 </p>

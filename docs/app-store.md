@@ -12,9 +12,9 @@ Character counts include spaces and are measured against Apple's limits.
 | Subtitle (26/30) | AI plan limits at a glance |
 | Primary category | Developer Tools |
 | Secondary category | Productivity |
-| Support URL | https://github.com/SahilUX/meterkat/issues |
-| Marketing URL | https://meterkat.sahilsaleem.com |
-| Privacy policy URL | https://github.com/SahilUX/meterkat/blob/main/docs/privacy.md |
+| Support URL | https://sahilsaleem.com/apps/meterkat |
+| Marketing URL | https://sahilsaleem.com/apps/meterkat |
+| Privacy policy URL | https://sahilsaleem.com/apps/meterkat/privacy |
 | Bundle ID | `com.sahil.meterkat` (the Apple Watch app is inside it: `com.sahil.meterkat.watchkitapp`) |
 | Requires | iOS 17 or later. Apple Watch app: watchOS 10 or later |
 | Sign-in required for review | No |
@@ -60,7 +60,7 @@ Claude Code, Codex, GitHub Copilot, Gemini CLI, Cursor, OpenCode Go, Kimi Code, 
 HOW IT WORKS
 Meterkat needs a small companion program running on a Mac or Linux computer where your AI tools are signed in. The companion is free and open source. It reads the sign-ins your tools already store, asks each provider for your usage, and serves a summary to the app over your home network or Tailscale. You pair the app by scanning a QR code or pasting a link. You can pair more than one computer.
 
-Install the companion with one command, or with the Meterkat Mac app, which sets it up for you. Setup steps are at meterkat.sahilsaleem.com and in the project's README.
+Install the companion with one command, or with the Meterkat Mac app, which sets it up for you. Setup steps are at sahilsaleem.com/apps/meterkat and in the project's README.
 
 Want to look around first? Tap "Try with sample data" in the app. It shows made-up usage, with no computer and no sign-in needed.
 
@@ -198,6 +198,6 @@ These frames were taken with `NavigationStack` around the Watch app's root view.
 ## Before you submit
 
 - Pricing and availability are set in App Store Connect and are not in this file.
-- The privacy policy URL above must open to this repository's `docs/privacy.md` on the `main` branch. Merge the policy first.
+- The privacy policy URL above must open to Meterkat's policy on sahilsaleem.com. Keep it in step with `docs/privacy.md`.
 - Upload the build with the Watch app embedded, then check the build's version and number match what you submit.
 - Re-read the review notes against the build you submit. If the demo flow changes, change them.
