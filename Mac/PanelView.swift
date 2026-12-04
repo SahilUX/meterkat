@@ -100,8 +100,7 @@ struct PanelView: View {
     private var footer: some View {
         HStack {
             Button {
-                openWindow(id: MainWindow.id)
-                NSApp.activate()
+                AppDelegate.present { openWindow(id: MainWindow.id) }
             } label: {
                 Label("Open Meterkat", systemImage: "macwindow")
             }
@@ -114,8 +113,7 @@ struct PanelView: View {
             .disabled(model.isRefreshing)
             Spacer()
             Button {
-                NSApp.activate()
-                openSettings()
+                AppDelegate.present { openSettings() }
             } label: {
                 Label("Settings", systemImage: "gearshape")
             }
@@ -192,8 +190,7 @@ struct StatusBanner: View {
                 Spacer()
                 Button("Set Up…") {
                     setupDone = false
-                    openWindow(id: MainWindow.id)
-                    NSApp.activate()
+                    AppDelegate.present { openWindow(id: MainWindow.id) }
                 }
                 .controlSize(.small)
             }

@@ -170,14 +170,122 @@ struct MeterkatMacApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Set from `--background` before the app starts.
     static var launchedInBackground = false
+    /// Set while `present` waits for its window, so the activation changes
+    /// it causes don't send the app back to the menu bar.
+    @MainActor private static var isPresenting = false
 
-    /// A Dock icon and app menu, or only the menu bar item.
+    /// A Dock icon and app menu, or only the menu bar item. With "Show in
+    /// Dock" off the app still takes a Dock icon while one of its windows is
+    /// open, so the window can come to the front (see `present`). The
+    /// toggle lives in Settings, so turning it off keeps the icon until
+    /// Settings closes.
     @MainActor
     static func applyActivationPolicy() {
-        let showInDock = UserDefaults.standard.bool(forKey: Prefs.showInDock)
-        NSApp.setActivationPolicy(showInDock ? .regular : .accessory)
-        // Leaving the Dock deactivates the app; keep Settings in front.
+        NSApp.setActivationPolicy(showInDock || hasOpenWindow() ? .regular : .accessory)
+    }
+
+    /// Opens the main window or Settings from the menu bar panel.
+    ///
+    /// A menu bar only app (`.accessory`) can't open a window from its panel:
+    /// on macOS 27 (seen on 27.0.1) the window doesn't appear. So the app
+    /// becomes a regular app first, the way menu bar apps with a "keep in
+    /// Dock" option do, and goes back to the menu bar when its last window
+    /// closes (`windowWillClose`), or when it's left with no window
+    /// (`applicationDidResignActive`).
+    @MainActor
+    static func present(_ open: () -> Void) {
+        dismissPanel()
+        if NSApp.activationPolicy() != .regular {
+            NSApp.setActivationPolicy(.regular)
+        }
         NSApp.activate()
+        let before = Set(openWindows().map(ObjectIdentifier.init))
+        isPresenting = true
+        open()
+        raiseNewWindow(excluding: before, tries: 10)
+    }
+
+    /// Brings the window `open` created to the front once it exists. An
+    /// already open window that was asked for again is raised by SwiftUI.
+    @MainActor
+    private static func raiseNewWindow(excluding before: Set<ObjectIdentifier>, tries: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            MainActor.assumeIsolated {
+                NSApp.activate()
+                let windows = openWindows()
+                if let window = windows.first(where: { !before.contains(ObjectIdentifier($0)) }) {
+                    window.makeKeyAndOrderFront(nil)
+                    isPresenting = false
+                } else if tries > 1 {
+                    raiseNewWindow(excluding: before, tries: tries - 1)
+                } else {
+                    // Asked for a window that was already open: bring it back
+                    // if it was minimized.
+                    windows.first(where: \.isMiniaturized)?.deminiaturize(nil)
+                    isPresenting = false
+                    if !NSApp.isActive { leaveDockIfNoWindow() }
+                }
+            }
+        }
+    }
+
+    /// Closes the menu bar panel the button sits in, which would otherwise
+    /// stay over the new window. It sends the panel an Escape key, the way a
+    /// person would dismiss it: closing the panel window directly leaves the
+    /// item thinking it's open, so the next click on it does nothing.
+    /// Checked on macOS 27.0.1.
+    @MainActor
+    private static func dismissPanel() {
+        let key = NSApp.keyWindow.flatMap { isDocument($0) ? nil : $0 }
+        guard let panel = key ?? NSApp.windows.first(where: isPanel) else { return }
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            guard let escape = NSEvent.keyEvent(
+                with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: panel.windowNumber, context: nil, characters: "\u{1b}",
+                charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53
+            ) else { return }
+            panel.sendEvent(escape)
+        }
+    }
+
+    /// An open menu bar panel: visible, no title bar, and not the status
+    /// bar's own window.
+    @MainActor
+    private static func isPanel(_ window: NSWindow) -> Bool {
+        window.isVisible && !isDocument(window) && !window.className.contains("StatusBar")
+    }
+
+    private static var showInDock: Bool {
+        UserDefaults.standard.bool(forKey: Prefs.showInDock)
+    }
+
+    /// Document-style windows that are open, minimized ones included: the
+    /// main window and Settings, not the menu bar panels. Uses `NSApp.windows`,
+    /// since `orderedWindows` leaves minimized windows out.
+    @MainActor
+    private static func openWindows(excluding closing: NSWindow? = nil) -> [NSWindow] {
+        NSApp.windows.filter {
+            $0 !== closing && isDocument($0) && ($0.isVisible || $0.isMiniaturized)
+        }
+    }
+
+    /// The main window and Settings have a title bar; the menu bar panels and
+    /// the status bar's windows don't. (`canBecomeMain` is false once a
+    /// window is minimized, so it can't tell them apart.)
+    @MainActor
+    private static func isDocument(_ window: NSWindow) -> Bool {
+        !(window is NSPanel) && window.styleMask.contains(.titled)
+    }
+
+    @MainActor
+    private static func hasOpenWindow() -> Bool { !openWindows().isEmpty }
+
+    /// Back to the menu bar when "Show in Dock" is off and no window is open.
+    @MainActor
+    private static func leaveDockIfNoWindow(excluding closing: NSWindow? = nil) {
+        guard !showInDock, !isPresenting, openWindows(excluding: closing).isEmpty,
+              NSApp.activationPolicy() != .accessory else { return }
+        NSApp.setActivationPolicy(.accessory)
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -185,8 +293,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if Launchd.isInstalled, !UserDefaults.standard.bool(forKey: Prefs.setupDone) {
             UserDefaults.standard.set(true, forKey: Prefs.setupDone)
         }
-        let showInDock = UserDefaults.standard.bool(forKey: Prefs.showInDock)
-        NSApp.setActivationPolicy(showInDock ? .regular : .accessory)
+        // A normal launch opens the window, which needs a regular app to come
+        // forward; the login launch stays in the menu bar.
+        let regular = Self.showInDock || !Self.launchedInBackground
+        NSApp.setActivationPolicy(regular ? .regular : .accessory)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(windowWillClose(_:)),
+            name: NSWindow.willCloseNotification, object: nil
+        )
+    }
+
+    /// The last window closing takes the Dock icon away again when "Show in
+    /// Dock" is off.
+    @MainActor @objc private func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow, Self.isDocument(closing) else { return }
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { Self.leaveDockIfNoWindow(excluding: closing) }
+        }
+    }
+
+    /// Covers a launch or `present` that ended up with no window: the Dock
+    /// icon goes once the person moves on to another app.
+    @MainActor func applicationDidResignActive(_ notification: Notification) {
+        Self.leaveDockIfNoWindow()
     }
 
     /// Closing the window leaves the app in the menu bar or the Dock.
