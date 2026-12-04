@@ -158,6 +158,7 @@ class OnboardingTest {
         assertEquals(listOf("daily" to "Daily"), resetChips("gemini"))
         assertTrue(resetChips("deepseek").isEmpty())
         assertEquals(listOf("weekly" to "Weekly"), resetChips("tokenharbor"))
+        assertEquals(listOf("five_hour" to "5h", "weekly" to "Weekly"), resetChips("antigravity"))
     }
 
     @Test

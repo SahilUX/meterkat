@@ -290,6 +290,8 @@ final class UsageModelsTests: XCTestCase {
         XCTAssertEqual(ProviderID.deepseek.knownSlots, [])
         XCTAssertEqual(ProviderID.tokenharbor.displayName, "Token Harbor")
         XCTAssertEqual(ProviderID.tokenharbor.knownSlots, [.weekly])
+        XCTAssertEqual(ProviderID.antigravity.displayName, "Antigravity")
+        XCTAssertEqual(ProviderID.antigravity.knownSlots, [.fiveHour, .weekly])
     }
 
     // MARK: - API cost

@@ -27,6 +27,7 @@ enum ProviderID: String, CaseIterable, Codable, Identifiable {
     case bailian
     case deepseek
     case tokenharbor
+    case antigravity
 
     var id: String { rawValue }
 
@@ -45,6 +46,7 @@ enum ProviderID: String, CaseIterable, Codable, Identifiable {
         case .bailian: return "Alibaba Coding Plan"
         case .deepseek: return "DeepSeek API"
         case .tokenharbor: return "Token Harbor"
+        case .antigravity: return "Antigravity"
         }
     }
 
@@ -65,6 +67,7 @@ enum ProviderID: String, CaseIterable, Codable, Identifiable {
         case .bailian: return [.fiveHour, .weekly, .monthly]
         case .deepseek: return []
         case .tokenharbor: return [.weekly]
+        case .antigravity: return [.fiveHour, .weekly]
         }
     }
 }

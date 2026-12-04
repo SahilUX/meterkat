@@ -1789,6 +1789,9 @@ def fetch_copilot():
 
 GEMINI_EXPIRED = "Gemini token expired — run `gemini` once to refresh it."
 GEMINI_UNRECOGNISED = "Unrecognised Gemini quota response"
+# Since 2026-06-18 Google One AI plans and the free tier use Antigravity CLI instead of Gemini CLI.
+GEMINI_NOT_SIGNED_IN = ("Gemini CLI is not signed in on this machine — sign in with `gemini`. "
+                        "On a Google One AI plan or the free tier, use Antigravity CLI (`agy`) instead.")
 GEMINI_METADATA = {"ideType": "IDE_UNSPECIFIED", "platform": "PLATFORM_UNSPECIFIED", "pluginType": "GEMINI"}
 
 
@@ -1866,7 +1869,7 @@ def fetch_gemini():
     creds = read_json_file(path) if os.path.exists(path) else None
     if not isinstance(creds, dict) or not creds.get("access_token"):
         return provider_result("gemini", name, status="not_signed_in", fetched=False,
-                               error="Gemini CLI is not signed in on this machine — sign in with `gemini`.")
+                               error=GEMINI_NOT_SIGNED_IN)
     account = gemini_account(creds)
     expiry = to_float(creds.get("expiry_date"))  # epoch milliseconds
     if expiry and expiry / 1000.0 < time.time():
@@ -1893,6 +1896,210 @@ def fetch_gemini():
         return provider_result("gemini", name, status="error", plan=plan, account=account,
                                error=GEMINI_UNRECOGNISED)
     return provider_result("gemini", name, plan=plan, account=account, windows=windows)
+
+
+# --------------------------------------------------------------------------
+# Antigravity CLI
+# UNTESTED: nobody has run this against a real Antigravity account. The report
+# shape comes from the CLI's changelog (google-antigravity/antigravity-cli) and
+# CodexBar's parser tests. Antigravity keeps its sign-in in the OS keyring and
+# Google says third-party apps may not reuse that token, so the companion never
+# reads it: it runs the official `agy usage` command, which prints the same
+# quota as `/usage` without starting a conversation or spending quota.
+# --------------------------------------------------------------------------
+
+ANTIGRAVITY_NAME = "Antigravity"
+ANTIGRAVITY_TIMEOUT = 30
+ANTIGRAVITY_MAX_OUTPUT = 1 << 20
+ANTIGRAVITY_NOT_SIGNED_IN = "Antigravity CLI is not signed in on this machine — install it and sign in with `agy`."
+ANTIGRAVITY_UNRECOGNISED = "Unrecognised Antigravity usage report"
+ANTIGRAVITY_API_KEY = ("Antigravity CLI is using a Gemini API key, which has no plan quota; "
+                       "sign in with Google in `agy` to track it.")
+# stderr fragments that mean the CLI has no usable sign-in (from CodexBar's agy failure mapping).
+ANTIGRAVITY_SIGNED_OUT_HINTS = ("not logged in", "not signed in", "unauthenticated", "authentication required",
+                                "login required", "please log in", "please sign in")
+ANTIGRAVITY_INELIGIBLE_HINTS = ("not eligible", "eligibility check failed", "unsupported country",
+                                "unsupported region", "does not support google tos")
+ANTIGRAVITY_SLOTS = {
+    "five_hour": ("session", "5-hour", FIVE_HOURS),
+    "weekly": ("weekly", "Weekly", ONE_WEEK),
+}
+
+
+# "5h", "5-hour", "five_hour"; not the "5" of a model version such as "gemini-2.5-hydrogen".
+ANTIGRAVITY_FIVE_HOUR_RE = re.compile(r"(?<![\d.])5[\s_-]*h(?:ou)?r?s?\b|five[\s_-]*h(?:ou)?rs?\b")
+ANTIGRAVITY_WEEKLY_RE = re.compile(r"week|(?<!\d)7[\s_-]*d(?:ays?)?\b|seven[\s_-]*days?")
+
+
+def antigravity_dir():
+    return os.path.join(gemini_dir(), "antigravity-cli")
+
+
+def antigravity_binary():
+    found = shutil.which("agy")
+    if found:
+        return found
+    # A launchd or systemd service has a short PATH; these are where the installers put it.
+    for path in ("~/.local/bin/agy", "/opt/homebrew/bin/agy", "/usr/local/bin/agy"):
+        path = os.path.expanduser(path)
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def antigravity_slot(bucket):
+    """`five_hour`, `weekly` or None, from the bucket's `window` ("5h", "weekly"), else its id or name."""
+    for text in (bucket.get("window"), bucket.get("id") or bucket.get("bucketId") or bucket.get("bucket_id"),
+                 bucket.get("name") or bucket.get("displayName") or bucket.get("display_name")):
+        text = str(text or "").lower()
+        if ANTIGRAVITY_FIVE_HOUR_RE.search(text) or text == "session":
+            return "five_hour"
+        if ANTIGRAVITY_WEEKLY_RE.search(text):
+            return "weekly"
+    return None
+
+
+def antigravity_remaining(bucket):
+    for key in ("remaining_fraction", "remainingFraction"):
+        left = to_float(bucket.get(key))
+        if left is not None:
+            return left
+    remaining = bucket.get("remaining")
+    if isinstance(remaining, dict):
+        for key in ("remaining_fraction", "remainingFraction"):
+            left = to_float(remaining.get(key))
+            if left is not None:
+                return left
+        # Proto oneof as JSON: {"case": "remainingFraction", "value": 0.5}
+        if remaining.get("case") in ("remainingFraction", "remaining_fraction"):
+            return to_float(remaining.get("value"))
+    return None
+
+
+def antigravity_payload(report):
+    """The {"groups": [...]} payload from `agy usage --output-format json`
+    ({"status": "SUCCESS", "command": {"name": "usage", "data": {...}}}), or None.
+    Also takes a bare payload or one under `response`/`summary`."""
+    if not isinstance(report, dict):
+        return None
+    command = report.get("command")
+    if isinstance(command, dict) and isinstance(command.get("data"), dict):
+        if str(report.get("status") or "SUCCESS").upper() != "SUCCESS" or command.get("name") not in (None, "usage"):
+            return None
+        return command["data"]
+    for key in ("response", "summary"):
+        if isinstance(report.get(key), dict) and isinstance(report[key].get("groups"), list):
+            return report[key]
+    return report if isinstance(report.get("groups"), list) else None
+
+
+def parse_antigravity_windows(report):
+    """Model groups' 5-hour and weekly buckets -> the most-used of each as `five_hour` (session) and
+    `weekly` (weekly), plus `five_hour_<group>` / `weekly_<group>` (model) windows when there's more
+    than one group. Disabled buckets and ones without a remaining fraction are left out.
+    Returns [] when no bucket is readable."""
+    payload = antigravity_payload(report)
+    groups = payload.get("groups") if isinstance(payload, dict) else None
+    if not isinstance(groups, list):
+        return []
+    parsed = []  # (slot, group, percent, resetsAt)
+    for group in groups:
+        if not isinstance(group, dict) or not isinstance(group.get("buckets"), list):
+            continue
+        group_name = str(group.get("name") or group.get("displayName") or group.get("display_name") or "Quota")
+        for bucket in group["buckets"]:
+            if not isinstance(bucket, dict) or bucket.get("disabled") is True:
+                continue
+            slot = antigravity_slot(bucket)
+            left = antigravity_remaining(bucket)
+            if slot is None or left is None or not math.isfinite(left):
+                continue
+            pct = max(0.0, min(100.0, (1.0 - left) * 100.0))
+            resets = normalize_time(bucket.get("reset_time") or bucket.get("resetTime"))
+            parsed.append((slot, group_name, pct, resets))
+    windows = []
+    for slot, (kind, label, secs) in ANTIGRAVITY_SLOTS.items():
+        rows = [p for p in parsed if p[0] == slot]
+        if rows:
+            worst = max(rows, key=lambda p: p[2])
+            windows.append(make_window(slot, kind, label, worst[2], worst[3], secs))
+    if len({p[1] for p in parsed}) > 1:
+        seen = {w["id"] for w in windows}
+        for slot, group_name, pct, resets in parsed:
+            wid = "%s_%s" % (slot, slug(group_name))
+            if wid in seen:
+                continue
+            seen.add(wid)
+            _, label, secs = ANTIGRAVITY_SLOTS[slot]
+            windows.append(make_window(wid, "model", "%s %s" % (group_name, label.lower()), pct, resets, secs))
+    return windows
+
+
+def run_antigravity_usage(binary, args):
+    """Run `agy <args>` in an empty directory with auto-update off. Returns (code, stdout, stderr)."""
+    env = dict(os.environ, AGY_CLI_DISABLE_AUTO_UPDATE="true", NO_COLOR="1")
+    with tempfile.TemporaryDirectory(prefix="meterkat-agy-") as cwd:
+        try:
+            out = subprocess.run([binary] + args, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=ANTIGRAVITY_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            raise ProviderError("Antigravity CLI took over %ds to report usage" % ANTIGRAVITY_TIMEOUT,
+                                transient=True)
+        except OSError as e:
+            raise ProviderError("Couldn't run Antigravity CLI: %s" % (e.strerror or type(e).__name__))
+    stdout = out.stdout[:ANTIGRAVITY_MAX_OUTPUT].decode("utf-8", "replace")
+    return out.returncode, stdout, out.stderr.decode("utf-8", "replace")
+
+
+def antigravity_json(stdout):
+    """The JSON report in `agy`'s stdout: the whole output, else its last line that parses as an object."""
+    text = stdout.strip()
+    try:
+        return json.loads(text)
+    except ValueError:
+        pass
+    for line in reversed(text.splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                return json.loads(line)
+            except ValueError:
+                continue
+    return None
+
+
+def fetch_antigravity():
+    name = ANTIGRAVITY_NAME
+    binary = antigravity_binary()
+    # agy makes ~/.gemini/antigravity-cli on first run; without it (or the CLI) there's no sign-in.
+    if not binary or not os.path.isdir(antigravity_dir()):
+        return provider_result("antigravity", name, status="not_signed_in", fetched=False,
+                               error=ANTIGRAVITY_NOT_SIGNED_IN)
+    # `agy usage` is 1.5.22+; `-p /usage` answers the same without a conversation on older builds.
+    report, stderr = None, ""
+    for args in (["usage", "--output-format", "json"], ["-p", "/usage", "--output-format", "json"]):
+        code, stdout, stderr = run_antigravity_usage(binary, args)
+        report = antigravity_json(stdout)
+        if code != 0:
+            lowered = stderr.lower() + " " + stdout.lower()
+            if any(hint in lowered for hint in ANTIGRAVITY_SIGNED_OUT_HINTS):
+                return provider_result("antigravity", name, status="not_signed_in", fetched=False,
+                                       error=ANTIGRAVITY_NOT_SIGNED_IN)
+            if any(hint in lowered for hint in ANTIGRAVITY_INELIGIBLE_HINTS):
+                return provider_result("antigravity", name, status="error",
+                                       error="This Google account isn't eligible for Antigravity.")
+            if code == 2 and "api key" in lowered:
+                return provider_result("antigravity", name, status="error", error=ANTIGRAVITY_API_KEY)
+        if report is not None:
+            break  # a JSON report, even a failed one, means this agy knows the command
+    windows = parse_antigravity_windows(report)
+    if not windows:
+        if report is None:
+            log("antigravity: no JSON from `agy usage`: %s" % (_one_line(stderr) or "empty output"))
+        else:
+            log_shape_once("antigravity", "usage report", report)
+        return provider_result("antigravity", name, status="error", error=ANTIGRAVITY_UNRECOGNISED)
+    return provider_result("antigravity", name, windows=windows)
 
 
 # --------------------------------------------------------------------------
@@ -3086,6 +3293,7 @@ PROVIDERS = [
     ("bailian", "Alibaba Coding Plan", fetch_bailian_coding_plan),
     ("deepseek", "DeepSeek API", fetch_deepseek),
     ("tokenharbor", "Token Harbor", fetch_token_harbor),
+    ("antigravity", "Antigravity", fetch_antigravity),
 ]
 PROVIDER_IDS = [pid for pid, _, _ in PROVIDERS]
 
@@ -3166,7 +3374,18 @@ def _detect_gemini():
     creds = read_json_file(path)
     if isinstance(creds, dict) and creds.get("access_token"):
         return tilde(path), None
-    return None, "Run `gemini` and sign in with Google."
+    return None, ("Run `gemini` and sign in with Google. On a Google One AI plan or the free tier, "
+                  "use Antigravity CLI (`agy`) instead.")
+
+
+def _detect_antigravity():
+    # The sign-in is in the OS keyring, which the companion doesn't read; the CLI and its folder stand in.
+    binary = antigravity_binary()
+    if binary and os.path.isdir(antigravity_dir()):
+        return "Antigravity CLI (%s)" % tilde(binary), None
+    if binary:
+        return None, "Run `agy` and sign in with Google."
+    return None, "Install Antigravity CLI (`agy`) and sign in with Google."
 
 
 def _detect_cursor():
@@ -3230,6 +3449,7 @@ DETECTORS = {
     "bailian": _detect_bailian_coding_plan,
     "deepseek": lambda: ("saved key", None) if saved_api_key("deepseek") else (None, _env_hint("deepseek", "DEEPSEEK_API_KEY") or "Add a DeepSeek API key."),
     "tokenharbor": lambda: ("saved key", None) if saved_api_key("tokenharbor") else (None, _env_hint("tokenharbor", "TOKEN_HARBOR_API_KEY") or "Add a Token Harbor API key."),
+    "antigravity": _detect_antigravity,
 }
 
 

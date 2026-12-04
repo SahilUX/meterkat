@@ -13,7 +13,7 @@
 
 Meterkat shows your session and weekly limits, a usage chart for the current window, where you are against an even pace, and API cost estimates. It runs on iPhone, Apple Watch, Mac, Android, Wear OS and Home Assistant.
 
-**Providers:** Claude Code, Codex, GitHub Copilot, Gemini CLI, Cursor, OpenCode Go, Kimi Code, MiniMax, Alibaba Model Studio, OpenRouter, Z.ai, DeepSeek and Token Harbor.
+**Providers:** Claude Code, Codex, GitHub Copilot, Gemini CLI, Cursor, OpenCode Go, Kimi Code, MiniMax, Alibaba Model Studio, OpenRouter, Z.ai, DeepSeek, Token Harbor and Antigravity (untested).
 
 > [!WARNING]
 > Cursor, Z.ai, Kimi Code and Gemini CLI are untested: nobody testing Meterkat has an account with them, so their parsers are built from other open-source trackers and their numbers may be wrong. If one looks wrong, [open an issue](https://github.com/SahilUX/meterkat/issues) with what the provider's own page shows and the companion's log line for it, which lists the response's keys and never its values. Never paste tokens or keys. See [Untested providers](companion/README.md#untested-providers).
