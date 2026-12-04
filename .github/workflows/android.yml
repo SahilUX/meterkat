@@ -2,9 +2,9 @@ name: Android
 on:
   push:
     branches: [main]
-    paths: ['Android/**', '.github/workflows/android.yml']
+    paths: ['Android/**', 'tests/fixtures/**', '.github/workflows/android.yml']
   pull_request:
-    paths: ['Android/**', '.github/workflows/android.yml']
+    paths: ['Android/**', 'tests/fixtures/**', '.github/workflows/android.yml']
 jobs:
   build:
     runs-on: ubuntu-latest

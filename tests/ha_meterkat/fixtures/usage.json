@@ -64,7 +64,7 @@
         "priced": 3,
         "unpriced": 0,
         "since": "2026-10-01T00:00:00Z",
-        "periods": []
+        "periods": {}
       }
     },
     {

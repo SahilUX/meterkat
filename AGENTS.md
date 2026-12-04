@@ -17,7 +17,7 @@ The gitignored `CLAUDE.local.md` holds per-machine notes, such as deploy hosts. 
 
 ## Build and test
 
-- Companion tests: `cd companion && python3 -m unittest discover`. CI: `.github/workflows/companion.yml`.
+- Companion tests: `cd companion && python3 -m unittest discover`. CI: `.github/workflows/companion.yml`. `tests/fixtures/v1-usage.json` is the `/v1/usage` golden file every client's tests decode; the companion writes it, and `cd companion && METERKAT_WRITE_FIXTURE=1 python3 -m unittest test_v1_fixture` regenerates it after an additive wire change.
 - Home Assistant integration tests: needs Python 3.14. `python3.14 -m venv .venv && .venv/bin/pip install -r tests/ha_meterkat/requirements.txt && cd tests/ha_meterkat && ../../.venv/bin/pytest`. CI: `.github/workflows/home-assistant.yml`.
 - Mac app: `Mac/build.sh` (needs Xcode and `xcodegen`; the Xcode project is generated from `project.yml`, never committed). `--install` copies it to `/Applications`. `--notarize` is for releases only. Team ID `627Y9R25T5`.
 - iPhone app and Watch: `xcodegen generate`, then build the `Meterkat` scheme.
