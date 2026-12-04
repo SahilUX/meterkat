@@ -1792,6 +1792,11 @@ CURSOR_REJECTED = "Cursor session rejected — sign in to Cursor again."
 CURSOR_EXPIRED = "Cursor token expired — open Cursor once to refresh it."
 CURSOR_NO_LIMIT = "Cursor reports no included-request limit (usage-based); requests are in the details."
 CURSOR_SEALED = "Cursor stores its login encrypted; Meterkat can't read it yet."
+# Cursor moved to The X Subscription (one weekly pool shared with Grok) and legacy dollar pools in
+# October 2026; neither has the request counts parse_cursor_usage reads. Nobody with a Cursor account
+# has given us a response yet, so say so plainly instead of a parse error.
+CURSOR_UNSUPPORTED = ("Cursor's current plans (The X Subscription and the legacy dollar pools) "
+                      "aren't supported yet.")
 CURSOR_SEALED_PREFIX = "cursor-safe-storage:"  # Cursor 3.27+ with authTokenEncryptionAtRest: Electron safeStorage output
 CURSOR_KEYS = ("cursorAuth/accessToken", "cursorAuth/cachedEmail", "cursorAuth/stripeMembershipType")
 
@@ -1897,7 +1902,7 @@ def fetch_cursor():
     if parsed is None:
         log_shape_once("cursor", "usage response", data)
         return provider_result("cursor", name, status="error", plan=plan, account=account,
-                               error="Unrecognised Cursor usage response")
+                               error=CURSOR_UNSUPPORTED)
     windows, details = parsed
     if not windows:
         return provider_result("cursor", name, status="no_plan", plan=plan, account=account,
@@ -2717,7 +2722,8 @@ def _detect_cursor():
             if token and token.startswith(CURSOR_SEALED_PREFIX):
                 return None, CURSOR_SEALED  # signed in, but nothing to poll with: don't offer to enable it
             if token:
-                return "Cursor app", None
+                # Signed in, but the current plans can't be read: don't offer to enable it.
+                return None, CURSOR_UNSUPPORTED
         except sqlite3.Error:
             pass
     return None, "Open Cursor and log in."
