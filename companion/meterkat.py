@@ -53,7 +53,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.18"
+VERSION = "2.5.19"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -1792,6 +1792,12 @@ CURSOR_REJECTED = "Cursor session rejected — sign in to Cursor again."
 CURSOR_EXPIRED = "Cursor token expired — open Cursor once to refresh it."
 CURSOR_NO_LIMIT = "Cursor reports no included-request limit (usage-based); requests are in the details."
 CURSOR_SEALED = "Cursor stores its login encrypted; Meterkat can't read it yet."
+# Cursor moved to The X Subscription (one weekly pool shared with Grok) and legacy dollar pools in
+# October 2026, reportedly without the request counts parse_cursor_usage reads. Nobody with a Cursor
+# account has shared a response yet, so an unreadable response says that instead of a bare parse error.
+# Detection can't tell old plans from new ones, so setup still offers a signed-in Cursor.
+CURSOR_UNSUPPORTED = ("Cursor's usage response wasn't recognised. Its current plans (The X Subscription "
+                      "and the legacy dollar pools) aren't supported yet, or the response format changed.")
 CURSOR_SEALED_PREFIX = "cursor-safe-storage:"  # Cursor 3.27+ with authTokenEncryptionAtRest: Electron safeStorage output
 CURSOR_KEYS = ("cursorAuth/accessToken", "cursorAuth/cachedEmail", "cursorAuth/stripeMembershipType")
 
@@ -1897,7 +1903,7 @@ def fetch_cursor():
     if parsed is None:
         log_shape_once("cursor", "usage response", data)
         return provider_result("cursor", name, status="error", plan=plan, account=account,
-                               error="Unrecognised Cursor usage response")
+                               error=CURSOR_UNSUPPORTED)
     windows, details = parsed
     if not windows:
         return provider_result("cursor", name, status="no_plan", plan=plan, account=account,
