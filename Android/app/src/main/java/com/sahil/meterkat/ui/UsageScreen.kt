@@ -147,10 +147,12 @@ fun ProviderCard(
                 ProviderGlyph(provider.id, 22)
                 Text(
                     provider.name,
+                    Modifier.weight(1f, fill = false),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = providerTextColor(provider.id),
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 provider.planLabel?.let {
                     Text(
@@ -164,7 +166,7 @@ fun ProviderCard(
                         maxLines = 1,
                     )
                 }
-                if (provider.untested) UntestedBadge()
+                if (provider.untested == true) UntestedBadge()
                 Text(
                     provider.account.orEmpty(),
                     Modifier.weight(1f),

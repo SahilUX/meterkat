@@ -30,7 +30,7 @@ data class ProviderUsage(
     /** The plan's display name ("Ultra", "Pro Max"). Companion 2.5.18+, Claude and Codex only. */
     val planName: String? = null,
     /** True when the companion has never been checked against a real account of this provider. Absent from older companions. */
-    val untested: Boolean = false,
+    val untested: Boolean? = null, // null-tolerant: absent or null means tested
     val account: String? = null,
     val status: String,
     val error: String? = null,

@@ -15,10 +15,14 @@ class UntestedTest {
         ).providers.single()
 
     @Test fun untestedTrueIsDecoded() {
-        assertTrue(provider(""""untested":true,""").untested)
+        assertTrue(provider(""""untested":true,""").untested == true)
     }
 
     @Test fun olderCompanionWithoutTheFieldIsNotUntested() {
-        assertFalse(provider("").untested)
+        assertFalse(provider("").untested == true)
+    }
+
+    @Test fun untestedNullIsTolerated() {
+        assertFalse(provider(""""untested":null,""").untested == true)
     }
 }
