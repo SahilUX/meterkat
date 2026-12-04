@@ -170,6 +170,9 @@ struct MeterkatMacApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Set from `--background` before the app starts.
     static var launchedInBackground = false
+    /// Set while `present` waits for its window, so the activation changes
+    /// it causes don't send the app back to the menu bar.
+    @MainActor private static var isPresenting = false
 
     /// A Dock icon and app menu, or only the menu bar item. With "Show in
     /// Dock" off the app still takes a Dock icon while one of its windows is
@@ -197,6 +200,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NSApp.activate()
         let before = Set(openWindows().map(ObjectIdentifier.init))
+        isPresenting = true
         open()
         raiseNewWindow(excluding: before, tries: 10)
     }
@@ -208,10 +212,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
             MainActor.assumeIsolated {
                 NSApp.activate()
-                if let window = openWindows().first(where: { !before.contains(ObjectIdentifier($0)) }) {
+                let windows = openWindows()
+                if let window = windows.first(where: { !before.contains(ObjectIdentifier($0)) }) {
                     window.makeKeyAndOrderFront(nil)
+                    isPresenting = false
                 } else if tries > 1 {
                     raiseNewWindow(excluding: before, tries: tries - 1)
+                } else {
+                    // Asked for a window that was already open: bring it back
+                    // if it was minimized.
+                    windows.first(where: \.isMiniaturized)?.deminiaturize(nil)
+                    isPresenting = false
+                    if !NSApp.isActive { leaveDockIfNoWindow() }
                 }
             }
         }
@@ -248,7 +260,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Document-style windows that are open, minimized ones included: the
-    /// main window and Settings, not the menu bar panels. `NSApp.windows`, since `orderedWindows` leaves minimized ones out.
+    /// main window and Settings, not the menu bar panels. Uses `NSApp.windows`,
+    /// since `orderedWindows` leaves minimized windows out.
     @MainActor
     private static func openWindows(excluding closing: NSWindow? = nil) -> [NSWindow] {
         NSApp.windows.filter {
@@ -261,7 +274,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// window is minimized, so it can't tell them apart.)
     @MainActor
     private static func isDocument(_ window: NSWindow) -> Bool {
-        window.styleMask.contains(.titled)
+        !(window is NSPanel) && window.styleMask.contains(.titled)
     }
 
     @MainActor
@@ -270,7 +283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Back to the menu bar when "Show in Dock" is off and no window is open.
     @MainActor
     private static func leaveDockIfNoWindow(excluding closing: NSWindow? = nil) {
-        guard !showInDock, openWindows(excluding: closing).isEmpty,
+        guard !showInDock, !isPresenting, openWindows(excluding: closing).isEmpty,
               NSApp.activationPolicy() != .accessory else { return }
         NSApp.setActivationPolicy(.accessory)
     }
