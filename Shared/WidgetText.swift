@@ -65,6 +65,14 @@ enum WidgetText {
             .map(\.element)
     }
 
+    /// The one window that stands for a provider: its session window, or, on a
+    /// plan without one (Claude Ultra, Codex Pro), the first in display order,
+    /// which is the weekly limit rather than a per-model one.
+    static func headline(of usage: ProviderUsage?) -> UsageWindow? {
+        let ordered = windows(of: usage)
+        return ordered.first { $0.kind == "session" } ?? ordered.first
+    }
+
     private static func rank(_ window: UsageWindow) -> Int {
         switch window.id {
         case "five_hour": return 0

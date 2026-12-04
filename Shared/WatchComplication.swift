@@ -11,7 +11,9 @@ extension WatchUsage {
         updatedAt = snapshot.generatedAt
         providers = snapshot.providers.map { provider in
             WatchProvider(id: provider.id, name: provider.name, status: provider.status,
-                          windows: provider.windows.map {
+                          // Display order, so the Watch app's headline (its first window) is the
+                          // session, or the weekly limit on a plan without one.
+                          windows: WidgetText.windows(of: provider).map {
                 WatchWindow(id: $0.id, label: $0.label, percent: $0.effectivePercent(at: now), resetsAt: $0.resetsAt)
             })
         }
@@ -85,14 +87,16 @@ enum WatchComplication {
     ///
     /// - "Most used" (no provider) is the limit with the highest percentage across all
     ///   providers, so a window that has just reset (0%) gives way to the next one.
-    /// - A provider with no limit for the chosen slot (Gemini has only a daily one) falls back
-    ///   to its most-used limit, so switching providers never leaves a blank complication.
+    /// - A slot the provider doesn't report shows what a Home Screen widget would
+    ///   (`ProviderUsage.widgetWindow(for:)`: Claude Ultra's 5-hour slot shows its weekly limit),
+    ///   else the provider's most-used limit (Gemini has only a daily one), so switching
+    ///   providers never leaves a blank complication.
     /// - Nil when the provider isn't in the payload or has no limits.
     static func resolve(_ choice: WatchLimitChoice, in snapshot: UsageSnapshot, at date: Date) -> WatchLimit? {
         let candidates = snapshot.providers.filter { !$0.windows.isEmpty }
         if let id = choice.provider {
             guard let provider = candidates.first(where: { $0.id == id.rawValue }) else { return nil }
-            if let slot = choice.slot, let window = provider.window(slot) {
+            if let slot = choice.slot, let window = provider.widgetWindow(for: slot) {
                 return WatchLimit(provider: provider, window: window)
             }
             return mostUsed(in: [provider], at: date)

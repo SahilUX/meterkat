@@ -208,9 +208,9 @@ extension ProviderID {
         guard let usage = snapshot.provider(self) else { return "Not reported by companion" }
         switch usage.status {
         case "ok":
-            guard let plan = usage.plan, !plan.isEmpty else { return "Signed in" }
+            guard let plan = usage.planLabel else { return "Signed in" }
             // OpenRouter reports "free" or "paid": whether credits were ever bought.
-            return self == .openrouter ? "\(plan.capitalized) tier" : "\(plan.capitalized) plan"
+            return self == .openrouter ? "\(plan) tier" : "\(plan) plan"
         case "not_signed_in":
             return usesAPIKey ? "No API key on companion" : "Not signed in on companion"
         case "no_plan":

@@ -73,6 +73,8 @@ struct ProviderUsage: Codable, Equatable, Identifiable {
     var id: String            // "claude" | "openai" | "opencode"
     var name: String          // "Claude" | "ChatGPT Codex" | "OpenCode Go"
     var plan: String?         // "max", "pro", "plus", "go", ...
+    /// The plan's display name ("Ultra", "Pro Max"). Companion 2.5.18+, Claude and Codex only.
+    var planName: String? = nil
     var account: String?      // email if known
     var status: String        // "ok" | "error" | "not_signed_in" | "no_plan"
     var error: String?        // human-readable detail for any non-ok status
@@ -104,6 +106,14 @@ struct ProviderUsage: Codable, Equatable, Identifiable {
         id + "_" + identityKey.utf8.map { String(format: "%02x", $0) }.joined()
     }
 
+    /// The plan as shown: `planName` as the companion wrote it, else `plan` capitalized
+    /// ("Max", "Pro+"). Nil when the companion reports neither.
+    var planLabel: String? {
+        if let name = planName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { return name }
+        guard let plan, !plan.isEmpty else { return nil }
+        return plan.capitalized
+    }
+
     var isOK: Bool { status == "ok" }
     /// Old data: the companion's token expired, or the phone couldn't reach that computer.
     var isStale: Bool { stale == true || sourceIsStale == true }
@@ -119,9 +129,15 @@ struct ProviderUsage: Codable, Equatable, Identifiable {
     /// The window a widget set to `slot` shows: the one with that id. OpenAI
     /// changes its Codex window lengths, so when it no longer reports that id
     /// the window closest in length stands in (a Daily widget moves to the
-    /// 5-hour window rather than going blank). Other providers don't fall back.
+    /// 5-hour window rather than going blank). Claude Ultra has no 5-hour
+    /// window, so a Claude 5-hour widget shows the weekly limit when no session
+    /// window is reported. Other providers don't fall back.
     func widgetWindow(for slot: WindowSlot) -> UsageWindow? {
         if let exact = window(slot) { return exact }
+        if providerID == .claude {
+            guard slot == .fiveHour, !windows.contains(where: { $0.kind == "session" }) else { return nil }
+            return window(.weekly)
+        }
         guard providerID == .openai, let target = slot.nominalSeconds else { return nil }
         let candidates = windows.filter { $0.kind != "model" && ($0.windowSeconds ?? 0) > 0 }
         return candidates.min { lhs, rhs in

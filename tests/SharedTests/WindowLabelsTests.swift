@@ -193,9 +193,27 @@ final class WindowLabelsTests: XCTestCase {
     }
 
     func testOtherProvidersDoNotFallBack() {
-        let claude = provider(id: "claude", windows: [weekly])
-        XCTAssertNil(claude.widgetWindow(for: .fiveHour))
+        let claude = provider(id: "claude", windows: [fiveHour])
+        XCTAssertNil(claude.widgetWindow(for: .weekly))
+        XCTAssertNil(claude.widgetWindow(for: .fable))
         let gemini = provider(id: "gemini", windows: [daily])
         XCTAssertNil(gemini.widgetWindow(for: .monthly))
+        XCTAssertNil(provider(id: "zai", windows: [monthly]).widgetWindow(for: .fiveHour))
+        XCTAssertNil(provider(id: "kimi", windows: [weekly]).widgetWindow(for: .fiveHour))
+    }
+
+    /// Claude Ultra has no 5-hour window: a Claude 5-hour widget shows the weekly.
+    func testClaudeFiveHourWidgetFallsBackToWeeklyWithoutASession() {
+        let fable = window(id: "weekly_fable", kind: "model", label: "Fable", percent: 90, resetsAt: nil,
+                           windowSeconds: 604_800)
+        let ultra = provider(id: "claude", windows: [fable, weekly])
+        XCTAssertEqual(ultra.widgetWindow(for: .fiveHour)?.id, "weekly")
+        XCTAssertEqual(WidgetText.longLabel(slot: .fiveHour, window: ultra.widgetWindow(for: .fiveHour)),
+                       "Weekly limit")
+        XCTAssertNil(provider(id: "claude", windows: [fable]).widgetWindow(for: .fiveHour))
+        XCTAssertNil(provider(id: "claude", windows: []).widgetWindow(for: .fiveHour))
+        XCTAssertNil(ultra.widgetWindow(for: .monthly))
+        // Codex keeps its nearest-length fallback.
+        XCTAssertEqual(provider(id: "openai", windows: [weekly]).widgetWindow(for: .fiveHour)?.id, "weekly")
     }
 }

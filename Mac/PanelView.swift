@@ -313,8 +313,8 @@ struct ProviderSection: View {
                 .frame(width: 14, height: 14)
                 .foregroundStyle(tint)
             Text(provider.name).font(.subheadline.weight(.semibold)).foregroundStyle(tint)
-            if let plan = provider.plan, !plan.isEmpty, !provider.name.localizedCaseInsensitiveContains(plan) {
-                Text(plan.capitalized)
+            if let plan = provider.planLabel, !provider.name.localizedCaseInsensitiveContains(plan) {
+                Text(plan)
                     .font(.caption2.weight(.medium))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1)

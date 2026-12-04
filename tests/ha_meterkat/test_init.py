@@ -107,6 +107,44 @@ async def test_entities(hass: HomeAssistant, config_entry, aioclient_mock, snaps
     assert await hass.config_entries.async_unload(config_entry.entry_id)
 
 
+async def test_plan_name(hass: HomeAssistant, config_entry, aioclient_mock, snapshot) -> None:
+    """Companion 2.5.18+ sends planName; the device model shows it as written, `plan` stays the raw id."""
+    snapshot = copy.deepcopy(snapshot)
+    snapshot["providers"][0]["planName"] = "Ultra"
+    await _setup(hass, config_entry, aioclient_mock, snapshot)
+    devices = dr.async_get(hass)
+    claude = devices.async_get_device_by_identifier((DOMAIN, "testbox_claude"), config_entry.entry_id)
+    assert claude.model == "Ultra plan"
+    codex = devices.async_get_device_by_identifier((DOMAIN, "testbox_openai"), config_entry.entry_id)
+    assert codex.model == "Plus plan"
+    status = hass.states.get("sensor.claude_status")
+    assert status.attributes["plan"] == "max"
+    assert status.attributes["plan_name"] == "Ultra"
+    assert hass.states.get("sensor.chatgpt_codex_status").attributes["plan_name"] is None
+
+
+async def test_plan_change_updates_the_device_model(hass: HomeAssistant, config_entry, aioclient_mock, snapshot) -> None:
+    """The companion upgrades to 2.5.18 (planName appears), then the plan changes: no restart needed."""
+    await _setup(hass, config_entry, aioclient_mock, snapshot)
+    devices = dr.async_get(hass)
+
+    def model(pid: str) -> str | None:
+        return devices.async_get_device_by_identifier((DOMAIN, "testbox_%s" % pid), config_entry.entry_id).model
+
+    assert model("claude") == "Max plan"
+    newer = copy.deepcopy(snapshot)
+    newer["generatedAt"] = "2026-10-24T21:52:51Z"
+    newer["providers"][0].update(plan="max", planName="Ultra")
+    newer["providers"][1].update(plan="prolite", planName="Pro Lite")
+    later = copy.deepcopy(newer)
+    later["generatedAt"] = "2026-10-24T21:54:51Z"
+    later["providers"][0].update(plan="pro", planName="Pro")
+    await _watch(hass, config_entry, [newer])
+    assert (model("claude"), model("openai")) == ("Ultra plan", "Pro Lite plan")
+    await _watch(hass, config_entry, [later])
+    assert model("claude") == "Pro plan"
+
+
 async def test_stale_by_age(hass: HomeAssistant, config_entry, aioclient_mock, snapshot, frozen_time) -> None:
     frozen_time.move_to("2026-10-24T22:10:00+00:00")
     await _setup(hass, config_entry, aioclient_mock, snapshot)
