@@ -10,24 +10,25 @@ struct QRScannerSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var access: AVAuthorizationStatus = AVCaptureDevice.authorizationStatus(for: .video)
-    @State private var hint = "Point the camera at the QR code shown by the Meterkat menu bar app or `meterkat pair`."
+    @State private var hint = "Point the camera at the QR code shown by the Meterkat menu bar app or meterkat pair."
     @State private var didScan = false
 
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.black.ignoresSafeArea()
+                // The camera is the one place a black ground is right.
+                (showsCamera ? Color.black : Brand.ground).ignoresSafeArea()
                 content
             }
             .safeAreaInset(edge: .bottom) {
                 Text(hint)
-                    .font(.footnote)
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(.white)
-                    .padding(12)
-                    .frame(maxWidth: .infinity)
-                    .background(.ultraThinMaterial.opacity(0.8), in: RoundedRectangle(cornerRadius: 14))
-                    .padding()
+                    .brandFont(.body)
+                    .multilineTextAlignment(.leading)
+                    .foregroundStyle(Brand.ink)
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Brand.ground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .padding(16)
             }
             .navigationTitle("Scan pairing code")
             .navigationBarTitleDisplayMode(.inline)
@@ -46,6 +47,10 @@ struct QRScannerSheet: View {
         }
     }
 
+    private var showsCamera: Bool {
+        access == .authorized && DataScannerViewController.isSupported && DataScannerViewController.isAvailable
+    }
+
     @ViewBuilder
     private var content: some View {
         switch access {
@@ -57,23 +62,33 @@ struct QRScannerSheet: View {
                 unavailable("This device can't scan codes right now. Paste the pairing link instead.")
             }
         case .notDetermined:
-            ProgressView().tint(.white)
+            ProgressView()
         default:
-            VStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 8) {
                 unavailable("Camera access is off for Meterkat.")
                 Button("Open Settings") {
                     if let url = URL(string: UIApplication.openSettingsURLString) {
                         UIApplication.shared.open(url)
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(PlainActionStyle())
+                .underline()
             }
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
     private func unavailable(_ message: String) -> some View {
-        ContentUnavailableView(message, systemImage: "camera.metering.unknown")
-            .foregroundStyle(.white)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "camera.metering.unknown")
+                .accessibilityHidden(true)
+            Text(message)
+                .brandFont(.body)
+        }
+        .foregroundStyle(Brand.ink)
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func handle(_ payload: String) {

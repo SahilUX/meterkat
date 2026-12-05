@@ -86,6 +86,9 @@ struct RootView: View {
                 .tabItem { Label("Settings", systemImage: "gearshape") }
                 .tag(AppTab.settings)
         }
+        // Ink, not the accent: the selected tab, back buttons, switches and links all read as ink.
+        .tint(Brand.ink)
+        .brandContext(.phone)
         #if DEBUG
         .modifier(DebugScreenRouter())
         #endif
@@ -144,7 +147,8 @@ extension RootView {
 /// Read once from the argument domain of `UserDefaults.standard`.
 enum DebugLaunch {
     /// dashboard, settings, settings.companion, settings.display,
-    /// settings.providers, settings.provider.<id>, settings.client, settings.devices, onboarding, widgets.
+    /// settings.providers, settings.provider.<id>, settings.client, settings.devices, settings.widgets, settings.about,
+    /// onboarding, onboarding.<step>, widgets.
     /// `-MeterkatDebugPairLinkFile PATH` opens the pairing link stored in that file;
     /// `-MeterkatDebugConfirmPairing YES` accepts the "Add client?" question for it.
     static let screen = UserDefaults.standard.string(forKey: "MeterkatDebugScreen")
@@ -173,6 +177,8 @@ enum DebugLaunch {
         case "settings.client": return SharedStore.clients.first.map { [.clients, .client($0.id)] } ?? [.clients]
         case "settings.devices": return SharedStore.clients.first.map { [.clients, .client($0.id), .devices($0.id)] } ?? [.clients]
         case "settings.display": return [.display]
+        case "settings.widgets": return [.widgets]
+        case "settings.about": return [.about]
         default:
             let prefix = "settings.provider."
             guard let screen, screen.hasPrefix(prefix),
@@ -193,7 +199,7 @@ enum DebugLaunch {
         guard !didApply else { return }
         didApply = true
         if let tab { store.selectedTab = tab }
-        if screen == "onboarding" { store.showOnboarding = true }
+        if screen == "onboarding" || screen?.hasPrefix("onboarding.") == true { store.showOnboarding = true }
         // The system asks before opening a meterkat:// link in the simulator, and nothing can tap it.
         if let file = UserDefaults.standard.string(forKey: "MeterkatDebugPairLinkFile"),
            let link = try? String(contentsOfFile: file, encoding: .utf8),

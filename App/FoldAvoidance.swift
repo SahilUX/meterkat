@@ -51,8 +51,10 @@ private struct FoldSpan: Equatable {
     static func vertical(in proxy: GeometryProxy) -> FoldSpan? {
         guard let fold = proxy.reservedRegions(kind: .division).first else { return nil }
         let frame = fold.frame
-        // A vertical fold spans the row's height and is narrower than the row. A horizontal one spans its width.
-        guard frame.height >= proxy.size.height - 1, frame.width < proxy.size.width else { return nil }
+        // A vertical fold is a tall, thin strip narrower than the row; a horizontal one is
+        // wide and short. Don't compare its height with the row's: a scrolling column can be
+        // taller than the screen, and the fold must still be avoided there.
+        guard frame.height > frame.width * 2, frame.width < proxy.size.width else { return nil }
         guard frame.maxX > 0, frame.minX < proxy.size.width else { return nil }
         return FoldSpan(minX: frame.minX, maxX: frame.maxX)
     }

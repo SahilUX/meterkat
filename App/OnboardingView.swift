@@ -2,51 +2,78 @@ import SwiftUI
 import UIKit
 import UserNotifications
 
-/// The steps of the first-run walkthrough, in order.
+/// The steps of the first-run walkthrough, in order: introduce the instrument
+/// and say where data stays, set up the companion, pair with confirmation,
+/// allow alerts, choose providers, then the first reading.
 enum OnboardingStep: Int, CaseIterable {
     case welcome
     case companion
     case pair
     case notifications
     case providers
-    case widgets
+    case reading
 }
 
-/// First-run walkthrough: install the companion, pair with it, allow
-/// notifications, pick providers and alerts, and learn about widgets.
+/// First-run walkthrough. White ground, the title face, one ink primary
+/// button pinned full width at the bottom and plain secondary actions.
 /// Presented as a full-screen cover from `RootView`; steps only advance with
-/// the buttons.
+/// the buttons. "Try with sample data" is reachable before pairing.
 struct OnboardingView: View {
     @EnvironmentObject private var store: UsageStore
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @StateObject private var pairing = PairingModel()
     @State private var step: OnboardingStep = .welcome
     @State private var movingForward = true
     @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
+    @State private var showScanner = false
     /// Providers get switched on to match the paired computer only once.
     @State private var didPresetProviders = false
+
+    init() {
+        #if DEBUG
+        // `-MeterkatDebugScreen onboarding.pair` opens a later step for visual QA.
+        if let screen = DebugLaunch.screen, screen.hasPrefix("onboarding."),
+           let debugStep = OnboardingStep.allCases.first(where: { "onboarding.\($0)" == screen }) {
+            _step = State(initialValue: debugStep)
+        }
+        #endif
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             header
+            if typeSize.isAccessibilitySize {
+                // Large text: the step count gets its own line, so it never runs into Back.
+                stepCount
+                    .frame(maxWidth: DuoColumn.width, alignment: .leading)
+                    .fittingBesideFold(maxWidth: DuoColumn.width)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+            }
             ZStack {
                 stepContent
                     .id(step)
-                    .transition(.asymmetric(
-                        insertion: .move(edge: movingForward ? .trailing : .leading).combined(with: .opacity),
-                        removal: .move(edge: movingForward ? .leading : .trailing).combined(with: .opacity)
-                    ))
+                    .transition(transition)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
-            footer
         }
-        .background(Color(.systemBackground))
-        // Buttons, page dots, back chevron and icons use the app's coral, not system blue.
-        .tint(Color("AccentColor"))
+        .background(Brand.ground)
+        .brandContext(.phone)
+        .tint(Brand.ink)
+        .pinnedPrimaryAction(LocalizedStringKey(primaryTitle), isEnabled: primaryEnabled, action: primaryAction) {
+            secondaryActions
+        }
         .interactiveDismissDisabled()
         .task { await refreshNotificationStatus() }
         .confirmsPairingAddition(store)
+        .fullScreenCover(isPresented: $showScanner) {
+            QRScannerSheet { config in
+                pairing.adopt(config, store: store)
+            }
+        }
         .onChange(of: scenePhase) { _, phase in
             // Picks up a change made in iOS Settings.
             if phase == .active { Task { await refreshNotificationStatus() } }
@@ -71,40 +98,63 @@ struct OnboardingView: View {
         }
     }
 
+    private var transition: AnyTransition {
+        if reduceMotion { return .opacity }
+        return .asymmetric(
+            insertion: .move(edge: movingForward ? .trailing : .leading).combined(with: .opacity),
+            removal: .move(edge: movingForward ? .leading : .trailing).combined(with: .opacity)
+        )
+    }
+
     // MARK: Chrome
 
+    /// Back on the left, where it always is; the step count in the middle; Close on the
+    /// right once onboarding has been finished before.
     private var header: some View {
-        HStack {
+        HStack(spacing: 8) {
             Button {
                 go(to: OnboardingStep(rawValue: step.rawValue - 1) ?? .welcome)
             } label: {
-                Image(systemName: "chevron.left")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 44, height: 44)
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 16, weight: .semibold))
+                    Text("Back")
+                }
+                .frame(minWidth: 44, minHeight: 44, alignment: .leading)
             }
+            .buttonStyle(PlainActionStyle())
             .opacity(step == .welcome ? 0 : 1)
             .disabled(step == .welcome)
-            .accessibilityLabel("Back")
+            .accessibilityHidden(step == .welcome)
 
-            Spacer()
-            ProgressCapsules(current: step)
-            Spacer()
+            Spacer(minLength: 0)
 
             if SharedStore.hasCompletedOnboarding {
-                // Reopened from Settings or the dashboard: no need to step through to Done.
-                Button {
-                    store.showOnboarding = false
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("Close")
+                // Reopened from Settings or the dashboard: no need to step through to the end.
+                Button("Close") { store.showOnboarding = false }
+                    .buttonStyle(PlainActionStyle())
+                    .frame(minWidth: 44, alignment: .trailing)
             } else {
                 Color.clear.frame(width: 44, height: 44)
             }
         }
-        .padding(.horizontal, 8)
+        .overlay {
+            // Centred on the screen, whatever sits at either end, and beside a Duo's fold.
+            if !typeSize.isAccessibilitySize {
+                stepCount
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .avoidingFold()
+                    .allowsHitTesting(false)
+            }
+        }
+        .padding(.horizontal, 16)
+    }
+
+    private var stepCount: some View {
+        Text("Step \(step.rawValue + 1) of \(OnboardingStep.allCases.count)")
+            .brandFont(.meta)
+            .foregroundStyle(Brand.inkSecondary)
     }
 
     @ViewBuilder
@@ -115,63 +165,68 @@ struct OnboardingView: View {
         case .pair: PairStep(pairing: pairing)
         case .notifications: NotificationsStep(status: notificationStatus)
         case .providers: ProvidersStep()
-        case .widgets: WidgetsStep()
+        case .reading: ReadingStep(connected: pairing.isConnected || store.isPaired)
         }
     }
 
-    private var footer: some View {
-        VStack(spacing: 4) {
-            Button(action: primaryAction) {
-                Text(primaryTitle)
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-            }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
-            .controlSize(.large)
-            .disabled(step == .pair && !pairing.isConnected)
-
-            if let secondaryTitle {
-                Button(secondaryTitle, action: next)
-                    .font(.subheadline.weight(.medium))
-                    .frame(height: 44)
-            } else {
-                Color.clear.frame(height: 44)
-            }
-        }
-        // On the iPhone Duo the buttons keep the steps' column width and stay off a half-open fold.
-        .fittingBesideFold(maxWidth: DuoColumn.width - 2 * DuoColumn.padding)
-        .padding(.horizontal, 24)
-        .padding(.top, 8)
-        .background(Color(.systemBackground))
-    }
+    // MARK: Actions
 
     private var primaryTitle: String {
         switch step {
-        case .welcome: return "Get Started"
-        case .notifications where notificationStatus == .notDetermined: return "Allow Notifications"
-        case .widgets: return "Done"
-        default: return "Continue"
+        case .welcome: return "Get started"
+        case .companion: return "Continue"
+        case .pair:
+            if pairing.isChecking { return "Checking the connection" }
+            return pairing.isConnected ? "Continue" : "Scan pairing code"
+        case .notifications: return notificationStatus == .notDetermined ? "Allow notifications" : "Continue"
+        case .providers: return "Continue"
+        case .reading: return "Open Meterkat"
         }
     }
 
-    private var secondaryTitle: String? {
-        switch step {
-        case .pair where !pairing.isConnected: return "Skip for now"
-        case .notifications where notificationStatus == .notDetermined: return "Not now"
-        default: return nil
+    private var primaryEnabled: Bool {
+        !(step == .pair && pairing.isChecking)
+    }
+
+    @ViewBuilder
+    private var secondaryActions: some View {
+        VStack(spacing: 0) {
+            switch step {
+            case .welcome:
+                if store.canStartDemo {
+                    Button("Try with sample data") { store.startDemo() }
+                        .buttonStyle(PlainActionStyle())
+                }
+            case .pair:
+                if !pairing.isConnected {
+                    if store.canStartDemo {
+                        Button("Try with sample data") { store.startDemo() }
+                            .buttonStyle(PlainActionStyle())
+                    }
+                    Button("Skip for now", action: next)
+                        .buttonStyle(PlainActionStyle())
+                }
+            case .notifications:
+                if notificationStatus == .notDetermined {
+                    Button("Not now", action: next)
+                        .buttonStyle(PlainActionStyle())
+                }
+            case .companion, .providers, .reading:
+                EmptyView()
+            }
         }
     }
 
     private func primaryAction() {
         switch step {
+        case .pair where !pairing.isConnected:
+            showScanner = true
         case .notifications where notificationStatus == .notDetermined:
             Task {
                 await NotificationManager.requestAuthorization()
                 await refreshNotificationStatus()
             }
-        case .widgets:
+        case .reading:
             store.completeOnboarding()
         default:
             next()
@@ -188,7 +243,7 @@ struct OnboardingView: View {
     private func go(to target: OnboardingStep) {
         guard target != step else { return }
         movingForward = target.rawValue > step.rawValue
-        withAnimation(.spring(response: 0.45, dampingFraction: 0.9)) { step = target }
+        withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.45, dampingFraction: 0.9)) { step = target }
         if target == .pair, pairing.config == nil, let config = store.config, config.isComplete {
             // Already paired (e.g. onboarding reopened from Settings): show the current status.
             pairing.adopt(config, store: store)
@@ -370,40 +425,30 @@ final class PairingModel: ObservableObject {
 private struct WelcomeStep: View {
     var body: some View {
         StepScroll {
-            HeroRings()
-                .padding(.top, 24)
-                .padding(.bottom, 8)
+            GaugeMark()
+                .frame(width: 144, height: 144)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 8)
 
             VStack(spacing: 8) {
                 Text("Meterkat")
-                    .font(.system(.largeTitle, design: .rounded).weight(.bold))
-                Text("Your Claude, OpenAI, Copilot, Gemini, Cursor and other AI plan limits, on your iPhone.")
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
+                    .brandFont(.title)
+                    .foregroundStyle(Brand.ink)
+                    .accessibilityAddTraits(.isHeader)
+                Text("Your AI plan limits, one gauge for each window.")
+                    .brandFont(.section)
+                    .foregroundStyle(Brand.ink)
                     .multilineTextAlignment(.center)
             }
+            .frame(maxWidth: .infinity)
 
-            VStack(alignment: .leading, spacing: 20) {
-                FeatureRow(
-                    systemImage: "square.grid.2x2.fill",
-                    tint: UsageFormat.providerTint(ProviderID.claude.rawValue),
-                    title: "Widgets for every limit",
-                    detail: "5-hour, weekly, monthly, daily and Fable limits on your Home Screen and Lock Screen."
-                )
-                FeatureRow(
-                    systemImage: "arrow.clockwise.circle.fill",
-                    tint: UsageFormat.providerTint("openai"),
-                    title: "Reset alerts",
-                    detail: "Know the moment a limit you've used refreshes."
-                )
-                FeatureRow(
-                    systemImage: "gauge.with.dots.needle.67percent",
-                    tint: .orange,
-                    title: "Nearing-limit alerts",
-                    detail: "A heads-up when usage reaches the level you set for each provider."
-                )
+            Text("Meterkat tracks Claude, ChatGPT Codex, Copilot, Gemini, Cursor and more, and forecasts when each limit will run out.")
+                .brandFont(.body)
+                .foregroundStyle(Brand.ink)
+
+            StepSection("Where your data stays") {
+                Text("Your provider sign-ins stay on the computer running the companion. Meterkat on this iPhone only reads usage numbers from it, over your home network or Tailscale.")
             }
-            .padding(.top, 8)
         }
     }
 }
@@ -411,31 +456,24 @@ private struct WelcomeStep: View {
 private struct CompanionStep: View {
     var body: some View {
         StepScroll {
-            StepHeader(
-                systemImage: "laptopcomputer.and.iphone",
-                title: "Install the companion",
-                subtitle: "Your usage comes from a small companion on your Mac or Linux machine, using the logins already there for Claude Code, Codex, OpenCode, GitHub Copilot, Gemini CLI, Antigravity CLI, Cursor, Kimi Code, MiniMax and Alibaba Model Studio (and OpenRouter, Z.ai, DeepSeek, or Token Harbor API keys, if you add them). Your provider tokens never leave the computer."
-            )
+            StepTitle("Set up the companion")
 
-            VStack(alignment: .leading, spacing: 10) {
-                Text("From the Meterkat project folder, run:")
-                    .font(.subheadline.weight(.medium))
-                CommandBox(command: "./companion/install.sh")
-                Text("Then show the pairing code:")
-                    .font(.subheadline.weight(.medium))
-                    .padding(.top, 6)
-                CommandBox(command: "meterkat pair")
+            Text("Your numbers come from a small companion on your Mac or Linux machine. It reads the sign-ins already there for Claude Code, Codex, GitHub Copilot, Gemini CLI, Cursor and others. Your provider tokens never leave that computer.")
+                .brandFont(.body)
+                .foregroundStyle(Brand.ink)
+
+            StepSection("On a Mac") {
+                Text("Install the Meterkat app. Its menu bar icon shows your pairing QR code.")
             }
 
-            Label {
-                Text("On a Mac, the installer adds a menu bar app that shows your pairing QR code.")
-            } icon: {
-                Image(systemName: "menubar.rectangle")
-                    .foregroundStyle(.tint)
+            StepSection("On Linux") {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("From the Meterkat project folder, run:")
+                    CommandRow(command: "./companion/install.sh")
+                    Text("Then show the pairing code:")
+                    CommandRow(command: "meterkat pair")
+                }
             }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
@@ -443,58 +481,22 @@ private struct CompanionStep: View {
 private struct PairStep: View {
     @EnvironmentObject private var store: UsageStore
     @ObservedObject var pairing: PairingModel
-    @State private var showScanner = false
     @State private var showManual = false
 
     var body: some View {
         StepScroll {
-            StepHeader(
-                systemImage: "qrcode.viewfinder",
-                title: "Pair with your computer",
-                subtitle: "Scan the QR code from the menu bar app or `meterkat pair`, or paste the pairing link."
-            )
+            StepTitle("Pair with your computer")
 
-            VStack(spacing: 10) {
-                Button {
-                    showScanner = true
-                } label: {
-                    Label("Scan QR code", systemImage: "qrcode.viewfinder")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-
-                Button {
-                    pairing.pasteLink(store: store)
-                } label: {
-                    Label("Paste pairing link", systemImage: "doc.on.clipboard")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-
-                if store.canStartDemo {
-                    Button {
-                        store.startDemo()
-                    } label: {
-                        Label("Try with sample data", systemImage: "play.circle")
-                            .font(.subheadline.weight(.medium))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 4)
-                    }
-                    .buttonStyle(.borderless)
-                    .controlSize(.large)
-                }
-            }
+            Text(pairing.isConnected
+                 ? "Paired with \(pairing.host ?? "your computer")."
+                 : "Scan the QR code from the Meterkat menu bar app or meterkat pair, then confirm it here. You can also paste the pairing link.")
+                .brandFont(.body)
+                .foregroundStyle(Brand.ink)
 
             if let message = pairing.message {
-                Label(message, systemImage: "exclamationmark.triangle.fill")
-                    .font(.footnote)
-                    .foregroundStyle(.orange)
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .brandFont(.body)
+                    .foregroundStyle(Brand.ink)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
@@ -502,67 +504,60 @@ private struct PairStep: View {
                 results
             }
 
-            manualEntry
-
-            Text("**Local network** is used at home. **Remote** (e.g. Tailscale) works anywhere else. Both are optional, but at least one is needed.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .fullScreenCover(isPresented: $showScanner) {
-            QRScannerSheet { config in
-                pairing.adopt(config, store: store)
+            VStack(alignment: .leading, spacing: 0) {
+                Button("Paste pairing link") { pairing.pasteLink(store: store) }
+                    .buttonStyle(PlainActionStyle())
+                Button(showManual ? "Hide manual entry" : "Enter manually") {
+                    withAnimation { showManual.toggle() }
+                }
+                .buttonStyle(PlainActionStyle())
             }
+
+            if showManual { manualEntry }
+
+            Text("Local network is used at home. Remote, such as Tailscale, works anywhere else. Both are optional, but at least one is needed.")
+                .brandFont(.meta)
+                .foregroundStyle(Brand.inkSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
     private var results: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 12) {
             if let host = pairing.host {
-                Label("Paired with \(host)", systemImage: "checkmark.seal.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.green)
-                    .padding(.bottom, 10)
+                HStack(spacing: 8) {
+                    Circle().fill(Brand.amber).frame(width: 8, height: 8).accessibilityHidden(true)
+                    Text("Connected to \(host)")
+                        .brandFont(.label)
+                        .foregroundStyle(Brand.ink)
+                }
+                .accessibilityElement(children: .combine)
             }
             ForEach(pairing.results) { result in
                 RouteStatusRow(result: result)
-                if result.id != pairing.results.last?.id {
-                    Divider().padding(.leading, 36)
-                }
             }
             if pairing.hasFailures, !pairing.isChecking {
                 Button {
                     pairing.retry(store: store)
                 } label: {
                     Label("Try again", systemImage: "arrow.clockwise")
-                        .font(.subheadline.weight(.medium))
                 }
-                .padding(.top, 10)
+                .buttonStyle(PlainActionStyle())
             }
         }
-        .padding(14)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     private var manualEntry: some View {
-        DisclosureGroup("Enter manually", isExpanded: $showManual.animation()) {
-            VStack(spacing: 10) {
-                InputField(title: "Local URL", placeholder: "http://192.168.1.20:47300", text: $pairing.localURL)
-                InputField(title: "Remote URL", placeholder: "http://100.x.y.z:47300", text: $pairing.remoteURL)
-                InputField(title: "Token", placeholder: "Pairing token", text: $pairing.token, secure: true)
-                Button {
-                    pairing.connectManually(store: store)
-                } label: {
-                    Text("Connect")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
+        VStack(spacing: 12) {
+            InputField(title: "Local URL", placeholder: "http://192.168.1.20:47300", text: $pairing.localURL)
+            InputField(title: "Remote URL", placeholder: "http://100.x.y.z:47300", text: $pairing.remoteURL)
+            InputField(title: "Token", placeholder: "Pairing token", text: $pairing.token, secure: true)
+            Button("Connect") { pairing.connectManually(store: store) }
+                .buttonStyle(PlainActionStyle())
+                .underline()
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .disabled(!pairing.canConnectManually || pairing.isChecking)
-            }
-            .padding(.top, 10)
         }
-        .font(.subheadline.weight(.medium))
     }
 }
 
@@ -570,24 +565,21 @@ private struct RouteStatusRow: View {
     var result: PairingModel.RouteResult
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: result.route.kind.systemImage)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.tint)
-                .frame(width: 24)
-            VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(result.route.kind.label)
-                    .font(.subheadline.weight(.medium))
-                Text(result.route.baseURL)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                    .brandFont(.label)
+                    .foregroundStyle(Brand.ink)
+                Spacer(minLength: 8)
+                status
             }
-            Spacer(minLength: 8)
-            status
+            Text(result.route.baseURL)
+                .brandFont(.meta)
+                .foregroundStyle(Brand.inkSecondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
         }
-        .padding(.vertical, 8)
+        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
@@ -596,14 +588,13 @@ private struct RouteStatusRow: View {
         case .checking:
             ProgressView()
         case .connected:
-            Label("Connected", systemImage: "checkmark.circle.fill")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.green)
+            Text("Reachable")
+                .brandFont(.meta)
+                .foregroundStyle(Brand.ink)
         case .failed(let reason):
-            Label(reason, systemImage: "xmark.circle.fill")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.red)
-                .lineLimit(2)
+            Label(reason, systemImage: "xmark.circle")
+                .brandFont(.meta)
+                .foregroundStyle(Brand.ink)
                 .multilineTextAlignment(.trailing)
         }
     }
@@ -614,25 +605,17 @@ private struct NotificationsStep: View {
 
     var body: some View {
         StepScroll {
-            StepHeader(
-                systemImage: "bell.badge.fill",
-                title: "Stay ahead of your limits",
-                subtitle: "Meterkat can tell you when it's worth getting back to work, and before you run out."
-            )
+            StepTitle("Stay ahead of your limits")
 
-            VStack(alignment: .leading, spacing: 20) {
-                FeatureRow(
-                    systemImage: "arrow.clockwise.circle.fill",
-                    tint: UsageFormat.providerTint("openai"),
-                    title: "Reset alerts",
-                    detail: "A notification when a 5-hour, daily, weekly or monthly limit you've used refreshes."
-                )
-                FeatureRow(
-                    systemImage: "exclamationmark.triangle.fill",
-                    tint: .orange,
-                    title: "Nearing-limit alerts",
-                    detail: "A heads-up when usage reaches a level you choose, like 80%."
-                )
+            Text("Meterkat can tell you when it's worth getting back to work, and before you run out.")
+                .brandFont(.body)
+                .foregroundStyle(Brand.ink)
+
+            StepSection("Reset alerts") {
+                Text("A notification when a 5-hour, daily, weekly or monthly limit you've used refreshes.")
+            }
+            StepSection("Nearing-limit alerts") {
+                Text("A heads-up when usage reaches a level you choose, like 80%.")
             }
 
             statusView
@@ -644,20 +627,21 @@ private struct NotificationsStep: View {
     private var statusView: some View {
         switch status {
         case .authorized, .provisional, .ephemeral:
-            Label("Notifications allowed", systemImage: "checkmark.circle.fill")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.green)
+            Label("Notifications allowed", systemImage: "checkmark.circle")
+                .brandFont(.label)
+                .foregroundStyle(Brand.ink)
         case .denied:
-            VStack(alignment: .leading, spacing: 10) {
-                Label("Notifications are off for Meterkat", systemImage: "xmark.circle.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.red)
-                Button("Open Settings") {
+            VStack(alignment: .leading, spacing: 4) {
+                Label("Notifications are off for Meterkat", systemImage: "bell.slash")
+                    .brandFont(.label)
+                    .foregroundStyle(Brand.ink)
+                Button("Open iOS Settings") {
                     if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
                         UIApplication.shared.open(url)
                     }
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(PlainActionStyle())
+                .underline()
             }
         default:
             EmptyView()
@@ -669,22 +653,22 @@ private struct ProvidersStep: View {
     @EnvironmentObject private var store: UsageStore
 
     var body: some View {
-        // Full cards for what the computer is signed in to (or for everything
+        // Full controls for what the computer is signed in to (or for everything
         // before the first fetch); the rest collapse into one short list.
         let signedIn = store.snapshot == nil
             ? ProviderID.allCases
             : ProviderID.allCases.filter { $0.isSignedIn(in: store.snapshot) }
         let others = ProviderID.allCases.filter { !signedIn.contains($0) }
         StepScroll {
-            StepHeader(
-                systemImage: "slider.horizontal.3",
-                title: "Providers & alerts",
-                subtitle: "Choose what to track and when to hear about it. You can change these any time in Settings."
-            )
+            StepTitle("Providers and alerts")
 
-            VStack(spacing: 12) {
+            Text("Choose what to track and when to hear about it. You can change these any time in Settings.")
+                .brandFont(.body)
+                .foregroundStyle(Brand.ink)
+
+            VStack(alignment: .leading, spacing: 24) {
                 ForEach(signedIn) { provider in
-                    ProviderAlertCard(provider: provider)
+                    ProviderAlertBlock(provider: provider)
                 }
             }
 
@@ -701,56 +685,42 @@ private struct NotSignedInList: View {
     @EnvironmentObject private var store: UsageStore
     var providers: [ProviderID]
 
-    @ScaledMetric(relativeTo: .subheadline) private var logoSize: CGFloat = 18
+    @ScaledMetric(relativeTo: .body) private var logoSize: CGFloat = 20
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Not signed in on your computer")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.leading, 4)
-
-            VStack(spacing: 0) {
-                ForEach(providers) { provider in
-                    row(provider)
-                    if provider != providers.last {
-                        Divider().padding(.leading, logoSize + 12)
-                    }
-                }
+                .brandFont(.section)
+                .foregroundStyle(Brand.ink)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(providers) { provider in
+                row(provider)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 2)
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-
             Text("Sign in on your computer and they'll report usage on the next refresh. Turn one on now to have it ready.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+                .brandFont(.meta)
+                .foregroundStyle(Brand.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 4)
         }
     }
 
     private func row(_ provider: ProviderID) -> some View {
-        let tint = UsageFormat.providerTint(provider.rawValue)
-        return Toggle(isOn: store.binding(provider, \.enabled).animation()) {
+        Toggle(isOn: store.binding(provider, \.enabled).animation()) {
             HStack(spacing: 12) {
                 ProviderLogo(providerID: provider.rawValue)
-                    .foregroundStyle(tint)
+                    .foregroundStyle(Brand.ink)
                     .frame(width: logoSize, height: logoSize)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(provider.displayName)
-                        .font(.subheadline.weight(.medium))
+                        .brandFont(.label)
+                        .foregroundStyle(Brand.ink)
                     if let detail = detail(provider) {
-                        Text(detail)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        MetaText(detail)
                     }
                 }
             }
         }
-        .tint(tint)
-        .padding(.vertical, 8)
+        .frame(minHeight: 44)
     }
 
     /// Only what the heading doesn't already say: a missing API key, or a
@@ -762,57 +732,50 @@ private struct NotSignedInList: View {
 }
 
 /// One provider's switch, limit alert and reset alerts on the Providers step.
-private struct ProviderAlertCard: View {
+private struct ProviderAlertBlock: View {
     @EnvironmentObject private var store: UsageStore
     var provider: ProviderID
 
-    @ScaledMetric(relativeTo: .headline) private var logoSize: CGFloat = 22
+    @ScaledMetric(relativeTo: .body) private var logoSize: CGFloat = 22
 
     private var settings: ProviderSettings { store.settings[provider] }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 12) {
             Toggle(isOn: store.binding(provider, \.enabled).animation()) {
                 HStack(spacing: 12) {
                     ProviderLogo(providerID: provider.rawValue)
-                        .foregroundStyle(UsageFormat.providerTint(provider.rawValue))
+                        .foregroundStyle(Brand.ink)
                         .frame(width: logoSize, height: logoSize)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(provider.displayName)
-                            .font(.headline)
-                            .foregroundStyle(UsageFormat.providerTint(provider.rawValue))
+                            .brandFont(.section)
+                            .foregroundStyle(Brand.ink)
                         if store.snapshot != nil {
-                            Text(provider.statusSummary(in: store.snapshot))
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
+                            MetaText(provider.statusSummary(in: store.snapshot))
                         }
                     }
                 }
             }
-            .padding(.vertical, 10)
+            .frame(minHeight: 44)
 
             if settings.enabled {
-                Divider()
-
                 Toggle(isOn: store.binding(provider, \.limitAlerts).animation()) {
-                    ToggleLabel(title: "Nearing-limit alert", detail: "Once per reset cycle, for each limit")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Nearing-limit alert").brandFont(.body).foregroundStyle(Brand.ink)
+                        MetaText("Once per reset cycle, for each limit")
+                    }
                 }
-                .padding(.vertical, 10)
 
                 ThresholdSlider(value: settings.limitThreshold, mode: store.settings.barMode) { threshold in
                     store.updateSettings(for: provider) { $0.limitThreshold = threshold }
                 }
-                .padding(.bottom, 10)
                 .disabled(!settings.limitAlerts)
                 .opacity(settings.limitAlerts ? 1 : 0.4)
 
-                Divider()
-
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Reset alerts")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    MetaText("Reset alerts")
                     HStack(spacing: 8) {
                         ForEach(provider.resetAlertOptions(in: store.snapshot)) { option in
                             SelectableChip(title: option.chip, isSelected: settings.announcesReset(of: option.windowID)) {
@@ -821,13 +784,8 @@ private struct ProviderAlertCard: View {
                         }
                     }
                 }
-                .padding(.vertical, 10)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 4)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .tint(UsageFormat.providerTint(provider.rawValue))
     }
 
     private func toggleReset(_ windowID: String) {
@@ -836,147 +794,138 @@ private struct ProviderAlertCard: View {
     }
 }
 
-private struct WidgetsStep: View {
+/// The first reading: one real window of the first provider with numbers, drawn
+/// as every window will be on the Usage tab.
+private struct ReadingStep: View {
+    @EnvironmentObject private var store: UsageStore
+    /// Pairing is confirmed or a client already exists.
+    var connected: Bool
+
     var body: some View {
         StepScroll {
-            WidgetMock()
-                .padding(.top, 16)
-
-            VStack(spacing: 8) {
-                Text("Add a widget")
-                    .font(.title.weight(.bold))
-                    .multilineTextAlignment(.center)
-                Text("Keep your limits one glance away.")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+            StepTitle("Your first reading")
+            if let reading {
+                Text("This is a live reading from \(store.snapshot?.host ?? "your computer"). Every limit of every provider you turned on is on the Usage tab, each with its own graph.")
+                    .brandFont(.body)
+                    .foregroundStyle(Brand.ink)
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 8) {
+                            ProviderLogo(providerID: reading.provider.id)
+                                .foregroundStyle(Brand.ink)
+                                .frame(width: 18, height: 18)
+                                .accessibilityHidden(true)
+                            Text(reading.provider.name)
+                                .brandFont(.section)
+                                .foregroundStyle(Brand.ink)
+                        }
+                        let series = store.history?.series(provider: reading.provider.identityKey, window: reading.window.id)
+                        UsageChartView(window: reading.window, providerID: reading.provider.id,
+                                       mode: store.settings.barMode, samples: series?.samples ?? [],
+                                       now: context.date, predictionData: series?.prediction,
+                                       isCompact: true, compactChartHeight: 140, showsHeader: true,
+                                       providerName: reading.provider.name,
+                                       updatedAt: reading.provider.fetchedAt ?? store.snapshot?.generatedAt,
+                                       inspectable: false)
+                        UsageGraphLegend()
+                    }
+                }
+            } else if connected {
+                HStack(spacing: 12) {
+                    ProgressView()
+                    Text("Waiting for the first reading from your computer…")
+                        .brandFont(.body)
+                        .foregroundStyle(Brand.inkSecondary)
+                }
+            } else {
+                Text("Nothing to read yet. Pair a computer in Settings, under Connection, when you're ready, or try the sample data from the Usage tab.")
+                    .brandFont(.body)
+                    .foregroundStyle(Brand.ink)
             }
-
-            VStack(alignment: .leading, spacing: 20) {
-                FeatureRow(
-                    systemImage: "apps.iphone",
-                    tint: .blue,
-                    title: "Home Screen",
-                    detail: "Touch and hold the Home Screen → Edit → Add Widget → Meterkat."
-                )
-                FeatureRow(
-                    systemImage: "lock.iphone",
-                    tint: .indigo,
-                    title: "Lock Screen",
-                    detail: "Touch and hold the Lock Screen → Customize → Lock Screen, tap the widget area, then choose Meterkat."
-                )
-            }
-
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Four widgets")
-                    .font(.headline)
-                WidgetKindRow(name: "Usage Limit", detail: "Pick a provider and one of its limits (touch and hold → Edit Widget). Also on the Lock Screen, where the wide size shows all of the provider's limits.")
-                WidgetKindRow(name: "Provider Limits", detail: "Every limit of one provider as bars, on the Lock Screen or as a small Home Screen widget. Touch and hold → Edit Widget to pick the provider.")
-                WidgetKindRow(name: "Usage Overview", detail: "The providers you've turned on, side by side.")
-                WidgetKindRow(name: "All Limits", detail: "Every limit in one large widget.")
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
+    }
+
+    /// The first enabled provider with a window to draw, and that window.
+    private var reading: (provider: ProviderUsage, window: UsageWindow)? {
+        for provider in store.visibleProviders where provider.isOK {
+            if let window = provider.windows.first { return (provider, window) }
+        }
+        return nil
     }
 }
 
 // MARK: - Building blocks
 
-/// Scrollable, centered column shared by every step.
+/// Scrollable, left-aligned column shared by every step.
 private struct StepScroll<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 24) {
+            VStack(alignment: .leading, spacing: 24) {
                 content
             }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 16)
-            .frame(maxWidth: DuoColumn.width)
+            .frame(maxWidth: DuoColumn.width, alignment: .leading)
+            .fittingBesideFold(maxWidth: DuoColumn.width)
             .frame(maxWidth: .infinity)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
     }
 }
 
-private struct StepHeader: View {
-    var systemImage: String
-    var title: String
-    var subtitle: String
+private struct StepTitle: View {
+    let text: String
+    init(_ text: String) { self.text = text }
 
     var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .font(.system(size: 44, weight: .semibold))
-                .foregroundStyle(.tint)
-                .frame(height: 64)
-                .padding(.top, 12)
+        Text(text)
+            .brandFont(.title)
+            .foregroundStyle(Brand.ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A `section` heading over body text, grouped by whitespace alone.
+private struct StepSection<Content: View>: View {
+    let title: String
+    @ViewBuilder var content: Content
+
+    init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.title.weight(.bold))
-                .multilineTextAlignment(.center)
-            Text(LocalizedStringKey(subtitle))
-                .font(.body)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
+                .brandFont(.section)
+                .foregroundStyle(Brand.ink)
+                .accessibilityAddTraits(.isHeader)
+            content
+                .brandFont(.body)
+                .foregroundStyle(Brand.ink)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-private struct ProgressCapsules: View {
-    var current: OnboardingStep
-
-    var body: some View {
-        HStack(spacing: 6) {
-            ForEach(OnboardingStep.allCases, id: \.self) { step in
-                Capsule()
-                    .fill(step.rawValue <= current.rawValue ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary))
-                    .frame(width: step == current ? 24 : 8, height: 8)
-            }
-        }
-        .animation(.spring(response: 0.4, dampingFraction: 0.8), value: current)
-        .accessibilityElement()
-        .accessibilityLabel("Step \(current.rawValue + 1) of \(OnboardingStep.allCases.count)")
-    }
-}
-
-private struct FeatureRow: View {
-    var systemImage: String
-    var tint: Color
-    var title: String
-    var detail: String
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 16) {
-            Image(systemName: systemImage)
-                .font(.title2)
-                .foregroundStyle(tint)
-                .frame(width: 36)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.headline)
-                Text(detail)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-        }
-    }
-}
-
-/// A shell command with a Copy button.
-private struct CommandBox: View {
+/// A shell command in monospace with a plain Copy action. No box around it.
+private struct CommandRow: View {
     var command: String
     @State private var copied = false
 
     var body: some View {
         HStack(spacing: 12) {
-            Text(command)
-                .font(.system(.callout, design: .monospaced))
+            Text(verbatim: command)
+                .font(.system(.body, design: .monospaced))
+                .foregroundStyle(Brand.ink)
                 .textSelection(.enabled)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
@@ -990,16 +939,11 @@ private struct CommandBox: View {
                 }
             } label: {
                 Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                    .font(.caption.weight(.semibold))
+                    .labelStyle(.titleAndIcon)
             }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .controlSize(.small)
+            .buttonStyle(PlainActionStyle())
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 10)
-        .padding(.vertical, 10)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .frame(minHeight: 44)
     }
 }
 
@@ -1012,8 +956,8 @@ private struct InputField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .brandFont(.meta)
+                .foregroundStyle(Brand.inkSecondary)
             Group {
                 if secure {
                     SecureField(placeholder, text: $text)
@@ -1022,26 +966,14 @@ private struct InputField: View {
                         .keyboardType(.URL)
                 }
             }
-            .font(.body)
+            .brandFont(.body)
+            .foregroundStyle(Brand.ink)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
-            .padding(10)
-            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        }
-    }
-}
-
-private struct ToggleLabel: View {
-    var title: String
-    var detail: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.body)
-            Text(detail)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            .padding(12)
+            .frame(minHeight: 44)
+            // Inputs need a visible well; the raised surface token is for that.
+            .background(Brand.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
     }
 }
@@ -1054,135 +986,16 @@ private struct SelectableChip: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.subheadline.weight(.semibold))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
-                .foregroundStyle(isSelected ? Color.white : Color.primary)
-                .background(
-                    isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(Color(.tertiarySystemFill)),
-                    in: Capsule()
-                )
+                .brandFont(.label)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .foregroundStyle(isSelected ? Brand.ground : Brand.ink)
+                .background(isSelected ? Brand.ink : Brand.surface,
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
         .animation(.easeOut(duration: 0.15), value: isSelected)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-}
-
-private struct WidgetKindRow: View {
-    var name: String
-    var detail: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(name)
-                .font(.subheadline.weight(.semibold))
-            Text(detail)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-}
-
-// MARK: - Illustrations
-
-/// Two concentric usage rings, Claude outside and OpenAI inside.
-private struct HeroRings: View {
-    @State private var filled = false
-
-    private let claude = UsageFormat.providerTint(ProviderID.claude.rawValue)
-    private let openai = UsageFormat.providerTint("openai")
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .fill(LinearGradient(
-                    colors: [claude.opacity(0.16), openai.opacity(0.12)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ))
-            ring(tint: claude, value: 0.72, diameter: 136)
-            ring(tint: openai, value: 0.45, diameter: 94)
-        }
-        .frame(width: 184, height: 184)
-        .onAppear {
-            withAnimation(.easeOut(duration: 1.1).delay(0.2)) { filled = true }
-        }
-        .accessibilityHidden(true)
-    }
-
-    private func ring(tint: Color, value: Double, diameter: CGFloat) -> some View {
-        ZStack {
-            Circle()
-                .stroke(tint.opacity(0.18), lineWidth: 14)
-            Circle()
-                .trim(from: 0, to: filled ? value : 0)
-                .stroke(tint, style: StrokeStyle(lineWidth: 14, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-        }
-        .frame(width: diameter, height: diameter)
-    }
-}
-
-/// A static small widget and Lock Screen gauge, just for show.
-private struct WidgetMock: View {
-    private let claude = UsageFormat.providerTint(ProviderID.claude.rawValue)
-
-    var body: some View {
-        HStack(alignment: .bottom, spacing: 20) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 5) {
-                    ProviderLogo(providerID: ProviderID.claude.rawValue)
-                        .foregroundStyle(claude)
-                        .frame(width: 12, height: 12)
-                    Text("Claude")
-                        .font(.caption2.weight(.semibold))
-                }
-                Spacer(minLength: 0)
-                ZStack {
-                    Circle().stroke(claude.opacity(0.2), lineWidth: 9)
-                    Circle()
-                        .trim(from: 0, to: 0.42)
-                        .stroke(claude, style: StrokeStyle(lineWidth: 9, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                    VStack(spacing: 0) {
-                        Text("42%")
-                            .font(.system(.title3, design: .rounded).weight(.bold))
-                        Text("5-hour")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .frame(width: 76, height: 76)
-                .frame(maxWidth: .infinity)
-                Spacer(minLength: 0)
-                Text("Resets in 2h 14m")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(12)
-            .frame(width: 148, height: 148)
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .shadow(color: .black.opacity(0.08), radius: 10, y: 4)
-
-            VStack(spacing: 8) {
-                ZStack {
-                    Circle().fill(Color(.tertiarySystemFill))
-                    Circle()
-                        .trim(from: 0, to: 0.68)
-                        .stroke(Color.primary, style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                        .padding(6)
-                    Text("68")
-                        .font(.system(.headline, design: .rounded).weight(.bold))
-                }
-                .frame(width: 60, height: 60)
-                Text("Lock Screen")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .accessibilityHidden(true)
     }
 }

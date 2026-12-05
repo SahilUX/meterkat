@@ -51,9 +51,9 @@ struct AboutView: View {
                         AboutLink(title: "Archivo, SIL Open Font License 1.1", url: Self.fontLicence, role: .meta)
                         AboutLink(title: "Meterkat, GNU AGPL 3.0", url: Self.appLicence, role: .meta)
                     }
-                    AboutLink(title: "Source code on GitHub ↗", url: Self.source)
+                    AboutLink(title: "Source code on GitHub ↗\u{FE0E}", url: Self.source)
                     #if os(macOS)
-                    AboutLink(title: "Leave a tip ↗", url: Self.tip)
+                    AboutLink(title: "Leave a tip ↗\u{FE0E}", url: Self.tip)
                     #endif
                 }
 
@@ -90,6 +90,8 @@ private struct AboutLink: View {
                 .brandFont(role)
                 .foregroundStyle(Brand.ink)
                 .multilineTextAlignment(.leading)
+                .frame(minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -111,13 +113,7 @@ private struct AppIconImage: View {
                     .clipShape(RoundedRectangle(cornerRadius: size * 0.2237, style: .continuous))
                     #endif
             } else {
-                RoundedRectangle(cornerRadius: size * 0.2237, style: .continuous)
-                    .fill(Brand.amber)
-                    .overlay {
-                        Image(systemName: "gauge.with.needle")
-                            .font(.system(size: size * 0.5, weight: .semibold))
-                            .foregroundStyle(Brand.onAmber)
-                    }
+                AmberGaugeTile(size: size)
             }
         }
         .frame(width: size, height: size)
@@ -129,13 +125,8 @@ private struct AppIconImage: View {
         guard let icon = NSImage(named: NSImage.applicationIconName) else { return nil }
         return Image(nsImage: icon)
         #elseif canImport(UIKit) && !os(watchOS)
-        let icons = Bundle.main.infoDictionary?["CFBundleIcons"] as? [String: Any]
-        let primary = icons?["CFBundlePrimaryIcon"] as? [String: Any]
-        let names = [primary?["CFBundleIconName"] as? String].compactMap { $0 }
-            + ((primary?["CFBundleIconFiles"] as? [String])?.reversed() ?? [])
-        for name in names {
-            if let image = UIImage(named: name) { return Image(uiImage: image) }
-        }
+        // iOS builds the icon from the `.icon` bundle, which has no named raster to load:
+        // UIImage(named:) asserts on it. The drawn gauge tile stands in.
         return nil
         #else
         return nil
