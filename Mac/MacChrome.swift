@@ -100,7 +100,7 @@ struct BrandNav<Value: Hashable>: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     list.padding(4)
                 }
-                .onChange(of: selection) { _, value in proxy.scrollTo(value) }
+                .onChange(of: selection, initial: true) { _, value in proxy.scrollTo(value) }
             }
         }
     }
