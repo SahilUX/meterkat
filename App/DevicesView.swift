@@ -101,6 +101,7 @@ struct DevicesView: View {
         .contentShape(Rectangle())
         .onTapGesture { toggle(device.id) }
         .accessibilityElement(children: .contain)
+        .accessibilityAction(named: isOpen ? "Show relative times" : "Show exact times") { toggle(device.id) }
     }
 
     private func sharedRow(_ shared: SharedTokenEntry) -> some View {
@@ -114,6 +115,7 @@ struct DevicesView: View {
         .padding(.vertical, 4)
         .contentShape(Rectangle())
         .onTapGesture { toggle("shared") }
+        .accessibilityAction(named: isOpen ? "Show relative times" : "Show exact times") { toggle("shared") }
     }
 
     private func detail(_ title: String, _ value: String) -> some View {

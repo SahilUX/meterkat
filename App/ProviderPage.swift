@@ -59,7 +59,8 @@ struct ProviderPage: View {
     }
 
     private var hasCosts: Bool {
-        provider.apiCost != nil || provider.breakdown?.rows.contains { $0.percent > 0 } == true
+        // The same test as the sheet's product list, so the button never opens an empty sheet.
+        provider.apiCost != nil || provider.breakdown?.rows.contains { $0.percent.rounded() > 0 } == true
     }
 
     /// The provider's extra facts ("Extra usage: Off · $0.00 of $50.00"):

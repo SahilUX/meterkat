@@ -287,30 +287,56 @@ struct SettingsRowLabel<Icon: View>: View {
         self.icon = icon()
     }
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
-        HStack(spacing: 12) {
-            if Icon.self != EmptyView.self {
-                icon
-                    .frame(width: iconSize, height: iconSize)
-                    .accessibilityHidden(true)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .brandFont(.label)
-                    .foregroundStyle(Brand.ink)
-                Text(subtitle)
-                    .brandFont(.meta)
-                    .foregroundStyle(Brand.inkSecondary)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            if let trailing {
-                Text(trailing)
-                    .brandFont(.meta)
-                    .foregroundStyle(Brand.inkSecondary)
+        Group {
+            if typeSize.isAccessibilitySize {
+                // Large text: the icon goes above the words, so they get the row's
+                // whole width and never break mid-word.
+                VStack(alignment: .leading, spacing: 6) {
+                    iconView
+                    texts
+                    if let trailing { trailingText(trailing) }
+                }
+            } else {
+                HStack(spacing: 12) {
+                    iconView
+                    texts
+                    Spacer(minLength: 8)
+                    if let trailing { trailingText(trailing) }
+                }
             }
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+private extension SettingsRowLabel {
+    @ViewBuilder var iconView: some View {
+        if Icon.self != EmptyView.self {
+            icon
+                .frame(width: min(iconSize, 32), height: min(iconSize, 32))
+                .accessibilityHidden(true)
+        }
+    }
+
+    var texts: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .brandFont(.label)
+                .foregroundStyle(Brand.ink)
+            Text(subtitle)
+                .brandFont(.meta)
+                .foregroundStyle(Brand.inkSecondary)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    func trailingText(_ text: String) -> some View {
+        Text(text)
+            .brandFont(.meta)
+            .foregroundStyle(Brand.inkSecondary)
     }
 }
 

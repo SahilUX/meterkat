@@ -22,6 +22,7 @@ struct OnboardingView: View {
     @EnvironmentObject private var store: UsageStore
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @StateObject private var pairing = PairingModel()
     @State private var step: OnboardingStep = .welcome
     @State private var movingForward = true
@@ -43,6 +44,12 @@ struct OnboardingView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            if typeSize.isAccessibilitySize {
+                // Large text: the step count gets its own line, so it never runs into Back.
+                stepCount
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+            }
             ZStack {
                 stepContent
                     .id(step)
@@ -130,15 +137,22 @@ struct OnboardingView: View {
             }
         }
         .overlay {
-            // Centred on the screen, whatever sits at either end.
-            Text("Step \(step.rawValue + 1) of \(OnboardingStep.allCases.count)")
-                .brandFont(.meta)
-                .foregroundStyle(Brand.inkSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .allowsHitTesting(false)
+            // Centred on the screen, whatever sits at either end, and beside a Duo's fold.
+            if !typeSize.isAccessibilitySize {
+                stepCount
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .avoidingFold()
+                    .allowsHitTesting(false)
+            }
         }
         .padding(.horizontal, 16)
+    }
+
+    private var stepCount: some View {
+        Text("Step \(step.rawValue + 1) of \(OnboardingStep.allCases.count)")
+            .brandFont(.meta)
+            .foregroundStyle(Brand.inkSecondary)
     }
 
     @ViewBuilder
