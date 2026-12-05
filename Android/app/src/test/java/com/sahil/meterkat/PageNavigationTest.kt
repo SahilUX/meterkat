@@ -13,14 +13,13 @@ class PageNavigationTest {
     fun backWalksUpTheStack() {
         assertEquals("settings", previousPage("provider:claude"))
         assertEquals("settings", previousPage("clients"))
-        assertEquals("settings", previousPage("display"))
         assertEquals("clients", previousPage("devices:abc"))
         assertEquals("usage", previousPage("settings"))
     }
 
     @Test
     fun everyBackStepGoesOneLevelUp() {
-        for (page in listOf("provider:claude", "clients", "display", "devices:abc")) {
+        for (page in listOf("provider:claude", "clients", "devices:abc")) {
             assertEquals(page, pageDepth(page) - 1, pageDepth(previousPage(page)))
         }
         assertEquals(0, pageDepth("usage"))

@@ -51,7 +51,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -70,10 +73,6 @@ import com.sahil.meterkat.R
 import com.sahil.meterkat.data.routeFailureMessage
 import com.sahil.meterkat.domain.*
 import com.sahil.meterkat.model.*
-import com.sahil.meterkat.widget.AllLimitsReceiver
-import com.sahil.meterkat.widget.ProviderLimitsReceiver
-import com.sahil.meterkat.widget.SingleLimitReceiver
-import com.sahil.meterkat.widget.UsageOverviewReceiver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -217,6 +216,18 @@ fun OnboardingScreen(
         steps.after(step)?.let(::goTo)
     }
 
+    val secondaries =
+        buildList {
+            when (step) {
+                OnboardingStep.Welcome -> tryDemo?.let { add("Try with sample data" to it) }
+                OnboardingStep.Pair ->
+                    if (!paired) {
+                        tryDemo?.let { add("Try with sample data" to it) }
+                        add("Skip for now" to ::next)
+                    }
+                else -> secondaryTitle(step, paired, notifications)?.let { add(it to ::next) }
+            }
+        }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbar) },
@@ -233,15 +244,7 @@ fun OnboardingScreen(
                         when (shown) {
                             OnboardingStep.Welcome -> WelcomeStep()
                             OnboardingStep.Companion -> CompanionStep()
-                            OnboardingStep.Pair ->
-                                PairStep(
-                                    state,
-                                    routeStatus,
-                                    scan,
-                                    paste,
-                                    tryDemo,
-                                    retry = { retry++ },
-                                )
+                            OnboardingStep.Pair -> PairStep(state, routeStatus, paired, paste, retry = { retry++ })
                             OnboardingStep.Notifications -> NotificationsStep(notifications)
                             OnboardingStep.Providers ->
                                 ProvidersStep(
@@ -252,24 +255,23 @@ fun OnboardingScreen(
                                             requestNotifications()
                                     },
                                 )
-                            OnboardingStep.Widgets -> WidgetsStep()
+                            OnboardingStep.Reading -> ReadingStep(state, paired)
                         }
                     }
                 }
             }
             OnboardingFooter(
-                primary = primaryTitle(step, notifications),
-                primaryEnabled = primaryEnabled(step, paired),
-                secondary = secondaryTitle(step, paired, notifications),
+                primary = primaryTitle(step, notifications, paired),
+                secondaries = secondaries,
                 onPrimary = {
                     when {
+                        step == OnboardingStep.Pair && !paired -> scan()
                         step == OnboardingStep.Notifications &&
                             notifications == NotificationStatus.NotDetermined -> requestNotifications()
-                        step == OnboardingStep.Widgets -> finish()
+                        step == OnboardingStep.Reading -> finish()
                         else -> next()
                     }
                 },
-                onSecondary = ::next,
             )
         }
     }
@@ -279,76 +281,31 @@ fun OnboardingScreen(
 
 @Composable
 private fun OnboardingHeader(steps: List<OnboardingStep>, current: OnboardingStep, back: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(56.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-            if (steps.before(current) != null)
-                IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-        }
-        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            PageDots(steps, current)
-        }
-        Spacer(Modifier.size(48.dp))
+    val colors = MaterialTheme.meterkat
+    Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
+        if (steps.before(current) != null)
+            PlainAction("Back", back, Modifier.align(Alignment.CenterStart))
+        MetaText(
+            "Step ${steps.indexOf(current) + 1} of ${steps.size}",
+            Modifier.align(Alignment.Center),
+            color = colors.inkSecondary,
+        )
     }
 }
 
-/** One capsule per step: the current one is long, the ones already reached are coral. */
-@Composable
-private fun PageDots(steps: List<OnboardingStep>, current: OnboardingStep) {
-    val position = steps.indexOf(current)
-    Row(
-        Modifier.semantics { contentDescription = "Step ${position + 1} of ${steps.size}" },
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        steps.forEachIndexed { index, _ ->
-            val width by animateDpAsState(if (index == position) 24.dp else 8.dp, tween(300), label = "dot")
-            Box(
-                Modifier.height(8.dp)
-                    .width(width)
-                    .clip(CircleShape)
-                    .background(
-                        if (index <= position) MaterialTheme.meterkat.ink else MaterialTheme.colorScheme.outlineVariant
-                    )
-            )
-        }
-    }
-}
-
+/** The pinned footer: one ink primary button, full width, and plain actions under it. */
 @Composable
 private fun OnboardingFooter(
     primary: String,
-    primaryEnabled: Boolean,
-    secondary: String?,
+    secondaries: List<Pair<String, () -> Unit>>,
     onPrimary: () -> Unit,
-    onSecondary: () -> Unit,
 ) {
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(top = 8.dp),
+        Modifier.fillMaxWidth().background(MaterialTheme.meterkat.ground).padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.widthIn(max = 520.dp)) {
-            Button(
-                onClick = onPrimary,
-                Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                enabled = primaryEnabled,
-                shape = CircleShape,
-            ) {
-                Text(primary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
-        if (secondary != null)
-            TextButton(onClick = onSecondary, Modifier.heightIn(min = 48.dp)) {
-                Text(
-                    secondary,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.meterkat.accentText,
-                )
-            }
-        else Spacer(Modifier.height(48.dp))
+        Box(Modifier.widthIn(max = 520.dp)) { PrimaryButton(primary, onPrimary) }
+        secondaries.forEach { (title, action) -> PlainAction(title, action) }
     }
 }
 
@@ -358,73 +315,52 @@ private fun OnboardingFooter(
 
 @Composable
 private fun WelcomeStep() {
-    HeroRings(Modifier.padding(top = 8.dp))
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val colors = MaterialTheme.meterkat
+    Box(Modifier.fillMaxWidth().height(104.dp).padding(top = 8.dp), contentAlignment = Alignment.TopCenter) { GaugeMark(Modifier.size(144.dp)) }
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Meterkat", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge, color = colors.ink)
         Text(
-            "Meterkat",
-            style = MaterialTheme.typography.displaySmall,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-        )
-        Text(
-            "Your Claude, OpenAI, Copilot, Gemini, Cursor and other AI plan limits, on your Android phone.",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            "Your AI plan limits, one gauge for each window.",
+            style = MaterialTheme.typography.titleLarge,
+            color = colors.ink,
             textAlign = TextAlign.Center,
         )
     }
-    Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        FeatureRow(
-            Icons.Default.Widgets,
-            MaterialTheme.meterkat.ink,
-            "Widgets for every limit",
-            "5-hour, weekly, monthly, daily and Fable limits on your home screen.",
-        )
-        FeatureRow(
-            Icons.Default.Autorenew,
-            MaterialTheme.meterkat.ink,
-            "Reset alerts",
-            "Know the moment a limit you've used refreshes.",
-        )
-        FeatureRow(
-            Icons.Default.Speed,
-            MaterialTheme.meterkat.ink,
-            "Nearing-limit alerts",
-            "A heads-up when usage reaches the level you set for each provider.",
+    Text(
+        "Meterkat tracks Claude, ChatGPT Codex, Copilot, Gemini, Cursor and more, and forecasts when each limit will run out.",
+        style = MaterialTheme.typography.bodyLarge,
+        color = colors.ink,
+    )
+    StepSection("Where your data stays") {
+        Text(
+            "Your provider sign-ins stay on the computer running the companion. Meterkat on this phone only reads usage numbers from it, over your home network or Tailscale.",
+            style = MaterialTheme.typography.bodyLarge,
+            color = colors.ink,
         )
     }
 }
 
 @Composable
 private fun CompanionStep() {
-    StepHeader(
-        Icons.Default.Computer,
-        "Install the companion",
-        "Your usage comes from a small companion on your Mac or Linux machine, using the logins already there for Claude Code, Codex, OpenCode, GitHub Copilot, Gemini CLI, Antigravity CLI, Cursor, Kimi Code, MiniMax and Alibaba Model Studio (and OpenRouter, Z.ai, DeepSeek, or Token Harbor API keys, if you add them). Your provider tokens never leave the computer.",
+    val colors = MaterialTheme.meterkat
+    StepTitle("Set up the companion")
+    Text(
+        "Your numbers come from a small companion on your Mac or Linux machine. It reads the sign-ins already there for Claude Code, Codex, OpenCode, GitHub Copilot, Gemini CLI, Antigravity CLI, Cursor, Kimi Code, MiniMax and Alibaba Model Studio (and OpenRouter, Z.ai, DeepSeek or Token Harbor API keys, if you add them). Your provider tokens never leave that computer.",
+        style = MaterialTheme.typography.bodyLarge,
+        color = colors.ink,
     )
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("On that computer, run:", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
-        CommandBox(INSTALL_COMMAND)
+    StepSection("On a Mac") {
         Text(
-            "Then show the pairing code:",
-            Modifier.padding(top = 6.dp),
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Medium,
+            "Install the Meterkat app. Its menu bar icon shows your pairing QR code.",
+            style = MaterialTheme.typography.bodyLarge,
+            color = colors.ink,
         )
-        CommandBox("meterkat pair")
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-        Icon(
-            Icons.Default.DesktopMac,
-            null,
-            Modifier.size(18.dp),
-            tint = MaterialTheme.meterkat.accentText,
-        )
-        Text(
-            "On a Mac, the Meterkat menu bar app shows your pairing QR code.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+    StepSection("On Linux") {
+        Text("Run this on the machine:", style = MaterialTheme.typography.bodyLarge, color = colors.ink)
+        CommandBox(INSTALL_COMMAND)
+        Text("Then show the pairing code:", style = MaterialTheme.typography.bodyLarge, color = colors.ink)
+        CommandBox("meterkat pair")
     }
 }
 
@@ -432,105 +368,54 @@ private fun CompanionStep() {
 private fun PairStep(
     state: MeterkatState,
     routeStatus: Map<String, RouteStatus>,
-    scan: () -> Unit,
+    paired: Boolean,
     paste: () -> Unit,
-    tryDemo: (() -> Unit)?,
     retry: () -> Unit,
 ) {
-    StepHeader(
-        Icons.Default.QrCodeScanner,
-        "Pair with your computer",
-        "Scan the QR code from the menu bar app or `meterkat pair`, or paste the pairing link.",
-    )
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Button(
-            onClick = scan,
-            Modifier.fillMaxWidth().heightIn(min = 56.dp),
-            shape = CircleShape,
-        ) {
-            Icon(Icons.Default.QrCodeScanner, null)
-            Spacer(Modifier.width(10.dp))
-            Text("Scan pairing code", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-        }
-        tryDemo?.let {
-            OutlinedButton(
-                onClick = it,
-                Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 56.dp),
-                shape = CircleShape,
-                border = null,
-            ) {
-                Icon(Icons.Default.Visibility, null, tint = MaterialTheme.meterkat.accentText)
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    "Try with sample data",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.meterkat.accentText,
-                )
-            }
-        }
-        TextButton(onClick = paste, Modifier.heightIn(min = 48.dp)) {
-            Text(
-                "Paste pairing link",
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.meterkat.accentText,
-            )
-        }
-    }
-    state.clients.forEach { PairedClient(it, routeStatus, retry) }
+    val colors = MaterialTheme.meterkat
+    StepTitle("Pair with your computer")
+    val host =
+        state.clients.firstOrNull { c -> c.routes.any { routeStatus["${c.id}|${it.baseURL}"] == RouteStatus.Connected } }
+            ?.let { it.snapshot?.host ?: it.name }
     Text(
-        richText("**Local network** is used at home. **Remote** (e.g. Tailscale) works anywhere else. Both are optional, but at least one is needed."),
-        Modifier.fillMaxWidth(),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        if (paired) "Paired with ${host ?: "your computer"}."
+        else "Scan the QR code from the Meterkat menu bar app or meterkat pair, then confirm it here. You can also paste the pairing link.",
+        style = MaterialTheme.typography.bodyLarge,
+        color = colors.ink,
     )
+    state.clients.forEach { PairedClient(it, routeStatus, retry) }
+    PlainAction("Paste pairing link", paste, Modifier.offset(x = (-12).dp), underline = true)
+    MetaText("Local network is used at home. Remote, such as Tailscale, works anywhere else. Both are optional, but at least one is needed.")
 }
 
 /** What the Pair step shows for one paired client: each route and whether it answered. */
 @Composable
 private fun PairedClient(client: ClientRecord, routeStatus: Map<String, RouteStatus>, retry: () -> Unit) {
+    val colors = MaterialTheme.meterkat
     val statuses = client.routes.map { routeStatus["${client.id}|${it.baseURL}"] ?: RouteStatus.Checking }
     val connected = statuses.any { it == RouteStatus.Connected }
     val checking = statuses.any { it == RouteStatus.Checking }
-    Card(
-        Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    ) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-            if (connected)
-                Row(
-                    Modifier.padding(bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(Icons.Default.Verified, null, Modifier.size(20.dp), tint = MaterialTheme.meterkat.ok)
-                    Text(
-                        "Paired with ${client.snapshot?.host ?: client.name}",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.meterkat.ok,
-                    )
-                }
-            client.routes.forEachIndexed { index, route ->
-                if (index > 0) HorizontalDivider(Modifier.padding(start = 36.dp), color = MaterialTheme.meterkat.divider)
-                RouteRow(route, statuses[index])
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (connected)
+            Row(
+                Modifier.semantics(mergeDescendants = true) {},
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(Modifier.size(8.dp).background(colors.amber, CircleShape))
+                Text("Connected to ${client.snapshot?.host ?: client.name}", style = MaterialTheme.typography.labelLarge, color = colors.ink)
             }
-            if (statuses.any { it is RouteStatus.Failed } && !checking)
-                TextButton(onClick = retry, Modifier.padding(top = 4.dp)) {
-                    Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Try again", fontWeight = FontWeight.Medium)
-                }
-        }
+        client.routes.forEachIndexed { index, route -> RouteRow(route, statuses[index]) }
+        if (statuses.any { it is RouteStatus.Failed } && !checking)
+            PlainAction("Try again", retry, Modifier.offset(x = (-12).dp))
     }
 }
 
 @Composable
 private fun RouteRow(route: CompanionRoute, status: RouteStatus) {
+    val colors = MaterialTheme.meterkat
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -538,89 +423,73 @@ private fun RouteRow(route: CompanionRoute, status: RouteStatus) {
             if (route.kind == "local") Icons.Default.Wifi else Icons.Default.Public,
             null,
             Modifier.size(24.dp),
-            tint = MaterialTheme.meterkat.accentText,
+            tint = colors.ink,
         )
         Column(Modifier.weight(1f)) {
             Text(
                 if (route.kind == "local") "Local network" else "Remote",
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.ink,
             )
-            Text(
-                route.baseURL,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.MiddleEllipsis,
-            )
+            MetaText(route.baseURL, Modifier.fillMaxWidth())
         }
         when (status) {
-            RouteStatus.Checking -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            RouteStatus.Connected ->
-                StatusLabel(Icons.Default.CheckCircle, "Connected", MaterialTheme.meterkat.ok)
-            is RouteStatus.Failed ->
-                StatusLabel(Icons.Default.Cancel, status.reason, MaterialTheme.colorScheme.error)
+            RouteStatus.Checking -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = colors.ink)
+            RouteStatus.Connected -> StatusLabel(Icons.Default.CheckCircle, "Connected")
+            is RouteStatus.Failed -> StatusLabel(Icons.Default.ErrorOutline, status.reason)
         }
     }
 }
 
+/** Status is an icon plus words in ink, never colour alone. */
 @Composable
-private fun StatusLabel(icon: ImageVector, text: String, color: Color) {
+private fun StatusLabel(icon: ImageVector, text: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Icon(icon, null, Modifier.size(16.dp), tint = color)
-        Text(
-            text,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = color,
-            maxLines = 2,
-            textAlign = TextAlign.End,
-        )
+        Icon(icon, null, Modifier.size(16.dp), tint = MaterialTheme.meterkat.ink)
+        Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.meterkat.ink, maxLines = 2, textAlign = TextAlign.End)
     }
 }
 
 @Composable
 private fun NotificationsStep(status: NotificationStatus) {
     val context = LocalContext.current
-    StepHeader(
-        Icons.Default.NotificationsActive,
-        "Stay ahead of your limits",
+    val colors = MaterialTheme.meterkat
+    StepTitle("Stay ahead of your limits")
+    Text(
         "Meterkat can tell you when it's worth getting back to work, and before you run out.",
+        style = MaterialTheme.typography.bodyLarge,
+        color = colors.ink,
     )
-    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        FeatureRow(
-            Icons.Default.Autorenew,
-            MaterialTheme.meterkat.ink,
-            "Reset alerts",
+    StepSection("Reset alerts") {
+        Text(
             "A notification when a 5-hour, daily, weekly or monthly limit you've used refreshes.",
+            style = MaterialTheme.typography.bodyLarge,
+            color = colors.ink,
         )
-        FeatureRow(
-            Icons.Default.Warning,
-            MaterialTheme.meterkat.ink,
-            "Nearing-limit alerts",
+    }
+    StepSection("Nearing-limit alerts") {
+        Text(
             "A heads-up when usage reaches a level you choose, like 80%.",
+            style = MaterialTheme.typography.bodyLarge,
+            color = colors.ink,
         )
     }
     when (status) {
-        NotificationStatus.Allowed ->
-            StatusLabel(Icons.Default.CheckCircle, "Notifications allowed", MaterialTheme.meterkat.ok)
+        NotificationStatus.Allowed -> StatusLabel(Icons.Default.CheckCircle, "Notifications allowed")
         NotificationStatus.Denied ->
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatusLabel(
-                    Icons.Default.Cancel,
-                    "Notifications are off for Meterkat",
-                    MaterialTheme.colorScheme.error,
-                )
-                OutlinedButton(
-                    onClick = {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                StatusLabel(Icons.Default.ErrorOutline, "Notifications are off for Meterkat")
+                PlainAction(
+                    "Open Settings",
+                    {
                         context.startActivity(
                             Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                                 .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
                         )
-                    }
-                ) {
-                    Text("Open Settings")
-                }
+                    },
+                    Modifier.offset(x = (-12).dp),
+                    underline = true,
+                )
             }
         NotificationStatus.NotDetermined -> Unit
     }
@@ -637,151 +506,104 @@ private fun ProvidersStep(
         val current = state.preferences.providers[id] ?: ProviderPreferences()
         save(state.preferences.copy(providers = state.preferences.providers + (id to change(current))))
     }
-    StepHeader(
-        Icons.Default.Tune,
-        "Providers & alerts",
+    StepTitle("Providers and alerts")
+    Text(
         "Choose what to track and when to hear about it. You can change these any time in Settings.",
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.meterkat.ink,
     )
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        signedIn.forEach { id -> ProviderAlertCard(id, state, ::update, askForNotifications) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        signedIn.forEach { id -> ProviderAlerts(id, state, ::update, askForNotifications) }
     }
     if (others.isNotEmpty()) NotSignedInList(others, state, ::update)
 }
 
 /** One provider's switch, limit alert and reset alerts. */
 @Composable
-private fun ProviderAlertCard(
+private fun ProviderAlerts(
     id: String,
     state: MeterkatState,
     update: (String, (ProviderPreferences) -> ProviderPreferences) -> Unit,
     askForNotifications: () -> Unit,
 ) {
+    val colors = MaterialTheme.meterkat
     val prefs = state.preferences.providers[id] ?: ProviderPreferences()
     val name = providerNames[id] ?: id
     var threshold by remember(prefs.limitThreshold) { mutableFloatStateOf(prefs.limitThreshold.toFloat()) }
-    Card(
-        Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    ) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ProviderMark(id, 40)
+            Column(Modifier.weight(1f)) {
+                Text(name, style = MaterialTheme.typography.titleMedium, color = colors.ink)
+                if (hasUsage(state)) MetaText(providerSummary(id, state))
+            }
+            MeterkatSwitch(
+                prefs.enabled,
+                { enabled -> update(id) { it.copy(enabled = enabled) } },
+                Modifier.semantics { contentDescription = "Show $name" },
+            )
+        }
+        if (prefs.enabled) {
             Row(
-                Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                Modifier.fillMaxWidth().heightIn(min = 56.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                ProviderMark(id, 36)
                 Column(Modifier.weight(1f)) {
-                    Text(
-                        name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = providerTextColor(id),
-                    )
-                    if (hasUsage(state))
-                        Text(
-                            providerSummary(id, state),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    Text("Nearing-limit alert", style = MaterialTheme.typography.bodyLarge, color = colors.ink)
+                    MetaText("Once per reset cycle, for each limit")
                 }
                 MeterkatSwitch(
-                    prefs.enabled,
-                    { enabled -> update(id) { it.copy(enabled = enabled) } },
-                    Modifier.semantics { contentDescription = "Show $name" },
+                    prefs.limitAlerts,
+                    { on ->
+                        if (on) askForNotifications()
+                        update(id) { it.copy(limitAlerts = on) }
+                    },
+                    Modifier.semantics { contentDescription = "Nearing-limit alert for $name" },
                 )
             }
-            if (prefs.enabled) {
-                HorizontalDivider(color = MaterialTheme.meterkat.divider)
-                Row(
-                    Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Nearing-limit alert", style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            "Once per reset cycle, for each limit",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    MeterkatSwitch(
-                        prefs.limitAlerts,
-                        { on ->
-                            if (on) askForNotifications()
-                            update(id) { it.copy(limitAlerts = on) }
-                        },
-                        Modifier.semantics { contentDescription = "Nearing-limit alert for $name" },
-                    )
-                }
-                Column(Modifier.padding(bottom = 6.dp)) {
-                    val remaining = state.preferences.remaining
-                    val shown = if (remaining) 100.0 - threshold else threshold.toDouble()
-                    Text(
-                        "Warn at ${percent(shown)} ${if (remaining) "left" else "used"}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color =
-                            if (prefs.limitAlerts) MaterialTheme.colorScheme.onSurface
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Slider(
-                        threshold,
-                        { threshold = it },
-                        valueRange = 50f..100f,
-                        steps = 9,
-                        onValueChangeFinished = {
-                            update(id) { it.copy(limitThreshold = threshold.toDouble()) }
-                        },
-                        enabled = prefs.limitAlerts,
-                        colors =
-                            SliderDefaults.colors(
-                                thumbColor = MaterialTheme.meterkat.ink,
-                                activeTrackColor = MaterialTheme.meterkat.ink,
-                            ),
-                    )
-                }
-                val chips = resetChips(id)
-                if (chips.isNotEmpty()) {
-                    HorizontalDivider(color = MaterialTheme.meterkat.divider)
-                    Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            "Reset alerts",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            chips.forEach { (window, title) ->
-                                val selected = window in prefs.resetWindows
-                                FilterChip(
-                                    selected,
-                                    {
-                                        if (!selected) askForNotifications()
-                                        update(id) {
-                                            it.copy(
-                                                resetWindows =
-                                                    if (selected) it.resetWindows - window
-                                                    else it.resetWindows + window
-                                            )
-                                        }
-                                    },
-                                    label = {
-                                        Text(
-                                            title,
-                                            Modifier.fillMaxWidth(),
-                                            textAlign = TextAlign.Center,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                    },
-                                    Modifier.weight(1f),
-                                    shape = CircleShape,
-                                    colors =
-                                        FilterChipDefaults.filterChipColors(
-                                            containerColor = MaterialTheme.colorScheme.background,
-                                            selectedContainerColor = MaterialTheme.meterkat.amber,
-                                            selectedLabelColor = MaterialTheme.meterkat.onAmber,
-                                        ),
-                                    border = null,
+            val remaining = state.preferences.remaining
+            val shown = if (remaining) 100.0 - threshold else threshold.toDouble()
+            Text(
+                "Warn at ${percent(shown)} ${if (remaining) "left" else "used"}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (prefs.limitAlerts) colors.ink else colors.inkSecondary,
+            )
+            Slider(
+                threshold,
+                { threshold = it },
+                valueRange = 50f..100f,
+                steps = 9,
+                onValueChangeFinished = { update(id) { it.copy(limitThreshold = threshold.toDouble()) } },
+                enabled = prefs.limitAlerts,
+                colors =
+                    SliderDefaults.colors(
+                        thumbColor = colors.ink,
+                        activeTrackColor = colors.ink,
+                        inactiveTrackColor = colors.inkFaint,
+                        activeTickColor = colors.ground,
+                        inactiveTickColor = colors.inkSecondary,
+                        disabledThumbColor = colors.inkSecondary,
+                        disabledActiveTrackColor = colors.inkSecondary,
+                        disabledInactiveTrackColor = colors.inkFaint,
+                    ),
+            )
+            val chips = resetChips(id)
+            if (chips.isNotEmpty()) {
+                MetaText("Reset alerts")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    chips.forEach { (window, title) ->
+                        val selected = window in prefs.resetWindows
+                        ResetChip(title, selected, "$title reset alert for $name") {
+                            if (!selected) askForNotifications()
+                            update(id) {
+                                it.copy(
+                                    resetWindows =
+                                        if (selected) it.resetWindows - window else it.resetWindows + window
                                 )
                             }
                         }
@@ -789,6 +611,30 @@ private fun ProviderAlertCard(
                 }
             }
         }
+    }
+}
+
+/** A toggle: amber with ink text and a check when on, plain ink text with a plus when off. */
+@Composable
+private fun ResetChip(title: String, selected: Boolean, description: String, toggle: () -> Unit) {
+    val colors = MaterialTheme.meterkat
+    Row(
+        Modifier.heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) colors.amber else Color.Transparent)
+            .toggleable(selected, role = Role.Checkbox, onValueChange = { toggle() })
+            .padding(horizontal = 14.dp)
+            .semantics { contentDescription = description },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(
+            if (selected) Icons.Default.Check else Icons.Default.Add,
+            null,
+            Modifier.size(16.dp),
+            tint = if (selected) colors.onAmber else colors.ink,
+        )
+        Text(title, style = MaterialTheme.typography.labelLarge, color = if (selected) colors.onAmber else colors.ink)
     }
 }
 
@@ -799,55 +645,30 @@ private fun NotSignedInList(
     state: MeterkatState,
     update: (String, (ProviderPreferences) -> ProviderPreferences) -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            "Not signed in on your computer",
-            Modifier.padding(start = 4.dp),
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Card(
-            Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        ) {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) {
-                ids.forEachIndexed { index, id ->
-                    val prefs = state.preferences.providers[id] ?: ProviderPreferences()
-                    val name = providerNames[id] ?: id
-                    if (index > 0) HorizontalDivider(Modifier.padding(start = 40.dp), color = MaterialTheme.meterkat.divider)
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        ProviderMark(id, 28)
-                        Column(Modifier.weight(1f)) {
-                            Text(name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                            providerDetail(id, state)?.let {
-                                Text(
-                                    it,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        MeterkatSwitch(
-                            prefs.enabled,
-                            { enabled -> update(id) { it.copy(enabled = enabled) } },
-                            Modifier.semantics { contentDescription = "Show $name" },
-                        )
-                    }
+    val colors = MaterialTheme.meterkat
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        SectionTitle("Not signed in on your computer")
+        ids.forEach { id ->
+            val prefs = state.preferences.providers[id] ?: ProviderPreferences()
+            val name = providerNames[id] ?: id
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                ProviderMark(id, 36)
+                Column(Modifier.weight(1f)) {
+                    Text(name, style = MaterialTheme.typography.bodyLarge, color = colors.ink)
+                    providerDetail(id, state)?.let { MetaText(it) }
                 }
+                MeterkatSwitch(
+                    prefs.enabled,
+                    { enabled -> update(id) { it.copy(enabled = enabled) } },
+                    Modifier.semantics { contentDescription = "Show $name" },
+                )
             }
         }
-        Text(
-            "Sign in on your computer and they'll report usage on the next refresh. Turn one on now to have it ready.",
-            Modifier.padding(horizontal = 4.dp),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        MetaText("Sign in on your computer and they'll report usage on the next refresh. Turn one on now to have it ready.")
     }
 }
 
@@ -866,92 +687,47 @@ private fun providerSummary(id: String, state: MeterkatState): String {
 private fun providerDetail(id: String, state: MeterkatState): String? =
     if (hasUsage(state) && state.providers.none { it.id == id }) "Not reported by companion" else null
 
+/** The first reading: the instrument with the paired computer's first numbers. */
 @Composable
-private fun WidgetsStep() {
-    val context = LocalContext.current
-    val manager = remember { AppWidgetManager.getInstance(context) }
-    // "Add" buttons only where the launcher can place a widget for us.
-    val canPin = Build.VERSION.SDK_INT >= 26 && manager.isRequestPinAppWidgetSupported
-    fun pin(receiver: Class<*>) {
-        manager.requestPinAppWidget(ComponentName(context, receiver), null, null)
-    }
-    WidgetPreviews(Modifier.padding(top = 8.dp))
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            "Add a widget",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-        )
-        Text(
-            "Keep your limits one glance away.",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        FeatureRow(
-            Icons.Default.Smartphone,
-            Color(0xFF007AFF),
-            "Home screen",
-            "Touch and hold an empty spot on the home screen → Widgets → Meterkat.",
-        )
-        FeatureRow(
-            Icons.Default.Tune,
-            Color(0xFF5856D6),
-            "Make it yours",
-            "Choose a provider and limit as you place a widget. Touch and hold it to resize or change it later.",
-        )
-    }
-    Card(
-        Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text("Four widgets", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            WidgetKindRow(
-                "Usage Limit",
-                "Pick a provider and one of its limits when you add it.",
-                canPin,
-            ) { pin(SingleLimitReceiver::class.java) }
-            WidgetKindRow(
-                "Provider Limits",
-                "Every limit of one provider as bars. Pick the provider when you add it.",
-                canPin,
-            ) { pin(ProviderLimitsReceiver::class.java) }
-            WidgetKindRow(
-                "Usage Overview",
-                "The providers you've turned on, side by side.",
-                canPin,
-            ) { pin(UsageOverviewReceiver::class.java) }
-            WidgetKindRow("All Limits", "Every limit in one large widget.", canPin) {
-                pin(AllLimitsReceiver::class.java)
+private fun ReadingStep(state: MeterkatState, paired: Boolean) {
+    val colors = MaterialTheme.meterkat
+    val now = remember { java.time.Instant.now() }
+    StepTitle("Your first reading")
+    val provider = state.providers.firstOrNull { it.status == "ok" && it.windows.isNotEmpty() && state.preferences.providers[it.id]?.enabled != false }
+    when {
+        provider != null ->
+            Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ProviderGlyph(provider.id, 20)
+                    Text(provider.name, style = MaterialTheme.typography.titleLarge, color = colors.ink)
+                }
+                WindowGraph(provider, provider.windows.first(), state.preferences, state.history, state.generatedAt, now, select = null)
+                UsageLegend()
+                Text(
+                    "That's one limit of one provider. Meterkat shows every limit your plans report, and warns you before one runs out.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = colors.ink,
+                )
             }
-        }
-    }
-}
-
-@Composable
-private fun WidgetKindRow(name: String, detail: String, canPin: Boolean, add: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        paired ->
             Text(
-                detail,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                "Connected. Your first numbers arrive as soon as the companion has read your providers, usually within a minute.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = colors.ink,
             )
-        }
-        if (canPin)
-            FilledTonalButton(
-                onClick = add,
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                modifier = Modifier.semantics { contentDescription = "Add $name widget" },
-            ) {
-                Text("Add", fontWeight = FontWeight.SemiBold)
-            }
+        else ->
+            Text(
+                "No computer is paired yet. You can pair one any time in Settings. Until then Meterkat has nothing to show.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = colors.ink,
+            )
+    }
+    StepSection("Widgets") {
+        Text(
+            "To keep your limits one glance away, touch and hold an empty spot on the home screen, choose Widgets, then Meterkat.",
+            style = MaterialTheme.typography.bodyLarge,
+            color = colors.ink,
+        )
     }
 }
 
@@ -959,85 +735,55 @@ private fun WidgetKindRow(name: String, detail: String, canPin: Boolean, add: ()
 
 // region Building blocks
 
-/** Scrollable, centred column shared by every step. */
+/** Scrollable column shared by every step. */
 @Composable
 private fun StepScroll(content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier.widthIn(max = 520.dp)
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 16.dp),
+            .padding(horizontal = 16.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
         content = content,
     )
 }
 
 @Composable
-private fun StepHeader(icon: ImageVector, title: String, subtitle: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(
-            Modifier.padding(top = 8.dp)
-                .size(80.dp)
-                .clip(RoundedCornerShape(26.dp))
-                .background(MaterialTheme.colorScheme.primaryContainer),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, null, Modifier.size(42.dp), tint = MaterialTheme.meterkat.accentText)
-        }
-        Text(
-            title,
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-        )
-        Text(
-            richText(subtitle),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-    }
+private fun StepTitle(text: String) {
+    Text(
+        text,
+        Modifier.semantics { heading() },
+        style = MaterialTheme.typography.headlineLarge,
+        color = MaterialTheme.meterkat.ink,
+    )
 }
 
 @Composable
-private fun FeatureRow(icon: ImageVector, tint: Color, title: String, detail: String) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Top) {
-        Icon(icon, null, Modifier.padding(top = 2.dp).size(32.dp), tint = tint)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text(
-                detail,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+private fun StepSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionTitle(title)
+        content()
     }
 }
 
-/** A shell command, selectable, with a Copy button. */
+/** A shell command: selectable monospace text and a plain Copy action. No box. */
 @Composable
 private fun CommandBox(command: String) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     var copied by remember { mutableStateOf(false) }
-    Column(
-        Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 2.dp)
-    ) {
+    Column(Modifier.fillMaxWidth()) {
         androidx.compose.foundation.text.selection.SelectionContainer {
             Text(
                 command,
+                style = MaterialTheme.typography.bodyMedium,
                 fontFamily = FontFamily.Monospace,
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
-                modifier = Modifier.padding(end = 8.dp),
+                color = MaterialTheme.meterkat.ink,
             )
         }
-        TextButton(
-            onClick = {
+        PlainAction(
+            if (copied) "Copied" else "Copy",
+            {
                 scope.launch {
                     clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Meterkat command", command)))
                     copied = true
@@ -1045,115 +791,9 @@ private fun CommandBox(command: String) {
                     copied = false
                 }
             },
-            Modifier.align(Alignment.End),
-        ) {
-            Icon(
-                if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
-                null,
-                Modifier.size(16.dp),
-                tint = MaterialTheme.meterkat.accentText,
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                if (copied) "Copied" else "Copy",
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.meterkat.accentText,
-            )
-        }
-    }
-}
-
-/** `code` in monospace and **bold**: all the formatting the step texts use. */
-private fun richText(text: String) =
-    buildAnnotatedString {
-        var bold = false
-        var code = false
-        var index = 0
-        while (index < text.length) {
-            when {
-                text.startsWith("**", index) -> {
-                    bold = !bold
-                    index += 2
-                }
-                text[index] == '`' -> {
-                    code = !code
-                    index++
-                }
-                else -> {
-                    val end =
-                        (index until text.length).firstOrNull { text[it] == '`' || text.startsWith("**", it) }
-                            ?: text.length
-                    val style =
-                        SpanStyle(
-                            fontWeight = if (bold) FontWeight.SemiBold else null,
-                            fontFamily = if (code) FontFamily.Monospace else null,
-                            fontSize = if (code) 15.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
-                        )
-                    withStyle(style) { append(text.substring(index, end)) }
-                    index = end
-                }
-            }
-        }
-    }
-
-// endregion
-
-// region Illustrations
-
-/** Two concentric usage rings, Claude outside and OpenAI inside. */
-@Composable
-private fun HeroRings(modifier: Modifier = Modifier) {
-    var filled by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { filled = true }
-    val claude = MaterialTheme.meterkat.ink
-    val openai = MaterialTheme.meterkat.amber
-    val outer by animateFloatAsState(if (filled) .72f else 0f, tween(1100, delayMillis = 200), label = "outer")
-    val inner by animateFloatAsState(if (filled) .45f else 0f, tween(1100, delayMillis = 200), label = "inner")
-    Canvas(modifier.size(184.dp).clearAndSetSemantics {}) {
-        drawCircle(Brush.linearGradient(listOf(claude.copy(alpha = .16f), openai.copy(alpha = .12f))))
-        fun ring(tint: Color, value: Float, diameter: Float) {
-            val stroke = 14.dp.toPx()
-            val topLeft = Offset((size.width - diameter) / 2, (size.height - diameter) / 2)
-            val box = Size(diameter, diameter)
-            drawArc(tint.copy(alpha = .18f), 0f, 360f, false, topLeft, box, style = Stroke(stroke))
-            drawArc(tint, -90f, 360f * value, false, topLeft, box, style = Stroke(stroke, cap = StrokeCap.Round))
-        }
-        ring(claude, outer, 136.dp.toPx())
-        ring(openai, inner, 94.dp.toPx())
-    }
-}
-
-/** The app's own widget previews: one wide, then the provider and all-limits ones. */
-@Composable
-private fun WidgetPreviews(modifier: Modifier = Modifier) {
-    Column(
-        modifier.fillMaxWidth().clearAndSetSemantics {},
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Image(
-            painterResource(R.drawable.single_limit_widget_preview),
-            null,
-            Modifier.fillMaxWidth(.9f),
-            contentScale = ContentScale.FillWidth,
+            Modifier.offset(x = (-12).dp),
+            underline = true,
         )
-        Row(
-            Modifier.fillMaxWidth().height(150.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-        ) {
-            Image(
-                painterResource(R.drawable.provider_limits_widget_preview),
-                null,
-                Modifier.fillMaxHeight(),
-                contentScale = ContentScale.FillHeight,
-            )
-            Image(
-                painterResource(R.drawable.all_limits_widget_preview),
-                null,
-                Modifier.fillMaxHeight(),
-                contentScale = ContentScale.FillHeight,
-            )
-        }
     }
 }
 

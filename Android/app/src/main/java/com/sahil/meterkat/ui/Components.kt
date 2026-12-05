@@ -1,7 +1,22 @@
 package com.sahil.meterkat.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -68,30 +83,225 @@ internal fun ProviderMark(id: String, size: Int = 36) {
 }
 
 /**
- * A message. A warning is an orange block; a plain note is a grey one. [onCard] is for a notice
- * inside a white card, where it takes the page colour so it still stands out.
+ * A message. A warning is an amber block with ink text (12dp corner, no stripe); a plain note is
+ * ink text with an icon and no box. [onCard] is kept for old call sites and does nothing.
  */
 @Composable
-fun Notice(text: String, warning: Boolean = false, onCard: Boolean = false) {
+@Suppress("UNUSED_PARAMETER")
+fun Notice(text: String, warning: Boolean = false, onCard: Boolean = false, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.meterkat
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (warning) colors.amber else MaterialTheme.colorScheme.background,
-        contentColor = if (warning) colors.onAmber else colors.ink,
-    ) {
+    if (warning)
         Row(
-            Modifier.padding(16.dp),
+            modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.amber).padding(16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Icon(
-                if (warning) Icons.Default.WarningAmber else Icons.Default.Info,
-                null,
-                Modifier.size(20.dp),
-                tint = if (warning) colors.onAmber else colors.inkSecondary,
-            )
-            Text(text, style = MaterialTheme.typography.bodyMedium)
+            Icon(Icons.Default.WarningAmber, null, Modifier.size(20.dp), tint = colors.onAmber)
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = colors.onAmber)
+        }
+    else
+        Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(Icons.Default.Info, null, Modifier.size(20.dp), tint = colors.ink)
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = colors.ink)
+        }
+}
+
+/**
+ * The one primary button of a screen: an ink fill with ground-coloured text on one line, full
+ * width. Pin it to the bottom of the screen or sheet.
+ */
+@Composable
+fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    val colors = MaterialTheme.meterkat
+    Button(
+        onClick,
+        modifier.fillMaxWidth().heightIn(min = 56.dp),
+        enabled = enabled,
+        shape = CircleShape,
+        colors =
+            ButtonDefaults.buttonColors(
+                containerColor = colors.ink,
+                contentColor = colors.ground,
+                disabledContainerColor = colors.ink.copy(alpha = .12f),
+                disabledContentColor = colors.inkSecondary,
+            ),
+    ) {
+        Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+    }
+}
+
+/** A secondary action: plain `label` text in ink, with no outline. */
+@Composable
+fun PlainAction(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    underline: Boolean = false,
+    color: Color = MaterialTheme.meterkat.ink,
+) {
+    TextButton(
+        onClick,
+        modifier.heightIn(min = 48.dp),
+        enabled = enabled,
+        colors = ButtonDefaults.textButtonColors(contentColor = color, disabledContentColor = MaterialTheme.meterkat.inkSecondary),
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelLarge,
+            textDecoration = if (underline) TextDecoration.Underline else null,
+        )
+    }
+}
+
+/** A section heading in `section` style, in normal case. */
+@Composable
+fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        modifier.semantics { heading() },
+        style = MaterialTheme.typography.titleLarge,
+        color = MaterialTheme.meterkat.ink,
+    )
+}
+
+/** Secondary text, in `meta`. */
+@Composable
+fun MetaText(text: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.meterkat.inkSecondary) {
+    Text(text, modifier, style = MaterialTheme.typography.bodySmall, color = color)
+}
+
+/**
+ * A switch between a few values (Used and Remaining, or the API cost range). The chosen one is an
+ * ink fill with ground text; the others are plain ink text. No outline and no grey track.
+ */
+@Composable
+fun <T> Segmented(
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.meterkat
+    Row(modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        options.forEach { (value, label) ->
+            val chosen = value == selected
+            Box(
+                Modifier.weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (chosen) colors.ink else Color.Transparent)
+                    .selectable(chosen, onClick = { onSelect(value) }, role = Role.RadioButton),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    label,
+                    Modifier.padding(horizontal = 4.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (chosen) colors.ground else colors.ink,
+                    maxLines = 1,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
     }
+}
+
+/**
+ * The approved icon's gauge on the 88-unit grid of `Icon/meterkat.svg`: an arc, a needle and a
+ * hub. Ink arc and hub with an amber needle; on an amber tile all three are [OnAmber].
+ *
+ * @param value where the needle points: 0 is the left end of the arc, 1 the right.
+ */
+@Composable
+fun GaugeMark(
+    modifier: Modifier = Modifier,
+    ink: Color = MaterialTheme.meterkat.ink,
+    needle: Color = MaterialTheme.meterkat.amber,
+    value: Float = 0.62f,
+) {
+    Canvas(modifier.aspectRatio(1f).clearAndSetSemantics {}) {
+        val unit = size.minDimension / 88f
+        val hub = Offset(44f * unit, 54f * unit)
+        val radius = 24f * unit
+        drawArc(
+            ink,
+            startAngle = 180f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = Offset(hub.x - radius, hub.y - radius),
+            size = Size(radius * 2, radius * 2),
+            style = Stroke(6.5f * unit, cap = StrokeCap.Round),
+        )
+        val angle = Math.PI * (1 - value.coerceIn(0f, 1f))
+        val tip = Offset(hub.x + (cos(angle) * 22f * unit).toFloat(), hub.y - (sin(angle) * 22f * unit).toFloat())
+        drawLine(needle, hub, tip, 5f * unit, StrokeCap.Round)
+        drawCircle(ink, 5.5f * unit, hub)
+    }
+}
+
+/** A text field with only an underline: no box, no grey fill. */
+@Composable
+fun MeterkatTextField(
+    value: String,
+    onChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    isError: Boolean = false,
+    enabled: Boolean = true,
+    singleLine: Boolean = false,
+    maxLines: Int = if (singleLine) 1 else 4,
+) {
+    val colors = MaterialTheme.meterkat
+    TextField(
+        value,
+        onChange,
+        modifier.fillMaxWidth(),
+        enabled = enabled,
+        isError = isError,
+        label = { Text(label) },
+        singleLine = singleLine,
+        maxLines = maxLines,
+        colors =
+            TextFieldDefaults.colors(
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
+                disabledContainerColor = Color.Transparent,
+                errorContainerColor = Color.Transparent,
+                focusedIndicatorColor = colors.ink,
+                unfocusedIndicatorColor = colors.inkSecondary,
+                errorIndicatorColor = colors.ink,
+                focusedTextColor = colors.ink,
+                unfocusedTextColor = colors.ink,
+                focusedLabelColor = colors.inkSecondary,
+                unfocusedLabelColor = colors.inkSecondary,
+                errorLabelColor = colors.inkSecondary,
+                cursorColor = colors.ink,
+            ),
+    )
+}
+
+/** A native alert dialog on the ground colour, with plain text actions. */
+@Composable
+fun MeterkatDialog(
+    title: String,
+    onDismiss: () -> Unit,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    confirmEnabled: Boolean = true,
+    dismissLabel: String = "Cancel",
+    text: @Composable () -> Unit,
+) {
+    val colors = MaterialTheme.meterkat
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.ground,
+        titleContentColor = colors.ink,
+        textContentColor = colors.ink,
+        title = { Text(title) },
+        text = text,
+        confirmButton = { PlainAction(confirmLabel, onConfirm, enabled = confirmEnabled) },
+        dismissButton = { PlainAction(dismissLabel, onDismiss) },
+    )
 }
 
 /** A Material switch: an amber track with an ink thumb when on. */
