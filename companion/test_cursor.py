@@ -1,4 +1,5 @@
 import base64
+import json
 import os
 import sqlite3
 import tempfile
@@ -8,6 +9,11 @@ from unittest import mock
 import meterkat
 
 SEALED = "cursor-safe-storage:v1:" + base64.b64encode(b"fake-sealed-bytes").decode()
+
+
+def reset_cursor_state():
+    meterkat._cursor_last_source[0] = None
+    meterkat._shapes_logged.difference_update({k for k in meterkat._shapes_logged if k.startswith("cursor")})
 
 
 def make_db(folder, token):
@@ -54,6 +60,9 @@ class CursorSealedTokenTests(unittest.TestCase):
 
 
 class CursorUnsupportedPlanTests(unittest.TestCase):
+    def setUp(self):
+        reset_cursor_state()
+
     def test_unrecognised_usage_says_plans_unsupported(self):
         claims = base64.urlsafe_b64encode(b'{"sub": "auth0|user_fake", "exp": 4102444800}').decode().rstrip("=")
         token = "e30." + claims + ".sig"
@@ -93,11 +102,18 @@ FAKE_TOKEN = "e30." + base64.urlsafe_b64encode(
 class CursorCurrentPlanTests(unittest.TestCase):
     """Fake responses in the shapes other trackers read (see the Cursor section in meterkat.py)."""
 
+    def setUp(self):
+        reset_cursor_state()
+        self.timeouts = {}
+        self.log = mock.patch.object(meterkat, "log").start()
+        self.addCleanup(mock.patch.stopall)
+
     def fetch(self, responses):
         calls = []
 
-        def http(url, headers, *_, **__):
+        def http(url, headers, *_, timeout=None, **__):
             calls.append(url)
+            self.timeouts[url.rsplit("/", 1)[-1]] = timeout
             for suffix, response in responses.items():
                 if url.endswith(suffix):
                     if isinstance(response, Exception):
@@ -207,6 +223,90 @@ class CursorCurrentPlanTests(unittest.TestCase):
         result, _, logged = self.fetch({"GetCurrentPeriodUsage": {"somethingNew": {}}, "?user=user_fake": {}})
         self.assertEqual(result["error"], meterkat.CURSOR_UNSUPPORTED)
         logged.assert_called()
+
+
+    def test_transient_dashboard_error_is_raised_for_last_good(self):
+        timeout = meterkat.ProviderError("Timed out after 8s", transient=True)
+        busy = meterkat.ProviderError("HTTP 503 from fake", transient=True, http_code=503)
+        with self.assertRaises(meterkat.ProviderError) as caught:
+            self.fetch({"GetCurrentPeriodUsage": timeout, "usage-summary": busy, "?user=user_fake": {}})
+        self.assertIs(caught.exception, timeout)
+
+    def test_rate_limit_is_raised(self):
+        limited = meterkat.ProviderError("Rate limited", transient=True, rate_limited=True)
+        with self.assertRaises(meterkat.ProviderError) as caught:
+            self.fetch({"GetCurrentPeriodUsage": limited, "usage-summary": limited, "?user=user_fake": limited})
+        self.assertTrue(caught.exception.rate_limited)
+
+    def test_network_error_on_first_dashboard_call_skips_the_others(self):
+        down = meterkat.ProviderError("Network error: unreachable", transient=True)
+        legacy = {"gpt-4": {"numRequests": 1, "maxRequestUsage": 10}}
+        result, calls, _ = self.fetch({"GetCurrentPeriodUsage": down, "?user=user_fake": legacy})
+        self.assertEqual(result["status"], "ok")
+        self.assertFalse(any(url.endswith(("GetPlanInfo", "GetSandUsageStatus")) for url in calls))
+        self.assertEqual(self.timeouts["GetCurrentPeriodUsage"], meterkat.CURSOR_PROBE_TIMEOUT)
+
+    def test_dashboard_probes_use_short_timeout(self):
+        self.fetch({"GetCurrentPeriodUsage": {"planUsage": {"autoPercentUsed": 1.0}}})
+        for endpoint in ("GetCurrentPeriodUsage", "GetPlanInfo", "GetSandUsageStatus"):
+            self.assertEqual(self.timeouts[endpoint], 8)
+
+    def test_last_working_source_is_tried_first(self):
+        legacy = {"gpt-4": {"numRequests": 1, "maxRequestUsage": 10}}
+        self.fetch({"?user=user_fake": legacy})
+        self.assertEqual(meterkat._cursor_last_source[0], "legacy")
+        result, calls, _ = self.fetch({"?user=user_fake": legacy})
+        self.assertTrue(calls[0].endswith("?user=user_fake"))
+        self.assertFalse(any("api2.cursor.sh" in url for url in calls))
+        self.assertEqual(result["status"], "ok")
+
+    def test_failed_endpoint_logs_its_http_code_once(self):
+        usage = {"planUsage": {"autoPercentUsed": 1.0}}
+        self.fetch({"GetCurrentPeriodUsage": usage})
+        self.fetch({"GetCurrentPeriodUsage": usage})
+        lines = [c.args[0] for c in self.log.call_args_list]
+        self.assertEqual(lines.count("cursor: GetPlanInfo failed: HTTP 404"), 1)
+        self.assertEqual(lines.count("cursor: GetSandUsageStatus failed: HTTP 404"), 1)
+        self.assertFalse(any(FAKE_TOKEN in line or "user_fake" in line for line in lines))
+
+    def test_non_finite_and_odd_values(self):
+        usage = {"billingCycleStart": "1767225600000", "billingCycleEnd": "1764547200000",  # end before start
+                 "planUsage": {"autoPercentUsed": float("nan"), "apiPercentUsed": 150.0,
+                               "totalPercentUsed": 250.0, "used": float("inf"), "limit": 2000},
+                 "spendLimitUsage": {"individualUsed": float("nan"), "individualLimit": 100}}
+        info = {"planInfo": {"planName": {"not": "a string"}, "includedUsagePeriod": "MONTHLY"}}
+        result, _, _ = self.fetch({"GetCurrentPeriodUsage": usage, "GetPlanInfo": info})
+        json.dumps(result, allow_nan=False)
+        self.assertNotIn("planName", result)
+        self.assertNotIn("details", result)
+        w = self.windows(result)
+        self.assertEqual(w["monthly_other_models"]["percent"], 100.0)
+        self.assertNotIn("monthly_cursor_models", w)
+        self.assertGreater(w["monthly_other_models"]["windowSeconds"], 0)
+
+
+class CredentialRedirectTests(unittest.TestCase):
+    def redirect(self, old, new):
+        import urllib.request
+        req = urllib.request.Request(old, headers={"Authorization": "Bearer fake", "Cookie": "a=b",
+                                                   "Accept": "application/json"})
+        handler = meterkat.CredentialSafeRedirectHandler()
+        return handler.redirect_request(req, None, 302, "Found", {}, new)
+
+    def test_cross_host_redirect_drops_credentials(self):
+        new = self.redirect("https://api2.cursor.sh/x", "https://elsewhere.example.com/y")
+        self.assertIsNone(new.get_header("Authorization"))
+        self.assertIsNone(new.get_header("Cookie"))
+        self.assertEqual(new.get_header("Accept"), "application/json")
+
+    def test_downgrade_to_http_drops_credentials(self):
+        new = self.redirect("https://cursor.com/x", "http://cursor.com/y")
+        self.assertIsNone(new.get_header("Authorization"))
+
+    def test_same_host_redirect_keeps_them(self):
+        new = self.redirect("https://cursor.com/x", "https://cursor.com/y")
+        self.assertEqual(new.get_header("Authorization"), "Bearer fake")
+        self.assertEqual(new.get_header("Cookie"), "a=b")
 
 
 if __name__ == "__main__":

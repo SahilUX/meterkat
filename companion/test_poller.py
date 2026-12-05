@@ -53,7 +53,7 @@ class NetworkErrorTests(unittest.TestCase):
     def test_dropped_connection_is_transient(self):
         for error in (http.client.RemoteDisconnected("Remote end closed connection without response"),
                       http.client.IncompleteRead(b""), ConnectionResetError()):
-            with mock.patch("urllib.request.urlopen", side_effect=error):
+            with mock.patch.object(meterkat, "open_url", side_effect=error):
                 with self.assertRaises(meterkat.ProviderError) as caught:
                     meterkat.http_get_json("https://example.com", {}, "expired")
             self.assertTrue(caught.exception.transient)
@@ -66,7 +66,7 @@ class NetworkErrorTests(unittest.TestCase):
         poller._fetch_one("claude", "Claude", lambda: good)
 
         def dropped():
-            with mock.patch("urllib.request.urlopen", side_effect=http.client.RemoteDisconnected("closed")):
+            with mock.patch.object(meterkat, "open_url", side_effect=http.client.RemoteDisconnected("closed")):
                 return meterkat.http_get_json("https://example.com", {}, "expired")
 
         with mock.patch.object(meterkat, "log"):

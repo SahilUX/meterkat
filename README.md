@@ -16,7 +16,7 @@ Meterkat shows your session and weekly limits, a usage chart for the current win
 **Providers:** Claude Code, Codex, GitHub Copilot, Gemini CLI, Cursor, OpenCode Go, Kimi Code, MiniMax, Alibaba Model Studio, OpenRouter, Z.ai, DeepSeek and Token Harbor.
 
 > [!WARNING]
-> Cursor, Z.ai, Kimi Code, Gemini CLI and Antigravity are untested: nobody testing Meterkat has an account with them, so their parsers are built from other open-source trackers and their numbers may be wrong. If one looks wrong, [open an issue](https://github.com/SahilUX/meterkat/issues) with what the provider's own page shows and the companion's log line for it, which lists the response's keys and never its values. Never paste tokens or keys. See [Untested providers](companion/README.md#untested-providers).
+> Cursor, Z.ai, Kimi Code and Gemini CLI are untested: nobody testing Meterkat has an account with them, so their parsers are built from other open-source trackers and their numbers may be wrong. If one looks wrong, [open an issue](https://github.com/SahilUX/meterkat/issues) with what the provider's own page shows and the companion's log line for it, which lists the response's keys and never its values. Never paste tokens or keys. See [Untested providers](companion/README.md#untested-providers).
 
 > [!NOTE]
 > Meterkat is in beta. Expect rough edges, and report them in [Issues](https://github.com/SahilUX/meterkat/issues).

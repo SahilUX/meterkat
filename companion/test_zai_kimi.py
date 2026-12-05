@@ -1,4 +1,6 @@
 """Z.ai and Kimi Code parsers, on fake responses in the shapes other trackers read (see meterkat.py)."""
+import json
+import math
 import time
 import unittest
 
@@ -64,8 +66,8 @@ class ZaiTests(unittest.TestCase):
         w = by_id(windows)
         self.assertEqual(w["five_hour"]["percent"], 10.0)
         self.assertEqual(w["weekly"]["percent"], 20.0)
-        self.assertEqual((w["monthly"]["kind"], w["monthly"]["label"], w["monthly"]["percent"]),
-                         ("monthly", "Monthly", 30.0))
+        self.assertEqual((w["monthly_credits"]["kind"], w["monthly_credits"]["label"],
+                          w["monthly_credits"]["percent"]), ("monthly", "Monthly", 30.0))
 
     def test_second_entry_for_same_window_kept(self):
         payload = {"limits": [
@@ -75,6 +77,33 @@ class ZaiTests(unittest.TestCase):
         windows, _, _ = meterkat.parse_zai(payload)
         self.assertEqual([w["id"] for w in windows], ["five_hour", "five_hour_credit_limit"])
 
+    def test_time_limit_is_always_monthly_whatever_the_order(self):
+        payload = {"limits": [
+            {"type": "CREDIT_LIMIT", "unit": 5, "number": 1, "percentage": 50, "nextResetTime": 1790000000000},
+            {"type": "TIME_LIMIT", "unit": 3, "number": 5, "usage": 100, "currentValue": 10,
+             "nextResetTime": 1790000000000},
+        ]}
+        windows, details, _ = meterkat.parse_zai(payload)
+        self.assertEqual([w["id"] for w in windows], ["monthly_credits", "monthly"])
+        w = by_id(windows)
+        self.assertEqual(w["monthly"]["label"], "MCP tool calls")
+        self.assertGreaterEqual(w["monthly"]["windowSeconds"], 28 * 86400)
+        self.assertEqual(dict(details)["MCP tool calls"], "10 of 100 used")
+
+    def test_non_finite_numbers_never_reach_the_json(self):
+        payload = {"limits": [
+            {"type": "CREDIT_LIMIT", "unit": float("inf"), "number": float("nan"), "percentage": float("inf")},
+            {"type": "CREDIT_LIMIT", "unit": 6, "number": 1e12, "usage": float("inf"), "currentValue": 5,
+             "percentage": -20},
+            {"type": "TOKENS_LIMIT", "unit": 3, "number": 5, "usage": 100, "currentValue": float("nan"),
+             "percentage": 10},
+        ]}
+        windows, details, _ = meterkat.parse_zai(payload)
+        json.dumps({"windows": windows, "details": details}, allow_nan=False)
+        for window in windows:
+            self.assertTrue(0 <= window["percent"] <= 100)
+            self.assertLessEqual(window["windowSeconds"] or 0, 366 * 86400)
+
     def test_no_limits_is_none(self):
         self.assertIsNone(meterkat.parse_zai({"code": 200, "data": {}}))
         self.assertIsNone(meterkat.parse_zai({"limits": [{"type": "TOKENS_LIMIT"}]}))
@@ -83,6 +112,15 @@ class ZaiTests(unittest.TestCase):
         result = meterkat.provider_result("zai", "Z.ai GLM", status="error", error="x")
         self.assertIs(result["untested"], True)
         self.assertNotIn("untested", meterkat.provider_result("claude", "Claude"))
+
+
+class MakeWindowTests(unittest.TestCase):
+    def test_percent_and_length_are_clamped(self):
+        cases = ((float("nan"), 0.0), (float("inf"), 100.0), (-5, 0.0), (140, 100.0), (None, 0.0), (42.04, 42.0))
+        for value, expected in cases:
+            self.assertEqual(meterkat.make_window("w", "weekly", "W", value, None, 1)["percent"], expected)
+        for value, expected in ((float("inf"), None), (0, None), (-1, None), (10 ** 10, 366 * 86400), (3600.7, 3600)):
+            self.assertEqual(meterkat.make_window("w", "weekly", "W", 1, None, value)["windowSeconds"], expected)
 
 
 class KimiTests(unittest.TestCase):
@@ -129,6 +167,38 @@ class KimiTests(unittest.TestCase):
         payload = {"usage": {"name": "Monthly quota", "limit": 100, "remaining": 60}}
         w = by_id(meterkat.parse_kimi(payload))
         self.assertEqual((w["monthly"]["label"], w["monthly"]["percent"]), ("Monthly quota", 40.0))
+
+    def test_unnamed_usage_stays_weekly_unless_reset_is_far(self):
+        for seconds, wid in ((3 * 3600, "weekly"), (6 * 86400, "weekly"), (20 * 86400, "monthly")):
+            payload = {"usage": {"limit": 100, "used": 10, "resetTime": iso_from_now(seconds)}}
+            self.assertEqual([w["id"] for w in meterkat.parse_kimi(payload)], [wid])
+        self.assertEqual([w["id"] for w in meterkat.parse_kimi({"usage": {"limit": 100, "used": 10}})], ["weekly"])
+
+    def test_long_limits_entries_keep_their_old_id(self):
+        payload = {"limits": [
+            {"name": "Daily", "window": {"duration": 1, "timeUnit": "TIME_UNIT_DAY"},
+             "detail": {"limit": 10, "used": 5}},
+            {"window": {"duration": 7, "timeUnit": "TIME_UNIT_DAY"}, "detail": {"limit": 10, "used": 2}},
+            {"window": {"duration": 300, "timeUnit": "TIME_UNIT_MINUTE"}, "detail": {"limit": 10, "used": 1}},
+        ]}
+        w = by_id(meterkat.parse_kimi(payload))
+        self.assertEqual(set(w), {"kimi_daily", "kimi_usage", "five_hour"})
+        self.assertEqual((w["kimi_daily"]["kind"], w["kimi_daily"]["windowSeconds"]), ("model", 86400))
+        self.assertEqual(w["kimi_usage"]["kind"], "model")
+        self.assertEqual(w["five_hour"]["kind"], "session")
+
+    def test_non_finite_durations_and_ratios(self):
+        payload = {"usages": {"limit_5h": {"used_ratio": float("inf")}, "limit_7d": {"used_ratio": float("nan")}},
+                   "limits": [{"name": "Huge", "window": {"duration": float("inf"), "timeUnit": "TIME_UNIT_DAY"},
+                               "detail": {"limit": 10, "used": 1}},
+                              {"name": "Long", "window": {"duration": 1e9, "timeUnit": "TIME_UNIT_DAY"},
+                               "detail": {"limit": 10, "used": 1}}]}
+        windows = meterkat.parse_kimi(payload)
+        json.dumps(windows, allow_nan=False)
+        w = by_id(windows)
+        self.assertNotIn("weekly", w)
+        self.assertEqual(w["kimi_long"]["windowSeconds"], 366 * 86400)
+        self.assertTrue(all(math.isfinite(x["percent"]) for x in windows))
 
     def test_nothing_readable_is_none(self):
         self.assertIsNone(meterkat.parse_kimi({"usages": {"limit_5h": {}}}))

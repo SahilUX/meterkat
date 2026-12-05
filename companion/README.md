@@ -145,7 +145,7 @@ Not every plan has a 5-hour window. Claude Ultra reports only `weekly` and its `
 | `gemini` | Gemini CLI | `~/.gemini/oauth_creds.json` | `daily`, `daily_<model>` |
 | `cursor` | Cursor | `cursorAuth/accessToken` in Cursor's `state.vscdb` | `weekly` (The X Subscription), `monthly_cursor_models`, `monthly_other_models` (legacy dollar pools), or `monthly`, `monthly_<model>` (request counts) |
 | `zai` | Z.ai GLM | `$ZAI_API_KEY` / `$Z_AI_API_KEY`, the key saved with `meterkat config set-key zai`, or the `zai-coding-plan` / `zai` / `zhipuai-coding-plan` API key in `~/.local/share/opencode/auth.json` | `five_hour`, `weekly`, `monthly` (MCP tool calls) |
-| `kimi` | Moonshot Kimi | Kimi Code OAuth token in `~/.kimi/credentials/kimi-code.json` | `five_hour`, `weekly`, `monthly`, by each window's length |
+| `kimi` | Moonshot Kimi | Kimi Code OAuth token in `~/.kimi/credentials/kimi-code.json` | `five_hour`, `weekly`, `monthly`, and `kimi_<name>` (kind `model`) for a longer window in the older response |
 | `minimax` | MiniMax | OAuth or API key in `~/.mmx/config.json` | `five_hour`, `weekly`; API keys can report an account balance |
 | `bailian` | Alibaba Coding Plan | Console access token in `~/.bailian/config.json`, created by `bl auth login --console` | `five_hour`, `weekly`, `monthly` |
 | `deepseek` | DeepSeek API | `$DEEPSEEK_API_KEY` or the key saved with `meterkat config set-key deepseek` | Available balance in account currencies (no plan windows) |
@@ -155,7 +155,7 @@ Missing credentials report `not_signed_in` without any network call. A failed ke
 
 ### Untested providers
 
-Cursor, Z.ai, Kimi Code, Gemini CLI and Antigravity are untested: no tester has an account to check them against. Their parsers are built from other open-source trackers' readings of each provider's API, and their numbers may be wrong (a pool missing, a window labelled with the wrong length, or a percentage that doesn't match the provider's own page). Each of them has `"untested": true` in `/v1/usage`.
+Cursor, Z.ai, Kimi Code and Gemini CLI are untested: no tester has an account to check them against. Their parsers are built from other open-source trackers' readings of each provider's API, and their numbers may be wrong (a pool missing, a window labelled with the wrong length, or a percentage that doesn't match the provider's own page). Each of them has `"untested": true` in `/v1/usage`.
 
 If one of them looks wrong, or reports `status: "error"`, please open an issue at <https://github.com/SahilUX/meterkat/issues>. Include what the provider's own usage page shows and the line the companion logged for it, which names the response's top-level keys and never their values, for example `cursor: unrecognised usage response, top-level keys: [...]`. Don't paste tokens, API keys, cookies or the raw response.
 
@@ -163,7 +163,7 @@ Their parsers accept several shapes. When a response doesn't match, the provider
 
 ### Moonshot Kimi (untested)
 
-The companion reads Kimi Code CLI's OAuth token from `~/.kimi/credentials/kimi-code.json` and requests `GET https://api.kimi.com/coding/v1/usages`. Each window is named by its length, never assumed weekly: up to 6 hours is `five_hour` (kind `session`), up to 8 days `weekly`, longer `monthly`. The length comes from the window's `duration` and `timeUnit`, from the pool's name, or else from how far off its reset is. The plans Kimi introduced around late September 2026 (Go, Plus, Pro, Max, Ultra) reportedly have a monthly pool and no weekly window; their `usages` pools (`limit_5h`, `limit_7d`, `limit_month_total`, each a `used_ratio` from 0 to 1) are read first. `limit_month_code`, Kimi Code's share of the monthly total, isn't a separate limit and isn't shown. Older responses (a top-level `usage` count and a `limits` list) still work. It does not refresh or modify the CLI's credentials. `KIMI_SHARE_DIR` changes the credentials directory when you configure Kimi Code to use a custom share directory. The pay-as-you-go Moonshot API is separate and does not provide these Kimi Code plan limits.
+The companion reads Kimi Code CLI's OAuth token from `~/.kimi/credentials/kimi-code.json` and requests `GET https://api.kimi.com/coding/v1/usages`. The plans Kimi introduced around late September 2026 (Go, Plus, Pro, Max, Ultra) reportedly have a monthly pool and no weekly window. Their `usages` pools are read first, each a `used_ratio` from 0 to 1: `limit_5h` becomes `five_hour` (kind `session`), `limit_7d` `weekly`, and `limit_month_total` `monthly`. `limit_month_code`, Kimi Code's share of the monthly total, isn't a separate limit and isn't shown. Older responses still work: the top-level `usage` count is `weekly`, unless its name says monthly or its reset is more than 8 days away, when it is `monthly`. Each `limits` entry of up to 6 hours is `five_hour`, and a longer one `kimi_<name>` (kind `model`). It does not refresh or modify the CLI's credentials. `KIMI_SHARE_DIR` changes the credentials directory when you configure Kimi Code to use a custom share directory. The pay-as-you-go Moonshot API is separate and does not provide these Kimi Code plan limits.
 
 ### MiniMax
 
@@ -223,11 +223,11 @@ Since October 2026 Cursor sells The X Subscription (Plus, Premium, Super, Ultra:
    - `monthly_<model>` (kind `model`): other models that report a request limit.
    - A usage-based plan with no request limit reports `status: "no_plan"`, with `Requests this month` in `details`.
 
-When none of them is recognised, Cursor reports `status: "error"` with `Cursor's usage response wasn't recognised. Meterkat's support for Cursor's current plans is untested, or the response format changed.`, and the log lists each response's top-level keys once.
+The dashboard calls time out after 8 seconds, and a network error or timeout on the first one skips the other two. The source that last gave a reading is tried first next time. A failed call logs its HTTP code once per endpoint, never the body or the token. Credentials aren't sent on a redirect to another host or to plain HTTP (true of every provider). When nothing gives a reading and a call timed out, failed with a 5xx or was rate limited, that error is raised, so the last good reading is served and the usual backoff applies. Otherwise, when none of them is recognised, Cursor reports `status: "error"` with `Cursor's usage response wasn't recognised. Meterkat's support for Cursor's current plans is untested, or the response format changed.`, and the log lists each response's top-level keys once.
 
 ### Z.ai GLM (untested)
 
-Calls `GET https://api.z.ai/api/monitor/usage/quota/limit` with the raw key in `Authorization`, and retries with `Bearer` on HTTP 401. Z.ai's limits are credits with a 5-hour and a weekly window (Lite 2,000 and 10,000, Pro 12,000 and 60,000, Max 28,000 and 140,000), plus a monthly allowance of MCP tool calls. Every entry is kept and named by its window length, read from its `unit` and `number` (3 is hours, 6 weeks, 5 months) or else from how far off its reset is: up to 6 hours is `five_hour` (kind `session`), up to 8 days `weekly`, longer `monthly`. `TIME_LIMIT` is `monthly` (label `MCP tool calls`). Each resets at its `nextResetTime` when given. A second entry for the same window gets its own id, such as `five_hour_credit_limit`.
+Calls `GET https://api.z.ai/api/monitor/usage/quota/limit` with the raw key in `Authorization`, and retries with `Bearer` on HTTP 401. Z.ai's limits are credits with a 5-hour and a weekly window (Lite 2,000 and 10,000, Pro 12,000 and 60,000, Max 28,000 and 140,000), plus a monthly allowance of MCP tool calls. Every entry is kept and named by its window length, read from its `unit` and `number` (3 is hours, 6 weeks, 5 months) or else from how far off its reset is: up to 6 hours is `five_hour` (kind `session`), up to 8 days `weekly`, longer `monthly_credits` or `monthly_tokens`. `TIME_LIMIT` is always `monthly` (label `MCP tool calls`), a month long. Each resets at its `nextResetTime` when given. A second entry for the same window gets its own id, such as `five_hour_credit_limit`.
 
 ### Details and breakdown
 
