@@ -48,7 +48,6 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.SpanStyle
@@ -572,6 +571,8 @@ private fun MeterkatSheet(onDismiss: () -> Unit, content: @Composable ColumnScop
         sheetState = sheetState,
         containerColor = MaterialTheme.meterkat.ground,
         contentColor = MaterialTheme.meterkat.ink,
+        scrimColor = Color.Black.copy(alpha = .32f),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = MaterialTheme.meterkat.inkSecondary) },
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
     ) {
         content { scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() } }
@@ -588,21 +589,21 @@ private tailrec fun android.content.Context.findFragmentActivity(): androidx.fra
 @Composable
 private fun navItemColors() =
     NavigationBarItemDefaults.colors(
-        selectedIconColor = MaterialTheme.meterkat.ink,
+        selectedIconColor = MaterialTheme.meterkat.ground,
         selectedTextColor = MaterialTheme.meterkat.ink,
         unselectedIconColor = MaterialTheme.meterkat.ink,
         unselectedTextColor = MaterialTheme.meterkat.ink,
-        indicatorColor = MaterialTheme.meterkat.inkFaint.compositeOver(MaterialTheme.meterkat.ground),
+        indicatorColor = MaterialTheme.meterkat.ink,
     )
 
 @Composable
 private fun railItemColors() =
     NavigationRailItemDefaults.colors(
-        selectedIconColor = MaterialTheme.meterkat.ink,
+        selectedIconColor = MaterialTheme.meterkat.ground,
         selectedTextColor = MaterialTheme.meterkat.ink,
         unselectedIconColor = MaterialTheme.meterkat.ink,
         unselectedTextColor = MaterialTheme.meterkat.ink,
-        indicatorColor = MaterialTheme.meterkat.inkFaint.compositeOver(MaterialTheme.meterkat.ground),
+        indicatorColor = MaterialTheme.meterkat.ink,
     )
 
 @Composable

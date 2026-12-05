@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.ContextWrapper
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -149,7 +151,13 @@ fun MeterkatTheme(dynamic: Boolean = false, content: @Composable () -> Unit) {
         }
     }
     val largeText = LocalDensity.current.fontScale >= LARGE_TEXT_SCALE
-    CompositionLocalProvider(LocalMeterkatColors provides extras) {
+    CompositionLocalProvider(
+        LocalMeterkatColors provides extras,
+        LocalTextSelectionColors provides TextSelectionColors(
+            handleColor = extras.ink,
+            backgroundColor = extras.ink.copy(alpha = .25f),
+        ),
+    ) {
         MaterialTheme(
             colorScheme = scheme,
             typography = meterkatTypography(largeText),
@@ -190,6 +198,12 @@ fun meterkatColorScheme(dark: Boolean): ColorScheme {
             surfaceContainer = t.ground,
             surfaceContainerHigh = t.surface,
             surfaceContainerHighest = t.surface,
+            inverseSurface = t.ink,
+            inverseOnSurface = t.ground,
+            inversePrimary = t.ground,
+            scrim = Color.Black,
+            surfaceBright = t.ground,
+            surfaceDim = t.ground,
             outline = t.inkSecondary,
             outlineVariant = t.inkFaint.compositeOver(t.ground),
             error = t.ink,
@@ -223,6 +237,12 @@ fun meterkatColorScheme(dark: Boolean): ColorScheme {
             surfaceContainer = t.ground,
             surfaceContainerHigh = t.surface,
             surfaceContainerHighest = t.surface,
+            inverseSurface = t.ink,
+            inverseOnSurface = t.ground,
+            inversePrimary = t.ground,
+            scrim = Color.Black,
+            surfaceBright = t.ground,
+            surfaceDim = t.ground,
             outline = t.inkSecondary,
             outlineVariant = t.inkFaint.compositeOver(t.ground),
             error = t.ink,
