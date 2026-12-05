@@ -57,6 +57,8 @@ enum Prefs {
     static let panelStyle = "panelStyle"
     /// The main window's sidebar section (`MainSection`).
     static let mainSection = "mainSection"
+    /// Whether the main window's sidebar shows (View > Hide Sidebar).
+    static let sidebarShown = "mainSidebarShown"
     /// System, light or dark (`AppTheme`).
     static let theme = "appTheme"
     /// Comma-separated ids of providers left out of the menu bar, so
@@ -79,6 +81,7 @@ enum Prefs {
             panelStyle: UsageStyle.graph.rawValue,
             hiddenProviders: "",
             theme: AppTheme.system.rawValue,
+            sidebarShown: true,
         ])
         migrateLegacy()
         DesignMigration.migratePanelStyle(defaults: .standard, styleKey: panelStyle)

@@ -12,9 +12,9 @@ There is one accent. Cobalt, pink and lime from the steer are not used.
 | `ink` | `#111111` | `#FFFFFF` | Text, graph strokes, icons, primary button fill. |
 | `inkSecondary` | `#5C5C5C` | `#A3A3A3` | Metadata, axis labels, captions. Both pass 4.5:1 on their ground. |
 | `inkFaint` | `#111111` at 10% | `#FFFFFF` at 14% | Graph gridlines and baselines only. Never an outline around a box. |
-| `amber` | `#FFB000` | `#FFB000` | Selected provider, alert and notice fills, the "now" point on graphs, the area under the actual line (28% light, 34% dark), the app icon. |
+| `amber` | `#FFB000` | `#FFB000` | Selected provider, the selected navigation item on the Mac (sidebar, Settings tab row; ink text), alert and notice fills, the "now" point on graphs, the area under the actual line (28% light, 34% dark), the app icon. |
 | `onAmber` | `#111111` | `#111111` | Text and icons on amber. White on amber is forbidden. |
-| `surface` | `#F2F2F2` | `#1E1E1E` | Only for sheets or drawers where the platform needs a raised surface. Never behind graphs or rows. |
+| `surface` | `#F2F2F2` | `#1E1E1E` | Only for sheets or drawers where the platform needs a raised surface, and the Mac sidebar panel. Never behind graphs or rows. |
 
 Rules:
 
@@ -22,7 +22,7 @@ Rules:
 - Content has no box, so it gets no outline of any weight.
 - No coloured left stripe on anything.
 - Provider tints are no longer used for text, headings or graph lines. Provider logos keep their official artwork in ink.
-- Links are underlined `ink` text. Focus rings are the platform's own.
+- Links are underlined `ink` text. Focus rings are the platform's own, except Meterkat's custom Mac sidebar, tab and segmented controls, which draw an always-visible 2 pt ink ring when focused.
 - Status:
   - Error: text plus an SF Symbol or Material icon in ink, never colour alone.
   - Warning: an amber fill with ink text.

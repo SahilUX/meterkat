@@ -4,6 +4,9 @@ import UniformTypeIdentifiers
 
 /// The sections of Settings, in the order `docs/design-system.md` sets.
 enum SettingsTab: String, CaseIterable, Identifiable {
+    /// The defaults key for the section Settings shows.
+    static let storageKey = "settingsTab"
+
     case connection
     case providers
     case appearance
@@ -47,63 +50,45 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     }
 }
 
-/// The Settings window (⌘,): one toolbar tab per section.
-struct SettingsView: View {
-    @AppStorage("settingsTab") private var tab = SettingsTab.connection
+/// The sections of Settings as a row of brand tabs.
+struct SettingsTabBar: View {
+    @Binding var tab: SettingsTab
 
     var body: some View {
-        TabView(selection: $tab) {
-            ForEach(SettingsTab.allCases) { item in
-                ScrollView {
-                    item.pane
-                        .settingsPane()
-                }
-                .background(Brand.ground)
-                .tabItem { Label(item.tabTitle, systemImage: item.symbol) }
-                .tag(item)
-            }
-        }
-        .frame(width: 560, height: 600)
-        .brandContext(.macWindow)
+        BrandNav(items: SettingsTab.allCases.map { BrandNavItem(value: $0, title: $0.tabTitle, symbol: $0.symbol) },
+                 selection: $tab, axis: .horizontal, label: "Settings sections")
     }
 }
 
-/// Settings inside the main window: the same sections, picked with a
-/// segmented control at the top.
+/// Settings inside the main window: the same sections, picked with the
+/// brand tab bar. The window header shows the title.
 struct SettingsPage: View {
-    @AppStorage("settingsTab") private var tab = SettingsTab.connection
+    @AppStorage(SettingsTab.storageKey) private var tab = SettingsTab.connection
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                Text("Settings")
-                    .brandFont(.title)
-                    .foregroundStyle(Brand.ink)
-                    .accessibilityAddTraits(.isHeader)
-                Picker("Section", selection: $tab) {
-                    ForEach(SettingsTab.allCases) { Text($0.tabTitle).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+        VStack(alignment: .leading, spacing: 0) {
+            // 28 + the bar's own 4 pt of focus-ring room lines the tabs up
+            // with the 32 pt content column.
+            SettingsTabBar(tab: $tab)
+                .padding(.horizontal, 28)
+                .padding(.top, 4)
+                .padding(.bottom, 4)
+            ScrollView {
                 tab.pane
+                    .padding(.horizontal, 32)
+                    .padding(.top, 16)
+                    .padding(.bottom, 40)
+                    // A readable column: the window's width up to 720, so
+                    // rows keep their values on the right at any window size.
+                    .frame(maxWidth: 720, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 32)
-            .padding(.top, 24)
-            .padding(.bottom, 40)
-            .frame(maxWidth: 640, alignment: .leading)
         }
         .brandContext(.macWindow)
     }
 }
 
 // MARK: - Layout
-
-extension View {
-    /// Margins for a pane in the Settings window.
-    func settingsPane() -> some View {
-        padding(24).frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
 
 /// A group of settings: a `section` heading, its rows, and an optional
 /// note. No box: whitespace groups it.
@@ -177,8 +162,7 @@ struct SettingsToggle: View {
         SettingsRow(title: title, detail: detail) {
             Toggle(title, isOn: $isOn)
                 .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
+                .toggleStyle(.brandSwitch)
         }
     }
 }
@@ -274,20 +258,10 @@ struct AppearanceSettings: View {
         VStack(alignment: .leading, spacing: 32) {
             SettingsGroup(title: "Usage") {
                 SettingsRow(title: "Show", detail: "Every graph, number and forecast follows this, here and in the menu bar.") {
-                    Picker("Show", selection: $barMode) {
-                        ForEach(BarMode.allCases) { Text($0.label).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
+                    BrandSegmented(label: "Show", options: BarMode.allCases.map { ($0, $0.label) }, selection: $barMode)
                 }
                 SettingsRow(title: "Theme") {
-                    Picker("Theme", selection: $theme) {
-                        ForEach(AppTheme.allCases) { Text($0.label).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
+                    BrandSegmented(label: "Theme", options: AppTheme.allCases.map { ($0, $0.label) }, selection: $theme)
                 }
             }
             SettingsGroup(title: "Menu bar",
@@ -297,12 +271,7 @@ struct AppearanceSettings: View {
                     .disabled(!showInDock)
                 Group {
                     SettingsRow(title: "Readouts", detail: "One item for every provider, or one item each.") {
-                        Picker("Readouts", selection: $iconStyle) {
-                            ForEach(IconStyle.allCases) { Text($0.label).tag($0) }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .fixedSize()
+                        BrandSegmented(label: "Readouts", options: IconStyle.allCases.map { ($0, $0.label) }, selection: $iconStyle)
                     }
                     SettingsToggle(title: "Provider logos", isOn: $showLogos)
                     SettingsToggle(title: "Provider colours", detail: "Off draws the readouts in the menu bar's own colour.",
@@ -315,8 +284,7 @@ struct AppearanceSettings: View {
                     SettingsRow(title: choice.name, detail: choice.hasLimits ? nil : "No limits to show right now.") {
                         Toggle("Show \(choice.name)", isOn: shown(choice.id))
                             .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
+                            .toggleStyle(.brandSwitch)
                     }
                     .disabled(!choice.hasLimits || !showInMenuBar)
                 }
@@ -403,6 +371,7 @@ struct HelpSettings: View {
     private static let feedback = URL(string: "mailto:support@sahilsaleem.com?subject=Meterkat%20feedback")!
 
     @AppStorage(Prefs.setupDone) private var setupDone = false
+    @AppStorage(Prefs.mainSection) private var section = MainSection.usage
     @Environment(\.openWindow) private var openWindow
     @State private var skillExportError: String?
 
@@ -411,6 +380,7 @@ struct HelpSettings: View {
             SettingsGroup(title: "Help") {
                 SettingsRow(title: "Setup guide", detail: "Install or update the companion and choose providers again.") {
                     Button("Run Setup Again…") {
+                        section = .usage
                         setupDone = false
                         AppDelegate.present { openWindow(id: MainWindow.id) }
                     }
