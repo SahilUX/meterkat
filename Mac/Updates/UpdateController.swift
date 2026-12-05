@@ -376,7 +376,7 @@ extension UpdateController: SPUUserDriver {
         // waiting. It offers it again at the next check.
         // While a launch's pending helper step is being resumed, the
         // helper comes first too: an app install now would race it.
-        guard flow.acceptsOffer, !resuming else {
+        guard flow.acceptsOffer, !resuming, helperTask == nil else {
             reply(.dismiss)
             return
         }
@@ -436,6 +436,13 @@ extension UpdateController: SPUUserDriver {
     func showUpdaterError(_ error: Error, acknowledgement: @escaping () -> Void) {
         lastChecked = updater?.lastUpdateCheckDate
         installWhenFound = false
+        // While the helper step runs, its progress owns the banner: a failed
+        // background check mustn't replace it (or make offers acceptable).
+        if helperTask != nil {
+            NSLog("Meterkat: update check failed during the helper step: %@", error.localizedDescription)
+            acknowledgement()
+            return
+        }
         errorDetail = error.localizedDescription
         flow.handle(.sparkleFailed)
         // Nothing on disk changed; the failure note stays until Try again or
