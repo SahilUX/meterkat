@@ -47,6 +47,8 @@ struct OnboardingView: View {
             if typeSize.isAccessibilitySize {
                 // Large text: the step count gets its own line, so it never runs into Back.
                 stepCount
+                    .frame(maxWidth: DuoColumn.width, alignment: .leading)
+                    .fittingBesideFold(maxWidth: DuoColumn.width)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
             }

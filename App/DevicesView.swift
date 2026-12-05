@@ -81,6 +81,8 @@ struct DevicesView: View {
         let isOpen = expanded.contains(device.id)
         return VStack(alignment: .leading, spacing: 6) {
             Text(device.name).brandFont(.label)
+                // On a focusable element, so VoiceOver lists it (a container's action isn't).
+                .accessibilityAction(named: isOpen ? "Show relative times" : "Show exact times") { toggle(device.id) }
             MetaText(([device.role.capitalized] + (device.current ? ["This device"] : [])).joined(separator: " · "))
             if device.current {
                 MetaText("This iPhone: owner access, for managing devices")
@@ -101,13 +103,13 @@ struct DevicesView: View {
         .contentShape(Rectangle())
         .onTapGesture { toggle(device.id) }
         .accessibilityElement(children: .contain)
-        .accessibilityAction(named: isOpen ? "Show relative times" : "Show exact times") { toggle(device.id) }
     }
 
     private func sharedRow(_ shared: SharedTokenEntry) -> some View {
         let isOpen = expanded.contains("shared")
         return VStack(alignment: .leading, spacing: 6) {
             Text(shared.label).brandFont(.label)
+                .accessibilityAction(named: isOpen ? "Show relative times" : "Show exact times") { toggle("shared") }
             MetaText(([ "Shared" ] + (shared.current ? ["This device"] : [])).joined(separator: " · "))
             detail("Last active", isOpen ? DeviceTime.exact(shared.lastUsedAt) : DeviceTime.relative(shared.lastUsedAt))
             MetaText("Can't be revoked here. Run meterkat config rotate-token on the machine to retire it.")
@@ -115,7 +117,6 @@ struct DevicesView: View {
         .padding(.vertical, 4)
         .contentShape(Rectangle())
         .onTapGesture { toggle("shared") }
-        .accessibilityAction(named: isOpen ? "Show relative times" : "Show exact times") { toggle("shared") }
     }
 
     private func detail(_ title: String, _ value: String) -> some View {
