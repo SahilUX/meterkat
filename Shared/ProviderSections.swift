@@ -2,6 +2,15 @@ import SwiftUI
 
 // MARK: - Provider bar
 
+extension Array where Element == ProviderUsage {
+    /// 1, 2, 3… among the accounts of this one's provider; nil when it has only one.
+    func accountNumber(at index: Int) -> Int? {
+        let id = self[index].id
+        guard filter({ $0.id == id }).count > 1 else { return nil }
+        return self[...index].filter { $0.id == id }.count
+    }
+}
+
 /// One ink logo per provider account on a solid ground strip, pinned above
 /// the iPhone's tab bar. The selected provider's logo sits on an amber rounded
 /// square. Pressing the bar and sliding the finger across it moves that square
@@ -97,19 +106,21 @@ struct ProviderBar: View {
         onSelect(providers[index].identityKey)
     }
 
-    /// 1, 2, 3… among the accounts of this one's provider; nil when it has only one.
     private func accountNumber(at index: Int) -> Int? {
-        let id = providers[index].id
-        guard providers.filter({ $0.id == id }).count > 1 else { return nil }
-        return providers[...index].filter { $0.id == id }.count
+        providers.accountNumber(at: index)
     }
 }
 
-private struct ProviderBarItem: View {
+/// One provider's logo in the bar: ink on the ground, or the dark ink on the amber square when
+/// selected, with the account number and the attention dot. Drawn only; the bar's own item and
+/// the iPhone Duo's side-bar button each add their own accessibility.
+struct ProviderBarGlyph: View {
     let provider: ProviderUsage
     let number: Int?
     let isSelected: Bool
     let size: CGFloat
+    /// Draws the amber square under the logo. The scrubbing bar draws one square that slides instead.
+    var drawsSquare = false
 
     private var hasProblem: Bool { !provider.isOK && !provider.isNoPlan }
 
@@ -119,6 +130,11 @@ private struct ProviderBarItem: View {
             .foregroundStyle(isSelected ? Brand.onAmber : Brand.ink)
             .frame(width: size * 0.5, height: size * 0.5)
             .frame(width: size, height: size)
+            .background {
+                if drawsSquare, isSelected {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Brand.amber)
+                }
+            }
             .overlay(alignment: .topTrailing) {
                 if let number {
                     Text("\(number)")
@@ -141,16 +157,30 @@ private struct ProviderBarItem: View {
                 }
             }
             .contentShape(Rectangle())
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(accessibilityLabel)
-            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
+}
 
-    private var accessibilityLabel: String {
-        var parts = [provider.name]
+extension ProviderUsage {
+    /// "Claude, account 2, sample.user@example.com, needs attention".
+    func barAccessibilityLabel(number: Int?) -> String {
+        var parts = [name]
         if let number { parts.append("account \(number)") }
-        if let account = provider.account { parts.append(account) }
-        if hasProblem { parts.append("needs attention") }
+        if let account { parts.append(account) }
+        if !isOK, !isNoPlan { parts.append("needs attention") }
         return parts.joined(separator: ", ")
+    }
+}
+
+private struct ProviderBarItem: View {
+    let provider: ProviderUsage
+    let number: Int?
+    let isSelected: Bool
+    let size: CGFloat
+
+    var body: some View {
+        ProviderBarGlyph(provider: provider, number: number, isSelected: isSelected, size: size)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(provider.barAccessibilityLabel(number: number))
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }

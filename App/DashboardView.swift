@@ -2,7 +2,8 @@ import SwiftUI
 
 /// The Usage tab: "Meterkat" and the selected provider, then every window
 /// that provider reports as a graph. The provider selector is pinned above the
-/// tab bar. `docs/design-system.md` is the spec.
+/// tab bar, or on the iPhone Duo sits in the system's side bar (`ProviderSideBar.swift`).
+/// `docs/design-system.md` is the spec.
 struct DashboardView: View {
     @EnvironmentObject private var store: UsageStore
     /// The window whose detail sheet is open.
@@ -47,15 +48,10 @@ struct DashboardView: View {
         .measuringFoldColumns($foldGeometry, page: selected?.identityKey)
         .background(Brand.ground)
         .refreshable { await store.refresh() }
-        // Sits just above the tab bar and stays put while the page scrolls.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if store.snapshot != nil, !providers.isEmpty {
-                ProviderBar(providers: providers, selection: selected?.identityKey ?? "") { key in
-                    selectedKey = key
-                }
-                .fittingBesideFold(maxWidth: DuoColumn.width - 2 * DuoColumn.padding)
-                .background(Brand.ground)
-            }
+        // Above the tab bar on an ordinary iPhone, in the system's side bar on the iPhone Duo.
+        .providerSwitcher(providers: store.snapshot != nil ? providers : [],
+                          selection: selected?.identityKey ?? "") { key in
+            selectedKey = key
         }
     }
 
