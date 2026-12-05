@@ -400,7 +400,7 @@ private fun CompanionStep() {
     StepHeader(
         Icons.Default.Computer,
         "Install the companion",
-        "Your usage comes from a small companion on your Mac or Linux machine, using the logins already there for Claude Code, Codex, OpenCode, GitHub Copilot, Gemini CLI, Cursor, Kimi Code, MiniMax and Alibaba Model Studio (and OpenRouter, Z.ai, DeepSeek, or Token Harbor API keys, if you add them). Your provider tokens never leave the computer.",
+        "Your usage comes from a small companion on your Mac or Linux machine, using the logins already there for Claude Code, Codex, OpenCode, GitHub Copilot, Gemini CLI, Antigravity CLI, Cursor, Kimi Code, MiniMax and Alibaba Model Studio (and OpenRouter, Z.ai, DeepSeek, or Token Harbor API keys, if you add them). Your provider tokens never leave the computer.",
     )
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("On that computer, run:", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)

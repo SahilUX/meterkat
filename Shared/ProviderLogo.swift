@@ -55,8 +55,8 @@ struct ProviderLogoShape: Shape {
     /// Parsed once, in 24×24 viewBox coordinates.
     private static let paths: [String: Path] = artwork.mapValues { SVGPathParser.path(from: $0.pathData) }
 
-    /// Brand marks from simple-icons (CC0), keyed by provider id; Z.ai and
-    /// Token Harbor aren't there, so they get lettermarks. Each is the single
+    /// Brand marks from simple-icons (CC0), keyed by provider id; Z.ai, Token
+    /// Harbor and Antigravity aren't there, so they get lettermarks. Each is the single
     /// `<path d>` of a `viewBox="0 0 24 24"` icon.
     private static let artwork: [String: (name: String, pathData: String)] = [
         "claude": ("Claude", """
@@ -145,6 +145,8 @@ struct ProviderLogoShape: Shape {
         "deepseek": ("DeepSeek API", "M12 2 2 22h4l6-10 6 10h4L12 2Zm0 8 3 5h-6Z"),
         // Not in simple-icons: a bold "TH" lettermark.
         "tokenharbor": ("Token Harbor", "M1.5 3H11v3.2H7.85V21h-3.2V6.2H1.5ZM13 3h3.2v7.4h3.1V3h3.2v18h-3.2v-7.4h-3.1V21H13Z"),
+        // Not in simple-icons: a bold "AG" lettermark (the A's counter winds the other way).
+        "antigravity": ("Antigravity", "M1 21 4.6 3h2.8L11 21H7.9l-.7-3.5H4.8L4.1 21ZM5.4 14.6h1.2L6 11.5ZM23 3v3.2h-6.8v11.6h3.6v-3.6H18V11h5v10H13V3Z"),
     ]
 }
 

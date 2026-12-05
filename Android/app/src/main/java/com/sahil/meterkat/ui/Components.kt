@@ -40,6 +40,7 @@ fun providerLogoResource(id: String): Int? =
         "bailian" -> R.drawable.provider_bailian
         "deepseek" -> R.drawable.provider_deepseek
         "tokenharbor" -> R.drawable.provider_tokenharbor
+        "antigravity" -> R.drawable.provider_antigravity
         else -> null
     }
 

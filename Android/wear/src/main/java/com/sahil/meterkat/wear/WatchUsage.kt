@@ -91,6 +91,7 @@ fun providerTint(id: String): Int = when (id) {
     "bailian" -> 0xFFF07833
     "deepseek" -> 0xFF336ED1
     "tokenharbor" -> 0xFFEC4899
+    "antigravity" -> 0xFFEAB308
     else -> 0xFFD97757
 }.toInt()
 

@@ -16,6 +16,7 @@ enum ProviderChoice: String, AppEnum {
     case bailian
     case deepseek
     case tokenharbor
+    case antigravity
 
     static var typeDisplayRepresentation: TypeDisplayRepresentation = "Provider"
     static var caseDisplayRepresentations: [ProviderChoice: DisplayRepresentation] = [
@@ -31,7 +32,8 @@ enum ProviderChoice: String, AppEnum {
         .minimax: "MiniMax",
         .bailian: "Alibaba Coding Plan",
         .deepseek: "DeepSeek API",
-        .tokenharbor: "Token Harbor"
+        .tokenharbor: "Token Harbor",
+        .antigravity: "Antigravity"
     ]
 
     var providerID: ProviderID {
@@ -49,6 +51,7 @@ enum ProviderChoice: String, AppEnum {
         case .bailian: return .bailian
         case .deepseek: return .deepseek
         case .tokenharbor: return .tokenharbor
+        case .antigravity: return .antigravity
         }
     }
 }

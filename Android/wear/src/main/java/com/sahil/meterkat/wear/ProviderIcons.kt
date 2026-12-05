@@ -18,5 +18,6 @@ fun providerIcon(id: String): Int = when (id) {
     "bailian" -> R.drawable.provider_bailian
     "deepseek" -> R.drawable.provider_deepseek
     "tokenharbor" -> R.drawable.provider_tokenharbor
+    "antigravity" -> R.drawable.provider_antigravity
     else -> R.drawable.provider_claude
 }

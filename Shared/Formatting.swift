@@ -76,6 +76,7 @@ enum UsageFormat {
         case .bailian: return Color(red: 0.94, green: 0.47, blue: 0.20) // Alibaba orange
         case .deepseek: return Color(red: 0.20, green: 0.43, blue: 0.82) // DeepSeek blue
         case .tokenharbor: return Color(red: 0.93, green: 0.28, blue: 0.60) // #EC4899
+        case .antigravity: return Color(red: 0.92, green: 0.70, blue: 0.03) // #EAB308
         case nil: return .accentColor
         }
     }

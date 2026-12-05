@@ -414,7 +414,7 @@ private struct CompanionStep: View {
             StepHeader(
                 systemImage: "laptopcomputer.and.iphone",
                 title: "Install the companion",
-                subtitle: "Your usage comes from a small companion on your Mac or Linux machine, using the logins already there for Claude Code, Codex, OpenCode, GitHub Copilot, Gemini CLI, Cursor, Kimi Code, MiniMax and Alibaba Model Studio (and OpenRouter, Z.ai, DeepSeek, or Token Harbor API keys, if you add them). Your provider tokens never leave the computer."
+                subtitle: "Your usage comes from a small companion on your Mac or Linux machine, using the logins already there for Claude Code, Codex, OpenCode, GitHub Copilot, Gemini CLI, Antigravity CLI, Cursor, Kimi Code, MiniMax and Alibaba Model Studio (and OpenRouter, Z.ai, DeepSeek, or Token Harbor API keys, if you add them). Your provider tokens never leave the computer."
             )
 
             VStack(alignment: .leading, spacing: 10) {

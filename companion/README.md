@@ -1,6 +1,6 @@
 # meterkat: the Meterkat companion
 
-`meterkat` is a Python 3.9+ CLI (standard library only) for macOS and Linux. It reads the credentials of Claude Code, Codex, OpenCode, GitHub (`gh`), Gemini CLI, Cursor, Kimi Code, MiniMax and Alibaba Model Studio (and OpenRouter, Z.ai, and DeepSeek API keys), polls the providers' usage endpoints, and serves a normalized snapshot to the Meterkat apps. It also keeps a usage history, so the apps can chart the current window. The phone never receives provider tokens.
+`meterkat` is a Python 3.9+ CLI (standard library only) for macOS and Linux. It reads the credentials of Claude Code, Codex, OpenCode, GitHub (`gh`), Gemini CLI, Cursor, Kimi Code, MiniMax and Alibaba Model Studio (and OpenRouter, Z.ai, and DeepSeek API keys), asks Antigravity CLI for its quota, polls the providers' usage endpoints, and serves a normalized snapshot to the Meterkat apps. It also keeps a usage history, so the apps can chart the current window. The phone never receives provider tokens.
 
 On macOS, the **Meterkat** Mac app (macOS 15 or later) shows your usage in a window and in the menu bar, and the pairing QR code in Settings. In Settings > General you can hide either the menu bar item or the Dock icon. It also has desktop and Notification Center widgets (Usage Limit, Provider Limits, Usage Overview, All Limits). The app shares this Mac's companion address and token with them through its App Group, and they read the companion over 127.0.0.1, falling back to the last snapshot the app saw. It is built from `Mac/` in the repo, not by the install script.
 
@@ -150,12 +150,13 @@ Not every plan has a 5-hour window. Claude Ultra reports only `weekly` and its `
 | `bailian` | Alibaba Coding Plan | Console access token in `~/.bailian/config.json`, created by `bl auth login --console` | `five_hour`, `weekly`, `monthly` |
 | `deepseek` | DeepSeek API | `$DEEPSEEK_API_KEY` or the key saved with `meterkat config set-key deepseek` | Available balance in account currencies (no plan windows) |
 | `tokenharbor` | Token Harbor | `$TOKEN_HARBOR_API_KEY` or the key saved with `meterkat config set-key tokenharbor` | `weekly` (the Pass allowance, or the free-model allowance on an account without a Pass) |
+| `antigravity` | Antigravity | Antigravity CLI's own sign-in (OS keyring), through `agy usage` (1.5.22+); the companion never reads the token | `five_hour`, `weekly`, plus `five_hour_<group>`, `weekly_<group>` (kind `model`) when the account has several model groups |
 
 Missing credentials report `not_signed_in` without any network call. A failed keychain or `gh auth token` read (retried three times) on a machine that still shows a signed-in account is treated as transient: the last good reading is served, up to an hour, instead of `not_signed_in`.
 
 ### Untested providers
 
-Cursor, Z.ai, Kimi Code and Gemini CLI are untested: no tester has an account to check them against. Their parsers are built from other open-source trackers' readings of each provider's API, and their numbers may be wrong (a pool missing, a window labelled with the wrong length, or a percentage that doesn't match the provider's own page). Each of them has `"untested": true` in `/v1/usage`.
+Cursor, Z.ai, Kimi Code, Gemini CLI and Antigravity are untested: no tester has an account to check them against. Their parsers are built from other open-source trackers' readings of each provider's API, and their numbers may be wrong (a pool missing, a window labelled with the wrong length, or a percentage that doesn't match the provider's own page). Each of them has `"untested": true` in `/v1/usage`.
 
 If one of them looks wrong, or reports `status: "error"`, please open an issue at <https://github.com/SahilUX/meterkat/issues>. Include what the provider's own usage page shows and the line the companion logged for it, which names the response's top-level keys and never their values, for example `cursor: unrecognised usage response, top-level keys: [...]`. Don't paste tokens, API keys, cookies or the raw response.
 
@@ -205,6 +206,29 @@ The companion reads `GET https://api.github.com/copilot_internal/user`, the endp
 ### Gemini CLI (untested)
 
 Reads `~/.gemini/oauth_creds.json`. If `expiry_date` has passed, the provider reports `Gemini token expired` and does not refresh it: Gemini CLI access tokens last about an hour, so run `gemini` to refresh. It posts to `https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist` for the project and tier, then to `:retrieveUserQuota`. The most-constrained quota bucket is `daily` (label `Daily requests`, 86400 s); each model also gets a `daily_<model>` window. `plan` is the current tier's name.
+
+### Antigravity (untested)
+
+Since 2026-06-18, Google One AI plans (AI Pro, Ultra) and the free tier use Antigravity CLI (`agy`) instead of Gemini CLI, so the `gemini` provider no longer covers them. Google's plan docs say the quota refreshes every 5 hours up to a weekly limit on AI Pro and Ultra, and weekly only on other plans, with paid AI credits for overages.
+
+Antigravity CLI keeps its sign-in in the OS keyring (the macOS Keychain on a Mac), or in its own file storage when no keyring is available. A reply on Google's developer forum says third-party software may not read or reuse that token, so the companion doesn't touch it. Instead it runs `agy usage --output-format json`. The CLI changelog (1.5.22) says this prints the `/usage` quota without starting a conversation; that is the changelog's claim, not something checked here. The companion first runs `agy --version` (cached per binary) and refuses anything older than 1.5.22 with `Antigravity CLI is too old to report usage; update it to 1.5.22 or later.` It never falls back to `agy -p`, because a prompt might spend quota.
+
+How the companion runs it:
+
+- At most every 5 minutes; in between it serves the last reading. After a failure it waits 10 minutes, and a timeout backs off through the poller, which serves the last good reading meanwhile.
+- In its own process group, in an empty temporary directory, with a 15-second timeout. The whole group is killed afterwards, so nothing it started keeps running. Output is read up to 1 MiB.
+- With a minimal environment: `HOME`, `PATH` (with `agy`'s own directory first), `USER`, `LANG`, `LC_*`, `XDG_*`, `DBUS_SESSION_BUS_ADDRESS` and `TMPDIR`, plus `AGY_CLI_DISABLE_AUTO_UPDATE=true`, `NO_BROWSER=true`, `CI=1` and `NO_COLOR=1`. API keys in the service's environment aren't passed on.
+- `agy` is found on `PATH`, or in `~/.local/bin` (where Google's `install.sh` puts it), `/opt/homebrew/bin` or `/usr/local/bin`.
+
+The expected report is `{"status": "SUCCESS", "command": {"name": "usage", "data": {"groups": [...]}}}`. Each model group (for example `Gemini Models`, `Claude and GPT models`) has buckets with `window` (`5h` or `weekly`), `remaining_fraction` and `reset_time`. This shape comes from CodexBar's tests and is unverified. A remaining value above 1 (up to 100) is read as a percentage; anything else is skipped and its shape logged once.
+
+- `five_hour` (kind `session`): the most-used 5-hour bucket across groups.
+- `weekly` (kind `weekly`): the most-used weekly bucket across groups.
+- `five_hour_<group>` and `weekly_<group>` (kind `model`): each group's own buckets, when there is more than one group.
+
+Disabled buckets are left out. Without `agy` or `~/.gemini/antigravity-cli/`, the provider reports `not_signed_in` without running anything. Output asking to sign in, including a sign-in prompt before a timeout, also reports `not_signed_in`. Exit 126 or 127 reports that the CLI couldn't start. A Gemini API key sign-in, which has no plan quota, an ineligible account and an unrecognised report each report an error. The log never includes the CLI's output: it records the exit code, the stderr size and which hint matched, once per combination.
+
+Untested: nobody has run this against a real Antigravity account or a real `agy`. Google hasn't published a quota API and hasn't said whether running `agy usage` from another app is allowed.
 
 ### Cursor (untested)
 
