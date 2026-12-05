@@ -101,6 +101,9 @@ struct MeterkatMacApp: App {
                     AppDelegate.present { openWindow(id: AboutWindow.id) }
                 }
                 Button("Check for Updates…") {
+                    // Settings opens on Platform, where the Updates section is
+                    // (the key SettingsView's tab @AppStorage reads).
+                    UserDefaults.standard.set(SettingsTab.platform.rawValue, forKey: "settingsTab")
                     AppDelegate.present { openSettings() }
                     updates.checkNow()
                 }

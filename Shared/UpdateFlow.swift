@@ -28,6 +28,16 @@ struct UpdateFlow: Equatable {
         var includesApp: Bool
     }
 
+    /// How the background helper step ended, for the finished note.
+    enum HelperResult: Equatable {
+        /// The step reinstalled it and it answered with the bundled version.
+        case updated
+        /// It already ran the bundled version; nothing to do.
+        case alreadyCurrent
+        /// It isn't set up on this Mac (no LaunchAgent), so there's no step.
+        case notApplicable
+    }
+
     enum Phase: Equatable {
         case idle
         case checking
@@ -67,8 +77,16 @@ struct UpdateFlow: Equatable {
         /// The background helper matches the app again (updated elsewhere).
         case helperCurrent
         case helperStarted
+        /// The helper step ran and the helper answered with the bundled version.
         case helperFinished
+        /// The app update needed no helper step (`result` is never `.updated`).
+        case helperNotNeeded(HelperResult)
+        /// The helper step failed, didn't answer with the new version in
+        /// time, or was interrupted by a quit.
         case helperFailed
+        /// The offer went away without an install (an information-only
+        /// release's page was opened).
+        case offerClosed
         /// The person closed the "all done", "up to date" or failure note.
         /// Nothing changes on disk; a failed step can start again later.
         case acknowledged
@@ -81,10 +99,13 @@ struct UpdateFlow: Equatable {
     /// True once the app itself has been updated in this flow, so a helper
     /// failure says the app is fine and the progress list shows it done.
     private(set) var appUpdated = false
+    /// Set once the helper step ends with `.allDone`.
+    private(set) var helperResult: HelperResult?
 
-    init(phase: Phase = .idle, appUpdated: Bool = false) {
+    init(phase: Phase = .idle, appUpdated: Bool = false, helperResult: HelperResult? = nil) {
         self.phase = phase
         self.appUpdated = appUpdated
+        self.helperResult = helperResult
     }
 
     // MARK: Messages
@@ -94,6 +115,10 @@ struct UpdateFlow: Equatable {
     static let installFailedMessage = "Couldn't install the update. Try again."
     static let helperFailedAfterAppMessage = "Meterkat is updated, but its background helper isn't yet."
     static let helperFailedMessage = "Couldn't update the background helper. Try again."
+    /// The meta line when the reinstalled helper doesn't answer with the new version in time.
+    static let helperNotAnsweringDetail = "It didn't restart with the new version in time."
+    /// The meta line when a helper step was cut short by a quit.
+    static let helperInterruptedDetail = "The last try didn't finish."
 
     // MARK: Transitions
 
@@ -104,7 +129,7 @@ struct UpdateFlow: Equatable {
             phase = .checking
         case .appUpdateFound(let whatsNew):
             // Never interrupts a download or install already under way.
-            guard !isWorking || phase == .checking else { return }
+            guard acceptsOffer else { return }
             phase = .available(Offer(whatsNew: whatsNew, includesApp: true))
         case .noAppUpdate:
             if phase == .checking || phase == .idle { phase = .upToDate }
@@ -146,20 +171,36 @@ struct UpdateFlow: Equatable {
         case .helperCurrent:
             if case .available(let offer) = phase, !offer.includesApp { phase = .idle }
         case .helperStarted:
+            helperResult = nil
             phase = .companionUpdating
         case .helperFinished:
+            helperResult = .updated
+            phase = .allDone
+        case .helperNotNeeded(let result):
+            helperResult = result
             phase = .allDone
         case .helperFailed:
             phase = .failed(stage: .companion, message: Self.message(for: .companion, appUpdated: appUpdated))
+        case .offerClosed:
+            if case .available = phase { phase = .idle }
         case .acknowledged:
             switch phase {
             case .allDone, .upToDate, .failed:
                 phase = .idle
                 appUpdated = false
+                helperResult = nil
             default:
                 break
             }
         }
+    }
+
+    /// Whether an update Sparkle found can be shown now. When it can't (a
+    /// download, install or helper step is under way), the controller
+    /// answers Sparkle's offer with "dismiss" straight away instead of
+    /// holding it.
+    var acceptsOffer: Bool {
+        !isWorking || phase == .checking
     }
 
     /// Records that this launch is the updated app, before the helper step.
@@ -212,6 +253,8 @@ struct UpdateFlow: Equatable {
         case inProgress(Double?)
         case done
         case failed
+        /// There's nothing to do for this step (the helper isn't set up here).
+        case notApplicable
     }
 
     /// The "Meterkat" row.
@@ -236,7 +279,7 @@ struct UpdateFlow: Equatable {
     var helperStep: StepStatus {
         switch phase {
         case .companionUpdating: return .inProgress(nil)
-        case .allDone: return .done
+        case .allDone: return helperResult == .notApplicable ? .notApplicable : .done
         case .failed(.companion, _): return .failed
         default: return .waiting
         }
@@ -247,8 +290,11 @@ struct UpdateFlow: Equatable {
         let status = isApp ? appStep : helperStep
         switch status {
         case .waiting: return "Waiting"
-        case .done: return isApp && !appUpdated ? "Up to date" : "Updated"
+        case .done:
+            if isApp { return appUpdated ? "Updated" : "Up to date" }
+            return helperResult == .alreadyCurrent ? "Up to date" : "Updated"
         case .failed: return "Didn't finish"
+        case .notApplicable: return "Not set up on this Mac"
         case .inProgress(let progress):
             guard isApp else { return "Updating…" }
             switch phase {
@@ -292,6 +338,55 @@ struct UpdateFlow: Equatable {
         }
         guard outdated else { return .skip }
         return appJustUpdated ? .run : .offer
+    }
+
+    /// What to do at launch about a helper step that follows an app update.
+    enum ResumeAction: Equatable {
+        /// No app update is waiting on the helper.
+        case nothing
+        /// This launch is the update: run the helper step now.
+        case run
+        /// An earlier attempt was cut short (quit or crash): show the
+        /// helper failure with Try again.
+        case retry
+        /// No step is needed; the flow finishes with this result.
+        case finished(HelperResult)
+    }
+
+    /// The helper step's fate at launch.
+    /// - Parameters:
+    ///   - appJustInstalled: this launch is the build Sparkle was installing.
+    ///   - helperPending: an earlier launch updated the app and its helper
+    ///     step hasn't succeeded or been put off with Later.
+    ///   - helperInstalled: the companion's LaunchAgent exists on this Mac.
+    ///   - runningVersion: the version the running companion reports, nil when it isn't answering.
+    ///   - bundledVersion: the companion copy inside this app.
+    static func resumeAction(appJustInstalled: Bool, helperPending: Bool, helperInstalled: Bool,
+                             runningVersion: String?, bundledVersion: String?) -> ResumeAction {
+        guard appJustInstalled || helperPending else { return .nothing }
+        guard helperInstalled, let bundledVersion else { return .finished(.notApplicable) }
+        if helperIsCurrent(runningVersion: runningVersion, bundledVersion: bundledVersion) {
+            return .finished(.alreadyCurrent)
+        }
+        // Older or not answering. Offline after an interrupted attempt is
+        // still a step to retry, not something to drop.
+        return appJustInstalled ? .run : .retry
+    }
+
+    /// The saved update keys at launch. `installingBuild` is the build
+    /// Sparkle was installing before it relaunched; when this launch is that
+    /// build, the helper step becomes pending (and stays so until it
+    /// succeeds or the person picks Later), and the build key is spent.
+    static func launchState(installingBuild: String?, helperPending: Bool,
+                            runningBuild: String) -> (appJustInstalled: Bool, helperPending: Bool) {
+        let installed = installingBuild.map { didInstall(target: $0, runningBuild: runningBuild) } ?? false
+        return (installed, helperPending || installed)
+    }
+
+    /// True when the running helper reports the bundled version (or newer).
+    static func helperIsCurrent(runningVersion: String?, bundledVersion: String) -> Bool {
+        guard let runningVersion else { return false }
+        return !isVersion(bundledVersion, newerThan: runningVersion)
     }
 
     /// Numeric dotted-version comparison ("2.10.0" is newer than "2.9.9").

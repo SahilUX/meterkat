@@ -418,7 +418,7 @@ enum GraphGalleryPreview {
     }
 }
 
-/// `--render-updates <path.png> --state <available|progress|partial|done|failed|helper|helper-only|idle>
+/// `--render-updates <path.png> --state <available|progress|partial|done|done-skip|failed|helper|helper-only|idle>
 /// [--dark] [--scale <n>]`: writes the popover banner next to Settings' Updates section in one state of
 /// the update flow, with sample text, then exits. No Sparkle and no network: the controller is a
 /// fixed preview. Drawn in an offscreen window (like `--render-machines`) so the toggle and progress
@@ -451,7 +451,7 @@ enum UpdatesPreview {
                     .brandContext(.macPopover)
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    caption("Settings › General")
+                    caption("Settings › Platform")
                     Form { UpdatesSettingsSection() }
                         .formStyle(.grouped)
                         .frame(width: 520, height: 340)
@@ -512,7 +512,10 @@ enum UpdatesPreview {
                                     appUpdated: true),
                 errorDetail: CompanionCLI.Failure.noPython.localizedDescription)
         case "done":
-            return UpdateController(preview: UpdateFlow(phase: .allDone, appUpdated: true))
+            return UpdateController(preview: UpdateFlow(phase: .allDone, appUpdated: true, helperResult: .updated))
+        case "done-skip":
+            // No background helper set up on this Mac: nothing to update there.
+            return UpdateController(preview: UpdateFlow(phase: .allDone, appUpdated: true, helperResult: .notApplicable))
         case "failed":
             return UpdateController(
                 preview: UpdateFlow(phase: .failed(stage: .download, message: UpdateFlow.downloadFailedMessage)))

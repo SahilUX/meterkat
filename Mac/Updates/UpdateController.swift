@@ -9,13 +9,16 @@ import Sparkle
 /// popover banner and the Updates section in Settings draw `flow`. A
 /// scheduled check that finds an update only sets `.available`.
 ///
-/// Every `SPUUserDriver` reply and acknowledgement is called, so Sparkle never
-/// waits on this object, except the update-found reply, which waits for the
-/// person's Update or Later (Sparkle's own gentle reminders work the same way).
+/// Every `SPUUserDriver` reply and acknowledgement is answered exactly once.
+/// The update-found reply waits for the person's Update or Later (Sparkle's
+/// own gentle reminders work the same way), unless the flow can't show the
+/// offer, in which case it's dismissed at once. `dismissUpdateInstallation`
+/// ends Sparkle's session, and a reply still held then is dropped with it.
 ///
 /// Sparkle relaunches the app to finish installing, so the helper step runs
 /// in the next process: `pendingBuildKey` carries the build being installed
-/// across the relaunch.
+/// across the relaunch, and `pendingHelperKey` keeps the helper step owed
+/// until it succeeds or the person picks Later, across quits and crashes.
 @MainActor
 final class UpdateController: NSObject, ObservableObject {
     @Published private(set) var flow: UpdateFlow
@@ -25,6 +28,8 @@ final class UpdateController: NSObject, ObservableObject {
     /// Sparkle's error or the helper installer's message, for the meta line.
     @Published private(set) var errorDetail: String?
     @Published private(set) var canCheckForUpdates = false
+    /// When Sparkle last looked for an update.
+    @Published private(set) var lastChecked: Date?
     /// Bound to Sparkle's `automaticallyChecksForUpdates`.
     @Published var automaticallyChecks: Bool {
         didSet {
@@ -36,6 +41,12 @@ final class UpdateController: NSObject, ObservableObject {
     /// The build (`CFBundleVersion`) Sparkle is installing. Set before the
     /// relaunch; read and cleared by the next launch.
     static let pendingBuildKey = "updateInProgress"
+    /// True while an app update waits on its helper step. Set at the first
+    /// launch of the new build, cleared when the step succeeds, isn't needed,
+    /// or the person picks Later on its failure.
+    static let pendingHelperKey = "updateHelperPending"
+    /// How long the reinstalled helper has to answer with the bundled version.
+    static let helperVerifyTimeout: Duration = .seconds(20)
 
     private var updater: SPUUpdater?
     private weak var model: CompanionModel?
@@ -49,22 +60,29 @@ final class UpdateController: NSObject, ObservableObject {
     /// what it finds without asking again.
     private var installWhenFound = false
     private var helperTask: Task<Void, Never>?
-    /// The build Sparkle installed before relaunching into this process, if any.
-    private var relaunchTarget: String?
+    /// True until the launch's pending helper step has been dealt with, so
+    /// `reviewHelper` doesn't offer a helper-only update meanwhile.
+    private var resuming = false
     private var observers: Set<AnyCancellable> = []
-    private let lastCheckedOverride: Date?
 
     /// The live controller. `startsUpdater` is false for render previews,
     /// which must not touch the network or schedule checks.
     init(model: CompanionModel, startsUpdater: Bool = true) {
         flow = UpdateFlow()
         automaticallyChecks = true
-        lastCheckedOverride = nil
         self.model = model
         super.init()
         guard startsUpdater else { return }
-        relaunchTarget = UserDefaults.standard.string(forKey: Self.pendingBuildKey)
-        UserDefaults.standard.removeObject(forKey: Self.pendingBuildKey)
+        let defaults = UserDefaults.standard
+        let running = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
+        let launch = UpdateFlow.launchState(installingBuild: defaults.string(forKey: Self.pendingBuildKey),
+                                            helperPending: defaults.bool(forKey: Self.pendingHelperKey),
+                                            runningBuild: running)
+        // The helper step is recorded before the build key is spent, so a
+        // quit in between never drops it.
+        if launch.helperPending { defaults.set(true, forKey: Self.pendingHelperKey) }
+        defaults.removeObject(forKey: Self.pendingBuildKey)
+        resuming = launch.helperPending
         let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: self, delegate: self)
         self.updater = updater
         do {
@@ -73,6 +91,7 @@ final class UpdateController: NSObject, ObservableObject {
             NSLog("Meterkat: the updater didn't start: %@", error.localizedDescription)
         }
         automaticallyChecks = updater.automaticallyChecksForUpdates
+        lastChecked = updater.lastUpdateCheckDate
         updater.publisher(for: \.canCheckForUpdates, options: [.initial, .new])
             .receive(on: DispatchQueue.main)
             .sink { [weak self] value in self?.canCheckForUpdates = value }
@@ -83,7 +102,7 @@ final class UpdateController: NSObject, ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.reviewHelper() }
             .store(in: &observers)
-        Task { await resumeAfterRelaunch() }
+        Task { await resume(appJustInstalled: launch.appJustInstalled, helperPending: launch.helperPending) }
     }
 
     /// A fixed flow for `--render-updates`: no Sparkle, no model.
@@ -92,12 +111,9 @@ final class UpdateController: NSObject, ObservableObject {
         self.errorDetail = errorDetail
         automaticallyChecks = true
         canCheckForUpdates = true
-        lastCheckedOverride = lastChecked
+        self.lastChecked = lastChecked
         super.init()
     }
-
-    /// When Sparkle last looked for an update.
-    var lastChecked: Date? { lastCheckedOverride ?? updater?.lastUpdateCheckDate }
 
     // MARK: Actions
 
@@ -118,7 +134,15 @@ final class UpdateController: NSObject, ObservableObject {
         }
         if let infoOnlyURL {
             // An information-only release has no download; its page does.
+            // Opening it settles the offer, as Sparkle's own "Learn More" does.
             NSWorkspace.shared.open(infoOnlyURL)
+            self.infoOnlyURL = nil
+            if let reply = foundReply {
+                foundReply = nil
+                reply(.dismiss)
+            }
+            flow.handle(.offerClosed)
+            reviewHelper()
             return
         }
         if let reply = foundReply {
@@ -157,8 +181,11 @@ final class UpdateController: NSObject, ObservableObject {
         }
     }
 
-    /// Closes the "all done", "up to date" or failure note.
+    /// Closes the "all done", "up to date" or failure note. Later on a
+    /// helper failure puts the helper step off: it isn't retried at the next
+    /// launch, and a helper-only update is offered instead while it's out of date.
     func acknowledge() {
+        if case .failed(.companion, _) = flow.phase { Self.clearPendingHelper() }
         flow.handle(.acknowledged)
         errorDetail = nil
         reviewHelper()
@@ -166,35 +193,41 @@ final class UpdateController: NSObject, ObservableObject {
 
     // MARK: Background helper
 
-    /// After Sparkle's relaunch: the saved flag says this launch is the
-    /// update, so the helper step runs straight away.
-    private func resumeAfterRelaunch() async {
+    /// At launch: runs, restores or finishes a helper step an app update left owed.
+    private func resume(appJustInstalled: Bool, helperPending: Bool) async {
         defer {
-            relaunchTarget = nil
+            resuming = false
             reviewHelper()
         }
-        guard let target = relaunchTarget else { return }
-        let running = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
-        // The install didn't happen (cancelled, or failed before replacing the app).
-        guard UpdateFlow.didInstall(target: target, runningBuild: running) else { return }
+        guard helperPending else { return }
         flow.markAppUpdated()
         // Wait for the first answer from the companion (up to 15 s) to learn its version.
         for _ in 0..<30 {
             if let model, model.state != .connecting { break }
             try? await Task.sleep(for: .milliseconds(500))
         }
-        switch helperAction(appJustUpdated: true) {
-        case .run, .offer:
+        let running = await Self.runningHelperVersion() ?? model?.snapshot?.companionVersion
+        switch UpdateFlow.resumeAction(appJustInstalled: appJustInstalled, helperPending: helperPending,
+                                       helperInstalled: Launchd.isInstalled, runningVersion: running,
+                                       bundledVersion: CompanionCLI.bundledVersion) {
+        case .nothing:
+            break
+        case .run:
             runHelperStep()
-        case .skip:
-            flow.handle(.helperFinished)
+        case .retry:
+            // A quit or crash cut the last attempt short.
+            errorDetail = UpdateFlow.helperInterruptedDetail
+            flow.handle(.helperFailed)
+        case .finished(let result):
+            Self.clearPendingHelper()
+            flow.handle(.helperNotNeeded(result))
         }
     }
 
     /// Offers or withdraws a helper-only update as the companion's reported version changes.
     private func reviewHelper() {
-        // Right after an update the helper step runs on its own instead.
-        guard relaunchTarget == nil else { return }
+        // While a launch's pending helper step is being dealt with, it runs on its own instead.
+        guard !resuming else { return }
         switch helperAction(appJustUpdated: false) {
         case .offer: flow.handle(.helperOutdated)
         case .skip: flow.handle(.helperCurrent)
@@ -209,24 +242,89 @@ final class UpdateController: NSObject, ObservableObject {
     }
 
     /// Reinstalls the companion from the copy in this app (what the old
-    /// "Update to …" button did), then refreshes the usage model.
+    /// "Update to …" button did), waits until it answers with that version,
+    /// then refreshes the usage model.
     private func runHelperStep() {
         guard helperTask == nil else { return }
         errorDetail = nil
         flow.handle(.helperStarted)
         helperTask = Task { [weak self] in
-            do {
-                try await CompanionCLI.install()
-                // The service restarts; give it a moment before asking it again.
-                try? await Task.sleep(for: .seconds(2))
-                await self?.model?.refresh(force: true)
-                self?.flow.handle(.helperFinished)
-            } catch {
-                self?.errorDetail = error.localizedDescription
-                self?.flow.handle(.helperFailed)
-            }
+            await self?.performHelperStep()
             self?.helperTask = nil
         }
+    }
+
+    private func performHelperStep() async {
+        guard let bundled = CompanionCLI.bundledVersion else {
+            Self.clearPendingHelper()
+            flow.handle(.helperNotNeeded(.notApplicable))
+            return
+        }
+        do {
+            try await CompanionCLI.install()
+        } catch {
+            errorDetail = error.localizedDescription
+            flow.handle(.helperFailed)
+            return
+        }
+        guard await waitForHelper(version: bundled) else {
+            errorDetail = UpdateFlow.helperNotAnsweringDetail
+            flow.handle(.helperFailed)
+            return
+        }
+        Self.clearPendingHelper()
+        // The snapshot's version must catch up too, or closing the note
+        // would offer the helper update again.
+        await refreshModel()
+        flow.handle(.helperFinished)
+    }
+
+    /// Polls the companion's /health until it reports `version` or newer,
+    /// for up to `helperVerifyTimeout`. The service restarts after install,
+    /// so the first few tries usually find nothing listening.
+    private func waitForHelper(version: String) async -> Bool {
+        let deadline = ContinuousClock.now + Self.helperVerifyTimeout
+        while true {
+            let running = await Self.runningHelperVersion()
+            if UpdateFlow.helperIsCurrent(runningVersion: running, bundledVersion: version) { return true }
+            guard ContinuousClock.now < deadline else { return false }
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    /// A forced model refresh that isn't swallowed by one already in flight:
+    /// `CompanionModel.refresh` returns at once while another runs, so that
+    /// one is waited out first (up to 35 s, its own request limit).
+    private func refreshModel() async {
+        guard let model else { return }
+        let deadline = ContinuousClock.now + .seconds(35)
+        while model.isRefreshing, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        await model.refresh(force: true)
+    }
+
+    private static let healthSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 2
+        config.timeoutIntervalForResource = 3
+        return URLSession(configuration: config)
+    }()
+
+    /// The running companion's version from its unauthenticated /health,
+    /// which answers at once (a cold /v1/usage can take ~25 s). Nil when
+    /// nothing answers.
+    private static func runningHelperVersion() async -> String? {
+        let port = CompanionSettings.load()?.port ?? AppConstants.defaultPort
+        guard let url = URL(string: "http://127.0.0.1:\(port)/health"),
+              let (data, response) = try? await healthSession.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        return json["version"] as? String
+    }
+
+    private static func clearPendingHelper() {
+        UserDefaults.standard.removeObject(forKey: pendingHelperKey)
     }
 
     private func savePendingBuild() {
@@ -255,18 +353,38 @@ extension UpdateController: SPUUserDriver {
 
     func showUpdateFound(with appcastItem: SUAppcastItem, state: SPUUserUpdateState,
                          reply: @escaping (SPUUserUpdateChoice) -> Void) {
-        // A reply still held from an earlier offer belongs to a finished session.
+        lastChecked = updater?.lastUpdateCheckDate
+        // The flow can't show an offer now (a download, install or helper
+        // step is under way): turn it down at once so Sparkle isn't left
+        // waiting. It offers it again at the next check.
+        guard flow.acceptsOffer else {
+            reply(.dismiss)
+            return
+        }
+        // A reply still held here belongs to a session Sparkle already tore
+        // down (`dismissUpdateInstallation`), so it's dropped, not answered.
         foundReply = nil
-        offeredBuild = appcastItem.versionString
-        infoOnlyURL = appcastItem.isInformationOnlyUpdate ? appcastItem.infoURL : nil
         errorDetail = nil
-        if installWhenFound, infoOnlyURL == nil {
-            installWhenFound = false
+        let wantsInstall = installWhenFound
+        installWhenFound = false
+        if appcastItem.isInformationOnlyUpdate {
+            guard let infoURL = appcastItem.infoURL else {
+                // Nothing to install and no page to send the person to.
+                infoOnlyURL = nil
+                reply(.dismiss)
+                flow.handle(.noAppUpdate)
+                return
+            }
+            infoOnlyURL = infoURL
+        } else {
+            infoOnlyURL = nil
+        }
+        offeredBuild = appcastItem.versionString
+        if wantsInstall, infoOnlyURL == nil {
             flow.handle(.appUpdateFound(whatsNew: whatsNew(from: appcastItem)))
             reply(.install)
             return
         }
-        installWhenFound = false
         foundReply = reply
         // A new reminder (scheduled or asked for) brings the banner back.
         bannerSnoozed = false
@@ -289,6 +407,7 @@ extension UpdateController: SPUUserDriver {
     }
 
     func showUpdateNotFoundWithError(_ error: Error, acknowledgement: @escaping () -> Void) {
+        lastChecked = updater?.lastUpdateCheckDate
         installWhenFound = false
         flow.handle(.noAppUpdate)
         acknowledgement()
@@ -296,10 +415,12 @@ extension UpdateController: SPUUserDriver {
     }
 
     func showUpdaterError(_ error: Error, acknowledgement: @escaping () -> Void) {
+        lastChecked = updater?.lastUpdateCheckDate
         installWhenFound = false
         errorDetail = error.localizedDescription
         flow.handle(.sparkleFailed)
-        // Nothing on disk changed; the failure note stays until Try again or close.
+        // Nothing on disk changed; the failure note stays until Try again or
+        // close. A helper step still owed from an earlier update stays owed.
         UserDefaults.standard.removeObject(forKey: Self.pendingBuildKey)
         acknowledgement()
     }
@@ -348,6 +469,7 @@ extension UpdateController: SPUUserDriver {
         // The session is over, so a held reply is no longer valid. An offer
         // stays on screen and Update starts a fresh check.
         foundReply = nil
+        lastChecked = updater?.lastUpdateCheckDate
         flow.handle(.sparkleDismissed)
     }
 }

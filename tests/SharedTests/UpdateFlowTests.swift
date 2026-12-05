@@ -194,6 +194,129 @@ final class UpdateFlowTests: XCTestCase {
         XCTAssertFalse(UpdateFlow.didInstall(target: "100000", runningBuild: "20603"), "Numeric, not text")
     }
 
+    // MARK: - Pending helper step across launches
+
+    func testLaunchAfterTheInstallMakesTheHelperStepPending() {
+        let fresh = UpdateFlow.launchState(installingBuild: "20700", helperPending: false, runningBuild: "20700")
+        XCTAssertTrue(fresh.appJustInstalled)
+        XCTAssertTrue(fresh.helperPending, "Recorded before the build key is spent")
+        let notInstalled = UpdateFlow.launchState(installingBuild: "20700", helperPending: false, runningBuild: "20603")
+        XCTAssertFalse(notInstalled.appJustInstalled)
+        XCTAssertFalse(notInstalled.helperPending)
+        let interrupted = UpdateFlow.launchState(installingBuild: nil, helperPending: true, runningBuild: "20700")
+        XCTAssertFalse(interrupted.appJustInstalled)
+        XCTAssertTrue(interrupted.helperPending, "A step owed from an earlier launch stays owed")
+        let failedInstallWhileOwed = UpdateFlow.launchState(installingBuild: "20800", helperPending: true,
+                                                            runningBuild: "20700")
+        XCTAssertTrue(failedInstallWhileOwed.helperPending, "A later failed install doesn't drop the owed step")
+        XCTAssertEqual(UpdateFlow.launchState(installingBuild: nil, helperPending: false, runningBuild: "20700").helperPending,
+                       false)
+    }
+
+    func testResumeRunsTheStepOnTheFirstLaunchOfTheUpdate() {
+        XCTAssertEqual(UpdateFlow.resumeAction(appJustInstalled: true, helperPending: true, helperInstalled: true,
+                                               runningVersion: "2.5.22", bundledVersion: "2.6.0"), .run)
+        XCTAssertEqual(UpdateFlow.resumeAction(appJustInstalled: true, helperPending: true, helperInstalled: true,
+                                               runningVersion: nil, bundledVersion: "2.6.0"), .run,
+                       "Not answering: reinstalling restarts it")
+    }
+
+    func testResumeAfterAnInterruptedStepOffersTryAgainEvenOffline() {
+        XCTAssertEqual(UpdateFlow.resumeAction(appJustInstalled: false, helperPending: true, helperInstalled: true,
+                                               runningVersion: "2.5.22", bundledVersion: "2.6.0"), .retry)
+        XCTAssertEqual(UpdateFlow.resumeAction(appJustInstalled: false, helperPending: true, helperInstalled: true,
+                                               runningVersion: nil, bundledVersion: "2.6.0"), .retry,
+                       "Offline at launch keeps the step instead of dropping it")
+        // The restored state: the app is done, only the helper is offered again.
+        var restored = UpdateFlow()
+        restored.markAppUpdated()
+        restored.handle(.helperFailed)
+        XCTAssertEqual(restored.phase, .failed(stage: .companion, message: UpdateFlow.helperFailedAfterAppMessage))
+        XCTAssertEqual(UpdateFlow.helperFailedAfterAppMessage, "Meterkat is updated, but its background helper isn't yet.")
+        XCTAssertEqual(restored.appStep, .done)
+        XCTAssertEqual(restored.helperStep, .failed)
+    }
+
+    func testResumeFinishesWhenNoStepIsNeeded() {
+        XCTAssertEqual(UpdateFlow.resumeAction(appJustInstalled: false, helperPending: false, helperInstalled: true,
+                                               runningVersion: "2.5.0", bundledVersion: "2.6.0"), .nothing)
+        XCTAssertEqual(UpdateFlow.resumeAction(appJustInstalled: true, helperPending: true, helperInstalled: true,
+                                               runningVersion: "2.6.0", bundledVersion: "2.6.0"),
+                       .finished(.alreadyCurrent))
+        XCTAssertEqual(UpdateFlow.resumeAction(appJustInstalled: false, helperPending: true, helperInstalled: true,
+                                               runningVersion: "2.6.0", bundledVersion: "2.6.0"),
+                       .finished(.alreadyCurrent), "The interrupted attempt got far enough")
+        XCTAssertEqual(UpdateFlow.resumeAction(appJustInstalled: true, helperPending: true, helperInstalled: false,
+                                               runningVersion: nil, bundledVersion: "2.6.0"),
+                       .finished(.notApplicable))
+    }
+
+    // MARK: - Helper verification
+
+    func testHelperCountsAsUpdatedOnlyWhenItReportsTheBundledVersion() {
+        XCTAssertTrue(UpdateFlow.helperIsCurrent(runningVersion: "2.6.0", bundledVersion: "2.6.0"))
+        XCTAssertTrue(UpdateFlow.helperIsCurrent(runningVersion: "2.6.1", bundledVersion: "2.6.0"))
+        XCTAssertFalse(UpdateFlow.helperIsCurrent(runningVersion: "2.5.22", bundledVersion: "2.6.0"),
+                       "Still the old process")
+        XCTAssertFalse(UpdateFlow.helperIsCurrent(runningVersion: nil, bundledVersion: "2.6.0"), "Not answering yet")
+    }
+
+    func testUnverifiedHelperAfterTheAppIsARetryableHelperFailure() {
+        var result = UpdateFlow()
+        result.markAppUpdated()
+        result.handle(.helperStarted)
+        result.handle(.helperFailed)
+        XCTAssertEqual(result.phase, .failed(stage: .companion, message: UpdateFlow.helperFailedAfterAppMessage))
+        XCTAssertNotEqual(result.phase, .allDone)
+        XCTAssertFalse(UpdateFlow.helperNotAnsweringDetail.lowercased().contains("companion"))
+        XCTAssertFalse(UpdateFlow.helperInterruptedDetail.lowercased().contains("companion"))
+    }
+
+    // MARK: - Sparkle offers
+
+    func testOffersAreRefusedWhileWorkIsUnderWay() {
+        XCTAssertFalse(flow([.helperStarted]).acceptsOffer, "Helper step running: Sparkle's offer is dismissed")
+        XCTAssertFalse(flow([.appUpdateFound(whatsNew: nil), .downloadStarted]).acceptsOffer)
+        XCTAssertFalse(flow([.downloadStarted, .readyToInstall]).acceptsOffer)
+        XCTAssertTrue(flow([.checkStarted]).acceptsOffer, "A check the person started takes its result")
+        XCTAssertTrue(UpdateFlow().acceptsOffer)
+        XCTAssertTrue(flow([.helperStarted, .helperFailed]).acceptsOffer)
+        // Refused offers leave the helper step alone.
+        XCTAssertEqual(flow([.helperStarted, .appUpdateFound(whatsNew: "x")]).phase, .companionUpdating)
+    }
+
+    func testOpeningAnInformationOnlyReleaseClosesTheOffer() {
+        XCTAssertEqual(flow([.appUpdateFound(whatsNew: "x"), .offerClosed]).phase, .idle)
+        XCTAssertEqual(flow([.downloadStarted, .offerClosed]).phase, .downloading(progress: nil),
+                       "Only an offer is closed")
+    }
+
+    // MARK: - Skipped helper step
+
+    func testNoHelperOnThisMacShowsTheRowAsNotApplicable() {
+        var result = UpdateFlow()
+        result.markAppUpdated()
+        result.handle(.helperNotNeeded(.notApplicable))
+        XCTAssertEqual(result.phase, .allDone)
+        XCTAssertEqual(result.appStep, .done)
+        XCTAssertEqual(result.helperStep, .notApplicable)
+        XCTAssertEqual(result.stepDetail(isApp: false), "Not set up on this Mac")
+        XCTAssertNotEqual(result.stepDetail(isApp: false), "Updated")
+        result.handle(.acknowledged)
+        XCTAssertNil(result.helperResult)
+    }
+
+    func testCurrentHelperIsUpToDateNotUpdated() {
+        var result = UpdateFlow()
+        result.markAppUpdated()
+        result.handle(.helperNotNeeded(.alreadyCurrent))
+        XCTAssertEqual(result.helperStep, .done)
+        XCTAssertEqual(result.stepDetail(isApp: false), "Up to date")
+        XCTAssertEqual(result.stepDetail(isApp: true), "Updated")
+        let ran = flow([.helperStarted, .helperFinished])
+        XCTAssertEqual(ran.stepDetail(isApp: false), "Updated")
+    }
+
     // MARK: - Release notes
 
     func testHTMLSkipsHeadingsAndTakesTheFirstParagraph() {

@@ -72,8 +72,12 @@ struct UpdateStatus: View {
     var body: some View {
         switch updates.flow.phase {
         case .idle:
-            statusLine(updates.lastChecked == nil ? "Meterkat hasn't checked for updates yet" : "Meterkat is up to date",
-                       meta: lastCheckedText)
+            // Ticks so "Last checked …" stays true while Settings is open.
+            TimelineView(.everyMinute) { _ in
+                statusLine(updates.lastChecked == nil ? "Meterkat hasn't checked for updates yet"
+                                                      : "Meterkat is up to date",
+                           meta: lastCheckedText)
+            }
         case .checking:
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
@@ -96,7 +100,7 @@ struct UpdateStatus: View {
         }
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .full
-        return "Last checked \(formatter.localizedString(for: date, relativeTo: .now))"
+        return "Last checked \(formatter.localizedString(for: date, relativeTo: max(.now, date)))"
     }
 
     private func statusLine(_ title: String, meta: String?) -> some View {
@@ -142,9 +146,9 @@ struct UpdateOfferBlock: View {
             .lineLimit(context == .macPopover ? 3 : 4)
             .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 16) {
+                // No default-action shortcut: Return in the popover must never start an update.
                 Button("Update") { updates.update() }
                     .buttonStyle(UpdatePrimaryButtonStyle(onAmber: true))
-                    .keyboardShortcut(.defaultAction)
                 if showsLater {
                     Button("Later") { updates.later() }
                         .buttonStyle(UpdateSecondaryButtonStyle(onAmber: true))
@@ -270,6 +274,8 @@ struct UpdateStepRow: View {
             Image(systemName: "checkmark.circle.fill").foregroundStyle(Brand.ink)
         case .failed:
             Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Brand.ink)
+        case .notApplicable:
+            Image(systemName: "minus.circle").foregroundStyle(Brand.inkSecondary)
         }
     }
 }
