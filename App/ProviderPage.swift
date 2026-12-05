@@ -12,50 +12,81 @@ struct ProviderPage: View {
     let onSelectWindow: (UsageWindow) -> Void
     let onCosts: () -> Void
 
+    /// Set while `FoldColumns` lays the page out beside the iPhone Duo's fold: the
+    /// parts then come out one by one, marked where the second column may start.
+    var splitsAtFold = false
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            if provider.sourceIsStale == true {
-                Label("Last saved from \(provider.sourceClientName ?? "client")", systemImage: "clock.arrow.circlepath")
+        if splitsAtFold {
+            parts
+        } else {
+            VStack(alignment: .leading, spacing: 24) {
+                parts
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var parts: some View {
+        if provider.sourceIsStale == true {
+            Label("Last saved from \(provider.sourceClientName ?? "client")", systemImage: "clock.arrow.circlepath")
+                .brandFont(.meta)
+                .foregroundStyle(Brand.ink)
+        }
+        if provider.isOK {
+            if provider.stale == true {
+                StaleNote(provider: provider)
                     .brandFont(.meta)
                     .foregroundStyle(Brand.ink)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            if provider.isOK {
-                if provider.stale == true {
-                    StaleNote(provider: provider)
-                        .brandFont(.meta)
-                        .foregroundStyle(Brand.ink)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if provider.windows.isEmpty {
-                    Text("No limits reported.")
-                        .brandFont(.body)
-                        .foregroundStyle(Brand.inkSecondary)
+            if provider.windows.isEmpty {
+                Text("No limits reported.")
+                    .brandFont(.body)
+                    .foregroundStyle(Brand.inkSecondary)
+            } else {
+                UsageGraphLegend()
+                if splitsAtFold {
+                    // The first graph stays under the legend; any later one may start the second column.
+                    ForEach(provider.windows) { window in
+                        let first = window.id == provider.windows.first?.id
+                        graph(window)
+                            .foldColumnSpacing(first ? nil : Self.graphSpacing)
+                            .foldColumnBreak(!first)
+                    }
                 } else {
-                    UsageGraphLegend()
-                    VStack(alignment: .leading, spacing: 32) {
+                    VStack(alignment: .leading, spacing: Self.graphSpacing) {
                         ForEach(provider.windows) { window in
-                            WindowGraph(provider: provider, window: window, mode: mode, now: now,
-                                        freshness: freshness) { onSelectWindow(window) }
+                            graph(window)
                         }
                     }
                 }
-                if let details = provider.details, !details.isEmpty {
-                    detailsList(details)
-                }
-            } else {
-                ProviderProblem(provider: provider)
             }
-            if hasCosts {
-                Button(action: onCosts) {
-                    HStack(spacing: 6) {
-                        Text("API costs and tokens")
-                        Image(systemName: "chevron.right").imageScale(.small)
-                    }
-                }
-                .buttonStyle(PlainActionStyle())
-                .accessibilityHint("Estimated cost at API rates, and token counts")
+            if let details = provider.details, !details.isEmpty {
+                detailsList(details)
+                    .foldColumnBreak()
             }
+        } else {
+            ProviderProblem(provider: provider)
         }
+        if hasCosts {
+            Button(action: onCosts) {
+                HStack(spacing: 6) {
+                    Text("API costs and tokens")
+                    Image(systemName: "chevron.right").imageScale(.small)
+                }
+            }
+            .buttonStyle(PlainActionStyle())
+            .accessibilityHint("Estimated cost at API rates, and token counts")
+            .foldColumnBreak()
+        }
+    }
+
+    private static let graphSpacing: CGFloat = 32
+
+    private func graph(_ window: UsageWindow) -> some View {
+        WindowGraph(provider: provider, window: window, mode: mode, now: now,
+                    freshness: freshness) { onSelectWindow(window) }
     }
 
     private var hasCosts: Bool {

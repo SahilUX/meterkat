@@ -55,54 +55,66 @@ struct DashboardView: View {
         }
     }
 
+    /// The page, in one column, or in two beside the iPhone Duo's fold while it's half-open.
     private func page(providers: [ProviderUsage], selected: ProviderUsage?, now: Date) -> some View {
-        VStack(alignment: .leading, spacing: 24) {
-            header(selected: selected, providers: providers, now: now)
-            if store.isDemo {
-                sampleLine
+        FoldColumns {
+            VStack(alignment: .leading, spacing: 24) {
+                sections(providers: providers, selected: selected, now: now, splitsAtFold: false)
             }
-            if store.snapshot != nil, store.lastError != nil, !store.isDemo {
-                OfflineNote(snapshotDate: store.snapshot?.generatedAt, now: now)
-            }
-            if let snapshot = store.snapshot {
-                if let notice = nextLimit(in: providers, now: now) {
-                    NextLimitNotice(notice: notice) {
-                        detail = WindowDetail(providerKey: notice.providerKey, windowID: notice.windowID)
-                    }
-                }
-                if let selected {
-                    ProviderPage(
-                        provider: selected,
-                        now: now,
-                        mode: store.settings.barMode,
-                        freshness: store.freshness(for: selected, now: now),
-                        onSelectWindow: { window in
-                            detail = WindowDetail(providerKey: selected.identityKey, windowID: window.id)
-                        },
-                        onCosts: { costs = CostSelection(providerKey: selected.identityKey) }
-                    )
-                } else {
-                    NoProvidersView(allOff: store.settings.enabledProviders.isEmpty)
-                }
-                footer(snapshot, now: now)
-            } else if store.settings.enabledProviders.isEmpty {
-                NoProvidersView(allOff: true)
-            } else if let error = store.lastError {
-                UnreachableNote(message: error)
-            } else {
-                HStack(spacing: 12) {
-                    ProgressView()
-                    Text("Connecting to your companion…")
-                        .brandFont(.body)
-                        .foregroundStyle(Brand.inkSecondary)
-                }
-                .padding(.top, 24)
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } columns: {
+            sections(providers: providers, selected: selected, now: now, splitsAtFold: true)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 24)
+    }
+
+    @ViewBuilder
+    private func sections(providers: [ProviderUsage], selected: ProviderUsage?, now: Date,
+                          splitsAtFold: Bool) -> some View {
+        header(selected: selected, providers: providers, now: now)
+        if store.isDemo {
+            sampleLine
+        }
+        if store.snapshot != nil, store.lastError != nil, !store.isDemo {
+            OfflineNote(snapshotDate: store.snapshot?.generatedAt, now: now)
+        }
+        if let snapshot = store.snapshot {
+            if let notice = nextLimit(in: providers, now: now) {
+                NextLimitNotice(notice: notice) {
+                    detail = WindowDetail(providerKey: notice.providerKey, windowID: notice.windowID)
+                }
+            }
+            if let selected {
+                ProviderPage(
+                    provider: selected,
+                    now: now,
+                    mode: store.settings.barMode,
+                    freshness: store.freshness(for: selected, now: now),
+                    onSelectWindow: { window in
+                        detail = WindowDetail(providerKey: selected.identityKey, windowID: window.id)
+                    },
+                    onCosts: { costs = CostSelection(providerKey: selected.identityKey) },
+                    splitsAtFold: splitsAtFold
+                )
+            } else {
+                NoProvidersView(allOff: store.settings.enabledProviders.isEmpty)
+            }
+            footer(snapshot, now: now)
+        } else if store.settings.enabledProviders.isEmpty {
+            NoProvidersView(allOff: true)
+        } else if let error = store.lastError {
+            UnreachableNote(message: error)
+        } else {
+            HStack(spacing: 12) {
+                ProgressView()
+                Text("Connecting to your companion…")
+                    .brandFont(.body)
+                    .foregroundStyle(Brand.inkSecondary)
+            }
+            .padding(.top, 24)
+        }
     }
 
     // MARK: Header
@@ -237,6 +249,7 @@ struct DashboardView: View {
                 }
                 MetaText(sourceText(snapshot))
             }
+            .foldColumnBreak()
         }
     }
 
