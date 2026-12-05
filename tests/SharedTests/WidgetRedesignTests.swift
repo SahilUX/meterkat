@@ -1,0 +1,141 @@
+import XCTest
+
+/// The words the 2026 widgets, Watch screens and complications draw.
+final class WidgetRedesignTests: XCTestCase {
+    private let now = referenceNow
+
+    private func in_(_ seconds: TimeInterval) -> Date { now.addingTimeInterval(seconds) }
+
+    // MARK: Widget text
+
+    func testValueSuffix() {
+        XCTAssertEqual(WidgetText.valueSuffix(.used), "used")
+        XCTAssertEqual(WidgetText.valueSuffix(.remaining), "left")
+    }
+
+    func testValueShowsOverTheLimitHonestlyAndRemainingNeverGoesNegative() {
+        let over = window(percent: 112, resetsAt: in_(3600))
+        XCTAssertEqual(WidgetText.value(over, mode: .used, at: now), "112%")
+        XCTAssertEqual(WidgetText.value(over, mode: .remaining, at: now), "0%")
+        let normal = window(percent: 42, resetsAt: in_(3600))
+        XCTAssertEqual(WidgetText.value(normal, mode: .used, at: now), "42%")
+        XCTAssertEqual(WidgetText.value(normal, mode: .remaining, at: now), "58%")
+    }
+
+    func testValueIsZeroOnceTheWindowHasReset() {
+        let reset = window(percent: 90, resetsAt: in_(-60))
+        XCTAssertEqual(WidgetText.value(reset, mode: .used, at: now), "0%")
+        XCTAssertEqual(WidgetText.value(reset, mode: .remaining, at: now), "100%")
+    }
+
+    func testWindowNamesAndProviderWindow() {
+        let weekly = window(id: "weekly", kind: "weekly", label: "Weekly", percent: 1, resetsAt: nil)
+        let fable = window(id: "weekly_fable", kind: "model", label: "Fable", percent: 1, resetsAt: nil)
+        let session = window(percent: 1, resetsAt: nil)
+        XCTAssertEqual(WidgetText.windowName(session, providerID: .claude), "5-hour limit")
+        XCTAssertEqual(WidgetText.windowName(weekly, providerID: .claude), "Weekly limit")
+        XCTAssertEqual(WidgetText.windowName(fable, providerID: .claude), "Fable weekly")
+        XCTAssertEqual(WidgetText.providerWindow(.claude, usage: nil, window: session), "Claude · 5-hour limit")
+    }
+
+    func testCacheAge() {
+        XCTAssertEqual(WidgetText.cacheAge(since: in_(-20), now: now), "Cached · just now")
+        XCTAssertEqual(WidgetText.cacheAge(since: in_(-12 * 60), now: now), "Cached · 12 min ago")
+        XCTAssertEqual(WidgetText.cacheAge(since: in_(-3 * 3600 - 10), now: now), "Cached · 3 hr ago")
+        XCTAssertEqual(WidgetText.cacheAge(since: in_(-3 * 86_400), now: now), "Cached · 3 d ago")
+        // A clock that ran backwards never prints a negative age.
+        XCTAssertEqual(WidgetText.cacheAge(since: in_(60), now: now), "Cached · just now")
+    }
+
+    func testResetOrCache() {
+        let resets = window(percent: 1, resetsAt: in_(2 * 3600 + 600))
+        let none = window(percent: 1, resetsAt: nil)
+        XCTAssertEqual(WidgetText.resetOrCache(resets, generatedAt: in_(-600), isStale: true, now: now), "Resets in 2h 10m")
+        XCTAssertEqual(WidgetText.resetOrCache(none, generatedAt: in_(-600), isStale: true, now: now), "Cached · 10 min ago")
+        XCTAssertEqual(WidgetText.resetOrCache(none, generatedAt: in_(-600), isStale: false, now: now), "No reset time")
+    }
+
+    func testLeadingIsTheMostUsedHeadlineWindow() throws {
+        let snapshot = UsageSnapshot(generatedAt: now, host: nil, companionVersion: nil, providers: [
+            provider(id: "claude", windows: [window(percent: 42, resetsAt: in_(3600))]),
+            provider(id: "openai", windows: [window(percent: 61, resetsAt: in_(3600)),
+                                             window(id: "weekly", kind: "weekly", label: "Weekly", percent: 99, resetsAt: in_(86_400))]),
+            provider(id: "gemini", windows: [])
+        ])
+        let lead = try XCTUnwrap(WidgetText.leading(snapshot: snapshot, settings: UsageSettings(), at: now))
+        XCTAssertEqual(lead.id, .openai)
+        // The headline is the session window, not the weekly one that is closer to its cap.
+        XCTAssertEqual(lead.window.id, "five_hour")
+    }
+
+    func testLeadingTieGoesToTheFirstAndSkipsTurnedOffProviders() throws {
+        let snapshot = UsageSnapshot(generatedAt: now, host: nil, companionVersion: nil, providers: [
+            provider(id: "claude", windows: [window(percent: 30, resetsAt: in_(3600))]),
+            provider(id: "openai", windows: [window(percent: 30, resetsAt: in_(3600))])
+        ])
+        XCTAssertEqual(WidgetText.leading(snapshot: snapshot, settings: UsageSettings(), at: now)?.id, .claude)
+        var settings = UsageSettings()
+        settings[.claude] = { var p = ProviderSettings(); p.enabled = false; return p }()
+        XCTAssertEqual(WidgetText.leading(snapshot: snapshot, settings: settings, at: now)?.id, .openai)
+        XCTAssertNil(WidgetText.leading(snapshot: nil, settings: UsageSettings(), at: now))
+    }
+
+    func testSpokenWidgetSummary() {
+        let weekly = window(id: "weekly", kind: "weekly", label: "Weekly", percent: 68, resetsAt: in_(3 * 86_400 + 5 * 3600))
+        let text = WidgetText.spoken(provider: "Claude", window: weekly, title: "Weekly limit", mode: .remaining,
+                                     generatedAt: in_(-600), isStale: true, now: now)
+        XCTAssertEqual(text, "Claude, weekly limit, 32 percent remaining, resets in 3 days, cached 10 minutes ago")
+    }
+
+    // MARK: Watch text
+
+    private func watchWindow(_ id: String = "five_hour", label: String = "5-hour", percent: Double = 42,
+                             resetsAt: Date? = nil) -> WatchWindow {
+        WatchWindow(id: id, label: label, percent: percent, resetsAt: resetsAt)
+    }
+
+    func testWatchStatus() {
+        XCTAssertEqual(WatchText.status(updatedAt: in_(-10), isSample: false, now: now), "Synced just now")
+        XCTAssertEqual(WatchText.status(updatedAt: in_(-4 * 60), isSample: false, now: now), "Synced 4 min ago")
+        XCTAssertEqual(WatchText.status(updatedAt: in_(-5 * 3600), isSample: false, now: now), "Synced 5 hr ago")
+        XCTAssertEqual(WatchText.status(updatedAt: in_(-2 * 86_400), isSample: false, now: now), "Synced 2 d ago")
+        XCTAssertEqual(WatchText.status(updatedAt: in_(-10), isSample: true, now: now), "Sample data")
+    }
+
+    func testWatchValueAndReset() {
+        XCTAssertEqual(WatchText.value(watchWindow(percent: 41.6), now: now), "42%")
+        XCTAssertEqual(WatchText.value(watchWindow(percent: 112), now: now), "112%")
+        XCTAssertEqual(WatchText.value(watchWindow(percent: 90, resetsAt: in_(-1)), now: now), "0%")
+        XCTAssertEqual(WatchText.resetLine(watchWindow(resetsAt: in_(2 * 3600 + 600)), now: now), "Resets in 2h 10m")
+        XCTAssertEqual(WatchText.resetLine(watchWindow(resetsAt: in_(-1)), now: now), "Reset")
+        XCTAssertEqual(WatchText.resetLine(watchWindow(), now: now), "No reset time")
+        XCTAssertEqual(WatchText.countdown(to: in_(3 * 86_400 + 4 * 3600), from: now), "3d 4h")
+        XCTAssertEqual(WatchText.countdown(to: in_(20), from: now), "1m")
+    }
+
+    func testWatchLabelsMatchTheWidgets() {
+        // The Watch can't link WidgetText, so a test keeps its short labels in step.
+        let ids: [(String, String, String)] = [("five_hour", "5-hour", "5h"), ("weekly", "Weekly", "Week"),
+                                               ("monthly", "Monthly", "Month"), ("daily", "Daily", "Day"),
+                                               ("key_limit", "Key credit limit", "Key limit")]
+        for (id, label, short) in ids {
+            let w = window(id: id, kind: WatchComplication.kind(ofWindow: id), label: label, percent: 1, resetsAt: nil)
+            XCTAssertEqual(WatchText.shortLabel(watchWindow(id, label: label)), short)
+            XCTAssertEqual(WatchText.shortLabel(watchWindow(id, label: label)), WidgetText.shortLabel(w))
+        }
+        XCTAssertEqual(WatchText.shortLabel(watchWindow("weekly_fable", label: "Fable")), "Fable")
+        XCTAssertEqual(WatchText.windowName(watchWindow("weekly_fable", label: "Fable")), "Fable weekly")
+        XCTAssertEqual(WatchText.windowName(watchWindow("daily_gemini-2.5-pro", label: "2.5 Pro")), "2.5 Pro daily")
+        XCTAssertEqual(WatchText.windowName(watchWindow("weekly", label: "Weekly")), "Weekly limit")
+    }
+
+    func testWatchSpokenSummary() {
+        let provider = WatchProvider(id: "claude", name: "Claude", status: "ok", windows: [])
+        let w = watchWindow(resetsAt: in_(2 * 3600 + 14 * 60))
+        XCTAssertEqual(WatchText.spokenSummary(provider: provider, window: w, now: now),
+                       "Claude, 5-hour limit, 42 percent used, resets in 2 hours 14 minutes")
+        let fable = watchWindow("weekly_fable", label: "Fable", percent: 7, resetsAt: in_(-1))
+        XCTAssertEqual(WatchText.spokenSummary(provider: provider, window: fable, now: now),
+                       "Claude, Fable weekly, 0 percent used, has reset")
+    }
+}

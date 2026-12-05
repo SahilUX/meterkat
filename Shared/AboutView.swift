@@ -15,9 +15,22 @@ struct AboutView: View {
     private static let source = URL(string: "https://github.com/SahilUX/meterkat")!
     private static let fontLicence = URL(string: "https://github.com/SahilUX/meterkat/blob/main/Shared/Fonts/OFL.txt")!
     private static let appLicence = URL(string: "https://github.com/SahilUX/meterkat/blob/main/LICENSE")!
-    #if os(macOS)
     private static let tip = URL(string: "https://pay.ziina.com/sahil")!
-    #endif
+
+    /// The tip row: Mac only, never in an iOS or watchOS build.
+    static let platformShowsTip: Bool = {
+        #if os(macOS)
+        true
+        #else
+        false
+        #endif
+    }()
+
+    /// Overridable so the visual proofs, which draw this on a Mac, show what the
+    /// watch shows: no tip row, the drawn gauge tile, a fixed version.
+    var showsTip = AboutView.platformShowsTip
+    var versionText = AboutView.versionText
+    var usesBundleIcon = true
 
     @ScaledMetric(relativeTo: .largeTitle) private var iconSize: CGFloat = 72
 
@@ -25,13 +38,13 @@ struct AboutView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 VStack(alignment: .leading, spacing: 12) {
-                    AppIconImage(size: iconSize)
+                    AppIconImage(size: iconSize, usesBundleIcon: usesBundleIcon)
                     Text("Meterkat")
                         .brandFont(.title)
                         .foregroundStyle(Brand.ink)
                         .accessibilityAddTraits(.isHeader)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(Self.versionText)
+                        Text(versionText)
                             .brandFont(.body)
                             .foregroundStyle(Brand.inkSecondary)
                         Text("Tracks your AI plan usage.")
@@ -52,9 +65,9 @@ struct AboutView: View {
                         AboutLink(title: "Meterkat, GNU AGPL 3.0", url: Self.appLicence, role: .meta)
                     }
                     AboutLink(title: "Source code on GitHub ↗\u{FE0E}", url: Self.source)
-                    #if os(macOS)
-                    AboutLink(title: "Leave a tip ↗\u{FE0E}", url: Self.tip)
-                    #endif
+                    if showsTip {
+                        AboutLink(title: "Leave a tip ↗\u{FE0E}", url: Self.tip)
+                    }
                 }
 
                 Text("Your provider sign-ins stay on the computer running the companion. Meterkat's apps only read usage numbers from it.")
@@ -63,9 +76,18 @@ struct AboutView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            #if os(watchOS)
+            // The watch face is narrow; the system supplies the top and bottom margins.
+            .padding(.horizontal, 4)
+            #else
             .padding(16)
+            #endif
         }
+        #if os(watchOS)
+        .containerBackground(Brand.ground, for: .navigation)
+        #else
         .background(Brand.ground)
+        #endif
     }
 
     /// "Version 2.7.0 (build 12)", from the bundle.
@@ -100,10 +122,11 @@ private struct AboutLink: View {
 /// The app's own icon, or the gauge symbol on amber when the bundle has none to load.
 private struct AppIconImage: View {
     let size: CGFloat
+    var usesBundleIcon = true
 
     var body: some View {
         Group {
-            if let image = Self.bundleIcon {
+            if usesBundleIcon, let image = Self.bundleIcon {
                 image
                     .resizable()
                     .interpolation(.high)

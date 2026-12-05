@@ -183,10 +183,13 @@ enum WatchComplication {
         WidgetText.countdown(window, at: date)
     }
 
-    /// What a screen reader says for a limit.
+    /// What a screen reader says for a limit: "Claude, weekly limit, 62 percent used,
+    /// resets in 3 days".
     static func spokenSummary(_ limit: WatchLimit, at date: Date) -> String {
-        let percent = UsageFormat.percent(limit.window.effectivePercent(at: date))
-        return "\(limit.shortName) \(WidgetText.shortLabel(limit.window)) \(percent) used, "
-            + UsageFormat.resetText(limit.window, now: date)
+        UsageGraphText.spokenSummary(
+            provider: limit.shortName,
+            window: WidgetText.windowName(limit.window, providerID: limit.provider.providerID),
+            usedPercent: limit.window.reportedPercent(at: date), mode: .used,
+            resetsAt: limit.window.resetsAt, updatedAt: nil, now: date)
     }
 }

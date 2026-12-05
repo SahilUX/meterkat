@@ -280,7 +280,7 @@ final class WatchComplicationTests: XCTestCase {
 
     func testSpokenSummary() throws {
         let limit = try XCTUnwrap(resolve(WatchLimitChoice(provider: .claude, slot: .weekly), usage()))
-        XCTAssertEqual(WatchComplication.spokenSummary(limit, at: now), "Claude Week 62% used, Resets in 3d 0h")
+        XCTAssertEqual(WatchComplication.spokenSummary(limit, at: now), "Claude, weekly limit, 62 percent used, resets in 3 days")
     }
 
     func testDemoDataGivesAnInterestingDefault() throws {
