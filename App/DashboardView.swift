@@ -143,7 +143,6 @@ struct DashboardView: View {
         return VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 ProviderLogo(providerID: provider.id)
-                    .foregroundStyle(Brand.ink)
                     .frame(width: headingLogoSize, height: headingLogoSize)
                     .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
                     .accessibilityHidden(true)

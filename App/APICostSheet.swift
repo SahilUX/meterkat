@@ -39,7 +39,6 @@ struct APICostSheet: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 6) {
                         ProviderLogo(providerID: provider.id)
-                            .foregroundStyle(Brand.ink)
                             .frame(width: 14, height: 14)
                             .accessibilityHidden(true)
                         Text(provider.name).brandFont(.label).foregroundStyle(Brand.ink)

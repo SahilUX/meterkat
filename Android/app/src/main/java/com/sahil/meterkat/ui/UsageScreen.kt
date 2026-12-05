@@ -118,7 +118,7 @@ fun ProviderSelector(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    ProviderGlyph(p.id, 24, if (chosen) colors.onAmber else colors.ink)
+                    ProviderGlyph(p.id, 24, if (chosen) colors.onAmber else Color.Unspecified)
                     if (p.hasProblem())
                         ProblemDot(
                             if (chosen) colors.amber else colors.ground,

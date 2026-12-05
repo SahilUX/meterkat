@@ -125,7 +125,7 @@ struct ProviderBarGlyph: View {
     private var hasProblem: Bool { !provider.isOK && !provider.isNoPlan }
 
     var body: some View {
-        ProviderLogo(providerID: provider.id)
+        ProviderLogo(providerID: provider.id, brandColored: !isSelected)
             // White on amber is forbidden, so the selected logo is the dark ink in both appearances.
             .foregroundStyle(isSelected ? Brand.onAmber : Brand.ink)
             .frame(width: size * 0.5, height: size * 0.5)

@@ -51,7 +51,6 @@ struct WindowDetailSheet: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     ProviderLogo(providerID: provider.id)
-                        .foregroundStyle(Brand.ink)
                         .frame(width: 16, height: 16)
                         .accessibilityHidden(true)
                     Text(provider.name)

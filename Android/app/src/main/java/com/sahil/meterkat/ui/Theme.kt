@@ -25,28 +25,14 @@ val Amber = Color(0xFFFFB000)
 /** Text and icons on amber. White on amber is forbidden. */
 val OnAmber = Color(0xFF111111)
 
-/**
- * Legacy provider tints. The 2026 design never colours text or graph lines with these; only the
- * home-screen widgets (a later phase) still read them.
- */
-fun providerColor(id: String): Color =
-    when (id) {
-        "claude" -> Color(0xFFD97757)
-        "openai" -> Color(0xFF10A37F)
-        "opencode" -> Color(0xFF5B82F5)
-        "openrouter" -> Color(0xFF9466F2)
-        "copilot" -> Color(0xFF8957E5)
-        "gemini" -> Color(0xFF1C69FF)
-        "cursor" -> Color(0xFF8C8C94)
-        "zai" -> Color(0xFF14B8A6)
-        "kimi" -> Color(0xFFF25959)
-        "minimax" -> Color(0xFF4D85FA)
-        "bailian" -> Color(0xFFF07833)
-        "deepseek" -> Color(0xFF336ED1)
-        "tokenharbor" -> Color(0xFFEC4899)
-        "antigravity" -> Color(0xFFEAB308)
-        else -> Color(0xFFD97757)
-    }
+/** Provider logos only. Text and graphs retain the Meterkat ink palette. */
+fun providerColor(id: String, dark: Boolean = false): Color =
+    Color(com.sahil.meterkat.brand.providerLogoArgb(id, dark))
+
+/** Compact approximation of the Google spark's blue/red gradient. */
+fun providerLogoColors(id: String, dark: Boolean): List<Color> =
+    if (id == "gemini") listOf(providerColor(id, dark), Color(0xFFEA4335))
+    else listOf(providerColor(id, dark))
 
 /**
  * The 2026 design tokens (`docs/design-system.md`). Material 3's scheme has no slot for some of

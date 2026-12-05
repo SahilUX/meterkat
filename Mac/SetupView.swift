@@ -326,7 +326,6 @@ struct ProviderSetupList: View {
         HStack(alignment: .top, spacing: 12) {
             ProviderLogo(providerID: provider.id)
                 .frame(width: 18, height: 18)
-                .foregroundStyle(Brand.ink)
                 .padding(.top, 1)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {

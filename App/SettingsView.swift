@@ -192,7 +192,6 @@ struct SettingsView: View {
             trailing: store.settings[provider].enabled ? nil : "Off"
         ) {
             ProviderLogo(providerID: provider.rawValue)
-                .foregroundStyle(Brand.ink)
         }
     }
 

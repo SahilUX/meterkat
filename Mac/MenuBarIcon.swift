@@ -193,8 +193,9 @@ enum MenuBarIcon {
         defer { context.restoreGState() }
         if options.dimmed { context.setAlpha(0.5) }
         var x: CGFloat = 0
+        let scheme: ColorScheme = NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
         for stack in stacks {
-            let color = (options.colored ? NSColor(UsageFormat.providerTint(stack.providerID)) : ink).cgColor
+            let color = (options.colored ? NSColor(UsageFormat.providerTint(stack.providerID, scheme: scheme)) : ink).cgColor
             if options.showLogos {
                 let rect = CGRect(x: x, y: (height - logoSize) / 2, width: logoSize, height: logoSize)
                 context.addPath(ProviderLogoShape(providerID: stack.providerID).path(in: rect).cgPath)

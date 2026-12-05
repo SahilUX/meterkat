@@ -173,8 +173,8 @@ class WatchUsageLogicTest {
 
     @Test fun providerTints() {
         assertEquals(0xFFD97757.toInt(), providerTint("claude"))
-        assertEquals(0xFF10A37F.toInt(), providerTint("openai"))
-        assertEquals(providerTint("claude"), providerTint("something-new"))
+        assertEquals(0xFFFFFFFF.toInt(), providerTint("openai"))
+        assertEquals(0xFFFFFFFF.toInt(), providerTint("something-new"))
     }
 
     // ---- tile ----
