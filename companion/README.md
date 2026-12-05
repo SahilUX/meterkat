@@ -156,7 +156,7 @@ Missing credentials report `not_signed_in` without any network call. A failed ke
 
 ### Untested providers
 
-Cursor, Z.ai, Kimi Code and Gemini CLI are untested: no tester has an account to check them against. Their parsers are built from other open-source trackers' readings of each provider's API, and their numbers may be wrong (a pool missing, a window labelled with the wrong length, or a percentage that doesn't match the provider's own page). Each of them has `"untested": true` in `/v1/usage`.
+Cursor, Z.ai, Kimi Code, Gemini CLI and Antigravity are untested: no tester has an account to check them against. Their parsers are built from other open-source trackers' readings of each provider's API, and their numbers may be wrong (a pool missing, a window labelled with the wrong length, or a percentage that doesn't match the provider's own page). Each of them has `"untested": true` in `/v1/usage`.
 
 If one of them looks wrong, or reports `status: "error"`, please open an issue at <https://github.com/SahilUX/meterkat/issues>. Include what the provider's own usage page shows and the line the companion logged for it, which names the response's top-level keys and never their values, for example `cursor: unrecognised usage response, top-level keys: [...]`. Don't paste tokens, API keys, cookies or the raw response.
 
