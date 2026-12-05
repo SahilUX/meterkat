@@ -43,7 +43,7 @@ if ! latest=$(gh api repos/SahilUX/meterkat/releases/latest --jq .tag_name 2>"$f
     fi
 fi
 if [[ -n $latest && $latest != "$tag" && $(printf '%s\n%s\n' "${latest#v}" "${tag#v}" | sort -V | tail -1) == "${latest#v}" ]]; then
-    gh release edit "$tag" --repo SahilUX/meterkat --prerelease=false
+    gh release edit "$tag" --repo SahilUX/meterkat --prerelease=false --latest=false
     echo "Left $latest as the latest release; $tag is older." >&2
 else
     gh release edit "$tag" --repo SahilUX/meterkat --prerelease=false --latest
