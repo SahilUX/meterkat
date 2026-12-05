@@ -427,7 +427,7 @@ struct WindowRow: View {
 
     @ViewBuilder
     private var rowContent: some View {
-        let percent = window.effectivePercent(at: now)
+        let percent = window.reportedPercent(at: now)
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(Self.title(for: window, providerID: providerID))
@@ -491,7 +491,7 @@ private struct UsageReadout: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text(UsageFormat.percent(mode.value(used: used)))
+            Text(UsageFormat.percent(max(mode.value(used: used), 0)))
                 .font(font.weight(.bold))
                 .monospacedDigit()
             Text(mode == .used ? "used" : "left")

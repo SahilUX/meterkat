@@ -227,6 +227,13 @@ final class UsageModelsTests: XCTestCase {
         XCTAssertFalse(window(percent: 42, resetsAt: nil).isReset(at: referenceNow))
     }
 
+    func testReportedPercentIsNotCappedAtTheLimit() {
+        let w = window(percent: 140, resetsAt: referenceNow)
+        XCTAssertEqual(w.reportedPercent(at: referenceNow.addingTimeInterval(-1)), 140)
+        XCTAssertEqual(w.reportedPercent(at: referenceNow), 0)
+        XCTAssertEqual(window(percent: -5, resetsAt: nil).reportedPercent(at: referenceNow), 0)
+    }
+
     func testWindowStart() {
         let resetsAt = referenceNow.addingTimeInterval(3_600)
         XCTAssertEqual(window(percent: 0, resetsAt: resetsAt).windowStart, resetsAt.addingTimeInterval(-18_000))

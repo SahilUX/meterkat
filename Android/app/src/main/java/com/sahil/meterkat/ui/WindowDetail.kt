@@ -41,7 +41,9 @@ fun WindowDetails(
     val points = series?.points.orEmpty()
     val projection = UsageOutlook.projection(provider, window, history, now)
     val used = window.effectivePercent(now)
-    val shown = if (prefs.remaining) 100 - used else used
+    // The readout shows over-limit usage; pace and budget keep the 0–100 value.
+    val reported = window.reportedPercent(now)
+    val shown = if (prefs.remaining) (100 - reported).coerceAtLeast(0.0) else reported
     val evenPace = window.elapsed(now)?.let { it * 100 }
     val delta = Pace.delta(used, window.elapsed(now))
     val status = Pace.status(used, window.elapsed(now))

@@ -139,7 +139,7 @@ fun UsageChart(
         ChartSummary.spoken(
             providerName,
             window.title,
-            if (remaining) 100 - used else used,
+            if (remaining) (100 - used).coerceAtLeast(0.0) else used,
             remaining,
             reset?.let { it.epochSecond - now.epochSecond },
             updatedAt?.let { (now.epochSecond - it.epochSecond).coerceAtLeast(0) },
@@ -210,7 +210,7 @@ fun UsageChart(
         val date = Instant.ofEpochSecond(time.toLong())
             .atZone(zone)
             .format(java.time.format.DateTimeFormatter.ofPattern("MMM d · h:mm a"))
-        return "$date · ${percent(if (remaining) 100 - value else value)} ${if (remaining) "left" else "used"}"
+        return "$date · ${percent(if (remaining) (100 - value).coerceAtLeast(0.0) else value)} ${if (remaining) "left" else "used"}"
     }
     fun inspect(x: Float, width: Float) {
         val right = 8.dp.value * density

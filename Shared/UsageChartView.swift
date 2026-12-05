@@ -278,7 +278,7 @@ struct UsageChartView: View {
     }
 
     private func inspectionLabel(time: Date, value: Double) -> some View {
-        Text("\(time.formatted(date: .abbreviated, time: .shortened)) · \(UsageFormat.percent(value)) \(mode == .used ? "used" : "left")")
+        Text("\(time.formatted(date: .abbreviated, time: .shortened)) · \(UsageFormat.percent(max(value, 0))) \(mode == .used ? "used" : "left")")
             .brandFont(.meta)
             .foregroundStyle(Brand.ink)
             .padding(.horizontal, 8)
