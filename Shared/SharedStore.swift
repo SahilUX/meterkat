@@ -344,13 +344,14 @@ enum BarMode: String, Codable, CaseIterable, Identifiable {
     func percentText(used: Double) -> String {
         switch self {
         case .used: return "\(UsageFormat.percent(used)) used"
-        case .remaining: return "\(UsageFormat.percent(100 - used)) left"
+        case .remaining: return "\(UsageFormat.percent(max(100 - used, 0))) left"
         }
     }
 
     /// The number alone, for tight spaces: 32 or 68.
+    /// Remaining never drops below 0, even when usage is over the limit.
     func value(used: Double) -> Double {
-        self == .used ? used : 100 - used
+        self == .used ? used : max(100 - used, 0)
     }
 }
 

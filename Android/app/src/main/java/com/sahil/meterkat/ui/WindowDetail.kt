@@ -113,7 +113,7 @@ fun WindowDetails(
         ) {
             val stats =
                 listOf(
-                    Stat("Used now", percent(used), MaterialTheme.colorScheme.onSurface),
+                    Stat("Used now", percent(reported), MaterialTheme.colorScheme.onSurface),
                     Stat("Even pace now", evenPace?.let(::percent) ?: "—", MaterialTheme.colorScheme.onSurface),
                     Stat(
                         "Current vs even pace",

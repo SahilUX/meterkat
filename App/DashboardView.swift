@@ -484,7 +484,7 @@ private struct ProjectionLabel: View {
 
 /// "68%" with a smaller "left" (or "used") after it.
 private struct UsageReadout: View {
-    /// Percent used, 0...100.
+    /// Percent used; can pass 100 when the provider reports usage over the limit.
     let used: Double
     let mode: BarMode
     var font: Font = .title
@@ -587,7 +587,7 @@ struct WindowDetailSheet: View {
                         .font(.subheadline.weight(.semibold))
                 }
                 .foregroundStyle(UsageFormat.providerTint(provider.id))
-                UsageReadout(used: window.effectivePercent(at: now), mode: mode, font: .largeTitle)
+                UsageReadout(used: window.reportedPercent(at: now), mode: mode, font: .largeTitle)
                 Text(UsageFormat.resetTextDetailed(window, now: now))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -605,7 +605,7 @@ struct WindowDetailSheet: View {
         let current = window.effectivePercent(at: now)
         return VStack(spacing: 0) {
             StatRow(title: mode == .used ? "Used now" : "Left now") {
-                Text(UsageFormat.percent(mode.value(used: current)))
+                Text(UsageFormat.percent(mode.value(used: window.reportedPercent(at: now))))
             }
             Divider()
             StatRow(title: "Even pace now") {
