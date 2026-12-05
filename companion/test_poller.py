@@ -49,6 +49,25 @@ class ExpiredTokenTests(unittest.TestCase):
         self.assertNotIn("stale", self.fetch(dict(self.good)))
 
 
+class BailianTransportTests(unittest.TestCase):
+    """Bailian goes through open_url, so its Bearer token never follows a redirect to another host."""
+
+    def fetch(self, side_effect):
+        cfg = {"access_token": "fake-token"}
+        with mock.patch.object(meterkat, "_bailian_credentials", return_value=(cfg, None)), \
+                mock.patch.object(meterkat, "open_url", side_effect=side_effect) as opened:
+            return meterkat.fetch_bailian_coding_plan(), opened
+
+    def test_uses_open_url_and_keeps_its_401_handling(self):
+        import urllib.error
+        refused = urllib.error.HTTPError("https://bailian.example.com", 401, "Unauthorized", {}, None)
+        result, opened = self.fetch(refused)
+        opened.assert_called_once()
+        self.assertEqual(opened.call_args.args[1], meterkat.HTTP_TIMEOUT)
+        self.assertEqual(result["status"], "error")
+        self.assertIn("bl auth login --console", result["error"])
+
+
 class NetworkErrorTests(unittest.TestCase):
     def test_dropped_connection_is_transient(self):
         for error in (http.client.RemoteDisconnected("Remote end closed connection without response"),

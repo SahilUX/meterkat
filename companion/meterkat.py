@@ -2123,8 +2123,6 @@ def parse_cursor_plan(usage, plan_info=None, sand=None):
 
 
 CURSOR_PROBE_TIMEOUT = 8  # seconds, for the dashboard API calls that may not answer for this account
-CURSOR_SOURCES = ("dashboard", "summary", "legacy")
-_cursor_last_source = [None]  # the source that last gave a reading, tried first next time (in-process)
 
 
 class _CursorCalls:
@@ -2189,61 +2187,60 @@ def fetch_cursor():
 
     calls = _CursorCalls()
     responses = {}
-    plan_info = sand = None
-    last = _cursor_last_source[0]
-    order = ([last] if last in CURSOR_SOURCES else []) + [src for src in CURSOR_SOURCES if src != last]
-    for source in order:
-        if source == "dashboard":
-            # Current plans. A network error or timeout on the first call skips the other two.
-            before = calls.transient
-            usage = responses["GetCurrentPeriodUsage"] = calls.get(
-                "GetCurrentPeriodUsage", CURSOR_DASHBOARD_URL + "GetCurrentPeriodUsage", bearer, {},
-                CURSOR_PROBE_TIMEOUT)
-            if not (usage is None and calls.transient is not before and calls.transient.http_code is None):
-                plan_info = responses["GetPlanInfo"] = calls.get(
-                    "GetPlanInfo", CURSOR_DASHBOARD_URL + "GetPlanInfo", bearer, {}, CURSOR_PROBE_TIMEOUT)
-                sand = responses["GetSandUsageStatus"] = calls.get(
-                    "GetSandUsageStatus", CURSOR_DASHBOARD_URL + "GetSandUsageStatus", bearer, {},
-                    CURSOR_PROBE_TIMEOUT)
-            parsed = parse_cursor_plan(usage, plan_info, sand)
-        elif source == "summary":
-            # The web dashboard's summary of the same pools.
-            summary = responses["usage-summary"] = calls.get("usage-summary", CURSOR_SUMMARY_URL, cookie)
-            parsed = parse_cursor_plan(summary, plan_info, sand)
-            if parsed and isinstance(summary, dict) and isinstance(summary.get("membershipType"), str) \
-                    and not plan:
-                plan = summary["membershipType"]
-        else:
-            # Older plans: request counts.
-            data = responses["usage"] = calls.get(
-                "usage", CURSOR_USAGE_URL + "?user=" + urllib.parse.quote(user_id, safe=""), cookie)
-            legacy = parse_cursor_usage(data) if data is not None else None
-            if legacy is None:
-                continue
-            _cursor_last_source[0] = source
-            stripe = calls.get("stripe", CURSOR_STRIPE_URL, cookie)  # optional: the plan name only
-            if isinstance(stripe, dict) and isinstance(stripe.get("membershipType"), str):
-                plan = stripe["membershipType"]
-            windows, details = legacy
-            if not windows:
-                return provider_result("cursor", name, status="no_plan", plan=plan, account=account,
-                                       error=CURSOR_NO_LIMIT, details=details)
-            return provider_result("cursor", name, plan=plan, account=account, windows=windows, details=details)
-        if parsed is not None:
-            _cursor_last_source[0] = source
-            windows, details, plan_name = parsed
-            return provider_result("cursor", name, plan=plan, account=account, windows=windows,
-                                   details=details, plan_name=plan_name)
 
-    # Nothing readable. A timeout, 5xx or rate limit gets the last good reading and the backoff.
-    if calls.transient is not None:
-        raise calls.transient
+    def log_shapes():
+        for what, response in responses.items():
+            if response is not None:
+                once_key = "cursor" if what == "usage" else "cursor:" + what
+                log_shape_once("cursor", what + " response", response, once_key=once_key)
+
+    def raise_transient():
+        # A timeout, 5xx or rate limit gets the poller's last good reading and backoff, not an older source.
+        if calls.transient is not None:
+            log_shapes()
+            raise calls.transient
+
+    # 1. Current plans: the dashboard API. A transient failure anywhere here is raised, with no fallback.
+    usage = responses["GetCurrentPeriodUsage"] = calls.get(
+        "GetCurrentPeriodUsage", CURSOR_DASHBOARD_URL + "GetCurrentPeriodUsage", bearer, {}, CURSOR_PROBE_TIMEOUT)
+    raise_transient()
+    plan_info = responses["GetPlanInfo"] = calls.get(
+        "GetPlanInfo", CURSOR_DASHBOARD_URL + "GetPlanInfo", bearer, {}, CURSOR_PROBE_TIMEOUT)
+    sand = responses["GetSandUsageStatus"] = calls.get(
+        "GetSandUsageStatus", CURSOR_DASHBOARD_URL + "GetSandUsageStatus", bearer, {}, CURSOR_PROBE_TIMEOUT)
+    raise_transient()
+    parsed = parse_cursor_plan(usage, plan_info, sand)
+
+    # 2. The web dashboard's summary of the same pools, when the dashboard API refused or wasn't recognised.
+    if parsed is None:
+        summary = responses["usage-summary"] = calls.get("usage-summary", CURSOR_SUMMARY_URL, cookie)
+        parsed = parse_cursor_plan(summary, plan_info, sand)
+        if parsed and isinstance(summary, dict) and isinstance(summary.get("membershipType"), str) and not plan:
+            plan = summary["membershipType"]
+    if parsed is not None:
+        windows, details, plan_name = parsed
+        return provider_result("cursor", name, plan=plan, account=account, windows=windows,
+                               details=details, plan_name=plan_name)
+
+    # 3. Older plans: request counts. Not after a transient failure, which could hide a current reading.
+    raise_transient()
+    data = responses["usage"] = calls.get(
+        "usage", CURSOR_USAGE_URL + "?user=" + urllib.parse.quote(user_id, safe=""), cookie)
+    raise_transient()
+    legacy = parse_cursor_usage(data) if data is not None else None
+    if legacy is not None:
+        stripe = _CursorCalls().get("stripe", CURSOR_STRIPE_URL, cookie)  # optional: the plan name only
+        if isinstance(stripe, dict) and isinstance(stripe.get("membershipType"), str):
+            plan = stripe["membershipType"]
+        windows, details = legacy
+        if not windows:
+            return provider_result("cursor", name, status="no_plan", plan=plan, account=account,
+                                   error=CURSOR_NO_LIMIT, details=details)
+        return provider_result("cursor", name, plan=plan, account=account, windows=windows, details=details)
+
     if calls.rejected is not None and all(r is None for r in responses.values()):
         raise calls.rejected
-    for what, response in responses.items():
-        if response is not None:
-            once_key = "cursor" if what == "usage" else "cursor:" + what
-            log_shape_once("cursor", what + " response", response, once_key=once_key)
+    log_shapes()
     return provider_result("cursor", name, status="error", plan=plan, account=account, error=CURSOR_UNSUPPORTED)
 
 
@@ -2288,31 +2285,22 @@ def _finite_number(value):
     return number if number is not None and math.isfinite(number) else None
 
 
-def _zai_window_seconds(item, resets):
-    """The entry's window length: from unit/number when the unit is known, else from how far off its reset is."""
+def _zai_window_seconds(item):
+    """The entry's window length from its explicit unit and number, or None when the unit is unknown.
+    The time left before a reset is never used: it drifts through the window."""
     unit, number = _finite_number(item.get("unit")), _finite_number(item.get("number"))
-    if unit is not None and int(unit) in ZAI_UNIT_SECONDS:
-        if int(unit) == 5:
-            return month_before_seconds(resets) or ONE_MONTH
-        seconds = ZAI_UNIT_SECONDS[int(unit)] * (number if number and number > 0 else 1)
-        return int(min(seconds, MAX_WINDOW_SECONDS))
-    if resets:
-        left = (datetime.strptime(resets, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-                - datetime.now(timezone.utc)).total_seconds()
-        if left <= 6 * 3600:
-            return FIVE_HOURS
-        if left <= 8 * ONE_DAY:
-            return ONE_WEEK
-        return month_before_seconds(resets) or ONE_MONTH
-    return None
+    if unit is None or int(unit) not in ZAI_UNIT_SECONDS:
+        return None
+    return int(min(ZAI_UNIT_SECONDS[int(unit)] * (number if number and number > 0 else 1), MAX_WINDOW_SECONDS))
 
 
 def parse_zai(payload):
     """(windows, details, plan) from the quota/limit response, or None if no limit is readable.
     Accepts {"data": {"limits": [...]}} (with code/success envelope keys) or {"limits": [...]}.
-    Every entry is kept, classed by its window length: up to 6 hours is the 5-hour window, up to
-    8 days weekly, longer monthly. TIME_LIMIT, the monthly MCP tool-call allowance, always has the id
-    `monthly`; another monthly entry gets one such as `monthly_credits`."""
+    Every entry is kept, classed by the length its unit and number give: up to 6 hours is the 5-hour
+    window, exactly a week weekly, a month (unit 5) `monthly_credits` or similar. TIME_LIMIT, the monthly
+    MCP tool-call allowance, always has the id `monthly`. With an unknown unit, TOKENS_LIMIT is the
+    5-hour window (as before) and any other type gets `zai_<type>` (kind `model`, no length)."""
     data = payload.get("data") if isinstance(payload, dict) and isinstance(payload.get("data"), dict) else payload
     limits = data.get("limits") if isinstance(data, dict) else None
     if not isinstance(limits, list):
@@ -2341,17 +2329,25 @@ def parse_zai(payload):
     seen = set()
     for kind, total, current, pct, resets, item, index in entries:
         unit_word = "credits" if kind == "CREDIT_LIMIT" else ("tokens" if kind == "TOKENS_LIMIT" else None)
-        secs = _zai_window_seconds(item, resets)
+        secs = _zai_window_seconds(item)
+        type_label = (unit_word or (kind or "limit").replace("_", " ").lower()).capitalize()
         if kind == "TIME_LIMIT":
             wid, wkind, label, noun = "monthly", "monthly", "MCP tool calls", "MCP tool calls"
             secs = month_before_seconds(resets) or ONE_MONTH
-        elif secs is None or secs <= 6 * 3600:
+        elif secs is None:
+            if kind == "TOKENS_LIMIT":
+                wid, wkind, label, noun, secs = "five_hour", "session", "5-hour", "5-hour", FIVE_HOURS
+            else:
+                wid, wkind, label, noun = "zai_" + slug(kind or "limit"), "model", type_label, type_label
+        elif secs <= 6 * 3600:
             wid, wkind, label, noun = "five_hour", "session", "5-hour", "5-hour"
-            secs = secs or FIVE_HOURS
-        elif secs <= 8 * ONE_DAY:
+        elif secs == ONE_WEEK:
             wid, wkind, label, noun = "weekly", "weekly", "Weekly", "Weekly"
-        else:
+        elif secs == ONE_MONTH:
             wid, wkind, label, noun = "monthly_" + (unit_word or slug(kind or "limit")), "monthly", "Monthly", "Monthly"
+            secs = month_before_seconds(resets) or ONE_MONTH
+        else:
+            wid, wkind, label, noun = "zai_" + slug(kind or "limit"), "model", type_label, type_label
         if wid in seen:  # a second entry for the same window: keep it under its own id
             wid = "%s_%s" % (wid, slug(kind or "limit"))
             if wid in seen:
@@ -2361,6 +2357,8 @@ def parse_zai(payload):
         if total and current is not None:
             if kind == "TIME_LIMIT":
                 detail = (noun, "%d of %d used" % (current, total))
+            elif wkind == "model":
+                detail = (noun, "{:,.0f} of {:,.0f} used".format(current, total))
             else:
                 detail = ("%s %s" % (noun, unit_word or "usage"), "{:,.0f} of {:,.0f} used".format(current, total))
         placed.append((index, make_window(wid, wkind, label, pct, resets, secs), detail))
@@ -2551,15 +2549,6 @@ def _kimi_reset(item):
     return normalize_time(first_value(item, "resetTime", "reset_time", "resetAt", "reset_at"))
 
 
-def _kimi_reset_beyond_week(resets):
-    """True when `resets` is more than 8 days away: a monthly pool, not the weekly one."""
-    if not resets:
-        return False
-    left = (datetime.strptime(resets, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-            - datetime.now(timezone.utc)).total_seconds()
-    return left > 8 * ONE_DAY
-
-
 def parse_kimi(payload):
     """Parse Kimi Code's usage response. Shapes (UNTESTED; read 2026-12-05 from
     https://github.com/steipete/CodexBar docs/kimi.md and Sources/CodexBarCore/Providers/Kimi/KimiModels.swift,
@@ -2568,10 +2557,10 @@ def parse_kimi(payload):
       reset_time}: `five_hour`, `weekly` and `monthly`. limit_month_code is Kimi Code's share of the
       monthly total, not its own limit, so it isn't shown. The plans from about late September 2026
       (Go/Plus/Pro/Max/Ultra) reportedly have the monthly pool and no weekly one.
-    - older: top-level `usage` {limit, used, remaining, resetTime}, the weekly quota. It becomes `monthly`
-      only when its name says so or its reset is more than 8 days away. `limits[]`
-      [{window: {duration, timeUnit: "TIME_UNIT_MINUTE"}, detail: {...}}]: up to 6 hours is `five_hour`,
-      a longer one `kimi_<name>` (kind `model`), as before."""
+    - older: top-level `usage` {limit, used, remaining, resetTime}, the weekly quota; `monthly` only when
+      its name says month. `limits[]` [{window: {duration, timeUnit: "TIME_UNIT_MINUTE"}, detail: {...}}]:
+      up to 5 hours is `five_hour`, a longer one `kimi_<name>` (kind `model`), as before.
+    A window's period never comes from the time left before its reset."""
     if not isinstance(payload, dict):
         return None
     windows, seen = [], set()
@@ -2599,8 +2588,7 @@ def parse_kimi(payload):
         if pct is not None:
             resets = _kimi_reset(usage)
             name = str(usage.get("name") or "").strip()
-            monthly = "month" in name.lower() or ("week" not in name.lower() and _kimi_reset_beyond_week(resets))
-            if monthly:
+            if "month" in name.lower():
                 add("monthly", "monthly", name or "Monthly", pct, resets, month_before_seconds(resets) or ONE_MONTH)
             else:
                 add("weekly", "weekly", name or "Weekly", pct, resets, ONE_WEEK)
@@ -2624,19 +2612,13 @@ def parse_kimi(payload):
                 seconds = duration * 3600
             elif "DAY" in time_unit:
                 seconds = duration * ONE_DAY
-            elif "WEEK" in time_unit:
-                seconds = duration * ONE_WEEK
-            elif "MONTH" in time_unit:
-                seconds = duration * ONE_MONTH
             else:
                 seconds = duration
             seconds = min(seconds, MAX_WINDOW_SECONDS)
             label = str(item.get("name") or item.get("title") or detail.get("name") or
-                        ("5-hour" if seconds <= 6 * 3600 else "Usage"))
-            if seconds <= 6 * 3600:
-                wid, kind = "five_hour", "session"
-            else:
-                wid, kind = "kimi_" + slug(label), "model"
+                        ("5-hour" if seconds <= FIVE_HOURS else "Usage"))
+            kind = "session" if seconds <= FIVE_HOURS else "model"
+            wid = "five_hour" if seconds <= FIVE_HOURS else "kimi_" + slug(label)
             add(wid, kind, label, pct, _kimi_reset(detail), seconds)
     return windows or None
 
@@ -2847,7 +2829,7 @@ def fetch_bailian_coding_plan():
                "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "meterkat/" + VERSION}
     try:
         request = urllib.request.Request(url, data=body, headers=headers, method="POST")
-        with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT, context=SSL_CONTEXT) as response:
+        with open_url(request, HTTP_TIMEOUT) as response:
             payload = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as error:
         if error.code in (401, 403):

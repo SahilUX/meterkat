@@ -12,7 +12,6 @@ SEALED = "cursor-safe-storage:v1:" + base64.b64encode(b"fake-sealed-bytes").deco
 
 
 def reset_cursor_state():
-    meterkat._cursor_last_source[0] = None
     meterkat._shapes_logged.difference_update({k for k in meterkat._shapes_logged if k.startswith("cursor")})
 
 
@@ -108,8 +107,8 @@ class CursorCurrentPlanTests(unittest.TestCase):
         self.log = mock.patch.object(meterkat, "log").start()
         self.addCleanup(mock.patch.stopall)
 
-    def fetch(self, responses):
-        calls = []
+    def fetch(self, responses, calls=None):
+        calls = [] if calls is None else calls
 
         def http(url, headers, *_, timeout=None, **__):
             calls.append(url)
@@ -238,27 +237,79 @@ class CursorCurrentPlanTests(unittest.TestCase):
             self.fetch({"GetCurrentPeriodUsage": limited, "usage-summary": limited, "?user=user_fake": limited})
         self.assertTrue(caught.exception.rate_limited)
 
-    def test_network_error_on_first_dashboard_call_skips_the_others(self):
+    def test_network_error_on_first_dashboard_call_raises_without_fallback(self):
         down = meterkat.ProviderError("Network error: unreachable", transient=True)
         legacy = {"gpt-4": {"numRequests": 1, "maxRequestUsage": 10}}
-        result, calls, _ = self.fetch({"GetCurrentPeriodUsage": down, "?user=user_fake": legacy})
-        self.assertEqual(result["status"], "ok")
-        self.assertFalse(any(url.endswith(("GetPlanInfo", "GetSandUsageStatus")) for url in calls))
+        calls = []
+        with self.assertRaises(meterkat.ProviderError) as caught:
+            self.fetch({"GetCurrentPeriodUsage": down, "?user=user_fake": legacy}, calls)
+        self.assertIs(caught.exception, down)
+        self.assertEqual(len(calls), 1)  # no other dashboard call, no summary, no request counts
         self.assertEqual(self.timeouts["GetCurrentPeriodUsage"], meterkat.CURSOR_PROBE_TIMEOUT)
+
+    def test_transient_on_later_dashboard_call_raises_without_fallback(self):
+        busy = meterkat.ProviderError("HTTP 503 from fake", transient=True, http_code=503)
+        legacy = {"gpt-4": {"numRequests": 1, "maxRequestUsage": 10}}
+        calls = []
+        with self.assertRaises(meterkat.ProviderError) as caught:
+            self.fetch({"GetCurrentPeriodUsage": {"planUsage": {"autoPercentUsed": 1.0}},
+                        "GetSandUsageStatus": busy, "?user=user_fake": legacy}, calls)
+        self.assertIs(caught.exception, busy)
+        self.assertFalse(any("cursor.com" in url for url in calls))
+
+    def test_transient_summary_doesnt_let_request_counts_replace_last_good(self):
+        busy = meterkat.ProviderError("HTTP 502 from fake", transient=True, http_code=502)
+        legacy = {"gpt-4": {"numRequests": 1, "maxRequestUsage": 10}}
+        calls = []
+        with self.assertRaises(meterkat.ProviderError) as caught:
+            self.fetch({"usage-summary": busy, "?user=user_fake": legacy}, calls)
+        self.assertIs(caught.exception, busy)
+        self.assertFalse(any(url.endswith("?user=user_fake") for url in calls))
+
+    def test_transient_request_counts_call_is_raised(self):
+        busy = meterkat.ProviderError("Timed out", transient=True)
+        with self.assertRaises(meterkat.ProviderError) as caught:
+            self.fetch({"?user=user_fake": busy})
+        self.assertIs(caught.exception, busy)
+
+    def test_refused_dashboard_falls_back(self):
+        refused = meterkat.ProviderError("rejected", http_code=401)
+        legacy = {"gpt-4": {"numRequests": 1, "maxRequestUsage": 10}}
+        result, calls, _ = self.fetch({"GetCurrentPeriodUsage": refused, "GetPlanInfo": refused,
+                                       "GetSandUsageStatus": refused, "?user=user_fake": legacy})
+        self.assertEqual(result["status"], "ok")
+        self.assertTrue(any(url.endswith("usage-summary") for url in calls))
+
+    def test_shapes_are_logged_before_a_transient_is_raised(self):
+        busy = meterkat.ProviderError("HTTP 500 from fake", transient=True, http_code=500)
+        with tempfile.TemporaryDirectory() as folder:
+            path = make_db(folder, FAKE_TOKEN)
+
+            def http(url, *_, **__):
+                if url.endswith("GetCurrentPeriodUsage"):
+                    return {"somethingNew": {}}
+                raise busy
+            with mock.patch.object(meterkat, "cursor_state_db", return_value=path), \
+                    mock.patch.object(meterkat, "http_get_json", side_effect=http), \
+                    mock.patch.object(meterkat, "log_shape_once") as logged:
+                with self.assertRaises(meterkat.ProviderError):
+                    meterkat.fetch_cursor()
+        self.assertIn("GetCurrentPeriodUsage response", [c.args[1] for c in logged.call_args_list])
+
+    def test_billing_period_comes_from_start_and_end_only(self):
+        # A 7-day cycle is weekly and a month-long one monthly, however much of it is left.
+        week = {"billingCycleStart": "1764547200000", "billingCycleEnd": "1765152000000",
+                "planUsage": {"totalPercentUsed": 10.0}}
+        result, _, _ = self.fetch({"GetCurrentPeriodUsage": week})
+        self.assertEqual([w["id"] for w in result["windows"]], ["weekly"])
+        no_cycle = {"planUsage": {"totalPercentUsed": 10.0}}
+        result, _, _ = self.fetch({"GetCurrentPeriodUsage": no_cycle})
+        self.assertEqual([w["id"] for w in result["windows"]], ["monthly"])
 
     def test_dashboard_probes_use_short_timeout(self):
         self.fetch({"GetCurrentPeriodUsage": {"planUsage": {"autoPercentUsed": 1.0}}})
         for endpoint in ("GetCurrentPeriodUsage", "GetPlanInfo", "GetSandUsageStatus"):
             self.assertEqual(self.timeouts[endpoint], 8)
-
-    def test_last_working_source_is_tried_first(self):
-        legacy = {"gpt-4": {"numRequests": 1, "maxRequestUsage": 10}}
-        self.fetch({"?user=user_fake": legacy})
-        self.assertEqual(meterkat._cursor_last_source[0], "legacy")
-        result, calls, _ = self.fetch({"?user=user_fake": legacy})
-        self.assertTrue(calls[0].endswith("?user=user_fake"))
-        self.assertFalse(any("api2.cursor.sh" in url for url in calls))
-        self.assertEqual(result["status"], "ok")
 
     def test_failed_endpoint_logs_its_http_code_once(self):
         usage = {"planUsage": {"autoPercentUsed": 1.0}}

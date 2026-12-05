@@ -56,18 +56,23 @@ class ZaiTests(unittest.TestCase):
         self.assertEqual(w["five_hour"]["percent"], 1.0)
         self.assertEqual(w["weekly"]["percent"], 24.0)
 
-    def test_unknown_unit_classed_by_reset(self):
+    def test_unknown_unit_never_classed_by_reset(self):
         payload = {"limits": [
-            {"type": "CREDIT_LIMIT", "percentage": 10, "nextResetTime": ms_from_now(2 * 3600)},
-            {"type": "CREDIT_LIMIT", "percentage": 20, "nextResetTime": ms_from_now(5 * 86400)},
+            {"type": "TOKENS_LIMIT", "percentage": 10, "nextResetTime": ms_from_now(5 * 86400)},
+            {"type": "CREDIT_LIMIT", "percentage": 20, "nextResetTime": ms_from_now(2 * 3600)},
             {"type": "CREDIT_LIMIT", "unit": 9, "percentage": 30, "nextResetTime": ms_from_now(25 * 86400)},
         ]}
         windows, _, _ = meterkat.parse_zai(payload)
-        w = by_id(windows)
-        self.assertEqual(w["five_hour"]["percent"], 10.0)
-        self.assertEqual(w["weekly"]["percent"], 20.0)
-        self.assertEqual((w["monthly_credits"]["kind"], w["monthly_credits"]["label"],
-                          w["monthly_credits"]["percent"]), ("monthly", "Monthly", 30.0))
+        self.assertEqual([(w["id"], w["kind"], w["windowSeconds"]) for w in windows],
+                         [("five_hour", "session", 18000), ("zai_credit_limit", "model", None),
+                          ("zai_credit_limit_credit_limit", "model", None)])
+        self.assertEqual(windows[1]["label"], "Credits")
+
+    def test_unusual_explicit_length_is_a_model_window(self):
+        payload = {"limits": [{"type": "CREDIT_LIMIT", "unit": 3, "number": 24, "percentage": 5}]}
+        windows, _, _ = meterkat.parse_zai(payload)
+        self.assertEqual((windows[0]["id"], windows[0]["kind"], windows[0]["windowSeconds"]),
+                         ("zai_credit_limit", "model", 86400))
 
     def test_second_entry_for_same_window_kept(self):
         payload = {"limits": [
@@ -157,22 +162,28 @@ class KimiTests(unittest.TestCase):
         self.assertEqual(w["five_hour"]["percent"], 25.0)
         self.assertEqual(w["five_hour"]["resetsAt"], "2026-01-06T13:33:02Z")
 
-    def test_top_level_usage_with_month_away_reset_is_monthly(self):
-        payload = {"usage": {"limit": 100, "used": 10, "resetTime": iso_from_now(20 * 86400)}}
-        w = by_id(meterkat.parse_kimi(payload))
-        self.assertEqual(list(w), ["monthly"])
-        self.assertEqual(w["monthly"]["kind"], "monthly")
-
     def test_named_monthly_usage(self):
         payload = {"usage": {"name": "Monthly quota", "limit": 100, "remaining": 60}}
         w = by_id(meterkat.parse_kimi(payload))
         self.assertEqual((w["monthly"]["label"], w["monthly"]["percent"]), ("Monthly quota", 40.0))
 
-    def test_unnamed_usage_stays_weekly_unless_reset_is_far(self):
-        for seconds, wid in ((3 * 3600, "weekly"), (6 * 86400, "weekly"), (20 * 86400, "monthly")):
+    def test_unnamed_usage_is_always_weekly(self):
+        for seconds in (3 * 3600, 6 * 86400, 20 * 86400):
             payload = {"usage": {"limit": 100, "used": 10, "resetTime": iso_from_now(seconds)}}
-            self.assertEqual([w["id"] for w in meterkat.parse_kimi(payload)], [wid])
+            self.assertEqual([w["id"] for w in meterkat.parse_kimi(payload)], ["weekly"])
         self.assertEqual([w["id"] for w in meterkat.parse_kimi({"usage": {"limit": 100, "used": 10}})], ["weekly"])
+
+    def test_limits_keep_mains_five_hour_cutoff(self):
+        # Up to exactly 5 hours is five_hour; 6 hours is a model window, as on main.
+        payload = {"limits": [
+            {"window": {"duration": 6, "timeUnit": "TIME_UNIT_HOUR"}, "detail": {"limit": 10, "used": 1}},
+            {"window": {"duration": 5, "timeUnit": "TIME_UNIT_HOUR"}, "detail": {"limit": 10, "used": 2}},
+            {"detail": {"limit": 10, "used": 3, "resetTime": iso_from_now(20 * 86400)}},
+        ]}
+        w = by_id(meterkat.parse_kimi(payload))
+        self.assertEqual(set(w), {"kimi_usage", "five_hour"})
+        self.assertEqual((w["kimi_usage"]["kind"], w["kimi_usage"]["label"]), ("model", "Usage"))
+        self.assertEqual((w["five_hour"]["kind"], w["five_hour"]["percent"]), ("session", 20.0))
 
     def test_long_limits_entries_keep_their_old_id(self):
         payload = {"limits": [
