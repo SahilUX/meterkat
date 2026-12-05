@@ -38,6 +38,7 @@ struct UsageChartView: View {
 
     @State private var selectedElapsed: Double?
     @Environment(\.brandContext) private var context
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         let state = self.state
@@ -314,9 +315,11 @@ struct UsageChartView: View {
     private func xAxisValues(_ plot: Plot) -> [Double] {
         let fraction = plot.nowX / plot.length
         var values: [Double] = []
-        if fraction > 0.28 { values.append(0) }
+        // At accessibility sizes only "Now" fits; the reset line says when it resets.
+        let edges = !dynamicTypeSize.isAccessibilitySize
+        if edges, fraction > 0.28 { values.append(0) }
         values.append(plot.nowX)
-        if fraction < 0.72 { values.append(plot.length) }
+        if edges, fraction < 0.72 { values.append(plot.length) }
         return values
     }
 
@@ -353,12 +356,16 @@ struct UsageChartView: View {
     private var title: String { window.displayTitle(providerID: providerID) }
 
     private var header: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        // At accessibility sizes the name and the value stack, so neither is squeezed.
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+        return layout {
             Text(title)
                 .brandFont(.section)
                 .foregroundStyle(Brand.ink)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
+            if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 8) }
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(UsageFormat.percent(max(plotted(used: currentUsed), 0)))
                     .brandFont(.number)

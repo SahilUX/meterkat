@@ -9,27 +9,24 @@ struct ProviderSettingsView: View {
     @ScaledMetric(relativeTo: .title3) private var logoSize: CGFloat = 32
 
     private var settings: ProviderSettings { store.settings[provider] }
-    private var tint: Color { UsageFormat.providerTint(provider.rawValue) }
 
     var body: some View {
-        Form {
-            Section {
+        List {
+            BrandSection {
                 header
             }
 
             if let usage = store.snapshot?.provider(provider), usage.isNoPlan || usage.status == "not_signed_in" {
-                Section {
-                    Label(usage.error ?? provider.statusSummary(in: store.snapshot), systemImage: usage.isNoPlan ? "info.circle" : "person.crop.circle.badge.questionmark")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                BrandSection {
+                    Label(usage.error ?? provider.statusSummary(in: store.snapshot),
+                          systemImage: usage.isNoPlan ? "info.circle" : "person.crop.circle.badge.questionmark")
+                        .brandFont(.body)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
-            Section {
+            BrandSection(footer: "Hidden from the app, widgets and alerts when off.") {
                 Toggle("Show \(provider.displayName)", isOn: store.binding(provider, \.enabled).animation())
-            } footer: {
-                Text("Hidden from the dashboard, widgets and alerts when off.")
             }
 
             if settings.enabled {
@@ -37,7 +34,7 @@ struct ProviderSettingsView: View {
                 resetSection
             }
         }
-        .tint(tint)
+        .brandList()
         .navigationTitle(provider.displayName)
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -46,18 +43,14 @@ struct ProviderSettingsView: View {
     private var header: some View {
         HStack(spacing: 14) {
             ProviderLogo(providerID: provider.rawValue)
-                .foregroundStyle(tint)
+                .foregroundStyle(Brand.ink)
                 .frame(width: logoSize, height: logoSize)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 8) {
-                    Text(provider.displayName)
-                        .font(.title3.weight(.semibold))
-                    if store.snapshot?.provider(provider)?.isUntested == true { UntestedBadge() }
-                }
-                Text(provider.statusSummary(in: store.snapshot))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                Text(provider.displayName)
+                    .brandFont(.section)
+                    .foregroundStyle(Brand.ink)
+                MetaText(headerMeta)
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -66,30 +59,27 @@ struct ProviderSettingsView: View {
         .accessibilityElement(children: .combine)
     }
 
+    private var headerMeta: String {
+        let summary = provider.statusSummary(in: store.snapshot)
+        return store.snapshot?.provider(provider)?.isUntested == true ? "\(summary) · Untested" : summary
+    }
+
     private var limitSection: some View {
-        Section {
+        BrandSection("Limit alert", footer: "Applies to each of \(provider.displayName)'s limits, once per reset cycle.") {
             Toggle("Alert when nearing the limit", isOn: store.binding(provider, \.limitAlerts).animation())
             ThresholdSlider(value: settings.limitThreshold, mode: store.settings.barMode) { threshold in
                 store.updateSettings(for: provider) { $0.limitThreshold = threshold }
             }
             .disabled(!settings.limitAlerts)
             .opacity(settings.limitAlerts ? 1 : 0.4)
-        } header: {
-            Text("Limit alert")
-        } footer: {
-            Text("Applies to each of \(provider.displayName)'s limits, once per reset cycle.")
         }
     }
 
     private var resetSection: some View {
-        Section {
+        BrandSection("Reset alerts", footer: "A notification when a limit you've used refreshes.") {
             ForEach(provider.resetAlertOptions(in: store.snapshot)) { option in
                 Toggle(option.title, isOn: store.resetBinding(provider, option.windowID))
             }
-        } header: {
-            Text("Reset alerts")
-        } footer: {
-            Text("A notification when a limit you've used refreshes.")
         }
     }
 }
@@ -110,6 +100,7 @@ struct ThresholdSlider: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Alert at \(mode.percentText(used: draft ?? value))")
+                .brandFont(.body)
                 .monospacedDigit()
             Slider(value: binding, in: range, step: ProviderSettings.thresholdStep) {
                 Text("Alert threshold")
@@ -121,8 +112,8 @@ struct ThresholdSlider: View {
                 isDragging = editing
                 if !editing { commit() }
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .brandFont(.meta)
+            .foregroundStyle(Brand.inkSecondary)
             .accessibilityValue(mode.percentText(used: draft ?? value))
         }
         .padding(.vertical, 2)

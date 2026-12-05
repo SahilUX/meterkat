@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import UserNotifications
 
 /// Screens pushed from the Settings root.
 enum SettingsPage: Hashable {
@@ -9,11 +10,13 @@ enum SettingsPage: Hashable {
     case addClient
     case devices(UUID)
     case display
+    case widgets
+    case about
     case provider(ProviderID)
 }
 
-/// Settings root: navigation rows for clients, each provider and the
-/// display options, plus the about section inline.
+/// Settings root, in the spec's order: Connection, Providers and alerts,
+/// Appearance, Platform, Help and About.
 struct SettingsView: View {
     /// Parts of the root list that can be scrolled to on appear.
     enum Anchor: Hashable {
@@ -27,6 +30,7 @@ struct SettingsView: View {
     @State private var pendingAnchor: Anchor?
     @State private var exportingSkill = false
     @State private var skillExportError: String?
+    @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
 
     /// `initialPath` opens sub-pages right away, e.g. for the debug screen router.
     init(initialPath: [SettingsPage] = [], scrollTo anchor: Anchor? = nil) {
@@ -41,7 +45,7 @@ struct SettingsView: View {
         path.contains { page in
             switch page {
             case .addClient, .client: return true
-            case .clients, .devices, .display, .provider: return false
+            case .clients, .devices, .display, .widgets, .about, .provider: return false
             }
         }
     }
@@ -50,11 +54,17 @@ struct SettingsView: View {
         NavigationStack(path: $path) {
             ScrollViewReader { proxy in
                 List {
-                    demoSection
-                    clientsSection
-                    displaySection
+                    header
+                    connectionSection
                     providersSection
-                    aboutSection
+                    appearanceSection
+                    platformSection
+                    helpSection
+                }
+                .brandList()
+                .toolbar(.hidden, for: .navigationBar)
+                .task {
+                    await refreshNotificationStatus()
                 }
                 .task {
                     // Once, after the first layout pass.
@@ -68,7 +78,6 @@ struct SettingsView: View {
                     }
                 }
             }
-            .listStyle(.insetGrouped)
             .navigationTitle("Settings")
             // Settings opens on its home page after another tab or the background, and when
             // its tab is tapped again. Deliberate exception: on the Add client and client
@@ -80,6 +89,8 @@ struct SettingsView: View {
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background, !isEditingClient { path = [] }
+                // Picks up a change made in iOS Settings.
+                if phase == .active { Task { await refreshNotificationStatus() } }
             }
             .onChange(of: store.settingsHomeRequests) {
                 path = []
@@ -91,6 +102,11 @@ struct SettingsView: View {
                 case .addClient: CompanionSettingsView()
                 case .devices(let id): DevicesView(clientID: id)
                 case .display: DisplaySettingsView()
+                case .widgets: WidgetGuideView()
+                case .about:
+                    AboutView()
+                        .navigationTitle("About")
+                        .navigationBarTitleDisplayMode(.inline)
                 case .provider(let provider): ProviderSettingsView(provider: provider)
                 }
             }
@@ -110,35 +126,43 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: Demo
+    // MARK: Header
 
-    /// Only while "Try with sample data" is on.
-    @ViewBuilder
-    private var demoSection: some View {
-        if store.isDemo {
-            Section {
-                Label("Sample data", systemImage: "testtube.2")
-                    .font(.headline)
-                    .foregroundStyle(.orange)
-                Button("Exit demo", role: .destructive) { store.endDemo() }
-            } footer: {
-                Text("Meterkat is showing made-up usage so you can look around. Nothing here comes from a real account, and exiting leaves nothing behind. To use your own usage, add a client below.")
-            }
+    /// The screen's title with the small amber gauge.
+    private var header: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text("Settings")
+                .brandFont(.title)
+                .foregroundStyle(Brand.ink)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            AmberGaugeTile(size: 40)
         }
+        .listRowSeparator(.hidden)
+        .brandRows()
     }
 
-    // MARK: Clients
+    // MARK: Connection
 
-    private var clientsSection: some View {
-        Section {
-            NavigationLink(value: SettingsPage.clients) {
-                SettingsRowLabel(title: "Clients", subtitle: clientsSummary) {
-                    Image(systemName: "laptopcomputer")
-                        .resizable()
-                        .scaledToFit()
-                        .foregroundStyle(.tint)
+    private var connectionSection: some View {
+        BrandSection("Connection") {
+            if store.isDemo {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Sample data")
+                        .brandFont(.label)
+                    MetaText("Meterkat is showing made-up usage so you can look around. Nothing here comes from a real account, and exiting leaves nothing behind.")
+                    Button("Exit sample data", role: .destructive) { store.endDemo() }
+                        .buttonStyle(PlainActionStyle())
                 }
             }
+            NavigationLink(value: SettingsPage.clients) {
+                SettingsRowLabel(title: "Clients", subtitle: clientsSummary)
+            }
+            NavigationLink(value: SettingsPage.addClient) {
+                SettingsRowLabel(title: "Pair a computer", subtitle: "Scan a QR code or paste a pairing link")
+            }
+        } footer: {
+            Text("Each client is a computer running the companion. The default client supplies a provider that more than one client reports. Devices that can read a computer's usage are under its client.")
         }
     }
 
@@ -150,144 +174,149 @@ struct SettingsView: View {
     // MARK: Providers
 
     private var providersSection: some View {
-        Section {
+        BrandSection("Providers and alerts", footer: "Turn providers on or off and choose their alerts.") {
             ForEach(ProviderID.signedInFirst(in: store.snapshot)) { provider in
                 NavigationLink(value: SettingsPage.provider(provider)) {
                     providerRow(provider)
                 }
                 .id(provider)
             }
-        } header: {
-            Text("Providers")
-        } footer: {
-            Text("Turn providers on or off and choose their alerts.")
         }
     }
 
     private func providerRow(_ provider: ProviderID) -> some View {
-        SettingsRowLabel(
+        let untested = store.snapshot?.provider(provider)?.isUntested == true
+        let summary = provider.statusSummary(in: store.snapshot)
+        return SettingsRowLabel(
             title: provider.displayName,
-            subtitle: provider.statusSummary(in: store.snapshot),
-            trailing: store.settings[provider].enabled ? nil : "Off",
-            untested: store.snapshot?.provider(provider)?.isUntested == true
+            subtitle: untested ? "\(summary) · Untested" : summary,
+            trailing: store.settings[provider].enabled ? nil : "Off"
         ) {
             ProviderLogo(providerID: provider.rawValue)
-                .foregroundStyle(UsageFormat.providerTint(provider.rawValue))
+                .foregroundStyle(Brand.ink)
         }
     }
 
-    // MARK: Display
+    // MARK: Appearance
 
-    private var displaySection: some View {
-        Section {
+    private var appearanceSection: some View {
+        BrandSection("Appearance") {
             NavigationLink(value: SettingsPage.display) {
-                SettingsRowLabel(title: "Display", subtitle: displaySummary) {
-                    Image(systemName: "chart.bar.fill")
-                        .resizable()
-                        .scaledToFit()
-                        .foregroundStyle(.tint)
+                SettingsRowLabel(title: "Show usage as", subtitle: store.settings.barMode.label)
+            }
+            NavigationLink(value: SettingsPage.widgets) {
+                SettingsRowLabel(title: "Widgets", subtitle: "Add Meterkat to the Home Screen or Lock Screen")
+            }
+        }
+    }
+
+    // MARK: Platform
+
+    /// Only what this iPhone supports: whether alerts may notify.
+    private var platformSection: some View {
+        BrandSection("Platform", footer: notificationFooter) {
+            switch notificationStatus {
+            case .notDetermined:
+                Button("Allow notifications") {
+                    Task {
+                        await NotificationManager.requestAuthorization()
+                        await refreshNotificationStatus()
+                    }
                 }
+            case .denied:
+                Button("Open notification settings") {
+                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                }
+            default:
+                SettingsValueRow("Notifications") { Text("Allowed") }
             }
         }
     }
 
-    /// "Used" / "Remaining".
-    private var displaySummary: String {
-        store.settings.barMode.label
-    }
-
-    // MARK: About
-
-    private var aboutSection: some View {
-        Section("About") {
-            Button("Setup guide", systemImage: "list.bullet.clipboard") {
-                store.showOnboarding = true
-            }
-
-            Button("Save Meterkat skill", systemImage: "square.and.arrow.up") {
-                exportingSkill = true
-            }
-
-            Text("Save SKILL.md to Downloads in Files, then add it to your AI tool on the computer running the companion.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            Link(destination: URL(string: "mailto:support@sahilsaleem.com?subject=Meterkat%20feedback")!) {
-                Label("Send feedback", systemImage: "envelope")
-            }
-
-            Link(destination: URL(string: "https://sahilsaleem.com/apps/meterkat/privacy")!) {
-                Label("Privacy policy", systemImage: "hand.raised")
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text("How it works")
-                    .font(.headline)
-                Text("Each companion reads the logins on its computer for Claude Code, Codex, OpenCode, GitHub Copilot, Gemini CLI, Antigravity CLI, Cursor, Kimi Code, MiniMax and Alibaba Model Studio (and OpenRouter, Z.ai, DeepSeek, or Token Harbor API keys, if you add them). It asks each provider for usage and serves a summary to this phone over your local network or Tailscale. Provider tokens stay on their computers; the phone stores a pairing token for each client.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.vertical, 4)
-
-            SettingsValueRow("Version") { Text(appVersion) }
-            if let version = store.snapshot?.companionVersion {
-                SettingsValueRow("Companion") { Text(version) }
-            }
+    private var notificationFooter: String {
+        switch notificationStatus {
+        case .notDetermined: return "Reset and nearing-limit alerts need permission to notify you."
+        case .denied: return "Notifications are off for Meterkat, so alerts can't reach you. Turn them on in iOS Settings."
+        default: return "Choose which alerts each provider sends under Providers and alerts."
         }
     }
 
-    private var appVersion: String {
-        let info = Bundle.main.infoDictionary
-        let version = info?["CFBundleShortVersionString"] as? String ?? "1.0"
-        let build = info?["CFBundleVersion"] as? String ?? "1"
-        return "\(version) (\(build))"
+    private func refreshNotificationStatus() async {
+        notificationStatus = await NotificationManager.authorizationStatus()
+    }
+
+    // MARK: Help and About
+
+    private var helpSection: some View {
+        BrandSection("Help and About") {
+            Button("Setup guide") { store.showOnboarding = true }
+            if store.canStartDemo {
+                Button("Try with sample data") { store.startDemo() }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Button("Save Meterkat skill") { exportingSkill = true }
+                MetaText("Save SKILL.md to Downloads in Files, then add it to your AI tool on the computer running the companion.")
+            }
+            Link("Privacy policy", destination: URL(string: "https://sahilsaleem.com/apps/meterkat/privacy")!)
+            Link("Send feedback", destination: URL(string: "mailto:support@sahilsaleem.com?subject=Meterkat%20feedback")!)
+            NavigationLink(value: SettingsPage.about) {
+                Text("About Meterkat")
+            }
+        }
     }
 }
 
 // MARK: - Rows
 
-/// Icon, title and a one-line summary for a navigation row. The icon scales
-/// with Dynamic Type; the text wraps instead of truncating at large sizes.
+/// A title, a one-line summary and an optional icon for a navigation row. The
+/// icon scales with Dynamic Type; the text wraps instead of truncating at large sizes.
 struct SettingsRowLabel<Icon: View>: View {
     var title: String
     var subtitle: String
     var trailing: String?
-    var untested = false
     @ViewBuilder var icon: Icon
 
-    @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 18
+    @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 20
 
-    init(title: String, subtitle: String, trailing: String? = nil, untested: Bool = false, @ViewBuilder icon: () -> Icon) {
+    init(title: String, subtitle: String, trailing: String? = nil, @ViewBuilder icon: () -> Icon) {
         self.title = title
         self.subtitle = subtitle
         self.trailing = trailing
-        self.untested = untested
         self.icon = icon()
     }
 
     var body: some View {
         HStack(spacing: 12) {
-            icon
-                .frame(width: iconSize * 1.3, height: iconSize)
-                .accessibilityHidden(true)
+            if Icon.self != EmptyView.self {
+                icon
+                    .frame(width: iconSize, height: iconSize)
+                    .accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(title)
-                        .font(.body.weight(.semibold))
-                    if untested { UntestedBadge() }
-                }
+                Text(title)
+                    .brandFont(.label)
+                    .foregroundStyle(Brand.ink)
                 Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .brandFont(.meta)
+                    .foregroundStyle(Brand.inkSecondary)
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             if let trailing {
                 Text(trailing)
-                    .foregroundStyle(.secondary)
+                    .brandFont(.meta)
+                    .foregroundStyle(Brand.inkSecondary)
             }
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+extension SettingsRowLabel where Icon == EmptyView {
+    init(title: String, subtitle: String, trailing: String? = nil) {
+        self.init(title: title, subtitle: subtitle, trailing: trailing) { EmptyView() }
     }
 }
 
@@ -317,7 +346,7 @@ struct SettingsValueRow<Value: View>: View {
                 Spacer(minLength: 8)
             }
             value
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Brand.inkSecondary)
                 .multilineTextAlignment(dynamicTypeSize.isAccessibilitySize ? .leading : .trailing)
                 .fixedSize(horizontal: false, vertical: true)
         }

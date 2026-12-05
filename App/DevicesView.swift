@@ -29,16 +29,14 @@ struct DevicesView: View {
     var body: some View {
         List {
             if let error = model.error {
-                Section {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
+                BrandSection {
+                    Label(error, systemImage: "exclamationmark.triangle")
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             if let notice {
-                Section {
-                    Label(notice, systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                BrandSection {
+                    Label(notice, systemImage: "checkmark.circle")
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -46,26 +44,20 @@ struct DevicesView: View {
                 let mine = list.devices.filter(isThisPhone)
                 let others = list.devices.filter { !isThisPhone($0) }
                 if !mine.isEmpty {
-                    Section {
+                    BrandSection("This iPhone", footer: "This iPhone has two devices here: one for managing devices, one for the dashboard, widgets and alerts. Revoking either asks first.") {
                         ForEach(mine) { device in row(device) }
-                    } header: {
-                        Text("This iPhone")
-                    } footer: {
-                        Text("This iPhone has two devices here: one for managing devices, one for the dashboard, widgets and alerts. Revoking either asks first.")
                     }
                 }
-                Section {
+                BrandSection(mine.isEmpty ? "Authorized devices" : "Other devices",
+                             footer: "Tap a row for exact times. Revoking a device stops it at once; it has to pair again. Last active can be a minute behind.") {
                     ForEach(others) { device in row(device) }
                     if let shared = list.sharedToken { sharedRow(shared) }
-                } header: {
-                    Text(mine.isEmpty ? "Authorized devices" : "Other devices")
-                } footer: {
-                    Text("Tap a row for exact times. Revoking a device stops it at once; it has to pair again. Last active can be a minute behind.")
                 }
             } else if model.isLoading {
-                Section { HStack { Spacer(); ProgressView(); Spacer() } }
+                BrandSection { HStack { Spacer(); ProgressView(); Spacer() } }
             }
         }
+        .brandList()
         .navigationTitle(client?.name ?? "Devices")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
@@ -88,18 +80,12 @@ struct DevicesView: View {
     private func row(_ device: DeviceEntry) -> some View {
         let isOpen = expanded.contains(device.id)
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Text(device.name).font(.headline)
-                tag(device.role.capitalized, tint: device.isOwner ? .orange : .secondary)
-                if device.current { tag("This device", tint: .blue) }
-                Spacer(minLength: 0)
-            }
+            Text(device.name).brandFont(.label)
+            MetaText(([device.role.capitalized] + (device.current ? ["This device"] : [])).joined(separator: " · "))
             if device.current {
-                Text("This iPhone: owner access, for managing devices")
-                    .font(.caption).foregroundStyle(.blue)
+                MetaText("This iPhone: owner access, for managing devices")
             } else if isUsageDevice(device) {
-                Text("This iPhone: usage for the dashboard, widgets and alerts")
-                    .font(.caption).foregroundStyle(.blue)
+                MetaText("This iPhone: usage for the dashboard, widgets and alerts")
             }
             detail("Authorized", isOpen ? DeviceTime.exact(device.createdAt) : DeviceTime.relative(device.createdAt))
             detail("Last active", isOpen ? DeviceTime.exact(device.lastUsedAt) : DeviceTime.relative(device.lastUsedAt))
@@ -107,31 +93,23 @@ struct DevicesView: View {
                 pending = device
             } label: {
                 Label("Revoke", systemImage: "xmark.shield")
-                    .font(.subheadline.weight(.semibold))
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(PlainActionStyle())
             .disabled(isRevoking)
-            .padding(.top, 2)
         }
         .padding(.vertical, 4)
         .contentShape(Rectangle())
         .onTapGesture { toggle(device.id) }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 
     private func sharedRow(_ shared: SharedTokenEntry) -> some View {
         let isOpen = expanded.contains("shared")
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Text(shared.label).font(.headline)
-                tag("Shared", tint: .secondary)
-                if shared.current { tag("This device", tint: .blue) }
-                Spacer(minLength: 0)
-            }
+            Text(shared.label).brandFont(.label)
+            MetaText(([ "Shared" ] + (shared.current ? ["This device"] : [])).joined(separator: " · "))
             detail("Last active", isOpen ? DeviceTime.exact(shared.lastUsedAt) : DeviceTime.relative(shared.lastUsedAt))
-            Text("Can't be revoked here. Run `meterkat config rotate-token` on the machine to retire it.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            MetaText("Can't be revoked here. Run meterkat config rotate-token on the machine to retire it.")
         }
         .padding(.vertical, 4)
         .contentShape(Rectangle())
@@ -139,20 +117,12 @@ struct DevicesView: View {
     }
 
     private func detail(_ title: String, _ value: String) -> some View {
-        HStack(spacing: 6) {
-            Text(title).foregroundStyle(.secondary)
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(title).foregroundStyle(Brand.inkSecondary)
             Text(value)
         }
-        .font(.subheadline)
-    }
-
-    private func tag(_ text: String, tint: Color) -> some View {
-        Text(text)
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(tint.opacity(0.15), in: Capsule())
-            .foregroundStyle(tint)
+        .brandFont(.meta)
+        .accessibilityElement(children: .combine)
     }
 
     private func toggle(_ id: String) {
@@ -243,29 +213,27 @@ struct OwnerAccessSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
+            List {
+                BrandSection {
                     Text("Owner access lets this iPhone see which devices can read \(client?.name ?? "this machine") and revoke them, for example when one is lost. It never creates new owners: that stays on the machine.")
                     Text("On \(client?.name ?? "the machine"), run:")
-                    Text("meterkat pair --owner")
+                    Text(verbatim: "meterkat pair --owner")
                         .font(.system(.body, design: .monospaced))
                         .textSelection(.enabled)
                     Text("Then scan the QR code it shows, or copy the meterkat:// link and paste it here. The link works once and expires after five minutes.")
                 }
-                Section {
+                BrandSection(footer: "Needs companion 2.5.0 or newer on the machine.") {
                     Button("Scan QR code", systemImage: "qrcode.viewfinder") { showScanner = true }
                     Button("Paste owner link", systemImage: "doc.on.clipboard", action: paste)
-                    if isWorking { HStack { ProgressView(); Text("Pairing…").foregroundStyle(.secondary) } }
+                    if isWorking { HStack { ProgressView(); Text("Pairing…").foregroundStyle(Brand.inkSecondary) } }
                     if let message {
-                        Label(message, systemImage: "xmark.octagon.fill")
-                            .foregroundStyle(.red)
+                        Label(message, systemImage: "exclamationmark.octagon")
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                } footer: {
-                    Text("Needs companion 2.5.0 or newer on the machine.")
                 }
                 .disabled(isWorking)
             }
+            .brandList()
             .navigationTitle("Get owner access")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

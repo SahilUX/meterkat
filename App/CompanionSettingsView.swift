@@ -7,45 +7,49 @@ struct ClientsView: View {
     var body: some View {
         List {
             if !store.clients.isEmpty {
-                Section {
-                ForEach(Array(store.clients.enumerated()), id: \.element.id) { index, client in
-                    NavigationLink(value: SettingsPage.client(client.id)) {
-                        HStack(spacing: 12) {
-                            Image(systemName: "desktopcomputer")
-                                .foregroundStyle(.tint)
+                BrandSection(footer: "The default client supplies a provider when more than one client reports the same account. Another client takes over if it is unavailable. Accounts with different names appear separately.") {
+                    ForEach(Array(store.clients.enumerated()), id: \.element.id) { index, client in
+                        NavigationLink(value: SettingsPage.client(client.id)) {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(client.name)
+                                HStack(alignment: .firstTextBaseline) {
+                                    Text(client.name).brandFont(.label)
+                                    Spacer(minLength: 8)
+                                    if index == 0 {
+                                        Text("Default")
+                                            .brandFont(.meta)
+                                            .foregroundStyle(Brand.inkSecondary)
+                                    }
+                                }
                                 Text(client.snapshot?.host ?? client.config.routes.first?.baseURL ?? "Waiting for first connection")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .brandFont(.meta)
+                                    .foregroundStyle(Brand.inkSecondary)
                                     .lineLimit(1)
+                                    .truncationMode(.middle)
                                 machineLine(client)
                             }
-                            Spacer()
-                            if index == 0 { Text("Default").font(.caption).foregroundStyle(.secondary) }
+                            .accessibilityElement(children: .combine)
+                        }
+                        .swipeActions(edge: .leading) {
+                            if index != 0 {
+                                Button("Make default", systemImage: "star") { store.makeDefault(client.id) }
+                                    .tint(Brand.ink)
+                            }
+                        }
+                        .swipeActions(edge: .trailing) {
+                            Button("Remove", systemImage: "trash", role: .destructive) { store.removeClient(client.id) }
                         }
                     }
-                    .swipeActions(edge: .leading) {
-                        if index != 0 {
-                            Button("Make default", systemImage: "star") { store.makeDefault(client.id) }
-                                .tint(.blue)
-                        }
-                    }
-                    .swipeActions(edge: .trailing) {
-                        Button("Remove", systemImage: "trash", role: .destructive) { store.removeClient(client.id) }
-                    }
-                }
-                } footer: {
-                    Text("The default client supplies a provider when more than one client reports the same account. Another client takes over if it is unavailable. Accounts with different names appear separately.")
                 }
             }
-            Section {
+            BrandSection {
                 NavigationLink(value: SettingsPage.addClient) {
-                    Label("Add client", systemImage: "plus.circle.fill")
+                    Label("Add client", systemImage: "plus")
                 }
             }
         }
+        .brandList()
         .navigationTitle("Clients")
+        .navigationBarTitleDisplayMode(.inline)
         .task { await store.refreshMachineInfo() }
         .refreshable {
             await store.refresh()
@@ -53,7 +57,8 @@ struct ClientsView: View {
         }
     }
 
-    /// "Linux, headless · 2.5.1 · Owner" and whether the machine answered the last refresh.
+    /// "Reachable · Linux, headless · Companion 2.5.1 · Owner", with an amber
+    /// dot when the machine answered the last refresh, and an icon when it didn't.
     private func machineLine(_ client: PairedClient) -> some View {
         let info = store.machineInfo[client.id]
         var parts: [String] = []
@@ -61,32 +66,49 @@ struct ClientsView: View {
         if let version = info?.companionVersion ?? client.snapshot?.companionVersion { parts.append("Companion \(version)") }
         if client.ownerDeviceID != nil { parts.append("Owner") }
         let reachability = Reachability(client: client, error: store.clientErrors[client.id])
-        return HStack(spacing: 5) {
-            Circle().fill(reachability.tint).frame(width: 7, height: 7)
+        return HStack(alignment: .firstTextBaseline, spacing: 5) {
+            reachability.mark
             Text(([reachability.label] + parts).joined(separator: " · "))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
+                .brandFont(.meta)
+                .foregroundStyle(Brand.ink)
+                .lineLimit(3)
         }
     }
 }
 
-/// Whether the last refresh reached a client's companion.
+/// Whether the last refresh reached a client's companion. Words first; the
+/// mark is an amber dot when reachable and an icon otherwise, never colour alone.
 struct Reachability {
+    enum State { case reachable, checking, unreachable, rejected }
+
     let label: String
-    let tint: Color
+    let state: State
 
     init(client: PairedClient, error: String?) {
         if let error {
             let rejected = error.localizedCaseInsensitiveContains("rejected")
             label = rejected ? "Token rejected" : "Unreachable"
-            tint = rejected ? .red : .orange
+            state = rejected ? .rejected : .unreachable
         } else if client.snapshot != nil {
             label = "Reachable"
-            tint = .green
+            state = .reachable
         } else {
             label = "Checking"
-            tint = .secondary
+            state = .checking
+        }
+    }
+
+    @ViewBuilder
+    var mark: some View {
+        switch state {
+        case .reachable:
+            Circle().fill(Brand.amber).frame(width: 8, height: 8).accessibilityHidden(true)
+        case .checking:
+            Image(systemName: "ellipsis").imageScale(.small).accessibilityHidden(true)
+        case .unreachable:
+            Image(systemName: "bolt.horizontal.circle").imageScale(.small).accessibilityHidden(true)
+        case .rejected:
+            Image(systemName: "key.slash").imageScale(.small).accessibilityHidden(true)
         }
     }
 }
@@ -125,8 +147,8 @@ struct CompanionSettingsView: View {
     }
 
     var body: some View {
-        Form {
-            Section("Name") {
+        List {
+            BrandSection("Name") {
                 TextField("Client name", text: $nameText)
                 if let effectiveClientID, store.clients.first?.id != effectiveClientID {
                     Button("Make default", systemImage: "star") { store.makeDefault(effectiveClientID) }
@@ -140,6 +162,7 @@ struct CompanionSettingsView: View {
                 forgetSection
             }
         }
+        .brandList()
         .navigationTitle(clientID == nil ? "Add client" : "Client")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showScanner) {
@@ -159,18 +182,16 @@ struct CompanionSettingsView: View {
     // MARK: Sections
 
     private var pairSection: some View {
-        Section {
+        BrandSection("Pair", footer: "On a Mac, the Meterkat menu bar app shows a pairing QR code. On Linux, `meterkat setup` and `meterkat pair` show one. Scan it here or with the Camera, or copy the meterkat:// link and paste it.") {
             Button("Scan QR code", systemImage: "qrcode.viewfinder") { showScanner = true }
             Button("Paste pairing link", systemImage: "doc.on.clipboard", action: pastePairingLink)
-        } header: {
-            Text("Pair")
-        } footer: {
-            Text("On a Mac, the Meterkat menu bar app shows a pairing QR code. On Linux, `meterkat setup` and `meterkat pair` show one. Scan it here or with the Camera, or copy the meterkat:// link and paste it.")
         }
     }
 
     private var connectionSection: some View {
-        Section {
+        BrandSection("Connection", footer: client == nil
+                     ? "The local address is tried first, then the remote one. Either is optional, but at least one is needed."
+                     : "The saved token stays on this iPhone and is hidden here. The local address is tried first, then the remote one.") {
             urlField(
                 "Local URL",
                 placeholder: "http://192.168.1.20:47300",
@@ -197,25 +218,18 @@ struct CompanionSettingsView: View {
             .disabled(!canSave || isTesting)
 
             if let message {
-                Label(message, systemImage: "xmark.octagon.fill")
-                    .foregroundStyle(.red)
+                Label(message, systemImage: "exclamationmark.octagon")
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             ForEach(routeChecks) { check in
                 routeCheckRow(check)
             }
-        } header: {
-            Text("Connection")
-        } footer: {
-            Text(client == nil
-                 ? "The local address is tried first, then the remote one. Either is optional, but at least one is needed."
-                 : "The saved token stays on this iPhone and is hidden here. The local address is tried first, then the remote one.")
         }
     }
 
     private var statusSection: some View {
-        Section {
+        BrandSection("Status") {
             if let route = client?.lastRoute {
                 SettingsValueRow("Using") {
                     Label(route.kind.label, systemImage: route.kind.systemImage)
@@ -226,7 +240,7 @@ struct CompanionSettingsView: View {
                 let reachability = Reachability(client: client, error: store.clientErrors[effectiveClientID])
                 SettingsValueRow("Reachability") {
                     HStack(spacing: 5) {
-                        Circle().fill(reachability.tint).frame(width: 7, height: 7)
+                        reachability.mark
                         Text(reachability.label)
                     }
                 }
@@ -241,13 +255,9 @@ struct CompanionSettingsView: View {
                 SettingsValueRow("Companion version") { Text(version) }
             }
             if let effectiveClientID, let error = store.clientErrors[effectiveClientID] {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(.subheadline)
-                    .foregroundStyle(.orange)
+                Label(error, systemImage: "exclamationmark.triangle")
                     .fixedSize(horizontal: false, vertical: true)
             }
-        } header: {
-            Text("Status")
         }
     }
 
@@ -257,7 +267,9 @@ struct CompanionSettingsView: View {
     @ViewBuilder
     private var ownerSection: some View {
         if let effectiveClientID, let client {
-            Section {
+            BrandSection("Devices", footer: client.ownerDeviceID != nil
+                         ? "This iPhone is an owner of this machine. It can list and revoke the devices that read its usage. Removing owner access only forgets it here; this iPhone stays in the machine's device list until you revoke it."
+                         : "Paired as a viewer, so this iPhone can read usage but not see or revoke devices. Run `meterkat pair --owner` on the machine to get owner access.") {
                 if client.ownerDeviceID != nil, OwnerKeychain.token(for: effectiveClientID) != nil {
                     NavigationLink(value: SettingsPage.devices(effectiveClientID)) {
                         Label("Devices", systemImage: "iphone.and.arrow.forward")
@@ -268,18 +280,12 @@ struct CompanionSettingsView: View {
                 } else {
                     Button("Get owner access", systemImage: "key.horizontal") { showOwnerAccess = true }
                 }
-            } header: {
-                Text("Devices")
-            } footer: {
-                Text(client.ownerDeviceID != nil
-                     ? "This iPhone is an owner of this machine. It can list and revoke the devices that read its usage. Removing owner access only forgets it here; this iPhone stays in the machine's device list until you revoke it."
-                     : "Paired as a viewer, so this iPhone can read usage but not see or revoke devices. Run `meterkat pair --owner` on the machine to get owner access.")
             }
         }
     }
 
     private var forgetSection: some View {
-        Section {
+        BrandSection(footer: "Removes this client's address and token from this iPhone.") {
             Button("Remove client", role: .destructive) {
                 if let effectiveClientID { store.removeClient(effectiveClientID) }
                 localText = ""
@@ -289,8 +295,6 @@ struct CompanionSettingsView: View {
                 message = nil
                 dismiss()
             }
-        } footer: {
-            Text("Removes this client's address and token from this iPhone.")
         }
     }
 
@@ -299,16 +303,16 @@ struct CompanionSettingsView: View {
     private func urlField(_ title: String, placeholder: String, caption: String, text: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .brandFont(.meta)
+                .foregroundStyle(Brand.inkSecondary)
             TextField(placeholder, text: text)
                 .keyboardType(.URL)
                 .textContentType(.URL)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
             Text(caption)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .brandFont(.meta)
+                .foregroundStyle(Brand.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.vertical, 2)
@@ -317,8 +321,8 @@ struct CompanionSettingsView: View {
     private var tokenField: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Token")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .brandFont(.meta)
+                .foregroundStyle(Brand.inkSecondary)
             HStack {
                 Group {
                     if revealToken {
@@ -333,7 +337,7 @@ struct CompanionSettingsView: View {
                     revealToken.toggle()
                 } label: {
                     Image(systemName: revealToken ? "eye.slash" : "eye")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Brand.inkSecondary)
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel(revealToken ? "Hide token" : "Show token")
@@ -348,15 +352,15 @@ struct CompanionSettingsView: View {
             case .testing:
                 ProgressView()
             case .connected(let host):
-                Text("Connected · \(host)")
-                    .foregroundStyle(.green)
+                HStack(spacing: 5) {
+                    Circle().fill(Brand.amber).frame(width: 8, height: 8).accessibilityHidden(true)
+                    Text("Connected · \(host)")
+                }
             case .failed(let error):
-                Text(error)
-                    .foregroundStyle(.red)
+                Label(error, systemImage: "xmark.circle")
                     .lineLimit(3)
             }
         }
-        .font(.subheadline)
     }
 
     // MARK: Actions
