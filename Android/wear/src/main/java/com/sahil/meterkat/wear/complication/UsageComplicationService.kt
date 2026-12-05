@@ -67,6 +67,8 @@ class UsageComplicationService : SuspendingComplicationDataSourceService() {
                 RangedValueComplicationData.Builder(model.percent.toFloat(), 0f, 100f, description)
                     .setText(PlainComplicationText.Builder(model.percentText).build())
                     .setTitle(PlainComplicationText.Builder(title).build())
+                    // The provider's mark says whose limit it is; stale data shows "old" instead.
+                    .apply { if (!model.stale) setMonochromaticImage(icon) }
                     .setTapAction(tap())
                     .build()
             ComplicationType.SHORT_TEXT ->
