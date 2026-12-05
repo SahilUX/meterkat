@@ -170,7 +170,7 @@ enum WatchComplication {
             if let provider = choice.provider { return ["\(provider.displayName): no data"] }
             return [notSynced]
         }
-        let percent = UsageFormat.percent(limit.window.effectivePercent(at: date))
+        let percent = UsageFormat.percent(limit.window.reportedPercent(at: date))
         let countdown = WidgetText.countdown(limit.window, at: date)
         let sample = isSample ? "Sample " : ""
         var variants = ["\(sample)\(limit.shortName) \(percent) · \(countdown)", "\(sample)\(limit.shortName) \(percent)"]

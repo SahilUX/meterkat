@@ -26,6 +26,7 @@ struct WatchLimitView: View {
     }
 }
 
+/// Capped at 100 for gauges. Text shows `reportedPercent`, which isn't capped.
 private func percentValue(_ limit: WatchLimit, at date: Date) -> Double {
     limit.window.effectivePercent(at: date)
 }
@@ -106,7 +107,9 @@ struct WatchCornerView: View {
 
     @ViewBuilder
     private func cornerValue(_ limit: WatchLimit, value: Double, date: Date) -> some View {
-        let text = Text(UsageFormat.percent(value))
+        // `value` is capped for the gauge; the text shows over-limit usage as it is.
+        let shown = UsageFormat.percent(limit.window.reportedPercent(at: date))
+        let text = Text(shown)
             .font(.system(size: 20, weight: .semibold))
             .monospacedDigit()
             .minimumScaleFactor(0.6)
@@ -119,7 +122,7 @@ struct WatchCornerView: View {
             Gauge(value: value, in: 0...100) {
                 Text(limit.shortName)
             } currentValueLabel: {
-                Text(UsageFormat.percent(value))
+                Text(shown)
             } minimumValueLabel: {
                 Text(entry.isSample ? "Demo" : WidgetText.tinyLabel(limit.window))
             } maximumValueLabel: {
