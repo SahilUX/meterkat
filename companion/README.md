@@ -544,6 +544,47 @@ card_mod:
 
 The hover tooltip, a window resetting while the page is open, and an unknown projection (the *Projected* line should just disappear) have not been checked.
 
+### Dashboard in Meterkat's style
+
+A dashboard that matches the apps, built from Home Assistant's own cards, with no custom card or theme. Your Home Assistant theme still decides the page colours. This puts one window's gauge next to its reset time and problem state, then a day of history:
+
+```yaml
+type: vertical-stack
+cards:
+  - type: horizontal-stack
+    cards:
+      - type: gauge
+        entity: sensor.claude_5_hour_used
+        name: Claude 5-hour
+        unit: "% used"
+        min: 0
+        max: 100
+        needle: true
+        severity:            # your theme's warning colour from 75%, its error colour at the limit
+          green: 0
+          yellow: 75
+          red: 100
+      - type: entities
+        show_header_toggle: false
+        entities:
+          - entity: sensor.claude_5_hour_resets
+            name: Resets
+            format: relative
+          - entity: sensor.claude_5_hour_runs_out
+            name: Runs out
+            format: relative
+          - entity: binary_sensor.claude_problem
+            name: Problem
+  - type: history-graph
+    title: Claude 5-hour, last day
+    hours_to_show: 24
+    entities:
+      - entity: sensor.claude_5_hour_used
+        name: Used
+```
+
+Change the entity IDs for another provider or window (`sensor.claude_weekly_used`, and so on) and `hours_to_show` to `168` for a weekly window. The usage chart card above adds the forecast and even-pace lines.
+
 ### Tests
 
 The tests use `pytest-homeassistant-custom-component` and need Python 3.14:
