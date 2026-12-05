@@ -40,28 +40,42 @@ private struct ProviderSwitcher: ViewModifier {
     let selection: String
     let onSelect: (String) -> Void
     @Environment(\.toolbarVerticalEdge) private var verticalEdge
-    /// The height the side bar has free for the provider column, measured from the bar's layout region.
-    @State private var freeHeight: CGFloat = 0
+    /// The height the side bar has free for the provider column, measured from the bar's layout
+    /// region. Nil until the first measurement, and kept when a later one can't be taken.
+    @State private var measuredHeight: CGFloat?
+    /// The height of the page the bar sits beside, for the estimate used before any measurement.
+    @State private var pageHeight: CGFloat = 0
+
+    /// What the rest of the bar takes from the page's height (the status and camera block above the
+    /// providers, the tabs below them), for the estimate used until the bar has been measured.
+    private static let estimatedReserve: CGFloat = 310
+    private static let estimatedMinimum: CGFloat = 96
+
+    /// The column's height: the measurement, or a safe estimate before there is one. Never zero, so
+    /// the switcher is always in the bar while there are providers.
+    private var columnHeight: CGFloat {
+        measuredHeight ?? max(pageHeight - Self.estimatedReserve, Self.estimatedMinimum)
+    }
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if let verticalEdge {
             NavigationStack {
                 content
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageHeight = $0 }
                     .background {
-                        SideBarSpaceReader(edge: verticalEdge) { freeHeight = $0 }
+                        SideBarSpaceReader(edge: verticalEdge) { measuredHeight = $0 }
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
                     }
                     .toolbarVisibility(.hidden, for: .navigationBar)
                     .toolbar {
-                        if !providers.isEmpty, freeHeight > 0 {
+                        if !providers.isEmpty {
                             // A new height is a new item, so the bar measures it again rather than
                             // keeping a taller one from the other display in its overflow menu.
-                            ToolbarItem(id: "providers-\(Int(freeHeight))", placement: .bottomBar) {
+                            ToolbarItem(id: "providers-\(Int(columnHeight))", placement: .bottomBar) {
                                 ProviderColumn(providers: providers, selection: selection,
-                                               maxHeight: freeHeight, onSelect: onSelect)
-                                    .id(Int(freeHeight))
+                                               maxHeight: columnHeight, onSelect: onSelect)
                             }
                             .axisBehavior(.verticalPreferred)
                         }
@@ -96,14 +110,37 @@ private final class SideBarSpaceView: UIView {
         didSet { if edge != oldValue { pinTracker() } }
     }
     /// Pinned to the window's bar region, so its layout runs whenever the region moves, such as when
-    /// the status bar above it grows for a call or a recording.
+    /// the status bar above it grows for a call or a recording. Only a trigger: its own frame isn't
+    /// the region's. On the iPhone Duo simulator it sat 24 pt above the guide's `layoutFrame`, and
+    /// went to zero after a fold while the guide stayed right, so the region is read from the guide.
     private let tracker = RegionTracker()
     private var trackerConstraints: [NSLayoutConstraint] = []
-    private var reported: CGFloat = -1
+    /// The window's bar region guide, asked for once per window and edge rather than on every layout.
+    private weak var guide: UILayoutGuide?
+    private weak var tabBar: UITabBar?
+    /// The last region and tab count measured. The tabs are looked for again only when one of them
+    /// changes, so adding the provider item, which lays the bar out again, starts no new measurement.
+    /// The item doesn't move the tabs either: on the iPhone Duo simulator (iOS 27.2, 2026-12-05) the
+    /// tabs' top was y 544 closed and 535 open both with and without the provider item.
+    private var measuredRegion: CGRect = .null
+    private var measuredTabCount = -1
+    private var reported: CGFloat?
+
     /// What the system adds around the provider group in the bar: the group's own padding and the
     /// space between it and the tabs. Measured on the iPhone Duo simulator: a column more than about
     /// 24 pt shorter than the room above the tabs moves into the bar's overflow menu.
-    private let overhead: CGFloat = 32
+    private static let overhead: CGFloat = 32
+    /// The smallest column reported: one 44 pt button, the More menu on its own.
+    private static let minimumHeight: CGFloat = 44
+    /// Height of one tab in the side bar, from one tab's top to the next one's. Measured on the
+    /// iPhone Duo simulator (iOS 27.2, 2026-12-05): 50 pt closed (tabs at y 544 and 594, region
+    /// 174–644) and open (535 and 585, region 124–635). The tabs hang 8 pt below the region's foot.
+    private static let tabPitch: CGFloat = 50
+    /// Extra room the fallback leaves, so a column sized without finding the tabs errs short: with
+    /// it, the fallback bottom lands 16 pt above the first tab, closed and open.
+    private static let tabsMargin: CGFloat = 16
+    /// The app's tabs (Usage, Settings in `RootView`), for the fallback when no tab bar is found.
+    private static let fallbackTabCount = 2
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -124,8 +161,11 @@ private final class SideBarSpaceView: UIView {
     private func pinTracker() {
         NSLayoutConstraint.deactivate(trackerConstraints)
         trackerConstraints = []
+        guide = nil
+        measuredRegion = .null
         guard let window else { return }
         let guide = window.layoutGuide(for: .bar(onEdge: edge, extent: 84))
+        self.guide = guide
         trackerConstraints = [
             tracker.topAnchor.constraint(equalTo: guide.topAnchor),
             tracker.bottomAnchor.constraint(equalTo: guide.bottomAnchor),
@@ -138,26 +178,61 @@ private final class SideBarSpaceView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         measure()
-        // The tab bar may settle after this view does, as after a fold: look again once it has.
-        DispatchQueue.main.async { [weak self] in self?.measure() }
     }
 
     private func measure() {
         guard let window else { return }
-        let region = window.layoutGuide(for: .bar(onEdge: edge, extent: 84)).layoutFrame
+        if guide?.owningView !== window { pinTracker() }
+        guard let guide else { return }
+        // In the window's coordinates, since the window owns the guide.
+        let region = guide.layoutFrame
+        // No region (the status bar hidden, or not laid out yet): keep the last height, or the
+        // estimate the switcher starts with.
         guard region.height > 0 else { return }
-        // The tabs share the column below the providers; the providers get what's above them.
-        let bottom = Self.tabsTop(in: window, within: region) ?? region.maxY
-        let free = (bottom - region.minY - overhead).rounded(.down)
+        let tabCount = currentTabBar(in: window)?.items?.count ?? Self.fallbackTabCount
+        guard region != measuredRegion || tabCount != measuredTabCount else { return }
+        measuredRegion = region
+        measuredTabCount = tabCount
+        report(region: region, tabCount: tabCount, in: window)
+        // The tabs can settle a moment after the region, as after a fold (3 pt on the next turn of
+        // the run loop when opening the Duo simulator): look again then, and once more later.
+        for delay in [0, 0.5] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, let window = self.window, self.measuredRegion == region,
+                      self.measuredTabCount == tabCount else { return }
+                self.report(region: region, tabCount: tabCount, in: window)
+            }
+        }
+    }
+
+    private func report(region: CGRect, tabCount: Int, in window: UIWindow) {
+        // The tabs' height times their number, and a margin, keeps the column clear of them even
+        // when the tabs can't be found. Finding them only refines that.
+        let fallbackBottom = region.maxY - CGFloat(tabCount) * Self.tabPitch - Self.tabsMargin
+        let found = Self.tabsTop(in: window, tabBar: tabBar, within: region)
+        #if DEBUG
+        if found == nil {
+            NSLog("Meterkat side bar: no tabs found in %@; using the fallback bottom %.1f",
+                  NSCoder.string(for: region), fallbackBottom)
+        }
+        #endif
+        let bottom = found ?? fallbackBottom
+        let free = max((bottom - region.minY - Self.overhead).rounded(.down), Self.minimumHeight)
         guard free != reported else { return }
         reported = free
         let onChange = onChange
-        DispatchQueue.main.async { onChange?(max(free, 0)) }
+        DispatchQueue.main.async { onChange?(free) }
+    }
+
+    private func currentTabBar(in window: UIWindow) -> UITabBar? {
+        if let tabBar, tabBar.window === window { return tabBar }
+        tabBar = Self.first(UITabBar.self, in: window)
+        return tabBar
     }
 
     /// The top of the tab buttons in the side bar, found by the tab bar items' titles.
-    private static func tabsTop(in window: UIWindow, within region: CGRect) -> CGFloat? {
-        guard let tabBar = first(UITabBar.self, in: window) else { return nil }
+    private static func tabsTop(in window: UIWindow, tabBar: UITabBar?, within region: CGRect) -> CGFloat? {
+        guard let tabBar else { return nil }
         let titles = Set(tabBar.items?.compactMap(\.title) ?? [])
         guard !titles.isEmpty else { return nil }
         var top: CGFloat?
@@ -207,29 +282,35 @@ private struct ProviderColumn: View {
         let natural = CGFloat(providers.count) * itemSize + CGFloat(max(providers.count - 1, 0)) * spacing
         // When the bar can't show every provider, the last slot is a More menu listing all of them,
         // so each provider stays reachable however short the bar gets.
-        let overflows = natural > maxHeight
-        let scrollHeight = overflows ? max(maxHeight - itemSize - spacing, itemSize) : natural
+        // One provider always shows as its own button: a menu of one would only hide it.
+        let overflows = providers.count > 1 && natural > maxHeight
+        // Too short for a scrolling slot as well as the menu: the menu alone, one button high, so the
+        // item is never taller than the bar allows and never pushed into the bar's overflow.
+        let showsScroll = !overflows || maxHeight >= 2 * itemSize + spacing
+        let scrollHeight = overflows ? maxHeight - itemSize - spacing : natural
         VStack(spacing: spacing) {
-            ScrollViewReader { reader in
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: spacing) {
-                        ForEach(Array(providers.enumerated()), id: \.element.identityKey) { index, provider in
-                            ProviderColumnButton(provider: provider, number: providers.accountNumber(at: index),
-                                                 isSelected: provider.identityKey == selection, size: itemSize) {
-                                onSelect(provider.identityKey)
+            if showsScroll {
+                ScrollViewReader { reader in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(spacing: spacing) {
+                            ForEach(Array(providers.enumerated()), id: \.element.identityKey) { index, provider in
+                                ProviderColumnButton(provider: provider, number: providers.accountNumber(at: index),
+                                                     isSelected: provider.identityKey == selection, size: itemSize) {
+                                    onSelect(provider.identityKey)
+                                }
+                                .id(provider.identityKey)
                             }
-                            .id(provider.identityKey)
                         }
                     }
+                    .scrollBounceBehavior(.basedOnSize)
+                    // The selected provider is in view when the column appears, which includes after a
+                    // fold gave it a new height, and when another one is picked.
+                    .onChange(of: selection, initial: true) { _, key in
+                        reader.scrollTo(key, anchor: .center)
+                    }
                 }
-                .scrollBounceBehavior(.basedOnSize)
-                // The selected provider is in view when the column appears, which includes after a
-                // fold gave it a new height, and when another one is picked.
-                .onChange(of: selection, initial: true) { _, key in
-                    reader.scrollTo(key, anchor: .center)
-                }
+                .frame(width: itemSize, height: scrollHeight)
             }
-            .frame(width: itemSize, height: scrollHeight)
             if overflows {
                 Menu {
                     // A picker, so the menu marks the selected provider and VoiceOver reads it as selected.

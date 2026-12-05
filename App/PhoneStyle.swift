@@ -282,6 +282,15 @@ enum PhoneChrome {
             if let control = view as? UISegmentedControl {
                 control.setTitleTextAttributes(normal, for: .normal)
                 control.setTitleTextAttributes(selected, for: .selected)
+                // New titles don't change the control's size on their own: ask it, and each view
+                // above it up to the window, to measure and lay out again so it grows or shrinks.
+                var next: UIView? = control
+                while let current = next, !(current is UIWindow) {
+                    current.invalidateIntrinsicContentSize()
+                    current.setNeedsLayout()
+                    next = current.superview
+                }
+                return
             }
             view.subviews.forEach(restyle)
         }
