@@ -276,6 +276,7 @@ fun MeterkatTextField(
                 unfocusedLabelColor = colors.inkSecondary,
                 errorLabelColor = colors.inkSecondary,
                 cursorColor = colors.ink,
+                errorCursorColor = colors.ink,
             ),
     )
 }
