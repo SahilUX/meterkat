@@ -15,7 +15,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import com.sahil.meterkat.domain.Projection
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -24,7 +23,14 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.material3.Text
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.Alignment
+import com.sahil.meterkat.domain.ChartScale
+import com.sahil.meterkat.domain.ChartSummary
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.sahil.meterkat.domain.UsageProjection
@@ -32,7 +38,8 @@ import com.sahil.meterkat.model.*
 import java.time.Instant
 
 /**
- * The pace bar: an 8dp bar (a tint track, a tint fill) with a marker for how far through the window
+ * Legacy: only the widget configuration preview still draws this. The app has no bars (2026
+ * design). The pace bar: an 8dp bar (a tint track, a tint fill) with a marker for how far through the window
  * time is, and a shaded stretch where the projection says the limit will be used up before reset.
  */
 @Composable
@@ -49,7 +56,7 @@ fun PaceBar(
     val track = tint.copy(alpha = .22f)
     val ink = MaterialTheme.colorScheme.onSurface
     val edge = MaterialTheme.colorScheme.surface
-    val shade = MaterialTheme.meterkat.projected
+    val shade = tint.copy(alpha = .3f)
     // The stretch the projection says will be used before the reset, as fractions of the bar.
     val shaded: ClosedFloatingPointRange<Float>? =
         projection?.takeIf { it.runsOutAt != null }?.let {
@@ -85,22 +92,32 @@ fun PaceBar(
     }
 }
 
+/**
+ * The usage graph, the instrument for every window (`docs/design-system.md`): an ink actual line
+ * over an amber area, a dashed ink projection, a dotted even-pace line and an amber "now" point.
+ * It has no container. Provider tints no longer colour it, so [tint] is ignored (it stays so the
+ * widget configuration preview keeps compiling until the widgets are redesigned).
+ */
 @Composable
 fun UsageChart(
     window: UsageWindow,
     points: List<List<Double>>,
     remaining: Boolean,
-    tint: Color,
+    @Suppress("UNUSED_PARAMETER") tint: Color = Color.Unspecified,
     now: Instant,
     modifier: Modifier = Modifier,
     allowProjection: Boolean = true,
     predictionData: com.sahil.meterkat.model.UsagePredictionData? = null,
     onInspectionChange: (String?) -> Unit = {},
+    providerName: String? = null,
+    updatedAt: Instant? = null,
 ) {
-    val grid = MaterialTheme.meterkat.grid
-    val baseline = MaterialTheme.meterkat.evenPace
-    val blocked = MaterialTheme.meterkat.warn
-    val dot = MaterialTheme.colorScheme.surface
+    val colors = MaterialTheme.meterkat
+    val ink = colors.ink
+    val secondary = colors.inkSecondary
+    val faint = colors.inkFaint
+    val amber = colors.amber
+    val areaAlpha = if (colors.dark) .34f else .28f
     val reset = instant(window.resetsAt)
     val start = reset?.let { r ->
         window.windowSeconds?.takeIf { it > 0 }?.let { r.minusSeconds(it) }
@@ -115,6 +132,33 @@ fun UsageChart(
                     (start == null || it[0] >= start.epochSecond)
             }
             .sortedBy { it[0] }
+    val used = window.effectivePercent(now)
+    val resetPassed = reset != null && reset <= now
+    val hasHistory = cyclePoints.size >= 2
+    val summary =
+        ChartSummary.spoken(
+            providerName,
+            window.title,
+            if (remaining) 100 - used else used,
+            remaining,
+            reset?.let { it.epochSecond - now.epochSecond },
+            updatedAt?.let { (now.epochSecond - it.epochSecond).coerceAtLeast(0) },
+            hasHistory || resetPassed,
+        )
+    if (resetPassed || !hasHistory) {
+        Box(
+            modifier.clearAndSetSemantics { contentDescription = summary },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                if (resetPassed) "This window has reset. Pull to refresh." else "Not enough history yet",
+                style = MaterialTheme.typography.bodySmall,
+                color = secondary,
+                textAlign = TextAlign.Center,
+            )
+        }
+        return
+    }
     val projection = if (allowProjection) predictionData?.let { UsageProjection.from(it, window, now) }
         ?: UsageProjection.make(window, cyclePoints, now) else null
     val begin = start?.epochSecond?.toDouble()
@@ -122,11 +166,31 @@ fun UsageChart(
         ?: now.minusSeconds(86400).epochSecond.toDouble()
     val end = reset?.epochSecond?.toDouble()?.takeIf { it > begin }
         ?: now.epochSecond.toDouble().coerceAtLeast(begin + 1)
+    val nowEpoch = now.epochSecond.toDouble()
+    val longWindow = (window.windowSeconds ?: (end - begin).toLong()) >= 2 * 86_400
+    val zone = java.time.ZoneId.systemDefault()
+    val axisFormat = java.time.format.DateTimeFormatter.ofPattern(if (longWindow) "EEE" else "h a").withZone(zone)
+    fun axisLabel(epoch: Double) = axisFormat.format(Instant.ofEpochSecond(epoch.toLong()))
+
+    // Where the projection ends, as a used percentage (it can pass the limit).
+    val projectedEnd: Double? =
+        projection?.let {
+            (if (it.runsOutAt != null) maxOf(it.projectedAtReset, 100.0) else it.projectedAtReset)
+                .coerceAtLeast(0.0)
+        }
+    val highest = maxOf(used, cyclePoints.maxOf { it[1] }, projectedEnd ?: 0.0)
+    val scaleMax = if (remaining) 100.0 else ChartScale.max(highest)
+
+    val measurer = rememberTextMeasurer()
+    val axisStyle = MaterialTheme.typography.bodySmall.copy(color = secondary)
+    val limitLabel = if (scaleMax > 100.0) "Limit" else "100%"
+    val gutterText = listOf(limitLabel, "0%").map { measurer.measure(it, axisStyle) }
+    val gutterPx = gutterText.maxOf { it.size.width } + with(LocalDensity.current) { 8.dp.toPx() }
+    val labelHeightPx = gutterText.first().size.height
     val density = LocalDensity.current.density
     var inspectedAt by remember(window.id) { mutableStateOf<Double?>(null) }
     fun valueAt(time: Double): Double {
-        val first = cyclePoints.firstOrNull() ?: return window.effectivePercent(now) *
-            ((time - begin) / (now.epochSecond - begin).coerceAtLeast(1.0)).coerceIn(0.0, 1.0)
+        val first = cyclePoints.first()
         if (time <= first[0]) return first[1]
         for ((a, b) in cyclePoints.zipWithNext()) {
             if (time <= b[0]) {
@@ -137,28 +201,27 @@ fun UsageChart(
             }
         }
         val last = cyclePoints.last()
-        if (time >= now.epochSecond) return window.effectivePercent(now)
-        val next = window.effectivePercent(now)
-        val span = (now.epochSecond - last[0]).coerceAtLeast(1.0)
-        return last[1] + (next - last[1]) * ((time - last[0]) / span).coerceIn(0.0, 1.0)
+        if (time >= nowEpoch) return used
+        val span = (nowEpoch - last[0]).coerceAtLeast(1.0)
+        return last[1] + (used - last[1]) * ((time - last[0]) / span).coerceIn(0.0, 1.0)
     }
     fun inspectionLabel(time: Double): String {
         val value = valueAt(time)
         val date = Instant.ofEpochSecond(time.toLong())
-            .atZone(java.time.ZoneId.systemDefault())
+            .atZone(zone)
             .format(java.time.format.DateTimeFormatter.ofPattern("MMM d · h:mm a"))
         return "$date · ${percent(if (remaining) 100 - value else value)} ${if (remaining) "left" else "used"}"
     }
     fun inspect(x: Float, width: Float) {
-        val left = 8.dp.value * density
-        val plotWidth = (width - left * 2).coerceAtLeast(1f)
-        val fraction = ((x - left) / plotWidth).coerceIn(0f, 1f)
+        val right = 8.dp.value * density
+        val plotWidth = (width - gutterPx - right).coerceAtLeast(1f)
+        val fraction = ((x - gutterPx) / plotWidth).coerceIn(0f, 1f)
         val time = begin + (end - begin) * fraction
         inspectedAt = time
         onInspectionChange(inspectionLabel(time))
     }
     Box(
-        modifier.pointerInput(begin, end) {
+        modifier.pointerInput(begin, end, gutterPx) {
             detectHorizontalDragGestures(
                 onDragStart = { inspect(it.x, size.width.toFloat()) },
                 onDragEnd = {
@@ -174,110 +237,114 @@ fun UsageChart(
                     inspect(change.position.x, size.width.toFloat())
                 },
             )
-        }.semantics {
-            contentDescription =
-                "${window.label} recorded usage graph. ${cyclePoints.size} samples. ${percent(window.effectivePercent(now))} used."
-        }
+        }.clearAndSetSemantics { contentDescription = summary }
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            val left = 8.dp.toPx()
-            val top = 8.dp.toPx()
-            val width = (size.width - left * 2).coerceAtLeast(1f)
-            val height = (size.height - top * 2).coerceAtLeast(1f)
-            fun y(percent: Double) =
-                top +
-                    height *
-                        (1 - (if (remaining) 100 - percent else percent).coerceIn(0.0, 100.0) / 100)
-                            .toFloat()
+            val left = gutterPx
+            val right = 8.dp.toPx()
+            val top = labelHeightPx / 2f + 2.dp.toPx()
+            val bottomAxis = labelHeightPx + 8.dp.toPx()
+            val width = (size.width - left - right).coerceAtLeast(1f)
+            val height = (size.height - top - bottomAxis).coerceAtLeast(1f)
+            // [usedPercent] is always a used percentage; remaining mode flips it here.
+            fun y(usedPercent: Double): Float {
+                val v = if (remaining) (100 - usedPercent).coerceIn(0.0, 100.0)
+                else usedPercent.coerceIn(0.0, scaleMax)
+                return top + height * (1 - v / scaleMax).toFloat()
+            }
             fun x(epoch: Double) =
                 left + width * ((epoch - begin) / (end - begin)).coerceIn(0.0, 1.0).toFloat()
-            listOf(0.0, 50.0, 100.0).forEach {
-                val gy = y(it)
-                drawLine(grid, Offset(left, gy), Offset(left + width, gy), 1.dp.toPx())
+            val gridWidth = 1.dp.toPx()
+            // Remaining mode runs from 100% (top) down to 0% (bottom) too.
+            val y100 = top + height * (1 - 100.0 / scaleMax).toFloat()
+            val y0 = top + height
+            listOf(y100, y0).forEach { drawLine(faint, Offset(left, it), Offset(left + width, it), gridWidth) }
+            fun label(text: String, at: Float) {
+                val m = measurer.measure(text, axisStyle)
+                drawText(m, topLeft = Offset(0f, (at - m.size.height / 2f).coerceAtLeast(0f)))
             }
-            if (start != null && reset?.isAfter(now) == true)
+            label(limitLabel, y100)
+            label("0%", y0)
+            // Bottom axis: window start, "Now", reset. "Now" is dropped when it would collide.
+            val bottomY = y0 + 6.dp.toPx()
+            val startText = measurer.measure(axisLabel(begin), axisStyle)
+            drawText(startText, topLeft = Offset(left, bottomY))
+            val endText = reset?.let { measurer.measure(axisLabel(end), axisStyle) }
+            endText?.let { drawText(it, topLeft = Offset(left + width - it.size.width, bottomY)) }
+            val nowText = measurer.measure("Now", axisStyle)
+            val nowXc = x(nowEpoch)
+            val nowLeft = (nowXc - nowText.size.width / 2f).coerceIn(left, left + width - nowText.size.width)
+            val gap = 8.dp.toPx()
+            if (nowLeft > left + startText.size.width + gap &&
+                nowLeft + nowText.size.width < left + width - (endText?.size?.width ?: 0) - gap
+            ) drawText(nowText, topLeft = Offset(nowLeft, bottomY))
+
+            if (start != null)
                 drawLine(
-                    baseline,
-                    Offset(left, y(0.0)),
-                    Offset(left + width, y(100.0)),
-                    1.dp.toPx(),
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())),
+                    secondary,
+                    Offset(x(begin), y(0.0)),
+                    Offset(x(end), y(100.0)),
+                    1.5.dp.toPx(),
+                    cap = StrokeCap.Round,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(0.5.dp.toPx(), 4.dp.toPx())),
                 )
+
             val actual =
-                when {
-                    cyclePoints.size >= 2 -> cyclePoints.map { x(it[0]) to y(it[1]) }
-                    cyclePoints.isEmpty() ->
-                        listOf(
-                            x(begin) to y(0.0),
-                            x(now.epochSecond.toDouble()) to y(window.effectivePercent(now)),
-                        )
-                    else -> emptyList()
-                }
-            if (actual.size >= 2) {
-                val line = Path().apply { actual.forEachIndexed { i, (px, py) -> if (i == 0) moveTo(px, py) else lineTo(px, py) } }
-                val area = Path().apply {
-                    addPath(line)
-                    lineTo(actual.last().first, top + height)
-                    lineTo(actual.first().first, top + height)
-                    close()
-                }
-                drawPath(
-                    area,
-                    Brush.verticalGradient(
-                        listOf(tint.copy(alpha = .28f), tint.copy(alpha = .02f)),
-                        startY = top,
-                        endY = top + height,
-                    ),
-                )
-                drawPath(line, tint, style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                (cyclePoints.map { x(it[0]) to y(it[1]) } +
+                    if (cyclePoints.last()[0] < nowEpoch) listOf(x(nowEpoch) to y(used)) else emptyList())
+            val line = Path().apply { actual.forEachIndexed { i, (px, py) -> if (i == 0) moveTo(px, py) else lineTo(px, py) } }
+            val area = Path().apply {
+                addPath(line)
+                lineTo(actual.last().first, y0)
+                lineTo(actual.first().first, y0)
+                close()
             }
-            val nowX = x(now.epochSecond.toDouble())
-            val nowY = y(window.effectivePercent(now))
-            projection?.let {
-                val outX = it.runsOutAt?.epochSecond?.toDouble()?.let(::x)
+            drawPath(area, amber.copy(alpha = areaAlpha))
+            drawPath(line, ink, style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+
+            val nowX = x(nowEpoch)
+            val nowY = y(used)
+            if (projection != null && projectedEnd != null) {
+                var endX = x(end)
+                var endUsed: Double = projectedEnd
+                if (remaining) {
+                    // Remaining hits zero where the limit runs out.
+                    projection.runsOutAt?.epochSecond?.toDouble()?.let {
+                        endX = x(it)
+                        endUsed = 100.0
+                    }
+                } else if (projectedEnd > scaleMax && projectedEnd > used) {
+                    // Past the top of the scale: stop where the line meets it.
+                    val t = ((scaleMax - used) / (projectedEnd - used)).toFloat()
+                    endX = nowX + (endX - nowX) * t
+                    endUsed = scaleMax
+                }
                 drawLine(
-                    tint.copy(alpha = .75f),
+                    ink,
                     Offset(nowX, nowY),
-                    Offset(outX ?: x(end), y(if (outX != null) 100.0 else it.projectedAtReset)),
-                    1.8.dp.toPx(),
+                    Offset(endX, y(endUsed)),
+                    1.5.dp.toPx(),
                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx())),
                 )
-                if (outX != null) {
-                    drawLine(blocked, Offset(outX, y(100.0)), Offset(left + width, y(100.0)), 3.dp.toPx(), cap = StrokeCap.Round)
-                    drawCircle(blocked, 4.5.dp.toPx(), Offset(outX, y(100.0)))
-                }
-            }
-            if (cyclePoints.isNotEmpty() || actual.isNotEmpty()) {
-                drawCircle(dot, 6.5.dp.toPx(), Offset(nowX, nowY))
-                drawCircle(tint, 4.5.dp.toPx(), Offset(nowX, nowY))
             }
             inspectedAt?.let { time ->
                 val value = valueAt(time)
-                drawLine(baseline.copy(alpha = .75f), Offset(x(time), top), Offset(x(time), top + height), 1.dp.toPx())
-                drawCircle(tint, 4.dp.toPx(), Offset(x(time), y(value)))
+                drawLine(secondary, Offset(x(time), top), Offset(x(time), y0), 1.dp.toPx())
+                drawCircle(ink, 4.dp.toPx(), Offset(x(time), y(value)))
             }
+            drawCircle(ink, 6.5.dp.toPx(), Offset(nowX, nowY))
+            drawCircle(amber, 4.5.dp.toPx(), Offset(nowX, nowY))
         }
     }
 }
 
-/** Weekday names (or hours, for a short window) under a chart, one per day of the window. */
+/** The graph key, shown once per screen: "Solid: so far · Dashed: forecast · Dotted: even pace". */
 @Composable
-fun ChartAxis(window: UsageWindow, modifier: Modifier = Modifier) {
-    val reset = instant(window.resetsAt) ?: return
-    val seconds = window.windowSeconds?.takeIf { it > 0 } ?: return
-    val start = reset.minusSeconds(seconds)
-    val zone = java.time.ZoneId.systemDefault()
-    val long = seconds >= 2 * 86_400
-    val count = if (long) ((seconds + 86_399) / 86_400).toInt().coerceAtMost(8) else 4
-    val step = if (long) 86_400L else seconds / count
-    val format = java.time.format.DateTimeFormatter.ofPattern(if (long) "EEE" else "h a")
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        repeat(count) {
-            Text(
-                format.withZone(zone).format(start.plusSeconds(step * it + if (long) 43_200 else 0)),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
+fun UsageLegend(modifier: Modifier = Modifier) {
+    Text(
+        ChartSummary.LEGEND,
+        modifier,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.meterkat.inkSecondary,
+    )
 }

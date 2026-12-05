@@ -227,8 +227,12 @@ data class ProviderPreferences(
 @Serializable
 data class UsagePreferences(
     val remaining: Boolean = false,
+    /** Stored for compatibility. The bars/graphs choice is gone; graphs is the only view. */
     val graphs: Boolean = false,
+    /** "Use system colours" (wallpaper colours). Off by default; a saved value is kept as it is. */
     val dynamicColor: Boolean = false,
+    /** 1 once the move to the 2026 design has run (see `DesignMigration`). */
+    val designMigration2026: Int = 0,
     val providers: Map<String, ProviderPreferences> = emptyMap(),
 )
 

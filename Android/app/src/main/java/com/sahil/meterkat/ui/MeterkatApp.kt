@@ -437,6 +437,7 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                                                                 state.preferences,
                                                                 now,
                                                                 state.history,
+                                                                state.generatedAt,
                                                             ) {
                                                                 detailWindow = it.id
                                                                 selection = selected.identityKey
@@ -573,6 +574,7 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                                 }
                                 shown == "display" ->
                                     DisplayScreen(state.preferences) { model.savePreferences(it) }
+                                shown == "about" -> AboutScreen()
                                 shown.startsWith("provider:") ->
                                     ProviderSettingsScreen(
                                         shown.substringAfter(':'),
@@ -807,7 +809,7 @@ private fun SetupScreen(scan: () -> Unit, paste: () -> Unit, tryDemo: (() -> Uni
                     onClick = it,
                     Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 56.dp),
                     shape = CircleShape,
-                    border = BorderStroke(1.dp, MaterialTheme.meterkat.accentText.copy(alpha = .5f)),
+                    border = null,
                 ) {
                     Icon(Icons.Default.Visibility, null, tint = MaterialTheme.meterkat.accentText)
                     Spacer(Modifier.width(10.dp))
@@ -840,7 +842,8 @@ private fun DemoBanner(modifier: Modifier = Modifier, exit: () -> Unit) {
     Surface(
         modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.primaryContainer,
+        color = MaterialTheme.meterkat.amber,
+        contentColor = MaterialTheme.meterkat.onAmber,
     ) {
         Row(
             Modifier.padding(start = 14.dp, end = 4.dp).heightIn(min = 48.dp),
@@ -849,8 +852,8 @@ private fun DemoBanner(modifier: Modifier = Modifier, exit: () -> Unit) {
         ) {
             Text(
                 "Sample data",
-                Modifier.clip(CircleShape).background(Coral).padding(horizontal = 10.dp, vertical = 3.dp),
-                color = androidx.compose.ui.graphics.Color.White,
+                Modifier.clip(CircleShape).background(MaterialTheme.meterkat.ink).padding(horizontal = 10.dp, vertical = 3.dp),
+                color = MaterialTheme.meterkat.ground,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
             )
@@ -858,13 +861,13 @@ private fun DemoBanner(modifier: Modifier = Modifier, exit: () -> Unit) {
                 "Made-up numbers",
                 Modifier.weight(1f),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = MaterialTheme.meterkat.onAmber,
             )
             TextButton(onClick = exit) {
                 Text(
                     "Exit demo",
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.meterkat.accentText,
+                    color = MaterialTheme.meterkat.onAmber,
                 )
             }
         }
@@ -879,10 +882,10 @@ private fun SetupStep(number: Int, title: String, content: @Composable ColumnSco
     ) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Box(
-                Modifier.size(28.dp).clip(CircleShape).background(Coral),
+                Modifier.size(28.dp).clip(CircleShape).background(MaterialTheme.meterkat.ink),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("$number", color = androidx.compose.ui.graphics.Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text("$number", color = MaterialTheme.meterkat.ground, fontWeight = FontWeight.Bold, fontSize = 14.sp)
             }
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)

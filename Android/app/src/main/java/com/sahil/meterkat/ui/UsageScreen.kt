@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -51,32 +52,33 @@ fun NextLimitBanner(next: NextLimit, now: Instant, showProvider: Boolean, onClic
     val budget = UsageOutlook.budget(next.window, now)
     Row(
         Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(colors.urgentBg)
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.amber)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Default.WarningAmber, null, Modifier.size(20.dp), tint = colors.warn)
+        Icon(Icons.Default.WarningAmber, null, Modifier.size(20.dp), tint = colors.onAmber)
         Column(Modifier.weight(1f)) {
             Text(
                 "${if (showProvider) "${next.provider.name} · " else ""}${next.window.title} runs out ${UsageFormat.runsOutWhen(next.runsOutAt, now, next.resetsAt)}",
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
+                color = colors.onAmber,
             )
             Text(
                 UsageFormat.leadBeforeReset(next.runsOutAt, next.resetsAt).replaceFirstChar(Char::uppercase) +
                     "." +
                     (budget?.let { " Slow to ${UsageFormat.budgetSentence(it)} to make it." } ?: ""),
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = colors.onAmber,
             )
         }
     }
 }
 
-/** The floating icon-only provider switcher above the navigation bar. */
+/** The icon-only provider switcher above the navigation bar. */
 @Composable
 fun ProviderPill(
     providers: List<ProviderUsage>,
@@ -88,20 +90,17 @@ fun ProviderPill(
     BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 16.dp), contentAlignment = Alignment.BottomCenter) {
         Row(
             Modifier.widthIn(max = maxWidth)
-                .shadow(10.dp, CircleShape)
-                .clip(CircleShape)
-                .background(colors.pill)
-                .border(BorderStroke(1.dp, colors.pillEdge), CircleShape)
+                .background(colors.ground)
                 .horizontalScroll(rememberScrollState())
-                .padding(5.dp),
+                .padding(vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             providers.forEach { p ->
                 val chosen = p.identityKey == selection
                 Box(
                     Modifier.size(48.dp)
-                        .clip(CircleShape)
-                        .background(if (chosen) providerColor(p.id) else Color.Transparent)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (chosen) colors.amber else Color.Transparent)
                         .clickable(role = Role.Tab) { select(p.identityKey) }
                         .semantics {
                             this.selected = chosen
@@ -113,11 +112,11 @@ fun ProviderPill(
                     ProviderGlyph(
                         p.id,
                         24,
-                        if (chosen) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        if (chosen) colors.onAmber else colors.ink,
                     )
                     if (p.hasProblem())
                         ProblemDot(
-                            colors.pill.compositeOver(MaterialTheme.colorScheme.surface),
+                            colors.ground,
                             Modifier.align(Alignment.BottomEnd).padding(end = 5.dp, bottom = 5.dp),
                         )
                 }
@@ -132,9 +131,9 @@ fun ProviderCard(
     prefs: UsagePreferences,
     now: Instant,
     history: UsageHistory?,
+    generatedAt: String? = null,
     select: (UsageWindow) -> Unit,
 ) {
-    val tint = providerColor(provider.id)
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -157,12 +156,8 @@ fun ProviderCard(
                 provider.planLabel?.let {
                     Text(
                         it,
-                        Modifier.clip(CircleShape)
-                            .background(tint.copy(alpha = .15f))
-                            .padding(horizontal = 9.dp, vertical = 3.dp),
                         style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = providerTextColor(provider.id),
+                        color = MaterialTheme.meterkat.inkSecondary,
                         maxLines = 1,
                     )
                 }
@@ -199,9 +194,9 @@ fun ProviderCard(
                     )
                 }
             provider.windows.forEach { window ->
-                WindowSummary(provider, window, prefs, history, now) { select(window) }
-                HorizontalDivider(color = MaterialTheme.meterkat.divider)
+                WindowSummary(provider, window, prefs, history, generatedAt, now) { select(window) }
             }
+            if (provider.windows.isNotEmpty()) UsageLegend(Modifier.padding(top = 8.dp, bottom = 8.dp))
             if (provider.windows.isEmpty() && provider.status == "ok")
                 Text(
                     "No limits reported.",
@@ -254,13 +249,13 @@ private fun WindowSummary(
     window: UsageWindow,
     prefs: UsagePreferences,
     history: UsageHistory?,
+    generatedAt: String?,
     now: Instant,
     select: () -> Unit,
 ) {
     val colors = MaterialTheme.meterkat
     val used = window.effectivePercent(now)
     val value = if (prefs.remaining) 100 - used else used
-    val tint = providerColor(provider.id)
     val series = history?.series?.firstOrNull { it.provider == provider.identityKey && it.window == window.id }
     val points = series?.points.orEmpty()
     val projection = UsageOutlook.projection(provider, window, history, now)
@@ -270,67 +265,48 @@ private fun WindowSummary(
     Column(
         Modifier.fillMaxWidth()
             .clickable(onClick = select)
-            .padding(top = 16.dp, bottom = 14.dp)
-            .semantics(mergeDescendants = true) {
-                contentDescription =
-                    "${window.title}, ${percent(value)} ${if(prefs.remaining)"remaining" else "used"}, $reset"
-            }
+            .padding(top = 24.dp, bottom = 8.dp)
+            .semantics(mergeDescendants = true) {}
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                window.title,
-                Modifier.weight(1f),
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Icon(
-                Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                null,
-                Modifier.size(20.dp),
-                tint = colors.faint,
-            )
-        }
+        // The graph's spoken summary carries the title and value, so the header stays silent.
         Row(
-            Modifier.fillMaxWidth().padding(top = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Modifier.fillMaxWidth().clearAndSetSemantics {},
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                buildAnnotatedString {
-                    withStyle(SpanStyle(fontSize = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)) {
-                        append(percent(value))
-                    }
-                    withStyle(SpanStyle(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)) {
-                        append(if (prefs.remaining) " left" else " used")
-                    }
-                },
+                window.title,
+                Modifier.weight(1f).alignByBaseline(),
+                style = MaterialTheme.typography.titleLarge,
+                color = colors.ink,
+            )
+            Text(
+                percent(value),
                 Modifier.alignByBaseline(),
-                style = MaterialTheme.typography.headlineMedium,
+                style = MeterkatType.number,
+                color = colors.ink,
             )
-            Spacer(Modifier.weight(1f))
-            projection?.let {
-                Text(
-                    projectionText(it, prefs.remaining),
-                    Modifier.alignByBaseline(),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (it.runsOutAt != null) colors.warn else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            Text(
+                if (prefs.remaining) "left" else "used",
+                Modifier.alignByBaseline(),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.inkSecondary,
+            )
         }
-        Spacer(Modifier.height(6.dp))
-        if (prefs.graphs)
-            UsageChart(
-                window,
-                points,
-                prefs.remaining,
-                tint,
-                now,
-                Modifier.fillMaxWidth().height(120.dp),
-                allowProjection = provider.status == "ok" && !provider.stale && !provider.sourceIsStale,
-                predictionData = series?.prediction,
-                onInspectionChange = { inspectedLabel = it },
-            )
-        else PaceBar(window, prefs.remaining, tint, now, projection)
+        Spacer(Modifier.height(8.dp))
+        UsageChart(
+            window,
+            points,
+            prefs.remaining,
+            Color.Unspecified,
+            now,
+            Modifier.fillMaxWidth().height(160.dp),
+            allowProjection = provider.status == "ok" && !provider.stale && !provider.sourceIsStale,
+            predictionData = series?.prediction,
+            onInspectionChange = { inspectedLabel = it },
+            providerName = provider.name,
+            updatedAt = instant(provider.fetchedAt) ?: instant(generatedAt),
+        )
         Row(
             Modifier.fillMaxWidth().padding(top = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -493,7 +469,7 @@ private fun ModelShare(providerId: String, models: List<ModelTokens>) {
     val total = models.sumOf { it.tokens }
     if (total <= 0) return
     val top = models.sortedByDescending { it.tokens }.take(3)
-    val tint = providerColor(providerId)
+    val tint = MaterialTheme.meterkat.ink
     val alphas = listOf(1f, .7f, .4f)
     Row(
         Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
@@ -583,12 +559,12 @@ fun updatedFooter(state: MeterkatState, now: Instant): String {
 @Composable
 internal fun UntestedBadge(modifier: Modifier = Modifier) {
     val help = "Untested against real accounts. Numbers may be wrong."
-    val color = MaterialTheme.meterkat.warn
+    val color = MaterialTheme.meterkat.onAmber
     Text(
         "Untested",
         modifier
-            .clip(CircleShape)
-            .background(color.copy(alpha = .15f))
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.meterkat.amber)
             .padding(horizontal = 9.dp, vertical = 3.dp)
             .semantics { contentDescription = help },
         style = MaterialTheme.typography.labelMedium,

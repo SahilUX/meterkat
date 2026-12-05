@@ -310,7 +310,7 @@ private fun PageDots(steps: List<OnboardingStep>, current: OnboardingStep) {
                     .width(width)
                     .clip(CircleShape)
                     .background(
-                        if (index <= position) Coral else MaterialTheme.colorScheme.outlineVariant
+                        if (index <= position) MaterialTheme.meterkat.ink else MaterialTheme.colorScheme.outlineVariant
                     )
             )
         }
@@ -376,19 +376,19 @@ private fun WelcomeStep() {
     Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         FeatureRow(
             Icons.Default.Widgets,
-            providerColor("claude"),
+            MaterialTheme.meterkat.ink,
             "Widgets for every limit",
             "5-hour, weekly, monthly, daily and Fable limits on your home screen.",
         )
         FeatureRow(
             Icons.Default.Autorenew,
-            providerColor("openai"),
+            MaterialTheme.meterkat.ink,
             "Reset alerts",
             "Know the moment a limit you've used refreshes.",
         )
         FeatureRow(
             Icons.Default.Speed,
-            Color(0xFFFF9500),
+            MaterialTheme.meterkat.ink,
             "Nearing-limit alerts",
             "A heads-up when usage reaches the level you set for each provider.",
         )
@@ -457,10 +457,7 @@ private fun PairStep(
                 onClick = it,
                 Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 56.dp),
                 shape = CircleShape,
-                border = androidx.compose.foundation.BorderStroke(
-                    1.dp,
-                    MaterialTheme.meterkat.accentText.copy(alpha = .5f),
-                ),
+                border = null,
             ) {
                 Icon(Icons.Default.Visibility, null, tint = MaterialTheme.meterkat.accentText)
                 Spacer(Modifier.width(10.dp))
@@ -593,13 +590,13 @@ private fun NotificationsStep(status: NotificationStatus) {
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
         FeatureRow(
             Icons.Default.Autorenew,
-            providerColor("openai"),
+            MaterialTheme.meterkat.ink,
             "Reset alerts",
             "A notification when a 5-hour, daily, weekly or monthly limit you've used refreshes.",
         )
         FeatureRow(
             Icons.Default.Warning,
-            Color(0xFFFF9500),
+            MaterialTheme.meterkat.ink,
             "Nearing-limit alerts",
             "A heads-up when usage reaches a level you choose, like 80%.",
         )
@@ -739,8 +736,8 @@ private fun ProviderAlertCard(
                         enabled = prefs.limitAlerts,
                         colors =
                             SliderDefaults.colors(
-                                thumbColor = Coral,
-                                activeTrackColor = Coral,
+                                thumbColor = MaterialTheme.meterkat.ink,
+                                activeTrackColor = MaterialTheme.meterkat.ink,
                             ),
                     )
                 }
@@ -781,8 +778,8 @@ private fun ProviderAlertCard(
                                     colors =
                                         FilterChipDefaults.filterChipColors(
                                             containerColor = MaterialTheme.colorScheme.background,
-                                            selectedContainerColor = Coral,
-                                            selectedLabelColor = Color.White,
+                                            selectedContainerColor = MaterialTheme.meterkat.amber,
+                                            selectedLabelColor = MaterialTheme.meterkat.onAmber,
                                         ),
                                     border = null,
                                 )
@@ -1108,8 +1105,8 @@ private fun richText(text: String) =
 private fun HeroRings(modifier: Modifier = Modifier) {
     var filled by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { filled = true }
-    val claude = providerColor("claude")
-    val openai = providerColor("openai")
+    val claude = MaterialTheme.meterkat.ink
+    val openai = MaterialTheme.meterkat.amber
     val outer by animateFloatAsState(if (filled) .72f else 0f, tween(1100, delayMillis = 200), label = "outer")
     val inner by animateFloatAsState(if (filled) .45f else 0f, tween(1100, delayMillis = 200), label = "inner")
     Canvas(modifier.size(184.dp).clearAndSetSemantics {}) {

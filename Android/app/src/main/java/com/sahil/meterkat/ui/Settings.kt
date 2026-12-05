@@ -33,6 +33,7 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
 import java.time.Instant
 
 @Composable
@@ -64,7 +65,7 @@ fun SettingsScreen(
                 RowDivider()
                 SettingsRow(
                     "Display",
-                    "${if(state.preferences.graphs)"Graphs" else "Bars"} · ${if(state.preferences.remaining)"Remaining" else "Used"}",
+                    if (state.preferences.remaining) "Remaining" else "Used",
                     { navigate("display") },
                     Icons.Default.BarChart,
                 )
@@ -87,27 +88,9 @@ fun SettingsScreen(
             }
         }
         item { Footnote("Turn providers on or off and choose their alerts.") }
-        item { SectionHeader("About") }
+        item { SectionHeader("Platform") }
         item {
             GroupCard {
-                TextRow("Setup guide", onClick = { navigate("guide") })
-                RowDivider()
-                TextRow("Share Meterkat skill", onClick = onExport)
-                RowDivider()
-                TextRow("Send feedback", onClick = {
-                    openLink(
-                        context,
-                        Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:support@sahilsaleem.com?subject=Meterkat%20feedback")),
-                    )
-                })
-                RowDivider()
-                TextRow("Privacy policy", onClick = {
-                    openLink(
-                        context,
-                        Intent(Intent.ACTION_VIEW, Uri.parse("https://sahilsaleem.com/apps/meterkat/privacy")),
-                    )
-                })
-                RowDivider()
                 TextRow("Version", value = "${BuildConfig.VERSION_NAME} beta")
                 updates.available?.let {
                     RowDivider()
@@ -127,20 +110,21 @@ fun SettingsScreen(
                 }
             }
         }
+        item { SectionHeader("Help and About") }
+        item {
+            GroupCard {
+                TextRow("Setup guide", onClick = { navigate("guide") })
+                RowDivider()
+                TextRow("Share Meterkat skill", onClick = onExport)
+                RowDivider()
+                TextRow("About Meterkat", onClick = { navigate("about") })
+            }
+        }
         item {
             Footnote(
                 "Meterkat reads usage summaries from your clients. Provider credentials stay there. This phone stores a pairing token for each client."
             )
         }
-    }
-}
-
-/** Starts [intent]; says so instead of crashing when no app can handle it. */
-private fun openLink(context: Context, intent: Intent) {
-    try {
-        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    } catch (_: ActivityNotFoundException) {
-        Toast.makeText(context, "No app can open this link", Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -160,12 +144,10 @@ private fun RowDivider() = HorizontalDivider(color = MaterialTheme.meterkat.divi
 @Composable
 private fun SectionHeader(text: String) {
     Text(
-        text.uppercase(),
-        Modifier.padding(start = 4.dp, end = 4.dp, top = 14.dp, bottom = 2.dp),
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        letterSpacing = 0.4.sp,
+        text,
+        Modifier.padding(start = 4.dp, end = 4.dp, top = 24.dp, bottom = 2.dp),
+        style = MaterialTheme.typography.titleLarge,
+        color = MaterialTheme.meterkat.ink,
     )
 }
 
@@ -263,7 +245,7 @@ private fun ProviderRow(
             Text(
                 status,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (problem) MaterialTheme.meterkat.warn else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (problem) MaterialTheme.meterkat.ink else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         MeterkatSwitch(
@@ -284,7 +266,7 @@ private fun SettingsRow(title: String, subtitle: String, click: () -> Unit, icon
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Box(
-            Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.primaryContainer),
+            Modifier.size(36.dp),
             contentAlignment = Alignment.Center,
         ) {
             Icon(icon, null, Modifier.size(20.dp), tint = MaterialTheme.meterkat.accentText)
@@ -483,76 +465,61 @@ fun DisplayScreen(prefs: UsagePreferences, update: (UsagePreferences) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item {
-            Text("Preview", style = MaterialTheme.typography.titleMedium)
-            Card(shape = RoundedCornerShape(20.dp)) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Sample 5-hour limit", style = MaterialTheme.typography.titleMedium)
-                    Text("${if(prefs.remaining)"68% left" else "32% used"}")
-                    val now = Instant.now()
-                    val w =
-                        UsageWindow(
-                            "five_hour",
-                            "session",
-                            "5-hour",
-                            32.0,
-                            now.plusSeconds(9900).toString(),
-                            18000,
-                        )
-                    if (prefs.graphs)
-                        UsageChart(
-                            w,
-                            listOf(
-                                listOf(now.minusSeconds(8100).epochSecond.toDouble(), 0.0),
-                                listOf(now.epochSecond.toDouble(), 32.0),
-                            ),
-                            prefs.remaining,
-                            providerColor("claude"),
-                            now,
-                            Modifier.fillMaxWidth().height(140.dp),
-                        )
-                    else PaceBar(w, prefs.remaining, providerColor("claude"), now)
-                    Text(
-                        "The marker follows time through the window.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
+            Text("Preview", style = MaterialTheme.typography.titleLarge)
+            val now = Instant.now()
+            val w =
+                UsageWindow(
+                    "five_hour",
+                    "session",
+                    "5-hour",
+                    32.0,
+                    now.plusSeconds(9900).toString(),
+                    18000,
+                )
+            Spacer(Modifier.height(8.dp))
+            UsageChart(
+                w,
+                listOf(
+                    listOf(now.minusSeconds(8100).epochSecond.toDouble(), 0.0),
+                    listOf(now.minusSeconds(4000).epochSecond.toDouble(), 14.0),
+                    listOf(now.epochSecond.toDouble(), 32.0),
+                ),
+                prefs.remaining,
+                Color.Unspecified,
+                now,
+                Modifier.fillMaxWidth().height(160.dp),
+                providerName = "Sample",
+            )
+            UsageLegend(Modifier.padding(top = 8.dp))
         }
         item {
-            Text("Show usage as", style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Show usage as", style = MaterialTheme.typography.titleLarge)
+            Row(
+                Modifier.padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 FilterChip(
                     !prefs.remaining,
                     { update(prefs.copy(remaining = false)) },
                     { Text("Used") },
+                    border = null,
                 )
                 FilterChip(
                     prefs.remaining,
                     { update(prefs.copy(remaining = true)) },
                     { Text("Remaining") },
+                    border = null,
                 )
             }
         }
         item {
-            Text("Usage view", style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(!prefs.graphs, { update(prefs.copy(graphs = false)) }, { Text("Bars") })
-                FilterChip(prefs.graphs, { update(prefs.copy(graphs = true)) }, { Text("Graphs") })
-            }
-        }
-        item {
             ToggleRow(
-                "Use wallpaper colors",
-                "App controls follow Android dynamic color. Provider colors stay consistent.",
+                "Use system colours",
+                "Take the app's colours from your wallpaper (Android 12 and up). Off uses Meterkat's own black, white and amber.",
                 prefs.dynamicColor,
             ) {
                 update(prefs.copy(dynamicColor = it))
             }
-        }
-        item {
-            Notice(
-                "Bars compare usage with time through the window. Graphs show recorded usage and a projection. Widgets always use bars."
-            )
         }
     }
 }
@@ -581,7 +548,6 @@ fun ProviderSettingsScreen(
             Text(
                 providerNames[id] ?: id,
                 style = MaterialTheme.typography.headlineMedium,
-                color = providerColor(id),
             )
             providers.forEach {
                 Text(it.account ?: it.name, style = MaterialTheme.typography.bodyMedium)

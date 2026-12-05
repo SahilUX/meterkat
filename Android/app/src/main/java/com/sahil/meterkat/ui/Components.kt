@@ -19,10 +19,10 @@ import androidx.compose.ui.unit.dp
 import com.sahil.meterkat.R
 import com.sahil.meterkat.model.providerNames
 
-/** The colour for a provider's name: the accent text colour for Claude, its tint for the rest. */
+/** The colour for a provider's name: ink. Provider tints no longer colour text. */
 @Composable
-fun providerTextColor(id: String): Color =
-    if (id == "claude") MaterialTheme.meterkat.accentText else providerColor(id)
+@Suppress("UNUSED_PARAMETER")
+fun providerTextColor(id: String): Color = MaterialTheme.meterkat.ink
 
 /** The vector mark for a provider id, or null for an id with no mark. */
 fun providerLogoResource(id: String): Int? =
@@ -46,7 +46,7 @@ fun providerLogoResource(id: String): Int? =
 
 /** A provider's logo (or its first letter) in one colour, with no background. */
 @Composable
-fun ProviderGlyph(id: String, size: Int, tint: Color = providerColor(id)) {
+fun ProviderGlyph(id: String, size: Int, tint: Color = MaterialTheme.meterkat.ink) {
     val logo = providerLogoResource(id)
     if (logo != null) Icon(painterResource(logo), null, Modifier.size(size.dp), tint = tint)
     else
@@ -59,16 +59,11 @@ fun ProviderGlyph(id: String, size: Int, tint: Color = providerColor(id)) {
         }
 }
 
-/** A provider logo on a soft rounded tile, as in Settings. */
+/** A provider logo in ink, with no background. */
 @Composable
 internal fun ProviderMark(id: String, size: Int = 36) {
-    Box(
-        Modifier.size(size.dp)
-            .clip(RoundedCornerShape((size * .28f).dp))
-            .background(providerColor(id).copy(alpha = .15f)),
-        contentAlignment = Alignment.Center,
-    ) {
-        ProviderGlyph(id, (size * .55f).toInt())
+    Box(Modifier.size(size.dp), contentAlignment = Alignment.Center) {
+        ProviderGlyph(id, (size * .6f).toInt())
     }
 }
 
@@ -80,30 +75,26 @@ internal fun ProviderMark(id: String, size: Int = 36) {
 fun Notice(text: String, warning: Boolean = false, onCard: Boolean = false) {
     val colors = MaterialTheme.meterkat
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color =
-            when {
-                warning -> colors.urgentBg
-                onCard -> MaterialTheme.colorScheme.background
-                else -> MaterialTheme.colorScheme.surface
-            },
+        shape = RoundedCornerShape(12.dp),
+        color = if (warning) colors.amber else MaterialTheme.colorScheme.background,
+        contentColor = if (warning) colors.onAmber else colors.ink,
     ) {
         Row(
-            Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            Modifier.padding(16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Icon(
                 if (warning) Icons.Default.WarningAmber else Icons.Default.Info,
                 null,
                 Modifier.size(20.dp),
-                tint = if (warning) colors.warn else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (warning) colors.onAmber else colors.inkSecondary,
             )
             Text(text, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
 
-/** A Material switch in the app's coral. */
+/** A Material switch: an amber track with an ink thumb when on. */
 @Composable
 fun MeterkatSwitch(checked: Boolean, onChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier) {
     Switch(
@@ -112,9 +103,12 @@ fun MeterkatSwitch(checked: Boolean, onChange: ((Boolean) -> Unit)?, modifier: M
         modifier,
         colors =
             SwitchDefaults.colors(
-                checkedTrackColor = Coral,
-                checkedBorderColor = Coral,
-                checkedThumbColor = Color.White,
+                checkedTrackColor = MaterialTheme.meterkat.amber,
+                checkedBorderColor = MaterialTheme.meterkat.amber,
+                checkedThumbColor = MaterialTheme.meterkat.onAmber,
+                uncheckedTrackColor = MaterialTheme.meterkat.ground,
+                uncheckedBorderColor = MaterialTheme.meterkat.inkSecondary,
+                uncheckedThumbColor = MaterialTheme.meterkat.inkSecondary,
             ),
     )
 }
@@ -127,6 +121,6 @@ fun ProblemDot(ring: Color, modifier: Modifier = Modifier) {
             .size(13.dp)
             .background(ring, CircleShape)
             .padding(2.dp)
-            .background(MaterialTheme.meterkat.warn, CircleShape)
+            .background(MaterialTheme.meterkat.amber, CircleShape)
     )
 }
