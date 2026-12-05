@@ -32,9 +32,9 @@ class UsageComplicationService : SuspendingComplicationDataSourceService() {
     override fun getPreviewData(type: ComplicationType): ComplicationData? {
         val preview = ComplicationModel(
             providerId = "claude", providerName = "Claude", percent = 32, percentText = "32%",
-            title = "5h", limitTitle = "5h", resetAt = null, stale = false,
+            title = "Claude 5h", limitTitle = "5h", resetAt = null, stale = false,
         )
-        return build(type, preview, longText = "Claude 32% · resets 2h 14m", resetPrefix = null, resetAt = null)
+        return build(type, preview, longText = "Claude 5h 32% · resets 2h 14m", resetPrefix = null, resetAt = null)
     }
 
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
@@ -65,16 +65,13 @@ class UsageComplicationService : SuspendingComplicationDataSourceService() {
             ComplicationType.RANGED_VALUE ->
                 RangedValueComplicationData.Builder(model.percent.toFloat(), 0f, 100f, description)
                     .setText(PlainComplicationText.Builder(model.percentText).build())
-                    .setTitle(PlainComplicationText.Builder(model.title).build())
+                    .setTitle(PlainComplicationText.Builder("${model.providerName} ${model.limitTitle}").build())
                     .setTapAction(tap())
                     .build()
             ComplicationType.SHORT_TEXT ->
                 // A face shows the icon or the title, not both: old data gets the "old" title.
                 ShortTextComplicationData.Builder(PlainComplicationText.Builder(model.percentText).build(), description)
-                    .apply {
-                        if (model.stale) setTitle(PlainComplicationText.Builder("old").build())
-                        else setMonochromaticImage(icon)
-                    }
+                    .setTitle(PlainComplicationText.Builder("${model.providerName} ${model.limitTitle}").build())
                     .setTapAction(tap())
                     .build()
             ComplicationType.LONG_TEXT -> {

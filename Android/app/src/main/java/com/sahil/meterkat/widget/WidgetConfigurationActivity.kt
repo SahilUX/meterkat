@@ -148,7 +148,7 @@ class WidgetConfigurationActivity : ComponentActivity() {
                                 }
                             }
                             Text("Preview", style = MaterialTheme.typography.titleMedium)
-                            Card(Modifier.fillMaxWidth()) {
+                            Surface(Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(16.dp)) {
                                     val preview =
                                         if (requiresAccount) listOfNotNull(selected) else providers
@@ -165,46 +165,8 @@ class WidgetConfigurationActivity : ComponentActivity() {
                                                 "${(if (data.preferences.remaining) 100 - used else used).toInt()}% ${if (data.preferences.remaining) "left" else "used"}",
                                                 style = MaterialTheme.typography.headlineSmall,
                                             )
-                                            val graphs = data.preferences.graphs
-                                            val now = Instant.now()
-                                            val points =
-                                                data.history
-                                                    ?.series
-                                                    ?.firstOrNull { series ->
-                                                        series.provider == provider.identityKey &&
-                                                            series.window == it.id
-                                                    }
-                                                    ?.points
-                                                    .orEmpty()
-                                            if (graphs) {
-                                                com.sahil.meterkat.ui.UsageChart(
-                                                    it,
-                                                    currentWidgetPoints(it, points, now),
-                                                    data.preferences.remaining,
-                                                    com.sahil.meterkat.ui.providerColor(
-                                                        provider.id
-                                                    ),
-                                                    now,
-                                                    Modifier.fillMaxWidth().height(100.dp),
-                                                    allowProjection =
-                                                        !provider.stale &&
-                                                            !provider.sourceIsStale &&
-                                                            points.isNotEmpty(),
-                                                )
-                                                if (currentWidgetPoints(it, points, now).isEmpty())
-                                                    Text(
-                                                        "No recorded history for this cycle.",
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                    )
-                                            } else
-                                                com.sahil.meterkat.ui.PaceBar(
-                                                    it,
-                                                    data.preferences.remaining,
-                                                    com.sahil.meterkat.ui.providerColor(
-                                                        provider.id
-                                                    ),
-                                                    now,
-                                                )
+                                            Text(com.sahil.meterkat.ui.resetText(it, Instant.now()),
+                                                style = MaterialTheme.typography.bodySmall)
                                         }
                                     }
                                     Text(

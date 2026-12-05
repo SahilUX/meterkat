@@ -167,7 +167,7 @@ object WatchUsageLogic {
         val stale: Boolean,
     ) {
         /** "Claude 32%", the part of the long text before the reset. */
-        val longLead: String get() = "$providerName $percentText"
+        val longLead: String get() = "$providerName $limitTitle $percentText"
     }
 
     /** What a LONG_TEXT complication says. [countdownTo] is set when a live countdown should follow [prefix]. */

@@ -89,20 +89,20 @@ class PreviewRenderTest {
         val data = types.map { request(it) }
         val ranged = data[0] as RangedValueComplicationData
         assertEquals("71%", text(ranged.text))
-        assertEquals("5h", text(ranged.title))
+        assertEquals("Codex 5h", text(ranged.title))
         assertEquals(71f, ranged.value, 0.5f)
         val short = data[1] as ShortTextComplicationData
         assertEquals("71%", text(short.text))
-        assertNotNull(short.monochromaticImage)
+        assertEquals("Codex 5h", text(short.title))
         val long = data[2] as LongTextComplicationData
-        assertTrue(text(long.text).startsWith("Codex 71% · resets "))
+        assertTrue(text(long.text).startsWith("Codex 5h 71% · resets "))
         save("complications-fresh", sheet(data))
     }
 
     @Test fun complicationsStale() {
         seed(Duration.ofHours(6))
         val data = types.map { request(it) }
-        assertEquals("old", text((data[0] as RangedValueComplicationData).title))
+        assertEquals("Codex 5h", text((data[0] as RangedValueComplicationData).title))
         assertTrue(text((data[2] as LongTextComplicationData).text).endsWith("6h ago"))
         save("complications-stale", sheet(data))
     }

@@ -7,6 +7,7 @@ import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,9 +42,9 @@ import kotlinx.coroutines.withContext
 fun UpdateChip(update: AvailableUpdate, onClick: () -> Unit) {
     Chip(
         onClick = onClick,
-        label = { Text("Update to ${update.version}", fontWeight = FontWeight.SemiBold) },
-        secondaryLabel = { Text("New Meterkat for the watch") },
-        colors = ChipDefaults.primaryChipColors(backgroundColor = Coral),
+        label = { Text("Update", fontWeight = FontWeight.SemiBold) },
+        secondaryLabel = { Text("A new version of Meterkat is ready") },
+        colors = ChipDefaults.primaryChipColors(backgroundColor = Ink, contentColor = CardColor),
         modifier = Modifier.fillMaxWidth(),
     )
 }
@@ -118,7 +119,7 @@ fun UpdateScreen(updater: AppUpdater, updates: UpdateState, onClose: () -> Unit)
         }
     }
     val state = rememberScalingLazyListState()
-    Scaffold(timeText = { TimeText() }, positionIndicator = { PositionIndicator(state) }) {
+    Scaffold(modifier = Modifier.background(CardColor), timeText = { TimeText() }, positionIndicator = { PositionIndicator(state) }) {
         ScalingLazyColumn(
             state = state,
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 28.dp),
@@ -137,8 +138,8 @@ fun UpdateScreen(updater: AppUpdater, updates: UpdateState, onClose: () -> Unit)
             }
             item {
                 Text(
-                    "Meterkat ${update.version}",
-                    fontSize = 17.sp,
+                    "A new version of Meterkat is ready",
+                    fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
                     color = AccentText,
                     textAlign = TextAlign.Center,
@@ -151,20 +152,20 @@ fun UpdateScreen(updater: AppUpdater, updates: UpdateState, onClose: () -> Unit)
                             update.apkSize.takeIf { it > 0 }?.let { Formatter.formatShortFileSize(context, it) },
                         )
                         .joinToString(" · "),
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                     color = Sub,
                     textAlign = TextAlign.Center,
                 )
             }
             val notes = WearUpdateText.notes(update.notes)
-            if (notes.isNotEmpty()) item { Text(notes, fontSize = 12.sp, color = Ink, modifier = Modifier.fillMaxWidth()) }
+            if (notes.isNotEmpty()) item { Text(notes, fontSize = 14.sp, color = Ink, modifier = Modifier.fillMaxWidth()) }
             when (view) {
                 WearUpdateView.Offer -> {
                     item {
                         Chip(
                             onClick = { start(update) },
                             label = { Text("Update", fontWeight = FontWeight.SemiBold) },
-                            colors = ChipDefaults.primaryChipColors(backgroundColor = Coral),
+                            colors = ChipDefaults.primaryChipColors(backgroundColor = Ink, contentColor = CardColor),
                             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                         )
                     }
@@ -176,15 +177,15 @@ fun UpdateScreen(updater: AppUpdater, updates: UpdateState, onClose: () -> Unit)
                             val fraction = view.fraction
                             if (fraction == null) CircularProgressIndicator(indicatorColor = Coral, modifier = Modifier.size(36.dp))
                             else CircularProgressIndicator(progress = fraction, indicatorColor = Coral, modifier = Modifier.size(36.dp))
-                            Text(view.label, fontSize = 12.sp, color = Sub, modifier = Modifier.padding(top = 4.dp))
+                            Text(view.label, fontSize = 14.sp, color = Sub, modifier = Modifier.padding(top = 4.dp))
                         }
                     }
                     if (view.cancellable) item { BackChip("Cancel") { updater.cancel() } }
                     if (slow) {
                         item {
                             Text(
-                                "Nothing happening? Install $WEAR_UPDATE_ASSET_NAME from your phone.",
-                                fontSize = 12.sp,
+                                "The update is taking longer than expected. You can install it from your phone.",
+                                fontSize = 14.sp,
                                 color = Sub,
                                 textAlign = TextAlign.Center,
                             )
@@ -193,12 +194,12 @@ fun UpdateScreen(updater: AppUpdater, updates: UpdateState, onClose: () -> Unit)
                     }
                 }
                 is WearUpdateView.Error -> {
-                    item { Text(view.message, fontSize = 12.sp, color = Warn, textAlign = TextAlign.Center) }
+                    item { Text(view.message, fontSize = 14.sp, color = Warn, textAlign = TextAlign.Center) }
                     item {
                         Chip(
                             onClick = { start(update) },
                             label = { Text("Try again", fontWeight = FontWeight.SemiBold) },
-                            colors = ChipDefaults.primaryChipColors(backgroundColor = Coral),
+                            colors = ChipDefaults.primaryChipColors(backgroundColor = Ink, contentColor = CardColor),
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -214,8 +215,8 @@ fun UpdateScreen(updater: AppUpdater, updates: UpdateState, onClose: () -> Unit)
 private fun ScalingLazyListScope.installFromPhone(update: AvailableUpdate) {
     item {
         Text(
-            "Update available",
-            fontSize = 17.sp,
+            "A new version of Meterkat is ready",
+            fontSize = 24.sp,
             fontWeight = FontWeight.Bold,
             color = AccentText,
             textAlign = TextAlign.Center,
@@ -223,8 +224,8 @@ private fun ScalingLazyListScope.installFromPhone(update: AvailableUpdate) {
     }
     item {
         Text(
-            "Install $WEAR_UPDATE_ASSET_NAME ${update.version} from your phone. The Meterkat README has the steps under Wear OS.",
-            fontSize = 12.sp,
+            "This watch needs the update installed from your phone. Open the instructions on your phone.",
+            fontSize = 14.sp,
             color = Ink,
             textAlign = TextAlign.Center,
         )

@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ImageView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent" android:layout_height="wrap_content"
-    android:adjustViewBounds="true" android:scaleType="fitCenter"
-    android:src="@drawable/all_limits_widget_preview"
-    android:contentDescription="@string/all_limits_widget_description" />
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="#FFFFFF" android:orientation="vertical" android:padding="12dp">
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="All Limits" android:textColor="#111111" android:textSize="14sp" android:textStyle="bold" />
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="Claude · Weekly" android:textColor="#111111" android:textSize="14sp" />
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="42% used" android:textColor="#111111" android:textSize="36sp" android:textStyle="bold" />
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="Resets in 3d 4h" android:textColor="#5C5C5C" android:textSize="12sp" />
+</LinearLayout>

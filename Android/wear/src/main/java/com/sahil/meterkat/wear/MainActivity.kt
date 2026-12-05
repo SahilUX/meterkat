@@ -1,6 +1,11 @@
 package com.sahil.meterkat.wear
 
 import android.os.Bundle
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -39,22 +44,36 @@ import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
 
-/** Provider tints, the same as the iPhone and Android apps. */
-private val inks = mapOf(
-    "claude" to Color(0xFFD97757), "openai" to Color(0xFF10A37F),
-    "opencode" to Color(0xFF5B82F5), "openrouter" to Color(0xFF9466F2),
-    "copilot" to Color(0xFF8957E5), "gemini" to Color(0xFF1C69FF),
-    "cursor" to Color(0xFF8C8C94), "zai" to Color(0xFF14B8A6),
-    "kimi" to Color(0xFFF25959), "minimax" to Color(0xFF4D85FA),
-    "bailian" to Color(0xFFF07833), "deepseek" to Color(0xFF336ED1),
-    "tokenharbor" to Color(0xFFEC4899), "antigravity" to Color(0xFFEAB308),
+internal val Coral = Color(0xFFFFB000)
+internal val AccentText = Color.White
+internal val Ink = Color.White
+internal val Sub = Color(0xFFA3A3A3)
+internal val CardColor = Color(0xFF111111)
+internal val Warn = Color.White
+internal val Archivo = androidx.compose.ui.text.font.FontFamily(
+    androidx.compose.ui.text.font.Font(R.font.archivo_regular),
+    androidx.compose.ui.text.font.Font(R.font.archivo_medium, FontWeight.Medium),
+    androidx.compose.ui.text.font.Font(R.font.archivo_semibold, FontWeight.SemiBold),
 )
-internal val Coral = Color(0xFFD97757)
-internal val AccentText = Color(0xFFE8906F)
-internal val Ink = Color(0xFFF2F2F7)
-internal val Sub = Color(0xFFA1A1A8)
-internal val CardColor = Color(0xFF1C1C1E)
-internal val Warn = Color(0xFFFF9F0A)
+internal val Display = androidx.compose.ui.text.font.FontFamily(
+    androidx.compose.ui.text.font.Font(R.font.archivo_display, FontWeight.Black),
+)
+
+@Composable
+internal fun WearTheme(content: @Composable () -> Unit) {
+    val body = androidx.compose.ui.text.TextStyle(fontFamily = Archivo, fontSize = 16.sp, color = Ink)
+    MaterialTheme(
+        colors = Colors(primary = Ink, onPrimary = CardColor, background = CardColor,
+            surface = CardColor, onSurface = Ink, onBackground = Ink),
+        typography = Typography(
+            title1 = body.copy(fontFamily = Display, fontSize = 24.sp),
+            title2 = body.copy(fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
+            body1 = body, body2 = body, caption1 = body.copy(fontSize = 14.sp),
+            button = body.copy(fontWeight = FontWeight.Medium),
+        ),
+        content = content,
+    )
+}
 
 class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener {
     private var providers by mutableStateOf<List<WatchProvider>>(emptyList())
@@ -65,7 +84,7 @@ class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme {
+            WearTheme {
                 WatchApp(providers, updated, attached, updater)
             }
         }
@@ -113,6 +132,8 @@ private fun WatchApp(providers: List<WatchProvider>, updated: String, attached: 
                 attached,
                 updates,
                 checkNote,
+                openProvider = { nav.navigate("provider/$it") },
+                openSettings = { nav.navigate("settings") },
                 openUpdate = { nav.navigate("update") },
                 checkForUpdates = {
                     scope.launch {
@@ -126,120 +147,113 @@ private fun WatchApp(providers: List<WatchProvider>, updated: String, attached: 
                 },
             )
         }
+        composable("provider/{index}") { entry ->
+            val provider = entry.arguments?.getString("index")?.toIntOrNull()?.let { providers.getOrNull(it) }
+            WearList {
+                provider?.let { p ->
+                    item { Text(p.name, style = MaterialTheme.typography.title1) }
+                    items(p.windows.sortedBy { windowRank(it.id) }) { window -> LimitValue(p, window, true) }
+                    if (p.windows.isEmpty()) item { Text("No limits reported", color = Sub) }
+                    item { Text(syncStatus(providers, updated), fontSize = 14.sp, color = Sub) }
+                }
+            }
+        }
+        composable("settings") {
+            WearList {
+                item { Text("Settings", style = MaterialTheme.typography.title1) }
+                aboutItems(updates, checkNote) {
+                    scope.launch {
+                        checkNote = when (updater.checkNow()) {
+                            CheckOutcome.UpToDate -> "Up to date"
+                            is CheckOutcome.Found -> null.also { nav.navigate("update") }
+                            is CheckOutcome.Failed -> "Couldn't check. Try again."
+                        }
+                    }
+                }
+                item { PlainChip("About") { nav.navigate("about") } }
+            }
+        }
+        composable("about") { WearAbout() }
         composable("update") { UpdateScreen(updater, updates, onClose = { nav.popBackStack() }) }
     }
 }
 
 @Composable
-private fun WatchDashboard(
-    providers: List<WatchProvider>,
-    updated: String,
-    attached: Boolean,
-    updates: UpdateState,
-    checkNote: String?,
-    openUpdate: () -> Unit,
-    checkForUpdates: () -> Unit,
-) {
+internal fun WearList(content: androidx.wear.compose.foundation.lazy.ScalingLazyListScope.() -> Unit) {
     val state = rememberScalingLazyListState()
-    Scaffold(modifier = Modifier.background(MaterialTheme.colors.background), timeText = { TimeText(timeTextStyle = TimeTextDefaults.timeTextStyle(color = Sub, fontSize = 15.sp)) }) {
-        ScalingLazyColumn(state = state, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            updates.available?.let { update -> item(key = "update") { UpdateChip(update, openUpdate) } }
-            if (providers.isEmpty()) {
-                item {
-                    Column(
-                        Modifier.fillMaxWidth().background(CardColor, RoundedCornerShape(22.dp)).padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(if (attached) "Waiting for phone" else "No phone connection", fontWeight = FontWeight.SemiBold, color = Ink)
-                        Text("Open Meterkat on your phone to sync usage.", fontSize = 12.sp, color = Sub, textAlign = TextAlign.Center)
-                    }
-                }
-            } else {
-                providers.forEach { provider -> providerItems(provider) }
-                if (updated.isNotBlank()) item { Text("Updated ${relative(updated)}", fontSize = 11.sp, color = Sub) }
-            }
-            aboutItems(updates, checkNote, checkForUpdates)
-        }
+    val scope = rememberCoroutineScope()
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    Scaffold(modifier = Modifier.background(CardColor), timeText = { TimeText() },
+        positionIndicator = { PositionIndicator(state) }) {
+        ScalingLazyColumn(state = state,
+            modifier = Modifier.fillMaxSize().onRotaryScrollEvent {
+                scope.launch { state.scrollBy(it.verticalScrollPixels) }; true
+            }.focusRequester(focus).focusable(),
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, content = content)
     }
-}
-
-/** A provider's name, then a card for each of its limits (like the iPhone All Limits widget). */
-private fun androidx.wear.compose.foundation.lazy.ScalingLazyListScope.providerItems(provider: WatchProvider) {
-    val windows = provider.windows.sortedBy { windowRank(it.id) }
-    val shown = windows.take(3)
-    item(key = "h-${provider.id}") {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (provider.id == "claude")
-                Icon(painterResource(R.drawable.provider_claude), null, Modifier.size(16.dp), tint = Coral)
-            else Box(Modifier.size(10.dp).background(inks[provider.id] ?: Coral, CircleShape))
-            Text(provider.name, color = if (provider.id == "claude") AccentText else inks[provider.id] ?: AccentText,
-                fontWeight = FontWeight.Bold, fontSize = 17.sp)
-            if (provider.stale || provider.sourceIsStale) Text("CACHED", color = Sub, fontSize = 9.sp)
-        }
-    }
-    if (shown.isEmpty())
-        item(key = "e-${provider.id}") { Text(if (provider.status == "ok") "No limits reported" else provider.status.replace('_', ' '), fontSize = 12.sp, color = Sub) }
-    shown.forEach { window -> item(key = "${provider.id}-${window.id}") { LimitCard(provider, window) } }
-    if (windows.size > shown.size) item(key = "m-${provider.id}") { Text("+${windows.size - shown.size} more", fontSize = 11.sp, color = Sub) }
 }
 
 @Composable
-private fun LimitCard(provider: WatchProvider, window: WatchWindow) {
-    val tint = inks[provider.id] ?: Coral
-    val pct = window.percent.coerceIn(0.0, 100.0)
-    val note = limitNote(window)
-    Column(Modifier.fillMaxWidth().background(CardColor, RoundedCornerShape(22.dp)).padding(horizontal = 14.dp, vertical = 9.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-            Text(shortLabel(window), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Ink, modifier = Modifier.weight(1f))
-            Text("${pct.toInt()}%", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink)
-        }
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 4.dp).height(14.dp)) {
-            Box(Modifier.fillMaxWidth().padding(top = 4.dp).height(6.dp).background(tint.copy(alpha = .22f), CircleShape))
-            Box(Modifier.fillMaxWidth((maxOf(pct, 2.0) / 100).toFloat()).padding(top = 4.dp).height(6.dp).background(tint, CircleShape))
-            window.elapsed()?.let { marker ->
-                Box(Modifier.offset(x = maxWidth * marker - 1.5.dp).width(3.dp).height(14.dp)
-                    .border(1.dp, CardColor, RoundedCornerShape(2.dp)).background(Ink, RoundedCornerShape(2.dp)))
+internal fun PlainChip(label: String, onClick: () -> Unit) {
+    Chip(onClick = onClick, label = { Text(label) },
+        colors = ChipDefaults.secondaryChipColors(backgroundColor = CardColor, contentColor = Ink),
+        modifier = Modifier.fillMaxWidth())
+}
+
+@Composable
+private fun WatchDashboard(
+    providers: List<WatchProvider>, updated: String, attached: Boolean,
+    updates: UpdateState, checkNote: String?, openProvider: (Int) -> Unit,
+    openSettings: () -> Unit, openUpdate: () -> Unit, checkForUpdates: () -> Unit,
+) {
+    WearList {
+        item { Text("Meterkat", style = MaterialTheme.typography.title1) }
+        updates.available?.let { update -> item { UpdateChip(update, openUpdate) } }
+        if (providers.isEmpty()) {
+            item { Text("Open Meterkat on your phone", color = Ink, textAlign = TextAlign.Center) }
+        } else {
+            providers.forEachIndexed { index, provider ->
+                val window = provider.windows.minByOrNull { windowRank(it.id) }
+                item {
+                    Column(Modifier.fillMaxWidth().clickable { openProvider(index) }) {
+                        if (window != null) LimitValue(provider, window, index == 0)
+                        else {
+                            Text(provider.name, fontSize = 17.sp)
+                            Text(provider.status.replace('_', ' '), fontSize = 14.sp, color = Sub)
+                        }
+                    }
+                }
             }
+            item { Text(syncStatus(providers, updated), color = Sub, fontSize = 14.sp) }
         }
-        note?.let { Text(it.first, fontSize = 13.sp, color = it.second, modifier = Modifier.padding(top = 2.dp)) }
+        item { PlainChip("Settings", openSettings) }
     }
 }
 
-/** "Resets in 2h 30m", or in orange "Runs out Wed" when the average pace so far uses it all up first. */
-private fun limitNote(window: WatchWindow): Pair<String, Color>? {
-    val reset = runCatching { Instant.parse(window.resetsAt) }.getOrNull() ?: return null
-    val now = Instant.now()
-    if (!reset.isAfter(now)) return null
-    val length = window.windowSeconds?.takeIf { it > 0 }
-    if (length != null) {
-        val elapsed = length - Duration.between(now, reset).seconds
-        if (elapsed > length * 0.02 && window.percent > 0 && window.percent < 100) {
-            val secondsToFull = ((100 - window.percent) / (window.percent / elapsed)).toLong()
-            if (secondsToFull < Duration.between(now, reset).seconds) {
-                val at = now.plusSeconds(secondsToFull)
-                val text = if (secondsToFull >= 86_400) "Runs out ${at.atZone(ZoneId.systemDefault()).dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())}"
-                else "Runs out in ${secondsToFull / 3_600}h ${secondsToFull % 3_600 / 60}m"
-                return text to Warn
-            }
-        }
+@Composable
+internal fun LimitValue(provider: WatchProvider, window: WatchWindow, primary: Boolean) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("${provider.name} · ${window.label}", fontSize = 17.sp, textAlign = TextAlign.Center)
+        Text("${window.effectivePercent(Instant.now()).toInt()}% used",
+            fontSize = if (primary) 36.sp else 24.sp,
+            fontFamily = Display, fontWeight = FontWeight.Black,
+            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
+        Text(wearReset(window, Instant.now()), color = Sub, fontSize = 14.sp, textAlign = TextAlign.Center)
     }
-    val mins = Duration.between(now, reset).toMinutes().coerceAtLeast(0)
-    val text = when {
-        mins >= 1_440 -> "Resets in ${mins / 1_440}d ${mins % 1_440 / 60}h"
-        mins >= 60 -> "Resets in ${mins / 60}h ${mins % 60}m"
-        else -> "Resets in ${maxOf(mins, 1)}m"
-    }
-    return text to Sub
 }
 
-private fun WatchWindow.elapsed(): Float? {
-    val reset = runCatching { Instant.parse(resetsAt) }.getOrNull() ?: return null
-    val length = windowSeconds?.takeIf { it > 0 } ?: return null
-    return (1.0 - Duration.between(Instant.now(), reset).seconds.toDouble() / length).coerceIn(0.0, 1.0).toFloat()
+internal fun wearReset(window: WatchWindow, now: Instant): String {
+    val reset = window.resetInstant ?: return "Reset time unavailable"
+    return if (reset <= now) "This window has reset. Refresh on your phone."
+    else "Resets in ${WatchUsageLogic.countdown(Duration.between(now, reset).seconds)}"
 }
-private fun relative(value: String): String = runCatching {
-    val mins = Duration.between(Instant.parse(value), Instant.now()).toMinutes().coerceAtLeast(0)
-    if (mins < 1) "now" else "${mins}m ago"
-}.getOrDefault("recently")
+
+internal fun syncStatus(providers: List<WatchProvider>, updated: String, now: Instant = Instant.now()): String {
+    val time = runCatching { Instant.parse(updated) }.getOrNull() ?: return "No sync time"
+    val age = Duration.between(time, now).coerceAtLeast(Duration.ZERO)
+    val cached = age > WatchUsageLogic.StaleAfter || providers.any { it.stale || it.sourceIsStale }
+    return "${if (cached) "Cached" else "Synced"} · ${WatchUsageLogic.ago(age)}"
+}
