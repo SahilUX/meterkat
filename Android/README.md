@@ -94,18 +94,11 @@ Provider vector artwork is ported from `Shared/ProviderLogo.swift`; the original
 Simple Icons marks are CC0. The Android UI adapts the iOS hierarchy to Material
 controls and Android navigation.
 
-Regenerate the launcher artwork after editing the original SVG layers:
+The launcher, monochrome and notification icons are vector drawables
+(`res/drawable/ic_meterkat*.xml`, `ic_notification.xml`) drawn from the approved
+master `Icon/meterkat.svg`: the gauge and "S." sit inside the central 66 dp safe
+area of the 108 dp adaptive-icon canvas, on a solid amber background. Edit those
+XML files by hand when the master changes.
 
-```sh
-python3 scripts/sync-icon.py
-```
-
-The face and ears fit inside the central 66 dp safe area of a 108 dp
-adaptive-icon layer. The body extends into the crop area to keep the bottom full. The original icon background
-color comes from `Icon/AppIcon.icon/icon.json`.
-
-Regenerate widget picker previews with Python, Pillow, and CairoSVG:
-
-```sh
-python3 tools/generate_widget_previews.py
-```
+Widget picker previews are XML layouts in `res/layout/*_widget_preview.xml`.
+Keep them in step with the Glance layouts in `widget/MeterkatWidgets.kt`.

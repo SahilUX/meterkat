@@ -32,7 +32,7 @@ object WearUpdateText {
                     phase.fraction,
                     cancellable = true,
                 )
-            UpdatePhase.Verifying -> WearUpdateView.Progress("Checking…", null, cancellable = false)
+            UpdatePhase.Verifying -> WearUpdateView.Progress("Checking the download…", null, cancellable = false)
             UpdatePhase.Installing -> WearUpdateView.Progress("Installing…", null, cancellable = false)
             is UpdatePhase.Failed ->
                 if (phase.refused) WearUpdateView.InstallFromPhone else WearUpdateView.Error(phase.message)

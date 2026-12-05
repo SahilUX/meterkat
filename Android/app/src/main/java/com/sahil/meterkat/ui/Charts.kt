@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.Alignment
 import com.sahil.meterkat.domain.ChartScale
 import com.sahil.meterkat.domain.ChartSummary
+import com.sahil.meterkat.domain.ShownValue
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.sahil.meterkat.domain.UsageProjection
@@ -139,7 +140,7 @@ fun UsageChart(
         ChartSummary.spoken(
             providerName,
             window.title,
-            if (remaining) (100 - used).coerceAtLeast(0.0) else used,
+            ShownValue.of(used, remaining),
             remaining,
             reset?.let { it.epochSecond - now.epochSecond },
             updatedAt?.let { (now.epochSecond - it.epochSecond).coerceAtLeast(0) },
@@ -167,9 +168,9 @@ fun UsageChart(
     val end = reset?.epochSecond?.toDouble()?.takeIf { it > begin }
         ?: now.epochSecond.toDouble().coerceAtLeast(begin + 1)
     val nowEpoch = now.epochSecond.toDouble()
-    val longWindow = (window.windowSeconds ?: (end - begin).toLong()) >= 2 * 86_400
+    val longWindow = (window.windowSeconds ?: (end - begin).toLong()) > 36 * 3_600
     val zone = java.time.ZoneId.systemDefault()
-    val axisFormat = java.time.format.DateTimeFormatter.ofPattern(if (longWindow) "EEE" else "h a").withZone(zone)
+    val axisFormat = java.time.format.DateTimeFormatter.ofPattern(if (longWindow) "MMM d" else "h a").withZone(zone)
     fun axisLabel(epoch: Double) = axisFormat.format(Instant.ofEpochSecond(epoch.toLong()))
 
     // Where the projection ends, as a used percentage (it can pass the limit).
@@ -210,7 +211,7 @@ fun UsageChart(
         val date = Instant.ofEpochSecond(time.toLong())
             .atZone(zone)
             .format(java.time.format.DateTimeFormatter.ofPattern("MMM d · h:mm a"))
-        return "$date · ${percent(if (remaining) (100 - value).coerceAtLeast(0.0) else value)} ${if (remaining) "left" else "used"}"
+        return "$date · ${percent(ShownValue.of(value, remaining))} ${if (remaining) "left" else "used"}"
     }
     fun inspect(x: Float, width: Float) {
         val right = 8.dp.value * density
@@ -248,8 +249,7 @@ fun UsageChart(
             val height = (size.height - top - bottomAxis).coerceAtLeast(1f)
             // [usedPercent] is always a used percentage; remaining mode flips it here.
             fun y(usedPercent: Double): Float {
-                val v = if (remaining) (100 - usedPercent).coerceIn(0.0, 100.0)
-                else usedPercent.coerceIn(0.0, scaleMax)
+                val v = ShownValue.plotted(usedPercent, remaining, scaleMax)
                 return top + height * (1 - v / scaleMax).toFloat()
             }
             fun x(epoch: Double) =

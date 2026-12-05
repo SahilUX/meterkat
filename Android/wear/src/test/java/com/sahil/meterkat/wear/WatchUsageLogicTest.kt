@@ -115,8 +115,8 @@ class WatchUsageLogicTest {
         val s = snapshot(provider("claude", "Claude", window("five_hour", 32.0)))
         val m = WatchUsageLogic.complicationFor(s, now)!!
         val long = WatchUsageLogic.longText(m, s, now)
-        assertEquals("Claude 32% · resets 2h 14m", long.text)
-        assertEquals("Claude 32% · resets ", long.prefix)
+        assertEquals("Claude 5h 32% · resets 2h 14m", long.text)
+        assertEquals("Claude 5h 32% · resets ", long.prefix)
         assertEquals(now.plus(Duration.ofHours(2).plusMinutes(14)), long.countdownTo)
     }
 
@@ -124,7 +124,7 @@ class WatchUsageLogicTest {
         val s = snapshot(provider("claude", "Claude", window("five_hour", 32.0)), generatedAt = now.minus(Duration.ofHours(5)))
         val m = WatchUsageLogic.complicationFor(s, now)!!
         val long = WatchUsageLogic.longText(m, s, now)
-        assertEquals("Claude 32% · 5h ago", long.text)
+        assertEquals("Claude 5h 32% · 5h ago", long.text)
         assertNull(long.countdownTo)
     }
 
@@ -133,14 +133,14 @@ class WatchUsageLogicTest {
         val m = WatchUsageLogic.complicationFor(s, now)!!
         assertEquals(0, m.percent)
         val long = WatchUsageLogic.longText(m, s, now)
-        assertEquals("Claude 0% · reset", long.text)
+        assertEquals("Claude 5h 0% · reset", long.text)
         assertNull(long.countdownTo)
     }
 
     @Test fun longTextWithNoResetTime() {
         val s = snapshot(provider("claude", "Claude", window("five_hour", 32.0, resetIn = null)))
         val long = WatchUsageLogic.longText(WatchUsageLogic.complicationFor(s, now)!!, s, now)
-        assertEquals("Claude 32% · reset", long.text)
+        assertEquals("Claude 5h 32% · reset", long.text)
     }
 
     // ---- text ----

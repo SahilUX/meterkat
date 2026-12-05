@@ -47,7 +47,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.draw.clip
@@ -91,6 +96,7 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
     var page by rememberSaveable { mutableStateOf("usage") }
     var selection by rememberSaveable { mutableStateOf("") }
     var detailWindow by rememberSaveable { mutableStateOf<String?>(null) }
+    var costsFor by rememberSaveable { mutableStateOf<String?>(null) }
     var pairLink by rememberSaveable { mutableStateOf<String?>(null) }
     var replaceId by rememberSaveable { mutableStateOf<String?>(null) }
     var ownerFor by rememberSaveable { mutableStateOf<String?>(null) }
@@ -268,102 +274,29 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                 containerColor = MaterialTheme.colorScheme.background,
                 snackbarHost = { SnackbarHost(snackbar) },
                 topBar = {
-                    TopAppBar(
-                        title = {
-                            AnimatedContent(
-                                page,
-                                transitionSpec = {
-                                    (fadeIn(tween(210, delayMillis = 90, easing = LinearOutSlowInEasing)) togetherWith
-                                            fadeOut(tween(90, easing = FastOutLinearInEasing)))
-                                        .using(SizeTransform(clip = false))
-                                },
-                                label = "title",
-                            ) { shown ->
-                                val top = pageDepth(shown) == 0
-                                Text(
-                                    pageTitle(shown),
-                                    style = if (top) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
-                                    fontSize = if (top) 30.sp else 22.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = if (top) (-0.5).sp else 0.sp,
-                                )
-                            }
-                        },
-                        navigationIcon = {
-                            AnimatedVisibility(
-                                !topLevel,
-                                enter = fadeIn(tween(210, delayMillis = 90)) + expandHorizontally(tween(300)),
-                                exit = fadeOut(tween(90)) + shrinkHorizontally(tween(300)),
-                            ) {
-                                IconButton(onClick = { page = previousPage(page) }) {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
-                                }
-                            }
-                        },
-                        actions = {
-                            AnimatedVisibility(
-                                page == "usage" && state.clients.isNotEmpty(),
-                                enter = fadeIn(),
-                                exit = fadeOut(),
-                            ) {
-                                IconButton(
-                                    onClick = { model.refresh() },
-                                    enabled = !state.loading,
-                                ) {
-                                    if (state.loading)
-                                        CircularProgressIndicator(
-                                            Modifier.size(20.dp),
-                                            strokeWidth = 2.dp,
-                                            color = MaterialTheme.meterkat.accentText,
-                                        )
-                                    else
-                                        Icon(
-                                            Icons.Default.Refresh,
-                                            "Refresh usage",
-                                            tint = MaterialTheme.meterkat.accentText,
-                                        )
-                                }
-                            }
-                        },
-                        colors =
-                            TopAppBarDefaults.topAppBarColors(
-                                containerColor = MaterialTheme.colorScheme.background,
-                                scrolledContainerColor = MaterialTheme.colorScheme.background,
-                            ),
-                    )
+                    // Usage draws its own header inside the page, so it scrolls with the graphs.
+                    if (page == "usage") Spacer(Modifier.statusBarsPadding())
+                    else PageHeader(pageTitle(page), if (topLevel) null else ({ page = previousPage(page) }))
                 },
                 bottomBar = { if (!wide) MainNavigation(page) { page = it } },
             ) { padding ->
                 Column(Modifier.padding(padding).fillMaxSize()) {
-                AnimatedVisibility(
-                    demo,
-                    enter = fadeIn(tween(210, delayMillis = 90)) + expandVertically(tween(300)),
-                    exit = fadeOut(tween(90)) + shrinkVertically(tween(300)),
-                ) {
-                    DemoBanner(
-                        Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                        exit = {
-                            model.exitDemo()
-                            page = "usage"
-                            selection = ""
-                            detailWindow = null
-                        },
-                    )
-                }
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     if (wide)
                         NavigationRail(containerColor = MaterialTheme.meterkat.navBar) {
                             NavigationRailItem(
                                 page == "usage",
                                 { page = "usage" },
-                                { Icon(Icons.Default.DataUsage, null) },
+                                { Icon(Icons.Default.Speed, null) },
                                 label = { Text("Usage") },
+                                colors = railItemColors(),
                             )
                             NavigationRailItem(
                                 page != "usage",
                                 { page = "settings" },
                                 { Icon(Icons.Default.Settings, null) },
                                 label = { Text("Settings") },
+                                colors = railItemColors(),
                             )
                         }
                     Box(
@@ -393,89 +326,35 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                                                 paste = { pairLink = "" },
                                                 tryDemo = startDemo,
                                             )
-                                        else {
-                                            val next =
-                                                remember(visible, state.history, now) {
-                                                    UsageOutlook.nextLimit(visible, state.history, now)
-                                                }
-                                            Box(Modifier.fillMaxSize()) {
-                                                LazyColumn(
-                                                    Modifier.fillMaxSize(),
-                                                    contentPadding =
-                                                        PaddingValues(
-                                                            start = 16.dp,
-                                                            end = 16.dp,
-                                                            top = 4.dp,
-                                                            bottom = if (visible.isNotEmpty()) 96.dp else 16.dp,
-                                                        ),
-                                                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                                                ) {
-                                                    updates.available
-                                                        ?.takeIf { updates.showBanner(now.toEpochMilli()) }
-                                                        ?.let { update ->
-                                                            item {
-                                                                UpdateBanner(update, updates.phase) { updateSheet = true }
-                                                            }
-                                                        }
-                                                    state.error?.let { item { Notice(it, true) } }
-                                                    next?.let {
-                                                        item {
-                                                            NextLimitBanner(
-                                                                it,
-                                                                now,
-                                                                showProvider = it.provider.identityKey != selected?.identityKey,
-                                                            ) {
-                                                                selection = it.provider.identityKey
-                                                                detailWindow = it.window.id
-                                                            }
-                                                        }
-                                                    }
-                                                    if (selected != null) {
-                                                        item {
-                                                            ProviderCard(
-                                                                selected,
-                                                                state.preferences,
-                                                                now,
-                                                                state.history,
-                                                                state.generatedAt,
-                                                            ) {
-                                                                detailWindow = it.id
-                                                                selection = selected.identityKey
-                                                            }
-                                                        }
-                                                        item { ProviderInsights(selected) }
-                                                    } else
-                                                        item {
-                                                            Notice(
-                                                                if (state.providers.isEmpty())
-                                                                    "Waiting for usage from your clients."
-                                                                else if (selection.isNotEmpty())
-                                                                    "This account is unavailable. Choose another provider below."
-                                                                else
-                                                                    "All providers are hidden. Enable one in Settings."
-                                                            )
-                                                        }
-                                                    item {
-                                                        Text(
-                                                            updatedFooter(state, now),
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                                            modifier = Modifier.fillMaxWidth(),
-                                                        )
-                                                    }
-                                                }
-                                                if (visible.isNotEmpty())
-                                                    ProviderPill(
-                                                        visible,
-                                                        selected?.identityKey.orEmpty(),
-                                                        Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
-                                                    ) {
-                                                        selection = it
-                                                        detailWindow = null
-                                                    }
-                                            }
-                                        }
+                                        else
+                                            UsagePage(
+                                                state = state,
+                                                demo = demo,
+                                                now = now,
+                                                visible = visible,
+                                                selected = selected,
+                                                selection = selection,
+                                                banner =
+                                                    updates.available?.takeIf { updates.showBanner(now.toEpochMilli()) },
+                                                updatePhase = updates.phase,
+                                                openUpdate = { updateSheet = true },
+                                                onSelect = {
+                                                    selection = it
+                                                    detailWindow = null
+                                                },
+                                                onOpenWindow = { providerKey, windowId ->
+                                                    selection = providerKey
+                                                    detailWindow = windowId
+                                                },
+                                                onOpenCosts = { costsFor = it },
+                                                refresh = { model.refresh() },
+                                                exitDemo = {
+                                                    model.exitDemo()
+                                                    page = "usage"
+                                                    selection = ""
+                                                    detailWindow = null
+                                                },
+                                            )
                                     }
                                 shown == "settings" ->
                                     SettingsScreen(
@@ -487,6 +366,19 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                                         checkForUpdates = { checkForUpdates() },
                                         openUpdate = { updateSheet = true },
                                         setAutoCheck = { updater.setAutoCheck(it) },
+                                        demo = demo,
+                                        addClient = {
+                                            pairLink = ""
+                                            replaceId = null
+                                            ownerFor = null
+                                        },
+                                        startDemo = if (state.clients.isEmpty() && !demo) enterDemo else null,
+                                        exitDemo = {
+                                            model.exitDemo()
+                                            page = "usage"
+                                            selection = ""
+                                            detailWindow = null
+                                        },
                                         onExport = {
                                             action {
                                                 val text =
@@ -572,8 +464,6 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                                             )
                                         }
                                 }
-                                shown == "display" ->
-                                    DisplayScreen(state.preferences) { model.savePreferences(it) }
                                 shown == "about" -> AboutScreen()
                                 shown.startsWith("provider:") ->
                                     ProviderSettingsScreen(
@@ -634,17 +524,13 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
             )
         }
         val offered = updates.available
-        if (updateSheet && offered != null) {
-            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-            ModalBottomSheet(
-                onDismissRequest = {
+        if (updateSheet && offered != null)
+            MeterkatSheet(
+                onDismiss = {
                     updateSheet = false
                     updater.dismissFailure()
-                },
-                sheetState = sheetState,
-                containerColor = MaterialTheme.colorScheme.background,
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            ) {
+                }
+            ) { close ->
                 UpdateSheet(
                     offered,
                     com.sahil.meterkat.BuildConfig.VERSION_NAME,
@@ -653,30 +539,42 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                     onCancel = { updater.cancel() },
                     onLater = {
                         updater.later()
-                        updater.dismissFailure()
-                        scope.launch { sheetState.hide() }.invokeOnCompletion { updateSheet = false }
+                        close()
                     },
                 )
             }
-        }
         if (selected != null && detailWindow != null)
             selected.windows
                 .firstOrNull { it.id == detailWindow }
                 ?.let { window ->
-                    // Opens fully expanded rather than at half height. Swiping down still dismisses.
-                    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-                    ModalBottomSheet(
-                        onDismissRequest = { detailWindow = null },
-                        sheetState = sheetState,
-                        containerColor = MaterialTheme.colorScheme.background,
-                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                    ) {
-                        WindowDetails(selected, window, state.preferences, state.history, now) {
-                            // Slide the sheet away first; clearing the state at once would cut it off.
-                            scope.launch { sheetState.hide() }.invokeOnCompletion { detailWindow = null }
-                        }
+                    MeterkatSheet(onDismiss = { detailWindow = null }) { close ->
+                        WindowDetails(selected, window, state.preferences, state.history, now, demo, close)
                     }
                 }
+        visible
+            .firstOrNull { it.identityKey == costsFor }
+            ?.let { provider ->
+                MeterkatSheet(onDismiss = { costsFor = null }) { close -> ApiCostSheet(provider, close) }
+            }
+    }
+}
+
+/**
+ * A native bottom sheet on the ground colour, opened fully. [content] gets a `close` that slides
+ * the sheet away first; clearing the state at once would cut it off.
+ */
+@Composable
+private fun MeterkatSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.meterkat.ground,
+        contentColor = MaterialTheme.meterkat.ink,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        content { scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() } }
     }
 }
 
@@ -688,6 +586,26 @@ private tailrec fun android.content.Context.findFragmentActivity(): androidx.fra
     }
 
 @Composable
+private fun navItemColors() =
+    NavigationBarItemDefaults.colors(
+        selectedIconColor = MaterialTheme.meterkat.ink,
+        selectedTextColor = MaterialTheme.meterkat.ink,
+        unselectedIconColor = MaterialTheme.meterkat.ink,
+        unselectedTextColor = MaterialTheme.meterkat.ink,
+        indicatorColor = MaterialTheme.meterkat.inkFaint.compositeOver(MaterialTheme.meterkat.ground),
+    )
+
+@Composable
+private fun railItemColors() =
+    NavigationRailItemDefaults.colors(
+        selectedIconColor = MaterialTheme.meterkat.ink,
+        selectedTextColor = MaterialTheme.meterkat.ink,
+        unselectedIconColor = MaterialTheme.meterkat.ink,
+        unselectedTextColor = MaterialTheme.meterkat.ink,
+        indicatorColor = MaterialTheme.meterkat.inkFaint.compositeOver(MaterialTheme.meterkat.ground),
+    )
+
+@Composable
 private fun MainNavigation(page: String, select: (String) -> Unit) {
     Column {
         HorizontalDivider(color = MaterialTheme.meterkat.divider)
@@ -695,16 +613,98 @@ private fun MainNavigation(page: String, select: (String) -> Unit) {
             NavigationBarItem(
                 page == "usage",
                 { select("usage") },
-                { Icon(Icons.Default.DataUsage, null) },
+                { Icon(Icons.Default.Speed, null) },
                 label = { Text("Usage") },
+                colors = navItemColors(),
             )
             NavigationBarItem(
                 page != "usage",
                 { select("settings") },
                 { Icon(Icons.Default.Settings, null) },
                 label = { Text("Settings") },
+                colors = navItemColors(),
             )
         }
+    }
+}
+
+/** The header of every page but Usage: a back arrow when there is one, then the title. */
+@Composable
+private fun PageHeader(title: String, back: (() -> Unit)?) {
+    Row(
+        Modifier.fillMaxWidth().background(MaterialTheme.meterkat.ground).statusBarsPadding().padding(horizontal = 8.dp).heightIn(min = 56.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (back != null) IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = MaterialTheme.meterkat.ink) }
+        else Spacer(Modifier.width(8.dp))
+        Text(
+            title,
+            Modifier.weight(1f).semantics { heading() },
+            style = if (back == null) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.meterkat.ink,
+        )
+    }
+}
+
+/**
+ * Usage: the header, the next-limit notice, one provider's graphs and the footer scroll; the
+ * provider selector stays pinned under them on a solid ground.
+ */
+@Composable
+private fun UsagePage(
+    state: MeterkatState,
+    demo: Boolean,
+    now: Instant,
+    visible: List<ProviderUsage>,
+    selected: ProviderUsage?,
+    selection: String,
+    banner: com.sahil.meterkat.domain.AvailableUpdate?,
+    updatePhase: com.sahil.meterkat.update.UpdatePhase,
+    openUpdate: () -> Unit,
+    onSelect: (String) -> Unit,
+    onOpenWindow: (providerKey: String, windowId: String) -> Unit,
+    onOpenCosts: (providerKey: String) -> Unit,
+    refresh: () -> Unit,
+    exitDemo: () -> Unit,
+) {
+    val next = remember(visible, state.history, now) { UsageOutlook.nextLimit(visible, state.history, now) }
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
+        ) {
+            item { UsageHeader(selected, visible, now, state.loading, refresh) }
+            if (demo) item { SampleDataLine(exitDemo) }
+            banner?.let { item { UpdateBanner(it, updatePhase, openUpdate) } }
+            if (state.error != null && !demo)
+                item { OfflineNote(state.error.orEmpty(), state.generatedAt, now) }
+            next?.let { n ->
+                item { NextLimitNotice(n, now) { onOpenWindow(n.provider.identityKey, n.window.id) } }
+            }
+            if (selected != null) {
+                item(key = selected.identityKey) {
+                    ProviderPage(
+                        selected,
+                        state.preferences,
+                        now,
+                        state.history,
+                        state.generatedAt,
+                        select = { onOpenWindow(selected.identityKey, it.id) },
+                        openCosts = { onOpenCosts(selected.identityKey) },
+                    )
+                }
+            } else
+                item {
+                    Notice(
+                        if (state.providers.isEmpty()) "Waiting for usage from your clients."
+                        else if (selection.isNotEmpty()) "This account is unavailable. Choose another provider below."
+                        else "All providers are hidden. Enable one in Settings."
+                    )
+                }
+            item { ConnectionStatus(state, now, demo) }
+        }
+        if (visible.isNotEmpty()) ProviderSelector(visible, selected?.identityKey.orEmpty(), select = onSelect)
     }
 }
 
@@ -725,172 +725,57 @@ fun scanPairingCode(context: android.content.Context, found: (String) -> Unit, f
 /** "Pair your computer": what to install, how to get a pairing code, and how to scan it. */
 @Composable
 private fun SetupScreen(scan: () -> Unit, paste: () -> Unit, tryDemo: (() -> Unit)?) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
+    val colors = MaterialTheme.meterkat
+    Column(Modifier.fillMaxSize()) {
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
+        ) {
+            Box(Modifier.height(48.dp)) { GaugeMark(Modifier.size(72.dp)) }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Pair your computer",
+                    Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = colors.ink,
+                )
+                Text(
+                    "Meterkat reads your Claude, OpenAI, Copilot, Gemini, Cursor and other plan limits from a small companion on your Mac or Linux machine.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = colors.ink,
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionTitle("1. Install the companion")
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(
+                        INSTALL_COMMAND,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = colors.ink,
+                    )
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionTitle("2. Show the pairing code")
+                Text(
+                    buildAnnotatedString {
+                        append("Run ")
+                        withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append("meterkat pair") }
+                        append(", or open the Meterkat menu bar app on a Mac.")
+                    },
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = colors.ink,
+                )
+            }
+        }
+        Column(
+            Modifier.fillMaxWidth().background(colors.ground).padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Box(
-                Modifier.size(96.dp)
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Default.Computer,
-                    null,
-                    Modifier.size(48.dp),
-                    tint = MaterialTheme.meterkat.accentText,
-                )
-            }
-            Text(
-                "Pair your computer",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                fontSize = 26.sp,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
-            Text(
-                "Meterkat reads your Claude, OpenAI, Copilot, Gemini, Cursor and other plan limits from a small companion on your Mac or Linux machine.",
-                Modifier.widthIn(max = 340.dp),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
-            Column(
-                Modifier.fillMaxWidth().padding(top = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                SetupStep(1, "Install the companion") {
-                    androidx.compose.foundation.text.selection.SelectionContainer {
-                        Text(
-                            INSTALL_COMMAND,
-                            Modifier.fillMaxWidth()
-                                .padding(top = 8.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.background)
-                                .padding(10.dp),
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp,
-                        )
-                    }
-                }
-                SetupStep(2, "Show the pairing code") {
-                    Text(
-                        androidx.compose.ui.text.buildAnnotatedString {
-                            append("Run ")
-                            withStyle(
-                                androidx.compose.ui.text.SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp)
-                            ) {
-                                append("meterkat pair")
-                            }
-                            append(", or open the Meterkat menu bar app on a Mac.")
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-        Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Button(
-                onClick = scan,
-                Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                shape = CircleShape,
-            ) {
-                Icon(Icons.Default.QrCodeScanner, null)
-                Spacer(Modifier.width(10.dp))
-                Text("Scan pairing code", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            }
-            tryDemo?.let {
-                OutlinedButton(
-                    onClick = it,
-                    Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 56.dp),
-                    shape = CircleShape,
-                    border = null,
-                ) {
-                    Icon(Icons.Default.Visibility, null, tint = MaterialTheme.meterkat.accentText)
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        "Try with sample data",
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.meterkat.accentText,
-                    )
-                }
-            }
-            TextButton(onClick = paste, Modifier.heightIn(min = 48.dp)) {
-                Text(
-                    "Paste pairing link",
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.meterkat.accentText,
-                )
-            }
-        }
-    }
-}
-
-/**
- * Shown on every page while the sample data is on, so it can't be taken for real usage. It stays
- * above the page and does not scroll.
- */
-@Composable
-private fun DemoBanner(modifier: Modifier = Modifier, exit: () -> Unit) {
-    Surface(
-        modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.meterkat.amber,
-        contentColor = MaterialTheme.meterkat.onAmber,
-    ) {
-        Row(
-            Modifier.padding(start = 14.dp, end = 4.dp).heightIn(min = 48.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                "Sample data",
-                Modifier.clip(CircleShape).background(MaterialTheme.meterkat.ink).padding(horizontal = 10.dp, vertical = 3.dp),
-                color = MaterialTheme.meterkat.ground,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                "Made-up numbers",
-                Modifier.weight(1f),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.meterkat.onAmber,
-            )
-            TextButton(onClick = exit) {
-                Text(
-                    "Exit demo",
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.meterkat.onAmber,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SetupStep(number: Int, title: String, content: @Composable ColumnScope.() -> Unit) {
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Box(
-                Modifier.size(28.dp).clip(CircleShape).background(MaterialTheme.meterkat.ink),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("$number", color = MaterialTheme.meterkat.ground, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            }
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-                content()
-            }
+            PrimaryButton("Scan pairing code", scan)
+            tryDemo?.let { PlainAction("Try with sample data", it) }
+            PlainAction("Paste pairing link", paste)
         }
     }
 }
@@ -906,9 +791,13 @@ private fun PairingDialog(
     var draft by rememberSaveable(initial) { mutableStateOf(initial) }
     var error by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
+    val colors = MaterialTheme.meterkat
     val config = runCatching { PairingLinks.parse(draft) }.getOrNull()
     AlertDialog(
         onDismissRequest = dismiss,
+        containerColor = colors.ground,
+        titleContentColor = colors.ink,
+        textContentColor = colors.ink,
         title = { Text(if (ownerFor == null) "Add client" else "Get owner access") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -917,41 +806,41 @@ private fun PairingDialog(
                     else
                         "Owner access lets this phone list and revoke the devices paired with ${ownerFor.name}. Run meterkat pair --owner on that computer, then paste or scan the link it shows. The link works once, for five minutes."
                 )
-                OutlinedTextField(
+                MeterkatTextField(
                     draft,
                     {
                         draft = it
                         error = null
                     },
-                    label = { Text("Meterkat pairing link") },
-                    modifier = Modifier.fillMaxWidth(),
-                    maxLines = 4,
+                    "Meterkat pairing link",
                     isError = error != null,
                     enabled = !busy,
                 )
                 config?.let {
-                    Text(
-                        "${it.name?:"Client"} · ${it.routes.joinToString { r->Uri.parse(r.baseURL).host.orEmpty() }}",
-                        style = MaterialTheme.typography.bodySmall,
+                    MetaText(
+                        "${it.name ?: "Client"} · ${it.routes.joinToString { r -> Uri.parse(r.baseURL).host.orEmpty() }}",
+                        color = colors.ink,
                     )
                 }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                TextButton(
-                    onClick = {
-                        scanPairingCode(context, { draft = it }) { error = it }
-                    },
-                    enabled = !busy,
-                ) {
-                    Icon(Icons.Default.QrCodeScanner, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Scan QR code")
+                error?.let {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.ErrorOutline, null, Modifier.size(20.dp), tint = colors.ink)
+                        Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.ink)
+                    }
                 }
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                PlainAction(
+                    "Scan QR code",
+                    { scanPairingCode(context, { draft = it }) { error = it } },
+                    enabled = !busy,
+                    modifier = Modifier.offset(x = (-12).dp),
+                )
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = colors.ink, trackColor = colors.inkFaint)
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = {
+            PlainAction(
+                if (busy) "Connecting…" else if (ownerFor == null) "Pair" else "Add owner access",
+                {
                     try {
                         PairingLinks.parse(draft)
                         connect(draft)
@@ -960,10 +849,8 @@ private fun PairingDialog(
                     }
                 },
                 enabled = !busy,
-            ) {
-                Text(if (busy) "Connecting…" else if (ownerFor == null) "Pair" else "Add owner access")
-            }
+            )
         },
-        dismissButton = { TextButton(onClick = dismiss, enabled = !busy) { Text("Cancel") } },
+        dismissButton = { PlainAction("Cancel", dismiss, enabled = !busy) },
     )
 }

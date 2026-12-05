@@ -9,7 +9,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
@@ -27,19 +26,19 @@ import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
-import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.updateAll
 import androidx.glance.background
+import androidx.glance.layout.Box
+import androidx.glance.layout.size
+import androidx.glance.semantics.contentDescription
+import androidx.glance.semantics.semantics
+import androidx.glance.layout.Alignment
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
-import androidx.glance.layout.Spacer
-import androidx.glance.layout.fillMaxHeight
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
-import androidx.glance.layout.height
 import androidx.glance.layout.padding
-import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
@@ -222,564 +221,111 @@ private fun destination(context: Context, account: String? = null, window: Strin
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 }
 
+// Glance RemoteViews text does not support bundled font resources. Keep values live
+// and use system bold rather than rasterising text or the widget.
 @Composable
-private fun WidgetContent(
-    context: Context,
-    state: MeterkatState,
-    selection: WidgetSelection,
-    kind: WidgetKind,
-) {
+private fun WidgetContent(context: Context, state: MeterkatState, selection: WidgetSelection, kind: WidgetKind) {
     val size = LocalSize.current
-    val visible =
-        state.providers.filter {
-            (state.preferences.providers[it.identityKey] ?: state.preferences.providers[it.id])
-                ?.enabled != false
-        }
-    val account = visible.find { it.identityKey == selection.account }
-    val graphs = state.preferences.graphs
-    var now by
-        androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(Instant.now()) }
+    var now by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(Instant.now()) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
         while (kotlinx.coroutines.currentCoroutineContext().isActive) {
             kotlinx.coroutines.delay(30_000)
             now = Instant.now()
         }
     }
-    val padding = if (size.height < 140.dp) 8 else 12
-    Column(
-        GlanceModifier.fillMaxSize()
-            .background(
-                if (state.preferences.dynamicColor) GlanceTheme.colors.widgetBackground
-                else androidx.glance.color.ColorProvider(day = Color(0xFFF2F2F7), night = Color(0xFF000000))
-            )
-            .padding(padding.dp)
-    ) {
-        when {
-            state.clients.isEmpty() -> EmptyWidget(context, "Open Meterkat to pair a client.")
-            visible.isEmpty() ->
-                EmptyWidget(context, "No visible accounts. Check Meterkat settings and connection.")
-            kind !in listOf(WidgetKind.ALL, WidgetKind.OVERVIEW) && account == null ->
-                EmptyWidget(
-                    context,
-                    if (selection.account == null) "Choose an account in widget settings."
-                    else "This account is unavailable. Edit this widget to choose another.",
-                )
-            kind == WidgetKind.SINGLE -> {
-                val window = account!!.widgetWindow(selection.window)
-                if (window == null)
-                    EmptyWidget(
-                        context,
-                        "This limit is unavailable. Edit this widget to choose another.",
-                    )
-                else
-                    SingleContent(
-                        context,
-                        state,
-                        account,
-                        window,
-                        graphs,
-                        now,
-                        size.width.value - padding * 2,
-                        size.height.value - padding * 2,
-                    )
+    val visible = state.providers.filter {
+        (state.preferences.providers[it.identityKey] ?: state.preferences.providers[it.id])?.enabled != false
+    }
+    val account = visible.find { it.identityKey == selection.account }
+    val ink = androidx.glance.color.ColorProvider(day = Color(0xFF111111), night = Color.White)
+    val sub = androidx.glance.color.ColorProvider(day = Color(0xFF5C5C5C), night = Color(0xFFA3A3A3))
+    Column(GlanceModifier.fillMaxSize().background(
+        androidx.glance.color.ColorProvider(day = Color.White, night = Color(0xFF111111))
+    ).padding(if (size.height < 120.dp) 8.dp else 12.dp)) {
+        val requiresAccount = kind == WidgetKind.SINGLE || kind == WidgetKind.PROVIDER
+        val providers = if (requiresAccount) listOfNotNull(account) else visible
+        val limits = providers.flatMap { provider ->
+            val windows = when (kind) {
+                WidgetKind.SINGLE -> listOfNotNull(provider.widgetWindow(selection.window))
+                WidgetKind.OVERVIEW -> provider.windows.take(1)
+                else -> provider.windows
             }
-            kind == WidgetKind.PROVIDER ->
-                AccountContent(
-                    context,
-                    state,
-                    account!!,
-                    graphs,
-                    now,
-                    size.width.value - padding * 2,
-                    size.height.value - padding * 2,
-                    false,
-                )
-            kind == WidgetKind.OVERVIEW ->
-                OverviewContent(
-                    context,
-                    state,
-                    visible,
-                    graphs,
-                    now,
-                    size.width.value - padding * 2,
-                    size.height.value - padding * 2,
-                )
-            else -> {
-                Row(GlanceModifier.fillMaxWidth().height(28.dp)) {
-                    Text(
-                        "Meterkat",
-                        GlanceModifier.defaultWeight()
-                            .clickable(actionStartActivity(destination(context))),
-                        style =
-                            TextStyle(
-                                color = GlanceTheme.colors.onSurface,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                    )
-                    RefreshButton()
-                }
-                val columns = if (size.width >= 320.dp) 2 else 1
-                val groups = visible.chunked(columns)
-                val available = size.height.value - padding * 2 - 50
-                val groupCount = minOf(groups.size, (available / 110).toInt().coerceAtLeast(1))
-                val budget = (available / groupCount).coerceAtLeast(84f)
-                groups.take(groupCount).forEach { group ->
-                    Row(GlanceModifier.fillMaxWidth().height(budget.dp).padding(bottom = 6.dp)) {
-                        group.forEachIndexed { index, provider ->
-                            if (index > 0) Spacer(GlanceModifier.width(8.dp))
-                            Column(
-                                GlanceModifier.defaultWeight()
-                                    .fillMaxHeight()
-                                    .background(GlanceTheme.colors.surface)
-                                    .cornerRadius(16.dp)
-                                    .padding(10.dp)
-                            ) {
-                                AccountContent(
-                                    context,
-                                    state,
-                                    provider,
-                                    graphs,
-                                    now,
-                                    (size.width.value - padding * 2 - (columns - 1) * 8) / columns -
-                                        20,
-                                    budget - 26,
-                                    true,
-                                )
-                            }
-                        }
-                        if (columns == 2 && group.size == 1) Spacer(GlanceModifier.defaultWeight())
-                    }
-                }
-                if (groups.size > groupCount)
-                    Text(
-                        "+${visible.size - groupCount * columns} accounts in Meterkat",
-                        GlanceModifier.clickable(actionStartActivity(destination(context))),
-                        style =
-                            TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 11.sp),
-                    )
-                else if (size.height >= 240.dp)
-                    Text(
-                        freshness(state, visible, now),
-                        style =
-                            TextStyle(
-                                color = GlanceTheme.colors.onSurfaceVariant,
-                                fontSize = 10.sp,
-                            ),
-                        maxLines = 1,
-                    )
-            }
+            windows.map { provider to it }
         }
-    }
-}
-
-@Composable
-private fun OverviewContent(
-    context: Context,
-    state: MeterkatState,
-    providers: List<ProviderUsage>,
-    graphs: Boolean,
-    now: Instant,
-    width: Float,
-    height: Float,
-) {
-    val columns = if (width >= 430f && providers.size >= 3) 3 else 2
-    val rowCount = if (height >= 190f) 2 else 1
-    val capacity = columns * rowCount
-    val shown = providers.take(capacity)
-    val groups = shown.chunked(columns)
-    Row(GlanceModifier.fillMaxWidth().height(22.dp)) {
-        Text(
-            "Usage Overview",
-            GlanceModifier.defaultWeight().clickable(actionStartActivity(destination(context))),
-            style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold),
-            maxLines = 1,
-        )
-        RefreshButton()
-    }
-    val rowHeight = ((height - 22f - if (providers.size > shown.size) 14f else 0f) /
-        groups.size.coerceAtLeast(1)).coerceAtLeast(42f)
-    groups.forEach { group ->
-        Row(GlanceModifier.fillMaxWidth().height(rowHeight.dp).padding(bottom = 6.dp)) {
-            group.forEachIndexed { index, provider ->
-                if (index > 0) Spacer(GlanceModifier.width(8.dp))
-                Column(
-                    GlanceModifier.defaultWeight().fillMaxHeight()
-                        .background(GlanceTheme.colors.surface).cornerRadius(12.dp).padding(8.dp)
-                ) {
-                    AccountContent(
-                        context,
-                        state,
-                        provider,
-                        graphs,
-                        now,
-                        (width - (columns - 1) * 8f) / columns - 16f,
-                        rowHeight - 14f,
-                        true,
-                    )
-                }
-            }
-            repeat(columns - group.size) { Spacer(GlanceModifier.defaultWeight()) }
-        }
-    }
-    if (providers.size > shown.size) {
-        Text(
-            "+${providers.size - shown.size} more in Meterkat",
-            GlanceModifier.clickable(actionStartActivity(destination(context))),
-            style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 10.sp),
-            maxLines = 1,
-        )
-    } else if (height >= 140f) {
-        Text(
-            freshness(state, shown, now),
-            style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 9.sp),
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
-private fun EmptyWidget(context: Context, message: String) {
-    Text(
-        message,
-        GlanceModifier.fillMaxWidth().clickable(actionStartActivity(destination(context))),
-        style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 12.sp),
-    )
-}
-
-@Composable
-private fun RefreshButton() {
-    Text(
-        "↻",
-        GlanceModifier.padding(horizontal = 8.dp)
-            .clickable(actionRunCallback<RefreshWidgetAction>()),
-        style = TextStyle(color = GlanceTheme.colors.primary, fontSize = 20.sp),
-    )
-}
-
-@Composable
-private fun ProviderLogo(provider: ProviderUsage, size: Int = 18) {
-    val resource = com.sahil.meterkat.ui.providerLogoResource(provider.id) ?: R.drawable.ic_meterkat
-    Image(
-        ImageProvider(resource),
-        provider.name,
-        GlanceModifier.width(size.dp).height(size.dp),
-        colorFilter =
-            androidx.glance.ColorFilter.tint(
-                androidx.glance.unit.ColorProvider(com.sahil.meterkat.ui.providerColor(provider.id))
-            ),
-    )
-}
-
-@Composable
-private fun SingleContent(
-    context: Context,
-    state: MeterkatState,
-    provider: ProviderUsage,
-    window: UsageWindow,
-    graphs: Boolean,
-    now: Instant,
-    width: Float,
-    height: Float,
-) {
-    val value = displayPercent(window, state.preferences.remaining, now)
-    Column(
-        GlanceModifier.fillMaxSize()
-            .clickable(actionStartActivity(destination(context, provider.identityKey, window.id)))
-    ) {
-        Row(GlanceModifier.fillMaxWidth().height(24.dp)) {
-            ProviderLogo(provider, 16)
-            Spacer(GlanceModifier.width(4.dp))
-            Text(
-                if (width < 190) window.label else "${provider.name} · ${window.label}",
-                GlanceModifier.defaultWeight(),
-                style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 11.sp),
-                maxLines = 1,
-            )
-            Text(
-                value,
-                style =
-                    TextStyle(
-                        color = GlanceTheme.colors.onSurface,
-                        fontSize = if (width < 160) 15.sp else 19.sp,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                maxLines = 1,
-            )
-        }
-        val footer = if (height >= 120) 36 else 18
-        val graphHeight = (height - 24 - footer).coerceIn(14f, 240f)
-        Artwork(
-            context,
-            state,
-            provider,
-            window,
-            graphs,
-            now,
-            width,
-            if (graphs) graphHeight else 10f,
-        )
-        if (!graphs && height >= 110) Spacer(GlanceModifier.defaultWeight())
-        Text(
-            resetLabel(window, now) + if (!providerFresh(state, provider, now)) " · stale" else "",
-            style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 10.sp),
-            maxLines = 1,
-        )
-        if (height >= 120) {
+        if (state.clients.isEmpty() || (requiresAccount && account == null) || limits.isEmpty()) {
             Row(GlanceModifier.fillMaxWidth()) {
                 Text(
-                    freshness(state, listOf(provider), now),
-                    GlanceModifier.defaultWeight(),
-                    style =
-                        TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 10.sp),
-                    maxLines = 1,
+                    when {
+                        state.clients.isEmpty() -> "Open Meterkat to pair a client."
+                        requiresAccount && account == null -> "Choose an account in widget settings."
+                        kind == WidgetKind.SINGLE -> "This limit is unavailable. Edit this widget to choose another."
+                        else -> "No limits available. Open Meterkat to check your accounts."
+                    },
+                    GlanceModifier.defaultWeight().clickable(actionStartActivity(destination(context))),
+                    style = TextStyle(color = ink, fontSize = 14.sp),
                 )
-                RefreshButton()
+                RefreshButton(ink)
             }
-        }
-    }
-}
-
-@Composable
-private fun AccountContent(
-    context: Context,
-    state: MeterkatState,
-    provider: ProviderUsage,
-    graphs: Boolean,
-    now: Instant,
-    width: Float,
-    height: Float,
-    dashboard: Boolean,
-) {
-    Row(
-        GlanceModifier.fillMaxWidth()
-            .height(24.dp)
-            .clickable(actionStartActivity(destination(context, provider.identityKey)))
-    ) {
-        ProviderLogo(provider, 20)
-        Spacer(GlanceModifier.width(6.dp))
-        Text(
-            provider.name,
-            GlanceModifier.defaultWeight(),
-            style =
-                TextStyle(
-                    color = GlanceTheme.colors.onSurface,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                ),
-            maxLines = 1,
-        )
-        if (!dashboard) RefreshButton()
-    }
-    if (provider.account != null && height >= 150)
-        Text(
-            provider.account,
-            style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 10.sp),
-            maxLines = 1,
-        )
-    if (provider.windows.isEmpty()) {
-        Text(
-            provider.error
-                ?: if (provider.status == "ok") "No limits reported."
-                else provider.status.replace('_', ' '),
-            style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 11.sp),
-        )
-        return
-    }
-    val summary = dashboard && height >= 230 && provider.apiCost != null
-    val footer = if (height >= 160) 18 else 0
-    val overhead =
-        24 +
-            (if (provider.account != null && height >= 150) 16 else 0) +
-            footer +
-            (if (summary) 52 else 0)
-    val available = (height - overhead).coerceAtLeast(38f)
-    val minimumRow = if (graphs) 70 else 46
-    val capacity = (available / minimumRow).toInt().coerceAtLeast(1)
-    val shown = minOf(provider.windows.size, capacity)
-    val rowHeight =
-        ((available - if (provider.windows.size > shown) 14 else 0) / shown).coerceIn(
-            38f,
-            if (graphs) 180f else 90f,
-        )
-    provider.windows.take(shown).forEach { window ->
-        WindowRow(context, state, provider, window, graphs, now, width, rowHeight)
-    }
-    if (provider.windows.size > shown)
-        Text(
-            "+${provider.windows.size - shown} more limits",
-            GlanceModifier.clickable(
-                actionStartActivity(destination(context, provider.identityKey))
-            ),
-            style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 10.sp),
-        )
-    if (summary) CostSummary(provider)
-    if (height >= 160)
-        Text(
-            freshness(state, listOf(provider), now),
-            style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 10.sp),
-            maxLines = 1,
-        )
-}
-
-@Composable
-private fun WindowRow(
-    context: Context,
-    state: MeterkatState,
-    provider: ProviderUsage,
-    window: UsageWindow,
-    graphs: Boolean,
-    now: Instant,
-    width: Float,
-    height: Float,
-) {
-    Column(
-        GlanceModifier.fillMaxWidth()
-            .height(height.dp)
-            .padding(vertical = 3.dp)
-            .clickable(actionStartActivity(destination(context, provider.identityKey, window.id)))
-    ) {
-        Row(GlanceModifier.fillMaxWidth().height(20.dp)) {
-            Text(
-                window.label,
-                GlanceModifier.defaultWeight(),
-                style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 12.sp),
-                maxLines = 1,
-            )
-            Text(
-                displayPercent(window, state.preferences.remaining, now),
-                style =
-                    TextStyle(
-                        color = GlanceTheme.colors.onSurface,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                maxLines = 1,
-            )
-        }
-        Artwork(
-            context,
-            state,
-            provider,
-            window,
-            graphs,
-            now,
-            width,
-            if (graphs) (height - 40).coerceAtLeast(12f) else 8f,
-        )
-        Text(
-            resetLabel(window, now),
-            style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 10.sp),
-            maxLines = 1,
-        )
-        if (!graphs && height >= 70)
-            window.elapsed(now)?.let { elapsed ->
-                val used = window.effectivePercent(now)
-                Text(
-                    if (used > elapsed * 100 + 5) "Ahead of pace"
-                    else if (used < elapsed * 100 - 5) "Below pace" else "On pace",
-                    style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 10.sp),
-                )
+        } else {
+            val (provider, window) = limits.first()
+            val compact = size.height < 100.dp
+            val primarySize = if (compact) 28 else if (size.width < 240.dp) 36 else 44
+            Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(widgetLimitLabel(provider.name, window.label),
+                    GlanceModifier.defaultWeight().clickable(actionStartActivity(destination(context, provider.identityKey, window.id))),
+                    style = TextStyle(color = ink, fontSize = 12.sp), maxLines = 1)
+                RefreshButton(ink)
             }
-    }
-}
-
-@Composable
-private fun Artwork(
-    context: Context,
-    state: MeterkatState,
-    provider: ProviderUsage,
-    window: UsageWindow,
-    graphs: Boolean,
-    now: Instant,
-    width: Float,
-    height: Float,
-) {
-    val remaining = state.preferences.remaining
-    val dark =
-        context.resources.configuration.uiMode and
-            android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
-            android.content.res.Configuration.UI_MODE_NIGHT_YES
-    val color = com.sahil.meterkat.ui.providerColor(provider.id).toArgb()
-    val series = state.history?.series?.firstOrNull { it.provider == provider.identityKey && it.window == window.id }
-    val points = series?.points.orEmpty()
-    val cycle = currentWidgetPoints(window, points, now)
-    val fresh = providerFresh(state, provider, now)
-    val bitmap =
-        remember(window, points, remaining, graphs, color, dark, width, height, fresh, now) {
-            if (graphs)
-                widgetChart(
-                    window,
-                    points,
-                    remaining,
-                    now,
-                    color,
-                    dark,
-                    (width * 2).toInt(),
-                    (height * 2).toInt(),
-                    fresh,
-                    series?.prediction,
-                )
-            else
-                widgetBar(
-                    (if (remaining) 100 - window.effectivePercent(now)
-                    else window.effectivePercent(now)) / 100,
-                    window.elapsed(now)?.let { if (remaining) 1 - it else it },
-                    color,
-                    dark,
-                )
+            Row(GlanceModifier.fillMaxWidth().clickable(actionStartActivity(destination(context, provider.identityKey, window.id))),
+                verticalAlignment = Alignment.Bottom) {
+                Text(displayPercent(window, state.preferences.remaining, now),
+                    style = TextStyle(color = ink, fontSize = primarySize.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                Text(if (state.preferences.remaining) " left" else " used",
+                    style = TextStyle(color = sub, fontSize = 12.sp), maxLines = 1)
+            }
+            // Reserve space for the primary value, reset, and compact rows.
+            val padding = if (size.height < 120.dp) 16 else 24
+            val primaryHeight = if (compact) 86 else if (primarySize == 36) 99 else 108
+            val available = (size.height.value - padding - primaryHeight).coerceAtLeast(0f)
+            val hasOtherLimits = kind != WidgetKind.SINGLE && limits.size > 1
+            val showReset = available >= if (hasOtherLimits) 34 else 16
+            if (showReset)
+                Text(resetLabel(window, now), style = TextStyle(color = sub, fontSize = 12.sp), maxLines = 1)
+            val rows = if (kind == WidgetKind.SINGLE) 0 else
+                ((available - if (showReset) 16 else 0) / 18).toInt().coerceAtLeast(0)
+            limits.drop(1).take(rows).forEach { (otherProvider, otherWindow) ->
+                val label = if (kind == WidgetKind.PROVIDER) otherWindow.label
+                    else widgetLimitLabel(otherProvider.name, otherWindow.label)
+                Text(widgetCompactRow(label, displayPercent(otherWindow, state.preferences.remaining, now), resetLabel(otherWindow, now)),
+                    GlanceModifier.fillMaxWidth().clickable(actionStartActivity(destination(context, otherProvider.identityKey, otherWindow.id))),
+                    style = TextStyle(color = sub, fontSize = 12.sp), maxLines = 1)
+            }
+            if (available - (if (showReset) 16 else 0) - rows.coerceAtMost(limits.size - 1) * 18 >= 18)
+                Text(freshness(state, providers, now), style = TextStyle(color = sub, fontSize = 12.sp), maxLines = 1)
         }
-    androidx.glance.layout.Box(
-        GlanceModifier.fillMaxWidth().height(height.dp),
-        contentAlignment = androidx.glance.layout.Alignment.Center,
-    ) {
-        Image(
-            ImageProvider(bitmap),
-            "${if(graphs) "Usage graph" else "Usage bar"}: ${provider.name} ${window.label}, ${displayPercent(window, remaining, now)}${if(graphs) ", ${cycle.size} recorded samples" else ""}${if(!fresh) ", stale" else ""}",
-            GlanceModifier.fillMaxSize(),
-        )
-        if (graphs && cycle.isEmpty() && height >= 32)
-            Text(
-                "No recorded history",
-                style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 9.sp),
-                maxLines = 1,
-            )
     }
 }
 
 @Composable
-private fun CostSummary(provider: ProviderUsage) {
-    val cost = provider.apiCost ?: return
-    val period = cost.periods?.get("week")
-    val usd = period?.usd ?: cost.weekUSD
-    val tokens = period?.tokens ?: cost.weekTokens
-    Text(
-        "7d API estimate",
-        style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 9.sp),
-        maxLines = 1,
-    )
-    Text(
-        String.format(java.util.Locale.US, "$%.2f", usd),
-        style =
-            TextStyle(
-                color = GlanceTheme.colors.onSurface,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-            ),
-        maxLines = 1,
-    )
-    tokens?.let {
-        Text(
-            "${com.sahil.meterkat.ui.compact(it)} tokens",
-            style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 10.sp),
-        )
+private fun RefreshButton(ink: androidx.glance.unit.ColorProvider) {
+    Box(
+        GlanceModifier.size(48.dp).clickable(actionRunCallback<RefreshWidgetAction>())
+            .semantics { contentDescription = "Refresh usage" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("↻", style = TextStyle(color = ink, fontSize = 14.sp), maxLines = 1)
     }
 }
+
+internal fun widgetLimitLabel(provider: String, window: String) = "$provider · $window"
+
+internal fun widgetCompactRow(label: String, percent: String, reset: String) =
+    "$label  $percent  · ${reset.replaceFirstChar { it.lowercase() }}"
 
 private fun displayPercent(window: UsageWindow, remaining: Boolean, now: Instant) =
     com.sahil.meterkat.ui.percent(
         if (remaining) 100 - window.effectivePercent(now) else window.effectivePercent(now)
-    ) + if (remaining) " left" else " used"
+    )
 
 private fun resetLabel(window: UsageWindow, now: Instant) =
     com.sahil.meterkat.ui.resetText(window, now)

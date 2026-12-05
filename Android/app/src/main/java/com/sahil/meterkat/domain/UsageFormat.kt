@@ -23,6 +23,33 @@ object UsageFormat {
         }
     }
 
+    /** "3d 21h", "2h 10m", "5m": the short countdown. */
+    fun shortCountdown(to: Instant, from: Instant): String {
+        val minutes = (to.epochSecond - from.epochSecond).coerceAtLeast(0) / 60
+        return when {
+            minutes >= 1440 -> "${minutes / 1440}d ${minutes % 1440 / 60}h"
+            minutes >= 60 -> "${minutes / 60}h ${minutes % 60}m"
+            minutes > 0 -> "${minutes}m"
+            else -> "less than a minute"
+        }
+    }
+
+    /**
+     * The line under a graph, as on the Apple apps: "Resets Sun 9:00 AM · in 3d 21h", or
+     * "Resets 2:20 PM · in 2h 10m" when the reset is later today. Null once it has passed.
+     */
+    fun resetLine(
+        resetsAt: Instant,
+        now: Instant,
+        zone: ZoneId = ZoneId.systemDefault(),
+        locale: Locale = Locale.getDefault(),
+    ): String? {
+        if (resetsAt <= now) return null
+        val sameDay = resetsAt.atZone(zone).toLocalDate() == now.atZone(zone).toLocalDate()
+        val at = DateTimeFormatter.ofPattern(if (sameDay) "h:mm a" else "EEE h:mm a", locale).withZone(zone).format(resetsAt)
+        return "Resets $at · in ${shortCountdown(resetsAt, now)}"
+    }
+
     /** "Resets in 2 hr 30 min (Sat, 3:09 PM)", the long form of the dashboard. */
     fun resetTextDetailed(
         window: UsageWindow,

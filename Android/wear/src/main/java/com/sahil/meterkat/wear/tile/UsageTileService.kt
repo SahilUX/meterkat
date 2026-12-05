@@ -31,7 +31,7 @@ class UsageTileService : TileService() {
                     val layout = TileLayouts.layout(model, now, width, packageName, MainActivity::class.java.name)
                     TileBuilders.Tile.Builder()
                         .setResourcesVersion(RESOURCES_VERSION)
-                        .setFreshnessIntervalMillis(FRESHNESS_MILLIS)
+                        .setFreshnessIntervalMillis(freshness(model, now))
                         .setTileTimeline(TimelineBuilders.Timeline.fromLayoutElement(layout))
                         .build()
                 }.fold(completer::set, completer::setException)
@@ -49,6 +49,15 @@ class UsageTileService : TileService() {
             completer.set(ResourceBuilders.Resources.Builder().setVersion(RESOURCES_VERSION).build())
             "meterkat-tile-resources"
         }
+
+    /** Every 15 minutes, or just after the next shown reset if that comes first, so a
+     *  countdown never runs past its reset (it then reads "Reset time unavailable"). */
+    private fun freshness(model: WatchUsageLogic.TileModel?, now: Instant): Long {
+        val nextReset = model?.rows?.mapNotNull { it.resetAt }?.minOrNull()
+            ?: return FRESHNESS_MILLIS
+        val untilReset = java.time.Duration.between(now, nextReset).toMillis() + 5_000
+        return untilReset.coerceIn(60_000L, FRESHNESS_MILLIS)
+    }
 
     private companion object {
         const val RESOURCES_VERSION = "1"

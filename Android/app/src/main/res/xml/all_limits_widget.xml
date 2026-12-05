@@ -4,7 +4,6 @@
     android:minResizeWidth="160dp" android:minResizeHeight="180dp"
     android:resizeMode="horizontal|vertical" android:updatePeriodMillis="1800000"
     android:previewLayout="@layout/all_limits_widget_preview"
-    android:previewImage="@drawable/all_limits_widget_preview"
     android:description="@string/all_limits_widget_description"
     android:initialLayout="@layout/glance_default_loading_layout"
     android:widgetCategory="home_screen" />

@@ -4,7 +4,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -85,30 +86,31 @@ fun DevicesScreen(
     }
 
     LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(client, style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        "Devices that can read this client's usage. Tap a device for exact times.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(client, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.meterkat.ink)
+                    MetaText("Devices that can read this client's usage. Tap a device for exact times.")
                 }
-                TextButton(onClick = { scope.launch { reload() } }, enabled = !loading && !working) {
-                    Text("Refresh")
-                }
+                PlainAction("Refresh", { scope.launch { reload() } }, enabled = !loading && !working)
             }
         }
-        if (loading || working) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        if (loading || working)
+            item {
+                LinearProgressIndicator(
+                    Modifier.fillMaxWidth(),
+                    color = MaterialTheme.meterkat.ink,
+                    trackColor = MaterialTheme.meterkat.inkFaint,
+                )
+            }
         problem?.let { item { Notice(it, warning) } }
         list?.let { current ->
             items(current.devices, key = { it.id }) { device ->
                 val exact = device.id in showExact
-                DeviceCard(
+                DeviceBlock(
                     device = device,
                     exact = exact,
                     now = now,
@@ -120,27 +122,19 @@ fun DevicesScreen(
             current.sharedToken?.let { shared ->
                 item(key = "shared") {
                     val exact = "shared" in showExact
-                    Card(
-                        Modifier.clickable {
+                    Column(
+                        Modifier.fillMaxWidth().clickable(role = Role.Button) {
                             showExact = if (exact) showExact - "shared" else showExact + "shared"
                         },
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(shared.label, style = MaterialTheme.typography.titleMedium)
-                            Field("Role", "shared")
-                            Field(
-                                "Last active",
-                                if (exact) exactTime(shared.lastUsedAt)
-                                else lastActive(shared.lastUsedAt, now),
-                            )
-                            Text(
-                                "Can't be revoked on its own. Run meterkat config rotate-token on the host to retire it.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        Text(shared.label, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.meterkat.ink)
+                        Field("Role", "shared")
+                        Field(
+                            "Last active",
+                            if (exact) exactTime(shared.lastUsedAt) else lastActive(shared.lastUsedAt, now),
+                        )
+                        MetaText("Can't be revoked on its own. Run meterkat config rotate-token on the host to retire it.")
                     }
                 }
             }
@@ -151,46 +145,39 @@ fun DevicesScreen(
 
     asking?.let { device ->
         val own = device.current
-        AlertDialog(
-            onDismissRequest = { asking = null },
-            title = { Text(if (own) "Revoke this phone?" else "Revoke ${device.name}?") },
-            text = {
-                Text(
-                    if (own)
-                        "This is the phone you're holding. Revoking it removes your owner access and usage on this phone, and you'll have to pair this client again."
-                    else
-                        "${device.name} stops getting usage from $client straight away. Nothing else has to pair again. You'll be asked to confirm with your fingerprint, face or screen lock."
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        asking = null
-                        confirm(
-                            if (own) "Revoke this phone" else "Revoke ${device.name}",
-                            client,
-                        ) { outcome ->
-                            when (outcome) {
-                                BiometricGate.Outcome.Approved -> doRevoke(device)
-                                BiometricGate.Outcome.Cancelled -> Unit
-                                is BiometricGate.Outcome.Failed -> {
-                                    problem = outcome.message
-                                    warning = true
-                                }
-                            }
+        MeterkatDialog(
+            title = if (own) "Revoke this phone?" else "Revoke ${device.name}?",
+            onDismiss = { asking = null },
+            confirmLabel = "Revoke",
+            onConfirm = {
+                asking = null
+                confirm(
+                    if (own) "Revoke this phone" else "Revoke ${device.name}",
+                    client,
+                ) { outcome ->
+                    when (outcome) {
+                        BiometricGate.Outcome.Approved -> doRevoke(device)
+                        BiometricGate.Outcome.Cancelled -> Unit
+                        is BiometricGate.Outcome.Failed -> {
+                            problem = outcome.message
+                            warning = true
                         }
                     }
-                ) {
-                    Text("Revoke", color = MaterialTheme.colorScheme.error)
                 }
             },
-            dismissButton = { TextButton(onClick = { asking = null }) { Text("Cancel") } },
-        )
+        ) {
+            Text(
+                if (own)
+                    "This is the phone you're holding. Revoking it removes your owner access and usage on this phone, and you'll have to pair this client again."
+                else
+                    "${device.name} stops getting usage from $client straight away. Nothing else has to pair again. You'll be asked to confirm with your fingerprint, face or screen lock."
+            )
+        }
     }
 }
 
 @Composable
-private fun DeviceCard(
+private fun DeviceBlock(
     device: DeviceEntry,
     exact: Boolean,
     now: Instant,
@@ -198,16 +185,15 @@ private fun DeviceCard(
     toggle: () -> Unit,
     revoke: () -> Unit,
 ) {
-    Card(
-        Modifier.clickable(onClick = toggle),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val colors = MaterialTheme.meterkat
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(
+            Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = toggle),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(device.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                if (device.current)
-                    AssistChip(onClick = toggle, label = { Text("This device") })
+                Text(device.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = colors.ink)
+                if (device.current) Text("This device", style = MaterialTheme.typography.labelLarge, color = colors.ink)
             }
             Field("Role", device.role)
             Field(
@@ -218,25 +204,20 @@ private fun DeviceCard(
                 "Last active",
                 if (exact) exactTime(device.lastUsedAt) else lastActive(device.lastUsedAt, now),
             )
-            TextButton(onClick = revoke, enabled = enabled) {
-                Text(
-                    if (device.current) "Revoke this phone" else "Revoke",
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
         }
+        PlainAction(
+            if (device.current) "Revoke this phone" else "Revoke",
+            revoke,
+            Modifier.offset(x = (-12).dp),
+            enabled = enabled,
+        )
     }
 }
 
 @Composable
 private fun Field(label: String, value: String) {
-    Row {
-        Text(
-            label,
-            Modifier.width(112.dp),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(value, style = MaterialTheme.typography.bodyMedium)
+    Row(Modifier.semantics(mergeDescendants = true) {}) {
+        MetaText(label, Modifier.width(112.dp))
+        Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.meterkat.ink)
     }
 }

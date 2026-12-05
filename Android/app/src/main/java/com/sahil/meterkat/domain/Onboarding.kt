@@ -12,7 +12,8 @@ enum class OnboardingStep {
     Pair,
     Notifications,
     Providers,
-    Widgets,
+    /** The first reading: the instrument with the paired computer's numbers. */
+    Reading,
 }
 
 /** Android asks for the notification permission at run time from Android 13 (API 33). */
@@ -42,13 +43,17 @@ enum class NotificationStatus {
     Denied,
 }
 
-/** The footer's main button. The same wording as the iPhone app. */
-fun primaryTitle(step: OnboardingStep, notifications: NotificationStatus): String =
+/**
+ * The footer's main button. The same wording as the iPhone app. Until a computer is [paired] the
+ * Pair step's button scans the pairing code; afterwards it continues.
+ */
+fun primaryTitle(step: OnboardingStep, notifications: NotificationStatus, paired: Boolean = true): String =
     when {
-        step == OnboardingStep.Welcome -> "Get Started"
+        step == OnboardingStep.Welcome -> "Get started"
+        step == OnboardingStep.Pair && !paired -> "Scan pairing code"
         step == OnboardingStep.Notifications && notifications == NotificationStatus.NotDetermined ->
-            "Allow Notifications"
-        step == OnboardingStep.Widgets -> "Done"
+            "Allow notifications"
+        step == OnboardingStep.Reading -> "Open Meterkat"
         else -> "Continue"
     }
 
@@ -64,10 +69,6 @@ fun secondaryTitle(
             "Not now"
         else -> null
     }
-
-/** The Pair step's Continue stays off until a route has answered; Skip for now is the way past. */
-fun primaryEnabled(step: OnboardingStep, paired: Boolean): Boolean =
-    step != OnboardingStep.Pair || paired
 
 /** Whether the computer reports [id] as signed in, whatever its plan or its last fetch's outcome. */
 fun isSignedIn(id: String, state: MeterkatState): Boolean =

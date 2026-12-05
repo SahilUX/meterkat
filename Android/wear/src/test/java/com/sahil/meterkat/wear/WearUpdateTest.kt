@@ -26,6 +26,7 @@ class WearUpdateTest {
     @Test
     fun phasesMapToWatchScreens() {
         assertEquals(WearUpdateView.Offer, WearUpdateText.view(UpdatePhase.Idle))
+        assertEquals(WearUpdateView.Progress("Checking the download…", null, false), WearUpdateText.view(UpdatePhase.Verifying))
         assertEquals(WearUpdateView.Progress("Downloading 42%", 0.42f, true), WearUpdateText.view(UpdatePhase.Downloading(0.42f)))
         assertEquals(WearUpdateView.Progress("Downloading…", null, true), WearUpdateText.view(UpdatePhase.Downloading(null)))
         assertEquals(WearUpdateView.Progress("Installing…", null, false), WearUpdateText.view(UpdatePhase.Installing))

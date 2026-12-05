@@ -32,7 +32,7 @@ class OnboardingTest {
     @Test
     fun stepsFollowTheIPhoneOrder() {
         assertEquals(
-            listOf(Welcome, Companion, Pair, Notifications, Providers, Widgets),
+            listOf(Welcome, Companion, Pair, Notifications, Providers, Reading),
             onboardingSteps(sdk = 34),
         )
         // The iPhone walkthrough has exactly these six, so the two can't drift apart unnoticed.
@@ -43,7 +43,7 @@ class OnboardingTest {
     fun notificationsStepSkipsItselfBeforeAndroid13() {
         assertFalse(Notifications in onboardingSteps(sdk = 32))
         assertTrue(Notifications in onboardingSteps(sdk = 33))
-        assertEquals(listOf(Welcome, Companion, Pair, Providers, Widgets), onboardingSteps(sdk = 26))
+        assertEquals(listOf(Welcome, Companion, Pair, Providers, Reading), onboardingSteps(sdk = 26))
     }
 
     @Test
@@ -66,28 +66,29 @@ class OnboardingTest {
     @Test
     fun buttonsUseTheIPhoneWords() {
         val undecided = NotificationStatus.NotDetermined
-        assertEquals("Get Started", primaryTitle(Welcome, undecided))
+        assertEquals("Get started", primaryTitle(Welcome, undecided))
         assertEquals("Continue", primaryTitle(Companion, undecided))
         assertEquals("Continue", primaryTitle(Pair, undecided))
-        assertEquals("Allow Notifications", primaryTitle(Notifications, undecided))
+        assertEquals("Allow notifications", primaryTitle(Notifications, undecided))
         assertEquals("Continue", primaryTitle(Notifications, NotificationStatus.Allowed))
         assertEquals("Continue", primaryTitle(Notifications, NotificationStatus.Denied))
         assertEquals("Continue", primaryTitle(Providers, undecided))
-        assertEquals("Done", primaryTitle(Widgets, undecided))
+        assertEquals("Open Meterkat", primaryTitle(Reading, undecided))
 
         assertEquals("Skip for now", secondaryTitle(Pair, paired = false, notifications = undecided))
         assertNull(secondaryTitle(Pair, paired = true, notifications = undecided))
         assertEquals("Not now", secondaryTitle(Notifications, paired = false, notifications = undecided))
         assertNull(secondaryTitle(Notifications, paired = false, notifications = NotificationStatus.Denied))
         assertNull(secondaryTitle(Welcome, paired = false, notifications = undecided))
-        assertNull(secondaryTitle(Widgets, paired = true, notifications = undecided))
+        assertNull(secondaryTitle(Reading, paired = true, notifications = undecided))
     }
 
     @Test
-    fun continueOnThePairStepNeedsAConnection() {
-        assertFalse(primaryEnabled(Pair, paired = false))
-        assertTrue(primaryEnabled(Pair, paired = true))
-        assertTrue(OnboardingStep.entries.filter { it != Pair }.all { primaryEnabled(it, paired = false) })
+    fun thePairStepScansUntilAComputerIsPaired() {
+        val undecided = NotificationStatus.NotDetermined
+        assertEquals("Scan pairing code", primaryTitle(Pair, undecided, paired = false))
+        assertEquals("Continue", primaryTitle(Pair, undecided, paired = true))
+        assertEquals("Get started", primaryTitle(Welcome, undecided, paired = false))
     }
 
     @Test
