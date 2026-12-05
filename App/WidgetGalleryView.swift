@@ -32,7 +32,7 @@ struct WidgetGalleryView: View {
             .padding(.horizontal, 13)
             .padding(.vertical)
         }
-        .navigationTitle("Widget Gallery")
+        .brandNavigationTitle("Widget Gallery")
     }
 
     private func providerSection(_ provider: ProviderID, snapshot: UsageSnapshot,
