@@ -67,10 +67,12 @@ struct SettingsPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            // 28 + the bar's own 4 pt of focus-ring room lines the tabs up
+            // with the 32 pt content column.
             SettingsTabBar(tab: $tab)
-                .padding(.horizontal, 32)
-                .padding(.top, 8)
-                .padding(.bottom, 8)
+                .padding(.horizontal, 28)
+                .padding(.top, 4)
+                .padding(.bottom, 4)
             ScrollView {
                 tab.pane
                     .padding(.horizontal, 32)

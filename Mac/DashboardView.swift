@@ -81,7 +81,7 @@ struct DashboardView: View {
         .frame(minWidth: 820, minHeight: 520)
         .brandContext(.macWindow)
         .macBrandChrome()
-        .navigationTitle(section.title)
+        .navigationTitle("Meterkat")
         .containerBackground(Brand.ground, for: .window)
         .onAppear { if snapshotDate == nil { Task { await model.refresh() } } }
     }

@@ -505,6 +505,7 @@ private struct AddMachineSheet: View {
             TextField("meterkat://pair?…", text: $link, axis: .vertical)
                 .lineLimit(2...4)
                 .textFieldStyle(.roundedBorder)
+                .tint(Brand.ink)
                 .font(.callout.monospaced())
             HStack {
                 Button("Paste", systemImage: "doc.on.clipboard") {

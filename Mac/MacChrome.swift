@@ -37,7 +37,7 @@ extension View {
 extension View {
     /// Hides the title bar of the window this view is in, keeping the traffic
     /// lights, and lets the content run under them. For scenes that don't
-    /// take `.windowStyle(.hiddenTitleBar)`: Settings and About. The title
+    /// take `.windowStyle(.hiddenTitleBar)`: only About uses it. The title
     /// stays set for the Window menu and VoiceOver; it just isn't drawn.
     func hiddenTitleBar() -> some View {
         background(HiddenTitleBar())
@@ -90,9 +90,25 @@ struct BrandNav<Value: Hashable>: View {
     @State private var hovered: Value?
 
     var body: some View {
+        switch axis {
+        case .vertical: list
+        case .horizontal:
+            // The tab row scrolls sideways when the window is too narrow for
+            // it, and keeps the selected tab in view. The padding leaves room
+            // for the focus ring, which the scroll view would otherwise clip.
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    list.padding(4)
+                }
+                .onChange(of: selection) { _, value in proxy.scrollTo(value) }
+            }
+        }
+    }
+
+    private var list: some View {
         layout {
             ForEach(items) { item in
-                row(item)
+                row(item).id(item.value)
             }
         }
         .focusable(interactions: .edit)
@@ -407,7 +423,7 @@ extension ToggleStyle where Self == BrandSwitchStyle {
 
 /// A segmented choice: plain ink labels on a wash track, the chosen one an
 /// ink fill with ground-coloured text. The group is one keyboard stop, and
-/// VoiceOver can select each choice or adjust the selection.
+/// VoiceOver sees a native segmented picker.
 struct BrandSegmented<Value: Hashable>: View {
     let label: String
     let options: [(value: Value, title: String)]
@@ -442,14 +458,6 @@ struct BrandSegmented<Value: Hashable>: View {
                     selection = option.value
                     focused = true
                 }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(option.title)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .accessibilityAction {
-                    guard isEnabled else { return }
-                    selection = option.value
-                }
             }
         }
         .padding(2)
@@ -468,14 +476,15 @@ struct BrandSegmented<Value: Hashable>: View {
         .focusEffectDisabled()
         .onKeyPress(.leftArrow) { move(-1) }
         .onKeyPress(.rightArrow) { move(1) }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(label)
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: _ = move(1)
-            case .decrement: _ = move(-1)
-            @unknown default: break
+        // VoiceOver gets a native segmented picker, which also reads as
+        // dimmed inside a disabled group.
+        .accessibilityRepresentation {
+            Picker(label, selection: $selection) {
+                ForEach(options, id: \.value) { option in
+                    Text(option.title).tag(option.value)
+                }
             }
+            .pickerStyle(.segmented)
         }
     }
 

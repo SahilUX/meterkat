@@ -366,6 +366,7 @@ struct ProviderSetupList: View {
             SecureField(provider.savedKey ? "Replace the saved key" : (provider.id == "copilot" ? "GitHub token" : "API key"),
                         text: draft)
                 .textFieldStyle(.roundedBorder)
+                .tint(Brand.ink)
                 .frame(maxWidth: 260)
                 .onSubmit { save(draft.wrappedValue, for: provider) }
             Button("Save") { save(draft.wrappedValue, for: provider) }

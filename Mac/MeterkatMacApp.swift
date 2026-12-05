@@ -133,8 +133,9 @@ struct MeterkatMacApp: App {
                 ForEach(Array(MainSection.allCases.enumerated()), id: \.element) { index, item in
                     Button(item.title) {
                         section = item
-                        // Brings the window forward from Settings or About.
-                        openWindow(id: MainWindow.id)
+                        // Brings the window forward from About, or up when the
+                        // app has no Dock icon and no window open.
+                        AppDelegate.present { openWindow(id: MainWindow.id) }
                     }
                     .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
                 }
