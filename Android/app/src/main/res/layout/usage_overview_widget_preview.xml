@@ -1,13 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent" android:layout_height="match_parent"
-    android:background="#FFFFFF" android:orientation="vertical" android:padding="12dp">
+    android:background="@color/widget_ground" android:orientation="vertical" android:padding="12dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical">
+        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:singleLine="true" android:ellipsize="end" android:text="Claude · Weekly"
+            android:textColor="@color/widget_ink" android:textSize="12sp" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:paddingStart="4dp" android:text="↻" android:textColor="@color/widget_ink" android:textSize="14sp" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:baselineAligned="true">
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:singleLine="true" android:text="42%"
+            android:textColor="@color/widget_ink" android:textSize="44sp" android:textStyle="bold" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:singleLine="true" android:text=" used"
+            android:textColor="@color/widget_secondary" android:textSize="12sp" />
+    </LinearLayout>
     <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="Usage Overview" android:textColor="#111111" android:textSize="14sp" android:textStyle="bold" />
-    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="Claude · Weekly" android:textColor="#111111" android:textSize="14sp" />
-    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="42% used" android:textColor="#111111" android:textSize="36sp" android:textStyle="bold" />
-    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="Resets in 3d 4h" android:textColor="#5C5C5C" android:textSize="12sp" />
+        android:singleLine="true" android:ellipsize="end"
+        android:text="Codex · Weekly  68%  · resets in 3d" android:textColor="@color/widget_secondary" android:textSize="12sp" />
 </LinearLayout>

@@ -1,11 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
-    android:orientation="vertical" android:padding="8dp">
-    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="Codex · Weekly" android:textColor="#111111" android:textSize="14sp" />
-    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="68%" android:textColor="#111111" android:textSize="36sp" android:textStyle="bold" />
-    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="Resets in 3d 4h" android:textColor="#5C5C5C" android:textSize="12sp" />
-</LinearLayout>
+<TextView xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:singleLine="true" android:ellipsize="end" android:includeFontPadding="false"
+        android:text="Codex · Weekly  68%  · resets in 3d" android:textColor="@color/widget_secondary" android:textSize="12sp" />

@@ -29,6 +29,7 @@ import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.updateAll
 import androidx.glance.background
+import androidx.glance.layout.Alignment
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
 import androidx.glance.layout.fillMaxSize
@@ -232,20 +233,11 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
         (state.preferences.providers[it.identityKey] ?: state.preferences.providers[it.id])?.enabled != false
     }
     val account = visible.find { it.identityKey == selection.account }
-    val ink = if (state.preferences.dynamicColor) GlanceTheme.colors.onSurface
-        else androidx.glance.color.ColorProvider(day = Color(0xFF111111), night = Color.White)
-    val sub = if (state.preferences.dynamicColor) GlanceTheme.colors.onSurfaceVariant
-        else androidx.glance.color.ColorProvider(day = Color(0xFF5C5C5C), night = Color(0xFFA3A3A3))
+    val ink = androidx.glance.color.ColorProvider(day = Color(0xFF111111), night = Color.White)
+    val sub = androidx.glance.color.ColorProvider(day = Color(0xFF5C5C5C), night = Color(0xFFA3A3A3))
     Column(GlanceModifier.fillMaxSize().background(
-        if (state.preferences.dynamicColor) GlanceTheme.colors.widgetBackground
-        else androidx.glance.color.ColorProvider(day = Color.White, night = Color(0xFF111111))
+        androidx.glance.color.ColorProvider(day = Color.White, night = Color(0xFF111111))
     ).padding(if (size.height < 120.dp) 8.dp else 12.dp)) {
-        if (size.height >= 110.dp) Row(GlanceModifier.fillMaxWidth()) {
-            Text("Meterkat", GlanceModifier.defaultWeight().clickable(actionStartActivity(destination(context))),
-                style = TextStyle(color = ink, fontSize = 14.sp, fontWeight = FontWeight.Bold), maxLines = 1)
-            Text("↻", GlanceModifier.padding(horizontal = 8.dp).clickable(actionRunCallback<RefreshWidgetAction>()),
-                style = TextStyle(color = ink, fontSize = 18.sp))
-        }
         val requiresAccount = kind == WidgetKind.SINGLE || kind == WidgetKind.PROVIDER
         val providers = if (requiresAccount) listOfNotNull(account) else visible
         val limits = providers.flatMap { provider ->
@@ -256,62 +248,70 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
             }
             windows.map { provider to it }
         }
-        when {
-            state.clients.isEmpty() -> Text("Open Meterkat to pair a client.", style = TextStyle(color = ink, fontSize = 14.sp))
-            requiresAccount && account == null -> Text("Choose an account in widget settings.", style = TextStyle(color = ink, fontSize = 14.sp))
-            limits.isEmpty() -> Text("No limits available. Open Meterkat to check your accounts.", style = TextStyle(color = ink, fontSize = 14.sp))
-            else -> {
-                val primarySize = if (size.height >= 130.dp && size.width >= 160.dp) 36 else 18
-                val firstHeight = if (primarySize == 36) 94 else 62
-                val reserve = if (size.height >= 160.dp) 74 else 40
-                val columns = if (size.width >= 300.dp && kind in listOf(WidgetKind.OVERVIEW, WidgetKind.ALL)) 2 else 1
-                val capacity = if (kind == WidgetKind.SINGLE) 1 else
-                    (1 + ((size.height.value - reserve - firstHeight) / 70).toInt().coerceAtLeast(0)) * columns
-                limits.take(capacity).chunked(columns).forEachIndexed { row, group ->
-                    Row(GlanceModifier.fillMaxWidth()) {
-                        group.forEachIndexed { column, (provider, window) ->
-                            val index = row * columns + column
-                            Column(GlanceModifier.defaultWeight()
-                                .padding(vertical = if (size.height < 110.dp) 2.dp else 4.dp,
-                                    horizontal = if (column > 0) 8.dp else 0.dp)
-                                .clickable(actionStartActivity(destination(context, provider.identityKey, window.id)))) {
-                                Row(GlanceModifier.fillMaxWidth()) {
-                                    Text(widgetLimitLabel(provider.name, window.label), GlanceModifier.defaultWeight(),
-                                        style = TextStyle(color = ink, fontSize = 12.sp),
-                                        maxLines = if (size.height < 110.dp) 1 else 2)
-                                    if (size.height < 110.dp)
-                                        Text("↻", GlanceModifier.clickable(actionRunCallback<RefreshWidgetAction>()),
-                                            style = TextStyle(color = ink, fontSize = 14.sp))
-                                }
-                                Row(GlanceModifier.fillMaxWidth()) {
-                                    Text(displayPercent(window, state.preferences.remaining, now).substringBefore(" "),
-                                        style = TextStyle(color = ink, fontSize = if (index == 0) primarySize.sp else 18.sp,
-                                            fontWeight = FontWeight.Bold), maxLines = 1)
-                                    Text(if (state.preferences.remaining) " left" else " used",
-                                        style = TextStyle(color = sub, fontSize = 12.sp), maxLines = 1)
-                                }
-                                if (index == 0 || size.height >= 240.dp)
-                                    Text(resetLabel(window, now),
-                                        style = TextStyle(color = sub, fontSize = 12.sp), maxLines = 1)
-                            }
-                        }
-                    }
-                }
-                if (limits.size > capacity && size.height >= 160.dp)
-                    Text("+${limits.size - capacity} more in Meterkat", style = TextStyle(color = sub, fontSize = 12.sp), maxLines = 1)
-                if (size.height >= 160.dp)
-                    Text(freshness(state, providers, now), style = TextStyle(color = sub, fontSize = 12.sp), maxLines = 1)
+        if (state.clients.isEmpty() || (requiresAccount && account == null) || limits.isEmpty()) {
+            Row(GlanceModifier.fillMaxWidth()) {
+                Text(
+                    when {
+                        state.clients.isEmpty() -> "Open Meterkat to pair a client."
+                        requiresAccount && account == null -> "Choose an account in widget settings."
+                        else -> "No limits available. Open Meterkat to check your accounts."
+                    },
+                    GlanceModifier.defaultWeight().clickable(actionStartActivity(destination(context))),
+                    style = TextStyle(color = ink, fontSize = 14.sp),
+                )
+                Text("↻", GlanceModifier.padding(start = 4.dp).clickable(actionRunCallback<RefreshWidgetAction>()),
+                    style = TextStyle(color = ink, fontSize = 14.sp))
             }
+        } else {
+            val (provider, window) = limits.first()
+            val compact = size.height < 100.dp
+            val primarySize = if (compact) 28 else if (size.width < 240.dp) 36 else 44
+            Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(widgetLimitLabel(provider.name, window.label),
+                    GlanceModifier.defaultWeight().clickable(actionStartActivity(destination(context, provider.identityKey, window.id))),
+                    style = TextStyle(color = ink, fontSize = 12.sp), maxLines = 1)
+                Text("↻", GlanceModifier.padding(start = 4.dp).clickable(actionRunCallback<RefreshWidgetAction>()),
+                    style = TextStyle(color = ink, fontSize = 14.sp), maxLines = 1)
+            }
+            Row(GlanceModifier.fillMaxWidth().clickable(actionStartActivity(destination(context, provider.identityKey, window.id))),
+                verticalAlignment = Alignment.Bottom) {
+                Text(displayPercent(window, state.preferences.remaining, now),
+                    style = TextStyle(color = ink, fontSize = primarySize.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                Text(if (state.preferences.remaining) " left" else " used",
+                    style = TextStyle(color = sub, fontSize = 12.sp), maxLines = 1)
+            }
+            // Reserve space for the primary value, reset, and compact rows.
+            val padding = if (size.height < 120.dp) 16 else 24
+            val primaryHeight = if (compact) 52 else if (primarySize == 36) 65 else 74
+            val available = (size.height.value - padding - primaryHeight).coerceAtLeast(0f)
+            val hasOtherLimits = kind != WidgetKind.SINGLE && limits.size > 1
+            val showReset = available >= if (hasOtherLimits) 34 else 16
+            if (showReset)
+                Text(resetLabel(window, now), style = TextStyle(color = sub, fontSize = 12.sp), maxLines = 1)
+            val rows = if (kind == WidgetKind.SINGLE) 0 else
+                ((available - if (showReset) 16 else 0) / 18).toInt().coerceAtLeast(0)
+            limits.drop(1).take(rows).forEach { (otherProvider, otherWindow) ->
+                val label = if (kind == WidgetKind.PROVIDER) otherWindow.label
+                    else widgetLimitLabel(otherProvider.name, otherWindow.label)
+                Text(widgetCompactRow(label, displayPercent(otherWindow, state.preferences.remaining, now), resetLabel(otherWindow, now)),
+                    GlanceModifier.fillMaxWidth().clickable(actionStartActivity(destination(context, otherProvider.identityKey, otherWindow.id))),
+                    style = TextStyle(color = sub, fontSize = 12.sp), maxLines = 1)
+            }
+            if (available - (if (showReset) 16 else 0) - rows.coerceAtMost(limits.size - 1) * 18 >= 18)
+                Text(freshness(state, providers, now), style = TextStyle(color = sub, fontSize = 12.sp), maxLines = 1)
         }
     }
 }
 
 internal fun widgetLimitLabel(provider: String, window: String) = "$provider · $window"
 
+internal fun widgetCompactRow(label: String, percent: String, reset: String) =
+    "$label  $percent  · ${reset.replaceFirstChar { it.lowercase() }}"
+
 private fun displayPercent(window: UsageWindow, remaining: Boolean, now: Instant) =
     com.sahil.meterkat.ui.percent(
         if (remaining) 100 - window.effectivePercent(now) else window.effectivePercent(now)
-    ) + if (remaining) " left" else " used"
+    )
 
 private fun resetLabel(window: UsageWindow, now: Instant) =
     com.sahil.meterkat.ui.resetText(window, now)

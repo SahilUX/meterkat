@@ -81,145 +81,154 @@ class WidgetConfigurationActivity : ComponentActivity() {
                             "Configure Meterkat widget",
                             style = MaterialTheme.typography.headlineSmall,
                         )
-                        Text(
-                            when (kind) {
-                                WidgetKind.SINGLE -> "One limit for a selected account."
-                                WidgetKind.PROVIDER -> "Limits for a selected account."
-                                WidgetKind.OVERVIEW -> "A compact summary of your visible accounts."
-                                WidgetKind.ALL ->
-                                    "A resizable dashboard of your visible accounts and limits."
-                            }
-                        )
+                        if (state?.clients?.isEmpty() != true) {
+                            Text(
+                                when (kind) {
+                                    WidgetKind.SINGLE -> "One limit for a selected account."
+                                    WidgetKind.PROVIDER -> "Limits for a selected account."
+                                    WidgetKind.OVERVIEW -> "A compact summary of your visible accounts."
+                                    WidgetKind.ALL ->
+                                        "A resizable dashboard of your visible accounts and limits."
+                                }
+                            )
+                        }
                         if (state == null && failure == null) CircularProgressIndicator()
                         failure?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                         state?.let { data ->
-                            val providers =
-                                data.providers.filter {
-                                    (data.preferences.providers[it.identityKey]
-                                            ?: data.preferences.providers[it.id])
-                                        ?.enabled != false
-                                }
-                            val selected = providers.find { it.identityKey == accountId }
-                            val requiresAccount =
-                                kind == WidgetKind.SINGLE || kind == WidgetKind.PROVIDER
-                            if (providers.isEmpty())
-                                Text(
-                                    if (data.clients.isEmpty())
-                                        "Pair a client in Meterkat before adding this widget."
-                                    else
-                                        "No visible accounts. Check your connection and provider settings in Meterkat."
-                                )
-                            if (requiresAccount) {
-                                Text("Account", style = MaterialTheme.typography.titleMedium)
-                                if (accountId != null && selected == null)
-                                    Text(
-                                        "The saved account is unavailable. Select an account below."
-                                    )
-                                providers.forEach { provider ->
-                                    OutlinedButton(
-                                        onClick = {
-                                            accountId = provider.identityKey
-                                            windowId = null
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Text(
-                                            "${if (provider.identityKey == accountId) "✓ " else ""}${provider.name} · ${provider.account ?: "Unknown account"}"
-                                        )
+                            if (data.clients.isEmpty()) {
+                                Text("Pair a computer in Meterkat first, then add this widget.")
+                                Button(
+                                    onClick = {
+                                        packageManager.getLaunchIntentForPackage(packageName)?.let { startActivity(it) }
+                                        finish()
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text("Open Meterkat") }
+                            } else {
+                                val providers =
+                                    data.providers.filter {
+                                        (data.preferences.providers[it.identityKey]
+                                                ?: data.preferences.providers[it.id])
+                                            ?.enabled != false
                                     }
-                                }
-                            }
-                            val windows =
-                                when (kind) {
-                                    WidgetKind.SINGLE -> selected?.windows.orEmpty()
-                                    else -> emptyList()
-                                }
-                            if (kind == WidgetKind.SINGLE) {
-                                Text("Limit", style = MaterialTheme.typography.titleMedium)
-                                windows.forEach { window ->
-                                    OutlinedButton(
-                                        onClick = { windowId = window.id },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
+                                val selected = providers.find { it.identityKey == accountId }
+                                val requiresAccount =
+                                    kind == WidgetKind.SINGLE || kind == WidgetKind.PROVIDER
+                                if (providers.isEmpty())
+                                    Text("No visible accounts. Check your connection and provider settings in Meterkat.")
+                                if (requiresAccount) {
+                                    Text("Account", style = MaterialTheme.typography.titleMedium)
+                                    if (accountId != null && selected == null)
                                         Text(
-                                            "${if (window.id == windowId) "✓ " else ""}${window.label}"
+                                            "The saved account is unavailable. Select an account below."
                                         )
-                                    }
-                                }
-                            }
-                            Text("Preview", style = MaterialTheme.typography.titleMedium)
-                            Surface(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(16.dp)) {
-                                    val preview =
-                                        if (requiresAccount) listOfNotNull(selected) else providers
-                                    preview.take(3).forEach { provider ->
-                                        val window =
-                                            provider.windows.find { it.id == windowId }
-                                                ?: if (kind != WidgetKind.SINGLE)
-                                                    provider.windows.firstOrNull()
-                                                else null
-                                        window?.let {
-                                            val used = it.effectivePercent(Instant.now())
-                                            Text("${provider.name} · ${it.label}")
+                                    providers.forEach { provider ->
+                                        OutlinedButton(
+                                            onClick = {
+                                                accountId = provider.identityKey
+                                                windowId = null
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
                                             Text(
-                                                "${(if (data.preferences.remaining) 100 - used else used).toInt()}% ${if (data.preferences.remaining) "left" else "used"}",
-                                                style = MaterialTheme.typography.headlineSmall,
+                                                "${if (provider.identityKey == accountId) "✓ " else ""}${provider.name} · ${provider.account ?: "Unknown account"}"
                                             )
-                                            Text(com.sahil.meterkat.ui.resetText(it, Instant.now()),
-                                                style = MaterialTheme.typography.bodySmall)
                                         }
                                     }
-                                    Text(
-                                        "Layout adapts to the widget size. Cached usage can be delayed.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
                                 }
-                            }
-                            val valid =
-                                providers.isNotEmpty() &&
-                                    (!requiresAccount || selected != null) &&
-                                    (kind != WidgetKind.SINGLE || windows.any { it.id == windowId })
-                            Button(
-                                enabled = valid && !saving,
-                                onClick = {
-                                    saving = true
-                                    lifecycleScope.launch {
-                                        try {
-                                            WidgetSelections.save(
-                                                this@WidgetConfigurationActivity,
-                                                widgetId,
-                                                WidgetSelection(
-                                                    if (requiresAccount) accountId else null,
-                                                    if (kind == WidgetKind.SINGLE) windowId
-                                                    else null,
-                                                    "app",
-                                                ),
+                                val windows =
+                                    when (kind) {
+                                        WidgetKind.SINGLE -> selected?.windows.orEmpty()
+                                        else -> emptyList()
+                                    }
+                                if (kind == WidgetKind.SINGLE) {
+                                    Text("Limit", style = MaterialTheme.typography.titleMedium)
+                                    windows.forEach { window ->
+                                        OutlinedButton(
+                                            onClick = { windowId = window.id },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text(
+                                                "${if (window.id == windowId) "✓ " else ""}${window.label}"
                                             )
-                                            updateAllWidgets(this@WidgetConfigurationActivity)
-                                            setResult(
-                                                RESULT_OK,
-                                                Intent()
-                                                    .putExtra(
-                                                        AppWidgetManager.EXTRA_APPWIDGET_ID,
-                                                        widgetId,
-                                                    ),
-                                            )
-                                            finish()
-                                        } catch (
-                                            cancelled: kotlinx.coroutines.CancellationException) {
-                                            throw cancelled
-                                        } catch (e: Exception) {
-                                            saving = false
-                                            failure = "Could not save this widget. Try again."
                                         }
                                     }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(if (saving) "Saving…" else "Save widget")
+                                }
+                                Text("Preview", style = MaterialTheme.typography.titleMedium)
+                                Surface(Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(16.dp)) {
+                                        val preview =
+                                            if (requiresAccount) listOfNotNull(selected) else providers
+                                        preview.take(3).forEach { provider ->
+                                            val window =
+                                                provider.windows.find { it.id == windowId }
+                                                    ?: if (kind != WidgetKind.SINGLE)
+                                                        provider.windows.firstOrNull()
+                                                    else null
+                                            window?.let {
+                                                val used = it.effectivePercent(Instant.now())
+                                                Text("${provider.name} · ${it.label}")
+                                                Text(
+                                                    "${(if (data.preferences.remaining) 100 - used else used).toInt()}% ${if (data.preferences.remaining) "left" else "used"}",
+                                                    style = MaterialTheme.typography.headlineSmall,
+                                                )
+                                                Text(com.sahil.meterkat.ui.resetText(it, Instant.now()),
+                                                    style = MaterialTheme.typography.bodySmall)
+                                            }
+                                        }
+                                        Text(
+                                            "Layout adapts to the widget size. Cached usage can be delayed.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
+                                }
+                                val valid =
+                                    providers.isNotEmpty() &&
+                                        (!requiresAccount || selected != null) &&
+                                        (kind != WidgetKind.SINGLE || windows.any { it.id == windowId })
+                                Button(
+                                    enabled = valid && !saving,
+                                    onClick = {
+                                        saving = true
+                                        lifecycleScope.launch {
+                                            try {
+                                                WidgetSelections.save(
+                                                    this@WidgetConfigurationActivity,
+                                                    widgetId,
+                                                    WidgetSelection(
+                                                        if (requiresAccount) accountId else null,
+                                                        if (kind == WidgetKind.SINGLE) windowId
+                                                        else null,
+                                                        "app",
+                                                    ),
+                                                )
+                                                updateAllWidgets(this@WidgetConfigurationActivity)
+                                                setResult(
+                                                    RESULT_OK,
+                                                    Intent()
+                                                        .putExtra(
+                                                            AppWidgetManager.EXTRA_APPWIDGET_ID,
+                                                            widgetId,
+                                                        ),
+                                                )
+                                                finish()
+                                            } catch (
+                                                cancelled: kotlinx.coroutines.CancellationException) {
+                                                throw cancelled
+                                            } catch (e: Exception) {
+                                                saving = false
+                                                failure = "Could not save this widget. Try again."
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(if (saving) "Saving…" else "Save widget")
+                                }
                             }
                         }
-                        TextButton(onClick = { finish() }) { Text("Cancel") }
+                        if (state?.clients?.isEmpty() != true)
+                            TextButton(onClick = { finish() }) { Text("Cancel") }
                     }
                 }
             }
