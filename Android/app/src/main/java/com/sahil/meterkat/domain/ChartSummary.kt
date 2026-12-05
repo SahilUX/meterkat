@@ -48,6 +48,6 @@ object ChartSummary {
 
 /** The vertical scale of a usage graph. */
 object ChartScale {
-    /** The scale never shrinks below the 100% limit and grows to the highest value, up to 200%. */
-    fun max(highestUsed: Double): Double = if (highestUsed.isFinite()) highestUsed.coerceIn(100.0, 200.0) else 100.0
+    /** The scale never shrinks below the 100% limit and grows to the highest value. */
+    fun max(highestUsed: Double): Double = if (highestUsed.isFinite()) highestUsed.coerceAtLeast(100.0) else 100.0
 }

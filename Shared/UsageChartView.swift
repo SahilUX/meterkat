@@ -42,6 +42,10 @@ struct UsageChartView: View {
                 placeholder(UsageGraphText.resetPassed)
             case .noHistory:
                 placeholder(UsageGraphText.noHistory)
+            case .noGraph:
+                // No cycle to plot against and too few readings to draw:
+                // the number and reset line carry it, with no placeholder.
+                EmptyView()
             case .ready(let plot):
                 chart(plot)
                     .frame(height: plotHeight)
@@ -74,6 +78,9 @@ struct UsageChartView: View {
     private enum State {
         case reset
         case noHistory
+        /// A window with no known start or length (e.g. a credit or key
+        /// limit) and fewer than two readings.
+        case noGraph
         case ready(Plot)
     }
 
@@ -109,7 +116,9 @@ struct UsageChartView: View {
 
     private var state: State {
         if window.isReset(at: now) { return .reset }
-        guard let start = window.windowStart, let seconds = window.windowSeconds, seconds > 0 else { return .noHistory }
+        guard let start = window.windowStart, let seconds = window.windowSeconds, seconds > 0 else {
+            return recordedOnly
+        }
         let length = Double(seconds)
         let cycle = samples
             .filter { $0.date >= start && $0.date <= now }
@@ -135,6 +144,25 @@ struct UsageChartView: View {
                            projected: projected, evenPace: evenPace, yDomain: lower...upper, projection: projection))
     }
 
+    /// For a window with no cycle (no reset time or length): the recorded
+    /// readings from the first one to now, with no even pace or forecast.
+    private var recordedOnly: State {
+        let readings = samples.filter { $0.date <= now }.sorted { $0.date < $1.date }
+        guard let first = readings.first else { return .noGraph }
+        let length = max(now.timeIntervalSince(first.date), 1)
+        let nowValue = plotted(used: currentUsed)
+        var actual = readings.map { Point(elapsed: $0.date.timeIntervalSince(first.date), value: plotted(used: $0.percent)) }
+        if let last = actual.last, last.elapsed < length {
+            actual.append(Point(elapsed: length, value: nowValue))
+        }
+        guard actual.count >= 2 else { return .noGraph }
+        let values = actual.map(\.value) + [0, 100]
+        let upper = max(100, ((values.max() ?? 100) / 5).rounded(.up) * 5)
+        let lower = min(0, ((values.min() ?? 0) / 5).rounded(.down) * 5)
+        return .ready(Plot(start: first.date, length: length, nowX: length, nowValue: nowValue, actual: actual,
+                           projected: [], evenPace: [], yDomain: lower...upper, projection: nil))
+    }
+
     /// From now to the reset. When the limit is hit first, the forecast runs
     /// to the limit and stays there until the reset.
     private func projectedPoints(_ projection: UsageProjection, start: Date, length: Double,
@@ -146,7 +174,8 @@ struct UsageChartView: View {
         if let runsOutAt = projection.runsOutAt {
             let x = min(max(runsOutAt.timeIntervalSince(start), nowX), length)
             let limit = plotted(used: 100)
-            return x < length
+            // Points are keyed by time, so never add a second one at now.
+            return x > nowX && x < length
                 ? [from, Point(elapsed: x, value: limit), Point(elapsed: length, value: limit)]
                 : [from, Point(elapsed: length, value: limit)]
         }

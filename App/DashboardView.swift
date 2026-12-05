@@ -67,7 +67,7 @@ struct DashboardView: View {
                             ProviderPage(
                                 provider: selected,
                                 now: context.date,
-                                style: store.settings.usageStyle,
+                                style: .graph,
                                 barMode: store.settings.barMode,
                                 history: store.history
                             ) { window in
@@ -170,7 +170,7 @@ struct WindowDetail: Identifiable, Hashable {
 struct ProviderCard: View {
     let provider: ProviderUsage
     let now: Date
-    var style: UsageStyle = .bars
+    var style: UsageStyle = .graph
     var barMode: BarMode = .used
     var history: UsageHistory?
     /// Opens a window's chart and stats. Rows are tappable in the bars and graph styles.
@@ -403,7 +403,7 @@ struct WindowRow: View {
     let window: UsageWindow
     let providerID: String
     let now: Date
-    var style: UsageStyle = .bars
+    var style: UsageStyle = .graph
     var barMode: BarMode = .used
     /// Recorded samples for the graph style.
     var samples: [UsageSample] = []
@@ -439,32 +439,14 @@ struct WindowRow: View {
                         .foregroundStyle(.tertiary)
                 }
             }
-            if style == .bars, let summary = projection?.resetSummary(mode: barMode) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        UsageReadout(used: percent, mode: barMode)
-                        Spacer(minLength: 8)
-                        ProjectionLabel(summary: summary)
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        UsageReadout(used: percent, mode: barMode)
-                        ProjectionLabel(summary: summary)
-                    }
-                }
-            } else {
-                UsageReadout(used: percent, mode: barMode)
-            }
-            if style == .graph {
-                UsageChartView(window: window, providerID: providerID, mode: barMode, samples: samples, now: now,
-                               predictionData: predictionData, isCompact: true)
-                    // The row's button takes the tap; the chart has nothing to touch.
-                    .allowsHitTesting(onSelect == nil)
-                    // The row's button already reads the chart's summary once.
-                    .accessibilityHidden(onSelect != nil)
-            } else {
-                PaceBar(window: window, mode: barMode, tint: UsageFormat.providerTint(providerID), at: now,
-                        projection: projection)
-            }
+            UsageReadout(used: percent, mode: barMode)
+            // Always the graph: the stored style is kept for older builds only.
+            UsageChartView(window: window, providerID: providerID, mode: barMode, samples: samples, now: now,
+                           predictionData: predictionData, isCompact: true)
+                // The row's button takes the tap; the chart has nothing to touch.
+                .allowsHitTesting(onSelect == nil)
+                // The row's button already reads the chart's summary once.
+                .accessibilityHidden(onSelect != nil)
             HStack(alignment: .firstTextBaseline) {
                 Text(UsageFormat.resetTextDetailed(window, now: now))
                     .font(.footnote)

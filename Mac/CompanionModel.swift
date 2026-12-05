@@ -167,8 +167,8 @@ final class CompanionModel: ObservableObject {
         history[Self.historyKey(provider: provider, window: window)] ?? []
     }
 
-    /// History is only fetched while a graph is on screen.
-    var wantsHistory: Bool { UsageStyle.saved == .graph || !expandedRows.isEmpty }
+    /// Every window is a graph now, so history is always wanted.
+    var wantsHistory: Bool { true }
 
     func toggleExpanded(_ key: String) {
         if expandedRows.remove(key) == nil { expandedRows.insert(key) }

@@ -204,4 +204,13 @@ class UsageMathTest {
         assertEquals(4, state.providers.size)
         assertEquals(4, state.providers.map { it.identityKey }.distinct().size)
     }
+
+    @Test
+    fun reportedPercentShowsUsageOverTheLimit() {
+        val window = UsageWindow("w", label = "w", percent = 112.0, resetsAt = reset, windowSeconds = 18000)
+        assertEquals(112.0, window.reportedPercent(now), 0.0)
+        assertEquals(100.0, window.effectivePercent(now), 0.0)
+        val passed = UsageWindow("w", label = "w", percent = 112.0, resetsAt = "2026-01-01T00:00:00Z", windowSeconds = 18000)
+        assertEquals(0.0, passed.reportedPercent(now), 0.0)
+    }
 }

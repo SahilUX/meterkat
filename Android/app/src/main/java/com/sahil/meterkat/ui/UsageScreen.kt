@@ -254,8 +254,8 @@ private fun WindowSummary(
     select: () -> Unit,
 ) {
     val colors = MaterialTheme.meterkat
-    val used = window.effectivePercent(now)
-    val value = if (prefs.remaining) 100 - used else used
+    val used = window.reportedPercent(now)
+    val value = if (prefs.remaining) (100 - used).coerceAtLeast(0.0) else used
     val series = history?.series?.firstOrNull { it.provider == provider.identityKey && it.window == window.id }
     val points = series?.points.orEmpty()
     val projection = UsageOutlook.projection(provider, window, history, now)

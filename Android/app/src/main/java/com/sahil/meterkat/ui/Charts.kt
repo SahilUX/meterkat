@@ -132,7 +132,7 @@ fun UsageChart(
                     (start == null || it[0] >= start.epochSecond)
             }
             .sortedBy { it[0] }
-    val used = window.effectivePercent(now)
+    val used = window.reportedPercent(now)
     val resetPassed = reset != null && reset <= now
     val hasHistory = cyclePoints.size >= 2
     val summary =

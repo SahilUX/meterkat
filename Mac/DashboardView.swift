@@ -92,7 +92,7 @@ struct DashboardView: View {
         VStack(alignment: .leading, spacing: spacing) {
             if let provider = selected {
                 card {
-                    ProviderSection(provider: provider, mode: barMode, style: panelStyle, now: now,
+                    ProviderSection(provider: provider, mode: barMode, style: .graph, now: now,
                                     showsBreakdown: false)
                 }
                 ProviderInsightSections(provider: provider)

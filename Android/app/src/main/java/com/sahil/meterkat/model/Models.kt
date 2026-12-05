@@ -76,6 +76,10 @@ data class UsageWindow(
     fun effectivePercent(now: Instant): Double =
         if (instant(resetsAt)?.let { it <= now } == true) 0.0 else percent.coerceIn(0.0, 100.0)
 
+    /** Like [effectivePercent] but not capped at 100, so graphs and readouts show over-limit usage honestly. */
+    fun reportedPercent(now: Instant): Double =
+        if (instant(resetsAt)?.let { it <= now } == true) 0.0 else percent.coerceAtLeast(0.0)
+
     fun elapsed(now: Instant): Double? {
         val reset = instant(resetsAt) ?: return null
         val seconds = windowSeconds?.takeIf { it > 0 } ?: return null

@@ -53,7 +53,8 @@ class ChartSummaryTest {
     fun theScaleNeverShrinksBelowTheLimitAndGrowsPastIt() {
         assertEquals(100.0, ChartScale.max(40.0), 0.0)
         assertEquals(130.0, ChartScale.max(130.0), 0.0)
-        assertEquals(200.0, ChartScale.max(900.0), 0.0)
+        assertEquals(900.0, ChartScale.max(900.0), 0.0)
+        assertEquals(112.0, ChartScale.max(112.0), 0.0)
         assertEquals(100.0, ChartScale.max(Double.NaN), 0.0)
     }
 

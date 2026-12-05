@@ -79,7 +79,7 @@ struct PanelView: View {
 
     private func providerList(now: Date) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            ForEach(model.providers) { ProviderSection(provider: $0, mode: barMode, style: panelStyle, now: now) }
+            ForEach(model.providers) { ProviderSection(provider: $0, mode: barMode, style: .graph, now: now) }
         }
     }
 
@@ -368,15 +368,10 @@ struct WindowRow: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
-            if style == .bars {
-                PaceBar(fill: values.fill, marker: values.marker, tint: tint, height: 6)
-            }
-            if style == .graph || expanded {
-                UsageChartView(window: window, providerID: providerID, mode: mode,
-                               samples: model.samples(provider: providerID, window: window.id), now: now,
-                               isCompact: true, compactChartHeight: 90)
-                    .padding(.top, expanded ? 4 : 0)
-            }
+            // Always the graph: the stored style is kept for older builds only.
+            UsageChartView(window: window, providerID: providerID, mode: mode,
+                           samples: model.samples(provider: providerID, window: window.id), now: now,
+                           isCompact: true, compactChartHeight: 90)
             if window.resetsAt != nil {
                 Text(UsageFormat.resetTextDetailed(window, now: now))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -385,11 +380,5 @@ struct WindowRow: View {
                 PaceHint(delta: delta)
             }
         }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard style == .bars else { return }
-            withAnimation(.easeInOut(duration: 0.15)) { model.toggleExpanded(key) }
-        }
-        .help(style == .bars ? (expanded ? "Click to hide the graph" : "Click to show a graph") : "")
     }
 }
