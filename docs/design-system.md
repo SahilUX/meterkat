@@ -21,7 +21,7 @@ Rules:
 - Amber is never used as text colour, on either ground.
 - Content has no box, so it gets no outline of any weight.
 - No coloured left stripe on anything.
-- Provider tints are no longer used for text, headings or graph lines. Provider logos use their brand colours, with light and dark variants that pass 3:1 against the ground. Monochrome marks stay in ink. A selected logo is ink on its amber square. Full-colour widgets use the same colours; system-accented and tinted widgets keep system tinting.
+- Provider tints are no longer used for text, headings or graph lines. Provider logos use their brand colours, with light and dark variants that pass 3:1 against the ground. Monochrome marks stay in ink. A selected logo is ink on its amber square. Provider logos sit only on `ground`, never on `surface` (Claude's coral is 2.79:1 on `#F2F2F2`). Full-colour widgets use the same colours; system-accented and tinted widgets keep system tinting.
 - Links are underlined `ink` text. Focus rings are the platform's own, except Meterkat's custom Mac sidebar, tab and segmented controls, which draw an always-visible 2 pt ink ring when focused.
 - Status:
   - Error: text plus an SF Symbol or Material icon in ink, never colour alone.

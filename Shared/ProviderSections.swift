@@ -111,7 +111,7 @@ struct ProviderBar: View {
     }
 }
 
-/// One provider's logo in the bar: ink on the ground, or the dark ink on the amber square when
+/// One provider's logo in the bar: in its brand colour on the ground, or the dark ink on the amber square when
 /// selected, with the account number and the attention dot. Drawn only; the bar's own item and
 /// the iPhone Duo's side-bar button each add their own accessibility.
 struct ProviderBarGlyph: View {

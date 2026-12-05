@@ -5,19 +5,24 @@ import SwiftUI
 /// sheet of the menu bar icon and exits. Rows: template on a light and a
 /// dark menu bar, then colored on both; each row has the combined icon
 /// followed by the separate per-provider icons. Uses the saved settings,
-/// which can be overridden per run (e.g. `-barMode remaining`).
+/// which can be overridden per run (e.g. `-barMode remaining`). `--all-providers` draws every
+/// provider the app knows, with the first provider's bars.
 enum IconPreview {
     @MainActor
-    static func run(path: String, scale: CGFloat) -> Never {
+    static func run(path: String, scale: CGFloat, allProviders: Bool = false) -> Never {
         Task { @MainActor in
             let model = CompanionModel(polling: false)
             await model.refresh(includePairing: false)
             let defaults = UserDefaults.standard
-            let stacks = model.iconStacks(mode: BarMode(rawValue: defaults.string(forKey: Prefs.barMode) ?? "") ?? .used,
+            var stacks = model.iconStacks(mode: BarMode(rawValue: defaults.string(forKey: Prefs.barMode) ?? "") ?? .used,
                                           hidden: Prefs.ids(defaults.string(forKey: Prefs.hiddenProviders) ?? ""))
             guard !stacks.isEmpty else {
                 FileHandle.standardError.write(Data("No usage to draw (companion state: \(model.state))\n".utf8))
                 exit(1)
+            }
+            if allProviders, let first = stacks.first {
+                // Every known provider with the first one's bars, to check each logo against both bars.
+                stacks = ProviderID.allCases.map { IconStack(providerID: $0.rawValue, bars: first.bars) }
             }
             let options = IconOptions(showLogos: defaults.bool(forKey: Prefs.showLogos), colored: false,
                                       dimmed: model.state != .online)
@@ -40,11 +45,11 @@ enum IconPreview {
     private static func sheet(_ stacks: [IconStack], options: IconOptions, scale: CGFloat) -> Data? {
         let padding: CGFloat = 8, itemGap: CGFloat = 10, rowHeight: CGFloat = 24
         let separate = stacks.map { [$0] }
-        let variants: [(background: NSColor, ink: NSColor, colored: Bool)] = [
-            (NSColor(white: 0.93, alpha: 1), .black, false),
-            (NSColor(white: 0.16, alpha: 1), .white, false),
-            (NSColor(white: 0.93, alpha: 1), .black, true),
-            (NSColor(white: 0.16, alpha: 1), .white, true),
+        let variants: [(background: NSColor, ink: NSColor, scheme: ColorScheme, colored: Bool)] = [
+            (NSColor(white: 0.93, alpha: 1), .black, .light, false),
+            (NSColor(white: 0.16, alpha: 1), .white, .dark, false),
+            (NSColor(white: 0.93, alpha: 1), .black, .light, true),
+            (NSColor(white: 0.16, alpha: 1), .white, .dark, true),
         ]
         let items = [stacks] + separate
         let width = padding * 2 + items.map { MenuBarIcon.width(of: $0, options: options) }.reduce(0, +)
@@ -67,7 +72,7 @@ enum IconPreview {
             for (index, item) in items.enumerated() {
                 context.saveGState()
                 context.translateBy(x: x, y: top + (rowHeight - MenuBarIcon.height) / 2)
-                MenuBarIcon.draw(item, options: rowOptions, ink: variant.ink, in: context)
+                MenuBarIcon.draw(item, options: rowOptions, ink: variant.ink, scheme: variant.scheme, in: context)
                 context.restoreGState()
                 // A wider gap after the combined icon sets it apart from the separate ones.
                 x += MenuBarIcon.width(of: item, options: rowOptions) + (index == 0 ? itemGap * 2 : itemGap)

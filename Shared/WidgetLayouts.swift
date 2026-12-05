@@ -88,7 +88,7 @@ private struct WidgetTone: ViewModifier {
 }
 
 /// Full colour keeps provider branding; accented and vibrant modes inherit system styling.
-private struct WidgetProviderLogo: View {
+struct WidgetProviderLogo: View {
     let providerID: String
     @Environment(\.widgetRenderingMode) private var renderingMode
 

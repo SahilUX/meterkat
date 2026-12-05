@@ -176,9 +176,14 @@ enum MenuBarIcon {
     static func image(for stacks: [IconStack], options: IconOptions) -> NSImage? {
         guard !stacks.isEmpty else { return nil }
         let size = NSSize(width: width(of: stacks, options: options), height: height)
+        // The handler runs each time AppKit draws the image, in the appearance of the view it
+        // draws into (the status button), so the scheme and `labelColor` follow the menu bar
+        // and not whatever the app happened to be drawing in when the image was made.
         let image = NSImage(size: size, flipped: true) { _ in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            draw(stacks, options: options, ink: .black, in: context)
+            let appearance = NSAppearance.currentDrawing()
+            let scheme: ColorScheme = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
+            draw(stacks, options: options, ink: options.colored ? .labelColor : .black, scheme: scheme, in: context)
             return true
         }
         image.isTemplate = !options.colored
@@ -187,15 +192,19 @@ enum MenuBarIcon {
     }
 
     /// Draws at the origin of a y-down context. `ink` is the color of an
-    /// uncolored (template) icon.
-    static func draw(_ stacks: [IconStack], options: IconOptions, ink: NSColor, in context: CGContext) {
+    /// uncolored (template) icon, and of the black and white marks when `options.colored`
+    /// (it must read on the bar). `scheme` is the menu bar's appearance, which picks each
+    /// provider's light or dark brand colour; the caller says it, because the drawing
+    /// context's own appearance can differ from the bar's.
+    static func draw(_ stacks: [IconStack], options: IconOptions, ink: NSColor, scheme: ColorScheme,
+                     in context: CGContext) {
         context.saveGState()
         defer { context.restoreGState() }
         if options.dimmed { context.setAlpha(0.5) }
         var x: CGFloat = 0
-        let scheme: ColorScheme = NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
         for stack in stacks {
-            let color = (options.colored ? NSColor(UsageFormat.providerTint(stack.providerID, scheme: scheme)) : ink).cgColor
+            let brand = options.colored && !UsageFormat.isMonochromeLogo(stack.providerID)
+            let color = (brand ? NSColor(UsageFormat.providerTint(stack.providerID, scheme: scheme)) : ink).cgColor
             if options.showLogos {
                 let rect = CGRect(x: x, y: (height - logoSize) / 2, width: logoSize, height: logoSize)
                 context.addPath(ProviderLogoShape(providerID: stack.providerID).path(in: rect).cgPath)

@@ -23,7 +23,7 @@ enum Launcher {
         }
         let scale = CGFloat(value(after: "--scale").flatMap(Double.init) ?? 2)
         if let path = value(after: "--render-icon") {
-            IconPreview.run(path: path, scale: scale)
+            IconPreview.run(path: path, scale: scale, allProviders: arguments.contains("--all-providers"))
         }
         let dark = arguments.contains("--dark")
         let demo = arguments.contains("--demo")

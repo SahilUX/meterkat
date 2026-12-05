@@ -107,6 +107,13 @@ enum UsageFormat {
         .antigravity: (0x3186FF, 0x3186FF),
     ]
 
+    /// True for marks drawn in ink (near-black on light, white on dark), such as OpenAI's, and
+    /// for providers without a palette entry. A menu bar draws these in its own label colour.
+    static func isMonochromeLogo(_ id: String) -> Bool {
+        guard let entry = ProviderID(rawValue: id.lowercased()).flatMap({ providerLogoPalette[$0] }) else { return true }
+        return entry.light == 0x111111 && entry.dark == 0xFFFFFF
+    }
+
     static func providerLogoColor(_ id: String, scheme: ColorScheme) -> Color {
         let entry = ProviderID(rawValue: id.lowercased()).flatMap { providerLogoPalette[$0] }
         let rgb = scheme == .dark ? (entry?.dark ?? 0xFFFFFF) : (entry?.light ?? 0x111111)
