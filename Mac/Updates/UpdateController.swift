@@ -185,13 +185,26 @@ final class UpdateController: NSObject, ObservableObject {
     /// helper failure puts the helper step off: it isn't retried at the next
     /// launch, and a helper-only update is offered instead while it's out of date.
     func acknowledge() {
-        if case .failed(.companion, _) = flow.phase { Self.clearPendingHelper() }
+        if case .failed(.companion, _) = flow.phase {
+            Self.clearPendingHelper()
+            // Later means later: no helper-only banner straight away. Settings still offers it.
+            bannerSnoozed = true
+        }
         flow.handle(.acknowledged)
         errorDetail = nil
         reviewHelper()
     }
 
     // MARK: Background helper
+
+    /// Turns down an offer whose reply is still held, before the helper
+    /// step takes over the banner, so Sparkle's session never hangs.
+    private func dismissHeldOffer() {
+        guard let reply = foundReply else { return }
+        foundReply = nil
+        infoOnlyURL = nil
+        reply(.dismiss)
+    }
 
     /// At launch: runs, restores or finishes a helper step an app update left owed.
     private func resume(appJustInstalled: Bool, helperPending: Bool) async {
@@ -206,7 +219,9 @@ final class UpdateController: NSObject, ObservableObject {
             if let model, model.state != .connecting { break }
             try? await Task.sleep(for: .milliseconds(500))
         }
-        let running = await Self.runningHelperVersion() ?? model?.snapshot?.companionVersion
+        // Only a live answer counts: a saved snapshot can show the new
+        // version for a helper that has since stopped.
+        let running = await Self.runningHelperVersion()
         switch UpdateFlow.resumeAction(appJustInstalled: appJustInstalled, helperPending: helperPending,
                                        helperInstalled: Launchd.isInstalled, runningVersion: running,
                                        bundledVersion: CompanionCLI.bundledVersion) {
@@ -216,6 +231,7 @@ final class UpdateController: NSObject, ObservableObject {
             runHelperStep()
         case .retry:
             // A quit or crash cut the last attempt short.
+            dismissHeldOffer()
             errorDetail = UpdateFlow.helperInterruptedDetail
             flow.handle(.helperFailed)
         case .finished(let result):
@@ -246,6 +262,7 @@ final class UpdateController: NSObject, ObservableObject {
     /// then refreshes the usage model.
     private func runHelperStep() {
         guard helperTask == nil else { return }
+        dismissHeldOffer()
         errorDetail = nil
         flow.handle(.helperStarted)
         helperTask = Task { [weak self] in
@@ -357,7 +374,9 @@ extension UpdateController: SPUUserDriver {
         // The flow can't show an offer now (a download, install or helper
         // step is under way): turn it down at once so Sparkle isn't left
         // waiting. It offers it again at the next check.
-        guard flow.acceptsOffer else {
+        // While a launch's pending helper step is being resumed, the
+        // helper comes first too: an app install now would race it.
+        guard flow.acceptsOffer, !resuming else {
             reply(.dismiss)
             return
         }

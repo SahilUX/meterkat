@@ -31,4 +31,11 @@ gh release upload "$tag" build/mac/Meterkat.dmg build/mac/appcast.xml --clobber 
 # release.yml creates every release as a pre-release, which releases/latest
 # skips; the Mac feed (SUFeedURL, releases/latest/download/appcast.xml)
 # needs this release to be GitHub's latest.
-gh release edit "$tag" --repo SahilUX/meterkat --prerelease=false --latest
+# A re-run for an older tag must not move "latest" (and the feed) backwards.
+latest=$(gh api repos/SahilUX/meterkat/releases/latest --jq .tag_name 2>/dev/null || true)
+if [[ -n $latest && $latest != "$tag" && $(printf '%s\n%s\n' "${latest#v}" "${tag#v}" | sort -V | tail -1) == "${latest#v}" ]]; then
+    gh release edit "$tag" --repo SahilUX/meterkat --prerelease=false
+    echo "Left $latest as the latest release; $tag is older." >&2
+else
+    gh release edit "$tag" --repo SahilUX/meterkat --prerelease=false --latest
+fi
