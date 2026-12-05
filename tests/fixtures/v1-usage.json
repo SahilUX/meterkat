@@ -317,6 +317,7 @@
           "windowSeconds": 2592000
         }
       ],
+      "untested": true,
       "stale": false
     },
     {
@@ -339,6 +340,7 @@
       "error": "Z.ai returned HTTP 500",
       "fetchedAt": "2026-10-24T21:50:46Z",
       "windows": [],
+      "untested": true,
       "stale": false
     }
   ],
