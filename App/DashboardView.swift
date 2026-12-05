@@ -49,7 +49,7 @@ struct DashboardView: View {
                 ProviderBar(providers: providers, selection: selected?.identityKey ?? "") { key in
                     selectedKey = key
                 }
-                .avoidingFold()
+                .fittingBesideFold(maxWidth: DuoColumn.width - 2 * DuoColumn.padding)
                 .background(Brand.ground)
             }
         }
@@ -409,6 +409,7 @@ struct NotPairedView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: DuoColumn.width, alignment: .leading)
+            .fittingBesideFold(maxWidth: DuoColumn.width)
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 16)
             .padding(.top, 8)

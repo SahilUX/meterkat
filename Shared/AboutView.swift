@@ -90,6 +90,8 @@ private struct AboutLink: View {
                 .brandFont(role)
                 .foregroundStyle(Brand.ink)
                 .multilineTextAlignment(.leading)
+                .frame(minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

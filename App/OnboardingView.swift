@@ -161,7 +161,7 @@ struct OnboardingView: View {
         case .companion: return "Continue"
         case .pair:
             if pairing.isChecking { return "Checking the connection" }
-            return pairing.isConnected ? "Confirm pairing" : "Scan pairing code"
+            return pairing.isConnected ? "Continue" : "Scan pairing code"
         case .notifications: return notificationStatus == .notDetermined ? "Allow notifications" : "Continue"
         case .providers: return "Continue"
         case .reading: return "Open Meterkat"
@@ -471,7 +471,9 @@ private struct PairStep: View {
         StepScroll {
             StepTitle("Pair with your computer")
 
-            Text("Scan the QR code from the Meterkat menu bar app or meterkat pair, then confirm it here. You can also paste the pairing link.")
+            Text(pairing.isConnected
+                 ? "Paired with \(pairing.host ?? "your computer")."
+                 : "Scan the QR code from the Meterkat menu bar app or meterkat pair, then confirm it here. You can also paste the pairing link.")
                 .brandFont(.body)
                 .foregroundStyle(Brand.ink)
 
@@ -848,6 +850,7 @@ private struct StepScroll<Content: View>: View {
                 content
             }
             .frame(maxWidth: DuoColumn.width, alignment: .leading)
+            .fittingBesideFold(maxWidth: DuoColumn.width)
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 16)
             .padding(.top, 8)
