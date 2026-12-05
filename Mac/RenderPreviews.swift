@@ -78,12 +78,83 @@ enum IconPreview {
     }
 }
 
-/// `--render-setup <path.png> <step>`: writes one first-run setup step
-/// (welcome, companion, providers, iPhone) with this Mac's detected
+/// Draws a view in an offscreen window and returns it as PNG data. Unlike
+/// `ImageRenderer` it draws native controls (switches, segmented pickers,
+/// buttons) as they look on screen, and it works while the screen is locked.
+/// With no `height`, the window takes the view's own height at `width`.
+enum OffscreenRender {
+    @MainActor
+    static func png<Content: View>(_ view: Content, width: CGFloat, height: CGFloat? = nil, dark: Bool,
+                                   scale: CGFloat, settle: Duration = .seconds(1.5)) async -> Data? {
+        let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        NSApplication.shared.appearance = appearance
+        let hosting = NSHostingView(rootView: view
+            .environment(\.colorScheme, dark ? .dark : .light)
+            .frame(width: width)
+            .frame(height: height))
+        hosting.appearance = appearance
+        var size = NSSize(width: width, height: height ?? max(hosting.fittingSize.height, 1))
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.appearance = appearance
+        window.contentView = hosting
+        hosting.frame = NSRect(origin: .zero, size: size)
+        window.orderBack(nil)
+        try? await Task.sleep(for: settle)  // lists, charts and statuses lay out asynchronously
+        hosting.layoutSubtreeIfNeeded()
+        if height == nil {
+            // Heights measured through preferences arrive after the first layout.
+            let fitted = NSSize(width: width, height: max(hosting.fittingSize.height, 1))
+            if fitted != size {
+                size = fitted
+                window.setContentSize(size)
+                hosting.frame = NSRect(origin: .zero, size: size)
+                try? await Task.sleep(for: .milliseconds(500))
+                hosting.layoutSubtreeIfNeeded()
+            }
+        }
+        let pixels = NSSize(width: size.width * scale, height: size.height * scale)
+        guard let rep = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: Int(pixels.width), pixelsHigh: Int(pixels.height),
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        rep.size = size
+        hosting.cacheDisplay(in: hosting.bounds, to: rep)
+        window.orderOut(nil)
+        return rep.representation(using: .png, properties: [:])
+    }
+
+    /// Writes the PNG, prints its path and exits; exits 1 with `what` on failure.
+    @MainActor
+    static func finish(_ png: Data?, path: String, what: String) -> Never {
+        guard let png, (try? png.write(to: URL(fileURLWithPath: path))) != nil else {
+            FileHandle.standardError.write(Data("Couldn't render \(what)\n".utf8))
+            exit(1)
+        }
+        print(path)
+        exit(0)
+    }
+
+    /// The model for a render: `DemoData`'s made-up numbers with `demo`, or
+    /// one fetch from this Mac's companion.
+    @MainActor
+    static func model(demo: Bool, now: Date) async -> CompanionModel {
+        let model = CompanionModel(polling: false)
+        if demo {
+            model.loadSample(now: now)
+        } else {
+            await model.refresh()
+        }
+        return model
+    }
+}
+
+/// `--render-setup <path.png> <step> [--dark]`: writes one first-run setup
+/// step (welcome, companion, providers, iPhone) with this Mac's detected
 /// providers, then exits.
 enum SetupPreview {
     @MainActor
-    static func run(path: String, step: String, scale: CGFloat) -> Never {
+    static func run(path: String, step: String, scale: CGFloat, dark: Bool) -> Never {
         Task { @MainActor in
             let model = CompanionModel(polling: false)
             await model.refresh()
@@ -91,76 +162,118 @@ enum SetupPreview {
             let setupStep = SetupView.Step.allCases.first { "\($0)".lowercased() == step.lowercased() } ?? .welcome
             let view = SetupView(step: setupStep, preview: (providers, .ready))
                 .environmentObject(model)
-                .frame(width: 760, height: 680)
-                .background(Color(white: 0.95))
-                .environment(\.colorScheme, .light)
-            let renderer = ImageRenderer(content: view)
-            renderer.scale = scale
-            guard let image = renderer.cgImage,
-                  let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]),
-                  (try? png.write(to: URL(fileURLWithPath: path))) != nil else {
-                FileHandle.standardError.write(Data("Couldn't render setup\n".utf8))
-                exit(1)
-            }
-            print(path)
-            exit(0)
+            let png = await OffscreenRender.png(view, width: 1040, height: 760, dark: dark, scale: scale)
+            OffscreenRender.finish(png, path: path, what: "setup")
         }
         RunLoop.main.run()
         exit(0)
     }
 }
 
-/// `--render-panel <path.png> [--graph] [--dark] [--expand <provider/window>]
-/// [--scale <n>]`: fetches once and writes the popover as it would look
-/// now, then exits. `--render-window` does the same for the main window's
-/// content. `--graph` shows every window as a graph for this run
-/// only; `--expand` opens one row's graph in Bars mode.
+/// `--render-panel <path.png> [--demo] [--dark] [--expand <provider>/<window>] [--scale <n>]`:
+/// writes the popover as it would look now, then exits. `--demo` uses made-up
+/// numbers instead of this Mac's companion; `--expand` opens one window's detail.
+///
+/// `--render-window <path.png> [--section usage|machines|settings] [--costs <provider>]` does the
+/// same for the main window. With `--expand` it draws that window's detail
+/// sheet, and with `--costs` the provider's API costs and tokens sheet,
+/// instead of the window. `--graph` is accepted and ignored: every window is
+/// a graph now.
 enum PanelPreview {
     @MainActor
-    static func run(path: String, scale: CGFloat, graph: Bool, dark: Bool, expand: String?,
-                    window: Bool = false) -> Never {
-        if graph {
+    static func run(path: String, scale: CGFloat, dark: Bool, demo: Bool, expand: String?,
+                    window: Bool = false, section: String? = nil, costs: String? = nil) -> Never {
+        if let section {
             // The argument domain lasts for this process only.
             var arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
-            arguments[Prefs.panelStyle] = UsageStyle.graph.rawValue
+            arguments[Prefs.mainSection] = section
             UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
         }
-        NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         Task { @MainActor in
-            let model = CompanionModel(polling: false)
-            if let expand { model.toggleExpanded(expand) }
-            await model.refresh()
             let now = Date.now
-            let content: AnyView = window
-                ? AnyView(DashboardView(snapshotDate: now).frame(width: 760))
-                : AnyView(PanelView(snapshotDate: now))
-            let panel = content
-                .environmentObject(model)
-                .background(Brand.ground)
-                .environment(\.colorScheme, dark ? .dark : .light)
-            let renderer = ImageRenderer(content: panel)
-            renderer.scale = scale
-            var png: Data?
-            NSAppearance(named: dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance {
-                png = renderer.cgImage.flatMap {
-                    NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:])
-                }
+            let model = await OffscreenRender.model(demo: demo, now: now)
+            let selection = expand.flatMap { selection(for: $0, in: model) }
+            let mode = BarMode(rawValue: UserDefaults.standard.string(forKey: Prefs.barMode) ?? "") ?? .used
+            let png: Data?
+            if window, let selection {
+                png = await OffscreenRender.png(
+                    WindowDetailView(selection: selection, mode: mode, snapshotDate: now, scrolls: false) {}
+                        .brandContext(.macWindow).environmentObject(model),
+                    width: 560, dark: dark, scale: scale)
+            } else if window, let costs, let provider = model.providers.first(where: { $0.id == costs }) {
+                png = await OffscreenRender.png(
+                    APICostSheet(providerKey: provider.identityKey) {}
+                        .brandContext(.macWindow).environmentObject(model),
+                    width: 560, height: 1180, dark: dark, scale: scale)
+            } else if window {
+                png = await OffscreenRender.png(
+                    DashboardView(snapshotDate: now).environmentObject(model).environmentObject(MachinesModel()),
+                    width: 1100, dark: dark, scale: scale)
+            } else {
+                // `--large-text`: the largest accessibility text size, to check the 320 pt width.
+                let large = CommandLine.arguments.contains("--large-text")
+                png = await OffscreenRender.png(PanelView(snapshotDate: now, selection: selection)
+                                                    .environmentObject(model)
+                                                    .dynamicTypeSize(large ? .accessibility3 : .large),
+                                                width: PanelView.width, dark: dark, scale: scale)
             }
-            guard let png else {
-                FileHandle.standardError.write(Data("Couldn't render the panel\n".utf8))
-                exit(1)
-            }
-            do {
-                try png.write(to: URL(fileURLWithPath: path))
-            } catch {
-                FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
-                exit(1)
-            }
-            print(path)
-            exit(0)
+            OffscreenRender.finish(png, path: path, what: "the panel")
         }
         // Not dispatchMain(): SwiftUI renders on the main thread itself,
         // which dispatchMain() parks.
+        RunLoop.main.run()
+        exit(0)
+    }
+
+    /// "claude/weekly" to the first Claude account's weekly window.
+    @MainActor
+    private static func selection(for expand: String, in model: CompanionModel) -> WindowSelection? {
+        let parts = expand.split(separator: "/").map(String.init)
+        guard parts.count == 2, let provider = model.providers.first(where: { $0.id == parts[0] }) else { return nil }
+        return WindowSelection(providerKey: provider.identityKey, windowID: parts[1])
+    }
+}
+
+/// `--render-settings <path.png> [--tab connection|providers|appearance|platform|help] [--demo] [--dark]`:
+/// writes one Settings pane as the Settings window shows it (Connection by default), then exits.
+enum SettingsPreview {
+    @MainActor
+    static func run(path: String, tab: String?, scale: CGFloat, dark: Bool, demo: Bool) -> Never {
+        Task { @MainActor in
+            let model = await OffscreenRender.model(demo: demo, now: .now)
+            let pane = SettingsTab(rawValue: tab ?? "") ?? .connection
+            let view = VStack(alignment: .leading, spacing: 0) {
+                // The toolbar's title, which an offscreen window doesn't draw.
+                Text(pane.title)
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                pane.pane.settingsPane()
+                Spacer(minLength: 0)
+            }
+            .background(Brand.ground)
+            .brandContext(.macWindow)
+            .environmentObject(model)
+            let png = await OffscreenRender.png(view, width: 560, dark: dark, scale: scale, settle: .seconds(3))
+            OffscreenRender.finish(png, path: path, what: "settings")
+        }
+        RunLoop.main.run()
+        exit(0)
+    }
+}
+
+/// `--render-about <path.png> [--dark]`: writes the About window, then exits.
+enum AboutPreview {
+    @MainActor
+    static func run(path: String, scale: CGFloat, dark: Bool) -> Never {
+        Task { @MainActor in
+            let view = AboutView()
+                .padding(8)
+                .background(Brand.ground)
+                .brandContext(.macWindow)
+            let png = await OffscreenRender.png(view, width: 400, height: 600, dark: dark, scale: scale)
+            OffscreenRender.finish(png, path: path, what: "About")
+        }
         RunLoop.main.run()
         exit(0)
     }

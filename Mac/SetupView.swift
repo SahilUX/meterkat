@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 
 /// First-run setup in the main window: install the companion, choose the
-/// providers to track, and optionally pair an iPhone.
+/// providers to track, and optionally pair an iPhone. Back sits top left,
+/// the one primary action is pinned at the bottom, and Set Up Later is plain text.
 struct SetupView: View {
     enum Step: Int, CaseIterable {
         case welcome
@@ -13,35 +14,53 @@ struct SetupView: View {
 
     @EnvironmentObject private var model: CompanionModel
     @AppStorage(Prefs.setupDone) private var setupDone = false
+    @StateObject private var installer: CompanionInstaller
     @State private var step: Step
     /// For `--render-setup`, which can't run the steps' async loading.
-    private let preview: (providers: [DetectedProvider], phase: CompanionInstallStep.Phase)?
+    private let previewProviders: [DetectedProvider]?
 
-    init(step: Step = .welcome, preview: (providers: [DetectedProvider], phase: CompanionInstallStep.Phase)? = nil) {
+    init(step: Step = .welcome, preview: (providers: [DetectedProvider], phase: CompanionInstaller.Phase)? = nil) {
         _step = State(initialValue: step)
-        self.preview = preview
+        _installer = StateObject(wrappedValue: CompanionInstaller(phase: preview?.phase ?? .checking,
+                                                                  isPreview: preview != nil))
+        previewProviders = preview?.providers
     }
+
+    private let column: CGFloat = 560
 
     var body: some View {
         VStack(spacing: 0) {
-            if preview != nil {
-                // ImageRenderer draws nothing inside a ScrollView.
+            if previewProviders != nil {
+                // An offscreen render draws nothing inside a ScrollView.
                 page
                 Spacer(minLength: 0)
             } else {
                 ScrollView { page }
+                    .softScrollEdges()
             }
-            Divider()
             footer
         }
+        .background(Brand.ground)
+        .brandContext(.macWindow)
     }
 
     private var page: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 24) {
+            if step != .welcome {
+                Button { move(-1) } label: {
+                    Label("Back", systemImage: "chevron.left")
+                }
+                .buttonStyle(PlainActionStyle())
+                .keyboardShortcut("[", modifiers: .command)
+            } else {
+                AppIconMark()
+            }
             content
         }
-        .frame(maxWidth: 560, alignment: .leading)
-        .padding(32)
+        .frame(maxWidth: column, alignment: .leading)
+        .padding(.horizontal, 32)
+        .padding(.top, 40)
+        .padding(.bottom, 24)
         .frame(maxWidth: .infinity)
     }
 
@@ -50,55 +69,84 @@ struct SetupView: View {
         switch step {
         case .welcome:
             title("Welcome to Meterkat",
-                  "See how much of your Claude, ChatGPT Codex, Copilot, and other plan limits you've used, here, in the menu bar, and on your iPhone.")
-            Text("A small background service, the companion, reads the sign-ins you already have on this Mac and checks each provider's usage. Your provider tokens never leave this Mac.")
-                .foregroundStyle(.secondary)
+                  "See how much of your Claude, ChatGPT Codex, Copilot and other plan limits you've used: here, in the menu bar and on your iPhone.")
+            Text("A small background service, the companion, uses the sign-ins already on this Mac to check each provider's usage. Your sign-ins never leave this Mac; Meterkat only reads the usage numbers.")
+                .brandFont(.body)
+                .foregroundStyle(Brand.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
         case .companion:
-            title("Install the companion", "The companion runs in the background and starts when you log in.")
-            CompanionInstallStep(phase: preview?.phase ?? .checking)
+            title("Install the companion", "It runs in the background and starts when you log in.")
+            CompanionInstallStep(installer: installer)
         case .providers:
             title("Choose providers",
-                  "Turn off the ones you don't use. The companion stops checking them, and they disappear everywhere, including on your iPhone.")
-            ProviderSetupList(presetFromDetection: true, providers: preview?.providers ?? [])
+                  "Turn off the ones you don't use. The companion stops checking them, and they disappear everywhere, your iPhone included.")
+            ProviderSetupList(presetFromDetection: true, providers: previewProviders ?? [])
         case .iPhone:
-            title("Pair your iPhone", "Optional. You can do this later in Settings > iPhone.")
+            title("Pair your iPhone", "Optional. You can do this later in Settings > Connection.")
             PairingSection(showsTitle: false)
         }
     }
 
     private func title(_ text: String, _ subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(text).font(.largeTitle.weight(.semibold))
-            Text(subtitle).font(.title3).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(text)
+                .brandFont(.title)
+                .foregroundStyle(Brand.ink)
+                .accessibilityAddTraits(.isHeader)
+            Text(subtitle)
+                .brandFont(.body)
+                .foregroundStyle(Brand.ink)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private var footer: some View {
-        HStack {
-            if step != .welcome {
-                Button("Back") { move(-1) }
-            }
-            Spacer()
+        VStack(spacing: 12) {
+            primary
+                .buttonStyle(PrimaryButtonStyle())
+                .keyboardShortcut(.defaultAction)
             if step == .companion, !companionReady {
                 Button("Set Up Later") { finish() }
+                    .buttonStyle(PlainActionStyle())
                     .help("Use Meterkat without the companion for now")
-            }
-            if step == .iPhone {
-                Button("Done") { finish() }
-                    .keyboardShortcut(.defaultAction)
-            } else {
-                Button("Continue") { move(1) }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(step == .companion && !companionReady)
+            } else if step == .iPhone {
+                Button("Skip for Now") { finish() }
+                    .buttonStyle(PlainActionStyle())
             }
         }
-        .padding(16)
+        .frame(maxWidth: column)
+        .padding(.horizontal, 32)
+        .padding(.top, 12)
+        .padding(.bottom, 24)
+        .frame(maxWidth: .infinity)
     }
 
-    private var companionReady: Bool {
-        Launchd.isInstalled && model.state == .online && !CompanionCLI.isOutdated(model.snapshot?.companionVersion)
+    /// The one primary action: Continue, or the companion step's own action
+    /// until it's running.
+    @ViewBuilder
+    private var primary: some View {
+        switch step {
+        case .iPhone:
+            Button("Done") { finish() }
+        case .companion where !companionReady:
+            switch installer.phase {
+            case .ready:
+                Button(Launchd.isInstalled ? "Update Companion" : "Install Companion") {
+                    Task { await installer.install(model: model) }
+                }
+            case .failed:
+                Button("Try Again") { Task { await installer.install(model: model) } }
+            case .needsPython:
+                Button("Check Again") { Task { await installer.check(model: model) } }
+            case .checking, .installing:
+                Button("Continue") {}.disabled(true)
+            }
+        default:
+            Button("Continue") { move(1) }
+        }
     }
+
+    private var companionReady: Bool { installer.isCurrent(model) }
 
     private func move(_ offset: Int) {
         step = Step(rawValue: step.rawValue + offset) ?? step
@@ -110,8 +158,23 @@ struct SetupView: View {
     }
 }
 
+/// The app icon at the top of the welcome page.
+private struct AppIconMark: View {
+    var body: some View {
+        Image(nsImage: NSApp.applicationIconImage ?? NSImage())
+            .resizable()
+            .interpolation(.high)
+            .frame(width: 72, height: 72)
+            // The icon art sits inside a transparent margin (100 of 1024 px
+            // on Apple's grid); pull it out so the tile lines up with the title.
+            .padding(.leading, -72 * 100 / 1024)
+            .accessibilityHidden(true)
+    }
+}
+
 /// Finds Python, then installs or updates the companion service.
-struct CompanionInstallStep: View {
+@MainActor
+final class CompanionInstaller: ObservableObject {
     enum Phase: Equatable {
         case checking
         case needsPython
@@ -120,63 +183,27 @@ struct CompanionInstallStep: View {
         case failed(String)
     }
 
-    @EnvironmentObject private var model: CompanionModel
-    @State var phase = Phase.checking
+    @Published var phase: Phase
+    let isPreview: Bool
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if isCurrent {
-                Label("Companion \(model.snapshot?.companionVersion ?? "") is running.", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-                    .font(.headline)
-            } else {
-                switch phase {
-                case .checking:
-                    ProgressView("Checking this Mac…").controlSize(.small)
-                case .needsPython:
-                    Text("The companion needs Python 3, which comes with Apple's Command Line Tools. Install them, then check again.")
-                    HStack {
-                        Button("Install Command Line Tools") { CompanionCLI.installDeveloperTools() }
-                        Button("Check Again") { Task { await check() } }
-                    }
-                case .ready:
-                    Text(Launchd.isInstalled
-                         ? "This Mac has companion \(model.snapshot?.companionVersion ?? "(unknown version)"). Meterkat comes with \(CompanionCLI.bundledVersion ?? "a newer one")."
-                         : "It goes in ~/.local/share/meterkat, with the `meterkat` command in ~/.local/bin.")
-                        .foregroundStyle(.secondary)
-                    Button(Launchd.isInstalled ? "Update Companion" : "Install Companion") { Task { await install() } }
-                        .controlSize(.large)
-                case .installing:
-                    ProgressView("Installing…").controlSize(.small)
-                case .failed(let log):
-                    Label("Installing the companion failed.", systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                    ScrollView {
-                        Text(log)
-                            .font(.caption.monospaced())
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .frame(maxHeight: 160)
-                    Button("Try Again") { Task { await install() } }
-                }
-            }
-        }
-        .task { await check() }
+    init(phase: Phase = .checking, isPreview: Bool = false) {
+        self.phase = phase
+        self.isPreview = isPreview
     }
 
-    private var isCurrent: Bool {
+    func isCurrent(_ model: CompanionModel) -> Bool {
         Launchd.isInstalled && model.state == .online && !CompanionCLI.isOutdated(model.snapshot?.companionVersion)
     }
 
-    private func check() async {
+    func check(model: CompanionModel) async {
+        guard !isPreview else { return }
         phase = .checking
         await model.refresh(includePairing: false)
-        guard !isCurrent else { return }
+        guard !isCurrent(model) else { return }
         phase = await CompanionCLI.findPython() == nil ? .needsPython : .ready
     }
 
-    private func install() async {
+    func install(model: CompanionModel) async {
         phase = .installing
         do {
             try await CompanionCLI.install()
@@ -184,12 +211,70 @@ struct CompanionInstallStep: View {
             for _ in 0..<10 {
                 try? await Task.sleep(for: .seconds(1))
                 await model.refresh(includePairing: false)
-                if isCurrent { break }
+                if isCurrent(model) { break }
             }
-            phase = isCurrent ? .ready : .failed("The companion was installed but isn't answering yet. Check the log:\n\(Launchd.log)")
+            phase = isCurrent(model) ? .ready : .failed("The companion was installed but isn't answering yet. Check the log:\n\(Launchd.log)")
         } catch {
             phase = .failed(error.localizedDescription)
         }
+    }
+}
+
+/// What the companion step shows; its actions are the setup footer's primary button.
+struct CompanionInstallStep: View {
+    @EnvironmentObject private var model: CompanionModel
+    @ObservedObject var installer: CompanionInstaller
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if installer.isCurrent(model) {
+                status("Companion \(model.snapshot?.companionVersion ?? "") is running.", symbol: "checkmark.circle")
+            } else {
+                switch installer.phase {
+                case .checking:
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Checking this Mac…").brandFont(.body).foregroundStyle(Brand.inkSecondary)
+                    }
+                case .needsPython:
+                    Text("The companion needs Python 3, which comes with Apple's Command Line Tools. Install them, then check again.")
+                        .brandFont(.body)
+                        .foregroundStyle(Brand.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Install Command Line Tools") { CompanionCLI.installDeveloperTools() }
+                        .buttonStyle(PlainActionStyle())
+                case .ready:
+                    Text(Launchd.isInstalled
+                         ? "This Mac has companion \(model.snapshot?.companionVersion ?? "(unknown version)"). Meterkat comes with \(CompanionCLI.bundledVersion ?? "a newer one")."
+                         : "It goes in ~/.local/share/meterkat, with the meterkat command in ~/.local/bin.")
+                        .brandFont(.body)
+                        .foregroundStyle(Brand.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                case .installing:
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Installing…").brandFont(.body).foregroundStyle(Brand.inkSecondary)
+                    }
+                case .failed(let log):
+                    status("Installing the companion failed.", symbol: "exclamationmark.triangle")
+                    ScrollView {
+                        Text(log)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(Brand.ink)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 160)
+                }
+            }
+        }
+        .task { await installer.check(model: model) }
+    }
+
+    private func status(_ text: String, symbol: String) -> some View {
+        Label(text, systemImage: symbol)
+            .brandFont(.label)
+            .foregroundStyle(Brand.ink)
     }
 }
 
@@ -209,42 +294,54 @@ struct ProviderSetupList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if isLoading && providers.isEmpty {
-                ProgressView("Looking for sign-ins…").controlSize(.small).padding(.vertical, 8)
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Looking for sign-ins…").brandFont(.body).foregroundStyle(Brand.inkSecondary)
+                }
+                .padding(.vertical, 8)
             }
             ForEach(providers) { provider in
                 row(provider)
-                if provider.id != providers.last?.id { Divider() }
             }
             if let error {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(.callout)
-                    .foregroundStyle(.orange)
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .brandFont(.body)
+                    .foregroundStyle(Brand.ink)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 8)
             }
-            HStack {
-                Spacer()
-                Button("Check Again") { Task { await load() } }
-                    .disabled(isLoading)
+            Button {
+                Task { await load() }
+            } label: {
+                Label("Check Again", systemImage: "arrow.clockwise")
             }
-            .padding(.top, 10)
+            .buttonStyle(PlainActionStyle())
+            .disabled(isLoading)
+            .padding(.top, 12)
         }
         .task { await load(preset: presetFromDetection) }
     }
 
     private func row(_ provider: DetectedProvider) -> some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: 12) {
             ProviderLogo(providerID: provider.id)
                 .frame(width: 18, height: 18)
-                .foregroundStyle(UsageFormat.providerTint(provider.id))
+                .foregroundStyle(Brand.ink)
                 .padding(.top, 1)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(provider.name).font(.body.weight(.medium))
+                Text(provider.name)
+                    .brandFont(.label)
+                    .foregroundStyle(Brand.ink)
                 if provider.found {
-                    Label(provider.source ?? "Found", systemImage: "checkmark.circle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Label(provider.source ?? "Found", systemImage: "checkmark.circle")
+                        .brandFont(.meta)
+                        .foregroundStyle(Brand.inkSecondary)
                 } else if let hint = provider.hint {
-                    Text(hint).font(.caption).foregroundStyle(.secondary)
+                    Text(verbatim: hint.replacingOccurrences(of: "`", with: ""))
+                        .brandFont(.meta)
+                        .foregroundStyle(Brand.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if provider.takesKey && (!provider.found || provider.savedKey) {
                     keyField(provider)
@@ -257,6 +354,7 @@ struct ProviderSetupList: View {
             Toggle("Track \(provider.name)", isOn: enabled(provider))
                 .labelsHidden()
                 .toggleStyle(.switch)
+                .controlSize(.small)
                 .disabled(busy.contains(provider.id))
         }
         .padding(.vertical, 10)
