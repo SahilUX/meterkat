@@ -21,6 +21,8 @@ struct MeterkatApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        Brand.registerFonts()
+        DesignMigration.migrateSharedStore()
         #if DEBUG
         // Before `store` is created, so the onboarding cover never shows.
         DebugLaunch.prepare()

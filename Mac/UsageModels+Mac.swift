@@ -77,10 +77,8 @@ extension BarMode {
 }
 
 extension UsageStyle {
-    var symbol: String { self == .bars ? "chart.bar.xaxis" : "chart.xyaxis.line" }
-
     static var saved: UsageStyle {
-        UsageStyle(rawValue: UserDefaults.standard.string(forKey: Prefs.panelStyle) ?? "") ?? .bars
+        UsageStyle(rawValue: UserDefaults.standard.string(forKey: Prefs.panelStyle) ?? "") ?? .graph
     }
 }
 

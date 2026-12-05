@@ -356,7 +356,8 @@ enum BarMode: String, Codable, CaseIterable, Identifiable {
 
 struct UsageSettings: Codable, Equatable {
     var providers: [String: ProviderSettings] = [:]
-    var usageStyle: UsageStyle = .bars
+    /// Always `.graph` since the 2026 redesign; kept so older builds can read it.
+    var usageStyle: UsageStyle = .graph
     var barMode: BarMode = .used
 
     init() {}
@@ -364,7 +365,7 @@ struct UsageSettings: Codable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         providers = try c.decodeIfPresent([String: ProviderSettings].self, forKey: .providers) ?? [:]
-        usageStyle = try c.decodeIfPresent(UsageStyle.self, forKey: .usageStyle) ?? .bars
+        usageStyle = try c.decodeIfPresent(UsageStyle.self, forKey: .usageStyle) ?? .graph
         barMode = try c.decodeIfPresent(BarMode.self, forKey: .barMode) ?? .used
     }
 

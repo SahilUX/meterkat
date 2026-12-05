@@ -8,7 +8,7 @@ struct PanelView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
     @AppStorage(Prefs.barMode) private var barMode = BarMode.used
-    @AppStorage(Prefs.panelStyle) private var panelStyle = UsageStyle.bars
+    @AppStorage(Prefs.panelStyle) private var panelStyle = UsageStyle.graph
     /// For `--render-panel`: no scroll view (ImageRenderer can't size one)
     /// and a fixed clock, since a TimelineView doesn't render offscreen.
     var snapshotDate: Date?
@@ -45,6 +45,7 @@ struct PanelView: View {
         }
         .padding(padding)
         .frame(width: 320)
+        .brandContext(.macPopover)
         .onPreferenceChange(ListHeightKey.self) { listHeight = $0 }
         .onPreferenceChange(ChromeHeightKey.self) { chromeHeight = $0 }
         .onAppear { Task { await model.refresh() } }
@@ -89,11 +90,7 @@ struct PanelView: View {
                 Text(model.host ?? "This Mac").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            VStack(alignment: .trailing, spacing: 4) {
-                StatusIndicator()
-                UsageStylePicker()
-                    .controlSize(.mini)
-            }
+            StatusIndicator()
         }
     }
 
@@ -123,22 +120,6 @@ struct PanelView: View {
                 .keyboardShortcut("q")
         }
         .controlSize(.small)
-    }
-}
-
-/// Bars or graphs, as icons.
-struct UsageStylePicker: View {
-    @AppStorage(Prefs.panelStyle) private var panelStyle = UsageStyle.bars
-
-    var body: some View {
-        Picker("Show windows as", selection: $panelStyle) {
-            ForEach(UsageStyle.allCases) { style in
-                Image(systemName: style.symbol).help(style.label).tag(style)
-            }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .fixedSize()
     }
 }
 

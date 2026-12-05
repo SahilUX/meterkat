@@ -136,7 +136,7 @@ enum PanelPreview {
                 : AnyView(PanelView(snapshotDate: now))
             let panel = content
                 .environmentObject(model)
-                .background(Color(white: dark ? 0.16 : 0.95))
+                .background(Brand.ground)
                 .environment(\.colorScheme, dark ? .dark : .light)
             let renderer = ImageRenderer(content: panel)
             renderer.scale = scale
@@ -237,6 +237,67 @@ enum MachinesPreview {
             exit(0)
         }
         RunLoop.main.run()
+        exit(0)
+    }
+}
+
+/// `--render-graphs <path.png> [--dark] [--scale <n>]`: writes a sheet of the
+/// usage graph's states with made-up data (header row, remaining mode, over
+/// the limit, no history, reset, the full detail layout), then exits. For
+/// checking the design system without a companion.
+enum GraphGalleryPreview {
+    @MainActor
+    static func run(path: String, scale: CGFloat, dark: Bool) -> Never {
+        NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let now = Date.now
+        let session = UsageWindow(id: "five_hour", kind: "session", label: "5-hour", percent: 64,
+                                  resetsAt: now.addingTimeInterval(2 * 3_600 + 10 * 60), windowSeconds: 18_000)
+        let weekly = UsageWindow(id: "weekly", kind: "weekly", label: "Weekly", percent: 68,
+                                 resetsAt: now.addingTimeInterval(3 * 86_400 + 21 * 3_600), windowSeconds: 604_800)
+        let over = UsageWindow(id: "monthly", kind: "monthly", label: "Monthly", percent: 118,
+                               resetsAt: now.addingTimeInterval(9 * 86_400), windowSeconds: 30 * 86_400)
+        let fresh = UsageWindow(id: "weekly_fable", kind: "model", label: "Fable", percent: 3,
+                                resetsAt: now.addingTimeInterval(6 * 86_400), windowSeconds: 604_800)
+        let reset = UsageWindow(id: "five_hour", kind: "session", label: "5-hour", percent: 80,
+                                resetsAt: now.addingTimeInterval(-60), windowSeconds: 18_000)
+        func climb(_ window: UsageWindow, shape: [Double]) -> [UsageSample] {
+            guard let start = window.windowStart else { return [] }
+            let span = now.timeIntervalSince(start)
+            return shape.indices.map { index in
+                UsageSample(date: start.addingTimeInterval(span * Double(index) / Double(shape.count - 1)),
+                            percent: window.percent * shape[index])
+            }
+        }
+        let wiggle: [Double] = [0, 0.04, 0.16, 0.3, 0.33, 0.47, 0.62, 0.7, 0.86, 1]
+        let gallery = VStack(alignment: .leading, spacing: 32) {
+            Text("Meterkat").brandFont(.title).foregroundStyle(Brand.ink)
+            UsageChartView(window: session, providerID: "claude", samples: climb(session, shape: wiggle),
+                           now: now, isCompact: true, showsHeader: true)
+            UsageChartView(window: weekly, providerID: "claude", mode: .remaining,
+                           samples: climb(weekly, shape: wiggle), now: now, isCompact: true, showsHeader: true,
+                           freshness: "Cached · 12 min ago")
+            UsageChartView(window: over, providerID: "openai", samples: climb(over, shape: [0, 0.2, 0.5, 0.8, 0.95, 1]),
+                           now: now, isCompact: true, showsHeader: true)
+            UsageChartView(window: fresh, providerID: "claude", samples: [], now: now, isCompact: true, showsHeader: true)
+            UsageChartView(window: reset, providerID: "claude", samples: [], now: now, isCompact: true, showsHeader: true)
+            UsageChartView(window: session, providerID: "claude", samples: climb(session, shape: wiggle), now: now)
+        }
+        .padding(16)
+        .frame(width: 390)
+        .background(Brand.ground)
+        .brandContext(.phone)
+        .environment(\.colorScheme, dark ? .dark : .light)
+        let renderer = ImageRenderer(content: gallery)
+        renderer.scale = scale
+        var png: Data?
+        NSAppearance(named: dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance {
+            png = renderer.cgImage.flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
+        }
+        guard let png, (try? png.write(to: URL(fileURLWithPath: path))) != nil else {
+            FileHandle.standardError.write(Data("Couldn't render the graphs\n".utf8))
+            exit(1)
+        }
+        print(path)
         exit(0)
     }
 }

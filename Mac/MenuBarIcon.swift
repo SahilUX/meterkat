@@ -42,10 +42,11 @@ enum Prefs {
             showLogos: true,
             colored: false,
             barMode: BarMode.used.rawValue,
-            panelStyle: UsageStyle.bars.rawValue,
+            panelStyle: UsageStyle.graph.rawValue,
             hiddenProviders: "",
         ])
         migrateLegacy()
+        DesignMigration.migratePanelStyle(defaults: .standard, styleKey: panelStyle)
     }
 
     /// Copies the old app's menu bar settings once, so they survive the move.
