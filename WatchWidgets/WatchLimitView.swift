@@ -48,7 +48,8 @@ struct WatchCircularView: View {
                         Image(systemName: "testtube.2")
                             .font(.system(size: 7, weight: .bold))
                     }
-                    Text(UsageFormat.percent(value))
+                    // The gauge stops at 100; the number shows over-limit usage as it is.
+                    Text(UsageFormat.percent(limit.window.reportedPercent(at: date)))
                         .font(.system(size: 15, weight: .semibold))
                         .monospacedDigit()
                     Text(WidgetText.tinyLabel(limit.window))
@@ -190,7 +191,7 @@ struct WatchRectangularView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
-            WidgetMoreBadge(count: hidden)
+            WidgetMoreBadge(count: hidden, fontSize: fontSize)
         }
         .font(.system(size: fontSize, weight: .medium))
         .lineLimit(1)
@@ -199,7 +200,7 @@ struct WatchRectangularView: View {
     }
 
     private func row(_ window: UsageWindow, limit: WatchLimit, fontSize: CGFloat, date: Date) -> some View {
-        let used = window.effectivePercent(at: date)
+        let used = window.reportedPercent(at: date)
         let title = WidgetText.windowName(window, providerID: limit.provider.providerID)
         return HStack(spacing: 5) {
             Text(WidgetText.shortLabel(window))

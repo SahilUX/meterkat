@@ -231,8 +231,16 @@ struct WidgetMoreBadge: View {
 
     var body: some View {
         if count > 0 {
-            Text(spelledOut ? "+\(count) more" : "+\(count)")
-                .brandFont(.meta)
+            Group {
+                if let fontSize {
+                    // Complications keep the system font at the size of their line.
+                    Text(spelledOut ? "+\(count) more" : "+\(count)")
+                        .font(.system(size: fontSize, weight: .medium))
+                } else {
+                    Text(spelledOut ? "+\(count) more" : "+\(count)")
+                        .brandFont(.meta)
+                }
+            }
                 .widgetSecondary()
                 .accessibilityLabel("\(count) more")
         }
