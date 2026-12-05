@@ -353,7 +353,7 @@ struct ProviderSetupList: View {
             }
             Toggle("Track \(provider.name)", isOn: enabled(provider))
                 .labelsHidden()
-                .toggleStyle(.switch)
+                .toggleStyle(.brandSwitch)
                 .controlSize(.small)
                 .disabled(busy.contains(provider.id))
         }

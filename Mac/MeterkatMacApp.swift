@@ -32,10 +32,12 @@ enum Launcher {
         }
         if let path = value(after: "--render-window") {
             PanelPreview.run(path: path, scale: scale, dark: dark, demo: demo, expand: value(after: "--expand"),
-                             window: true, section: value(after: "--section"), costs: value(after: "--costs"))
+                             window: true, section: value(after: "--section"), costs: value(after: "--costs"),
+                             height: value(after: "--height").flatMap(Double.init).map { CGFloat($0) })
         }
         if let path = value(after: "--render-settings") {
-            SettingsPreview.run(path: path, tab: value(after: "--tab"), scale: scale, dark: dark, demo: demo)
+            SettingsPreview.run(path: path, tab: value(after: "--tab"), size: value(after: "--size"), scale: scale,
+                                dark: dark, demo: demo)
         }
         if let path = value(after: "--render-about") {
             AboutPreview.run(path: path, scale: scale, dark: dark)
@@ -66,7 +68,6 @@ struct MeterkatMacApp: App {
     /// by the --render-* previews, which exit before the app starts.
     @StateObject private var updates: UpdateController
     @Environment(\.openWindow) private var openWindow
-    @Environment(\.openSettings) private var openSettings
     @AppStorage(Prefs.showInMenuBar) private var showInMenuBar = true
     @AppStorage(Prefs.showInDock) private var showInDock = true
     @AppStorage(Prefs.iconStyle) private var iconStyle = IconStyle.combined
@@ -75,6 +76,8 @@ struct MeterkatMacApp: App {
     @AppStorage(Prefs.barMode) private var barMode = BarMode.used
     @AppStorage(Prefs.hiddenProviders) private var hiddenProviders = ""
     @AppStorage(Prefs.theme) private var theme = AppTheme.system
+    @AppStorage(Prefs.mainSection) private var section = MainSection.usage
+    @AppStorage(Prefs.sidebarShown) private var sidebarShown = true
 
     init() {
         let model = CompanionModel()
@@ -89,7 +92,12 @@ struct MeterkatMacApp: App {
         Window("Meterkat", id: MainWindow.id) {
             DashboardView().environmentObject(model).environmentObject(machines).environmentObject(updates)
         }
-        .defaultSize(width: 1040, height: 760)
+        .defaultSize(width: 1100, height: 760)
+        // The brand draws the whole window: the traffic lights float over the
+        // sidebar, and the sidebar and header replace the stock title bar,
+        // toolbar and list. The window's background drags it, as a title bar would.
+        .windowStyle(.hiddenTitleBar)
+        .windowBackgroundDragBehavior(.enabled)
         // Opening the app shows the window (and setup, until it's done); a
         // login launch (`--background`) stays in the menu bar and Dock.
         .defaultLaunchBehavior(AppDelegate.launchedInBackground ? .suppressed : .presented)
@@ -101,17 +109,38 @@ struct MeterkatMacApp: App {
                     AppDelegate.present { openWindow(id: AboutWindow.id) }
                 }
                 Button("Check for Updates…") {
-                    // Settings opens on Platform, where the Updates section is
-                    // (the key SettingsView's tab @AppStorage reads).
-                    UserDefaults.standard.set(SettingsTab.platform.rawValue, forKey: "settingsTab")
-                    AppDelegate.present { openSettings() }
+                    // Settings > Platform, where the Updates section is.
+                    MainWindow.showSettings(tab: .platform) { openWindow(id: MainWindow.id) }
                     updates.checkNow()
                 }
                 .disabled(!updates.canCheckForUpdates)
             }
+            // No Settings scene: ⌘, opens the main window's Settings page.
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") {
+                    MainWindow.showSettings { openWindow(id: MainWindow.id) }
+                }
+                .keyboardShortcut(",")
+            }
             CommandGroup(before: .toolbar) {
                 Button("Refresh") { Task { await model.refresh(force: true) } }
                     .keyboardShortcut("r")
+                Divider()
+            }
+            // The brand sidebar's sections and visibility, where a native
+            // sidebar's would be.
+            CommandGroup(replacing: .sidebar) {
+                ForEach(Array(MainSection.allCases.enumerated()), id: \.element) { index, item in
+                    Button(item.title) {
+                        section = item
+                        // Brings the window forward from Settings or About.
+                        openWindow(id: MainWindow.id)
+                    }
+                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
+                }
+                Divider()
+                Button(sidebarShown ? "Hide Sidebar" : "Show Sidebar") { sidebarShown.toggle() }
+                    .keyboardShortcut("s", modifiers: [.control, .command])
                 Divider()
             }
         }
@@ -119,20 +148,21 @@ struct MeterkatMacApp: App {
         .onChange(of: theme) { theme.apply() }
 
         Window("About Meterkat", id: AboutWindow.id) {
+            // The title bar is hidden; the content starts under the traffic lights.
             AboutView()
                 .padding(.horizontal, 8)
                 .padding(.vertical, 8)
-                .frame(width: 400, height: 600)
+                .padding(.top, MacChrome.titleBarHeight)
+                .frame(width: 400, height: 600 + MacChrome.titleBarHeight)
                 .background(Brand.ground)
+                .ignoresSafeArea(.container, edges: .top)
                 .brandContext(.macWindow)
+                .macBrandChrome()
+                .hiddenTitleBar()
         }
         .windowResizability(.contentSize)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
-
-        Settings {
-            SettingsView().environmentObject(model).environmentObject(machines).environmentObject(updates)
-        }
 
         // Every provider when Combined, the first one when Separate, or a
         // placeholder when there's nothing to show.
@@ -236,8 +266,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A Dock icon and app menu, or only the menu bar item. With "Show in
     /// Dock" off the app still takes a Dock icon while one of its windows is
     /// open, so the window can come to the front (see `present`). The
-    /// toggle lives in Settings, so turning it off keeps the icon until
-    /// Settings closes.
+    /// toggle lives on the main window's Settings page, so turning it off
+    /// keeps the icon until that window closes.
     @MainActor
     static func applyActivationPolicy() {
         NSApp.setActivationPolicy(showInDock || hasOpenWindow() ? .regular : .accessory)
@@ -258,14 +288,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// no window.
     @MainActor
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        // Settings alone, or a minimized main window, still opens the main one.
+        // About alone, or a minimized main window, still opens the main one.
         let mainShowing = Self.openWindows().contains { Self.isMainWindow($0) && $0.isVisible }
         guard !mainShowing, let open = Self.openMainWindow else { return true }
         Self.present(open)
         return false
     }
 
-    /// Opens the main window or Settings from the menu bar panel.
+    /// Opens the main window (any section, Settings included) or About from
+    /// the menu bar panel or the app menu.
     ///
     /// A menu bar only app (`.accessory`) can't open a window from its panel:
     /// on macOS 27 (seen on 27.0.1) the window doesn't appear. So the app
@@ -341,7 +372,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Document-style windows that are open, minimized ones included: the
-    /// main window and Settings, not the menu bar panels. Uses `NSApp.windows`,
+    /// main window and About, not the menu bar panels. Uses `NSApp.windows`,
     /// since `orderedWindows` leaves minimized windows out.
     @MainActor
     private static func openWindows(excluding closing: NSWindow? = nil) -> [NSWindow] {
@@ -350,7 +381,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// The main window and Settings have a title bar; the menu bar panels and
+    /// The main window and About have a title bar (hidden, but there); the menu bar panels and
     /// the status bar's windows don't. (`canBecomeMain` is false once a
     /// window is minimized, so it can't tell them apart.)
     @MainActor

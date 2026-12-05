@@ -599,13 +599,24 @@ struct PrimaryButtonStyle: ButtonStyle {
 /// A secondary action: plain ink text, no outline or fill.
 struct PlainActionStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
+    @State private var hovering = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .brandFont(.label)
             .foregroundStyle(Brand.ink)
             .opacity(isEnabled ? (configuration.isPressed ? 0.55 : 1) : 0.35)
+            // Hover: a wash just outside the text, so the layout doesn't move.
+            .background {
+                if hovering && isEnabled {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(configuration.isPressed ? MacChrome.washStrong : MacChrome.wash)
+                        .padding(.horizontal, -6)
+                        .padding(.vertical, -3)
+                }
+            }
             .contentShape(Rectangle())
+            .onHover { hovering = $0 }
     }
 }
 

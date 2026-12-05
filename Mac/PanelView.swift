@@ -9,7 +9,6 @@ struct PanelView: View {
 
     @EnvironmentObject private var model: CompanionModel
     @Environment(\.openWindow) private var openWindow
-    @Environment(\.openSettings) private var openSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(Prefs.barMode) private var barMode = BarMode.used
     /// For `--render-panel`: no scroll view (an offscreen render can't size
@@ -54,6 +53,7 @@ struct PanelView: View {
         .frame(width: Self.width)
         .background(Brand.ground)
         .brandContext(.macPopover)
+        .macBrandChrome()
         .onPreferenceChange(ListHeightKey.self) { listHeight = $0 }
         .onPreferenceChange(ChromeHeightKey.self) { chromeHeight = $0 }
         .onAppear { if snapshotDate == nil { Task { await model.refresh() } } }
@@ -97,7 +97,8 @@ struct PanelView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .firstTextBaseline) {
+        HStack(alignment: .center, spacing: 8) {
+            AmberGaugeTile(size: 24)
             Text("Meterkat")
                 .brandFont(.title)
                 .foregroundStyle(Brand.ink)
@@ -177,9 +178,9 @@ struct PanelView: View {
                 .help("Open the Meterkat window (⌘O)")
                 Spacer(minLength: 8)
                 Button {
-                    AppDelegate.present { openSettings() }
+                    MainWindow.showSettings { openWindow(id: MainWindow.id) }
                 } label: {
-                    Image(systemName: "gearshape")
+                    Image(systemName: "gearshape").fontWeight(.medium)
                 }
                 .keyboardShortcut(",")
                 .help("Settings (⌘,)")

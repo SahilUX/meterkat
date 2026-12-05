@@ -135,6 +135,13 @@ enum OffscreenRender {
         exit(0)
     }
 
+    /// Overrides a preference for this process only (the argument domain).
+    static func setForThisRun(_ key: String, to value: String) {
+        var arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        arguments[key] = value
+        UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+    }
+
     /// The model for a render: `DemoData`'s made-up numbers with `demo`, or
     /// one fetch from this Mac's companion.
     @MainActor
@@ -174,20 +181,20 @@ enum SetupPreview {
 /// writes the popover as it would look now, then exits. `--demo` uses made-up
 /// numbers instead of this Mac's companion; `--expand` opens one window's detail.
 ///
-/// `--render-window <path.png> [--section usage|machines|settings] [--costs <provider>]` does the
-/// same for the main window. With `--expand` it draws that window's detail
-/// sheet, and with `--costs` the provider's API costs and tokens sheet,
-/// instead of the window. `--graph` is accepted and ignored: every window is
-/// a graph now.
+/// `--render-window <path.png> [--section usage|machines|settings] [--costs <provider>] [--height <n>]`
+/// does the same for the main window, sidebar and header included (only the
+/// traffic lights are missing). With `--height` (e.g. 760) it draws the
+/// window at that size, as it opens, instead of the whole page. With
+/// `--expand` it draws that window's detail sheet, and with `--costs` the
+/// provider's API costs and tokens sheet, instead of the window. `--graph`
+/// is accepted and ignored: every window is a graph now.
 enum PanelPreview {
     @MainActor
     static func run(path: String, scale: CGFloat, dark: Bool, demo: Bool, expand: String?,
-                    window: Bool = false, section: String? = nil, costs: String? = nil) -> Never {
+                    window: Bool = false, section: String? = nil, costs: String? = nil,
+                    height: CGFloat? = nil) -> Never {
         if let section {
-            // The argument domain lasts for this process only.
-            var arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
-            arguments[Prefs.mainSection] = section
-            UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+            OffscreenRender.setForThisRun(Prefs.mainSection, to: section)
         }
         Task { @MainActor in
             let now = Date.now
@@ -206,10 +213,14 @@ enum PanelPreview {
                         .brandContext(.macWindow).environmentObject(model),
                     width: 560, height: 1180, dark: dark, scale: scale)
             } else if window {
+                // At a fixed height the page runs off the bottom, as it would
+                // under the window's scroll view.
                 png = await OffscreenRender.png(
                     DashboardView(snapshotDate: now).environmentObject(model).environmentObject(MachinesModel())
-                        .environmentObject(UpdateController(preview: UpdateFlow())),
-                    width: 1100, dark: dark, scale: scale)
+                        .environmentObject(UpdateController(preview: UpdateFlow()))
+                        .frame(height: height, alignment: .top)
+                        .clipped(),
+                    width: 1100, height: height, dark: dark, scale: scale)
             } else {
                 // `--large-text`: the largest accessibility text size, to check the 320 pt width.
                 let large = CommandLine.arguments.contains("--large-text")
@@ -236,28 +247,34 @@ enum PanelPreview {
     }
 }
 
-/// `--render-settings <path.png> [--tab connection|providers|appearance|platform|help] [--demo] [--dark]`:
-/// writes one Settings pane as the Settings window shows it (Connection by default), then exits.
+/// `--render-settings <path.png> [--tab connection|providers|appearance|platform|help]
+/// [--size min|default|wide|<w>x<h>] [--demo] [--dark]`: writes the main window on its Settings
+/// page (Settings has no window of its own), sidebar and header included, at the window's minimum
+/// size (820×520), its default (1100×760, the default) or wide (1600×1000), then exits.
 enum SettingsPreview {
     @MainActor
-    static func run(path: String, tab: String?, scale: CGFloat, dark: Bool, demo: Bool) -> Never {
+    static func run(path: String, tab: String?, size: String?, scale: CGFloat, dark: Bool, demo: Bool) -> Never {
+        OffscreenRender.setForThisRun(SettingsTab.storageKey,
+                                      to: (SettingsTab(rawValue: tab ?? "") ?? .connection).rawValue)
+        OffscreenRender.setForThisRun(Prefs.mainSection, to: MainSection.settings.rawValue)
+        let frame: CGSize
+        switch size ?? "default" {
+        case "min": frame = CGSize(width: 820, height: 520)
+        case "wide": frame = CGSize(width: 1600, height: 1000)
+        case let custom where custom.contains("x"):
+            let parts = custom.split(separator: "x").compactMap { Double($0) }
+            frame = parts.count == 2 ? CGSize(width: parts[0], height: parts[1]) : CGSize(width: 1100, height: 760)
+        default: frame = CGSize(width: 1100, height: 760)
+        }
         Task { @MainActor in
-            let model = await OffscreenRender.model(demo: demo, now: .now)
-            let pane = SettingsTab(rawValue: tab ?? "") ?? .connection
-            let view = VStack(alignment: .leading, spacing: 0) {
-                // The toolbar's title, which an offscreen window doesn't draw.
-                Text(pane.title)
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                pane.pane.settingsPane()
-                Spacer(minLength: 0)
-            }
-            .background(Brand.ground)
-            .brandContext(.macWindow)
-            .environmentObject(model)
-            .environmentObject(UpdateController(preview: UpdateFlow()))
-            let png = await OffscreenRender.png(view, width: 560, dark: dark, scale: scale, settle: .seconds(3))
+            let now = Date.now
+            let model = await OffscreenRender.model(demo: demo, now: now)
+            let view = DashboardView(snapshotDate: now)
+                .environmentObject(model)
+                .environmentObject(MachinesModel())
+                .environmentObject(UpdateController(preview: UpdateFlow()))
+            let png = await OffscreenRender.png(view, width: frame.width, height: frame.height, dark: dark,
+                                                scale: scale, settle: .seconds(3))
             OffscreenRender.finish(png, path: path, what: "settings")
         }
         RunLoop.main.run()

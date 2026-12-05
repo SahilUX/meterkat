@@ -30,33 +30,38 @@ struct MachinesSettings: View {
     }
 
     private var list: some View {
-        VStack(spacing: 0) {
-            List {
-                Section {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 32) {
+                VStack(alignment: .leading, spacing: 8) {
+                    GroupHeading("This Mac")
                     MachineRow(id: MachinesModel.localID) { selected = MachinesModel.localID }
-                } header: {
-                    Text("This Mac")
                 }
-                Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline) {
+                        GroupHeading("Other machines")
+                        Spacer()
+                        Button("Add machine…", systemImage: "plus") { showAdd = true }
+                    }
                     if machines.machines.isEmpty {
                         Text("No other machines yet. Run `meterkat pair --owner` on a server or another computer, then add it here with the link it prints.")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
+                            .brandFont(.body)
+                            .foregroundStyle(Brand.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     ForEach(machines.machines) { machine in
                         MachineRow(id: machine.id.uuidString) { selected = machine.id.uuidString }
                     }
-                } header: {
-                    HStack {
-                        Text("Other machines")
-                        Spacer()
-                        Button("Add machine…", systemImage: "plus") { showAdd = true }
-                            .controlSize(.small)
-                    }
                 }
             }
+            .padding(.horizontal, 32)
+            .padding(.top, 16)
+            .padding(.bottom, 40)
+            .frame(maxWidth: 760, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .sheet(isPresented: $showAdd) { AddMachineSheet() }
+        .sheet(isPresented: $showAdd) {
+            AddMachineSheet().brandContext(.macWindow).macBrandChrome()
+        }
     }
 }
 
@@ -68,26 +73,26 @@ private struct MachineRow: View {
     var body: some View {
         let status = machines.status(for: id)
         Button(action: open) {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 Image(systemName: icon(status))
-                    .font(.title2)
-                    .frame(width: 30)
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 20, weight: .regular))
+                    .foregroundStyle(Brand.ink)
+                    .frame(width: 32)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title(status)).font(.body.weight(.medium))
-                    Text(subtitle(status)).font(.caption).foregroundStyle(.secondary)
+                    Text(title(status)).brandFont(.label).foregroundStyle(Brand.ink)
+                    Text(subtitle(status)).brandFont(.meta).foregroundStyle(Brand.inkSecondary)
                     if let summary = providerSummary(status) {
-                        Text(summary).font(.caption).foregroundStyle(.secondary)
+                        Text(summary).brandFont(.meta).foregroundStyle(Brand.inkSecondary)
                     }
                 }
                 Spacer()
                 LinkBadge(link: status.link)
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Brand.inkSecondary)
             }
-            .padding(.vertical, 3)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RowButtonStyle())
     }
 
     private func title(_ status: MachinesModel.Status) -> String {
@@ -120,20 +125,29 @@ private struct LinkBadge: View {
     let link: MachinesModel.Link
 
     var body: some View {
-        switch link {
-        case .checking:
-            ProgressView().controlSize(.small)
-        case .online:
-            Label("Online", systemImage: "circle.fill").labelStyle(.titleAndIcon)
-                .font(.caption).foregroundStyle(.green)
-        case .offline:
-            Label("Unreachable", systemImage: "circle.fill").font(.caption).foregroundStyle(.secondary)
-        case .rejected:
-            Label("Access revoked", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
-        case .failed(let message):
-            Label("Problem", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
-                .help(message)
+        // The design system's connection status: an amber dot when live,
+        // ink text and an icon for a problem, never colour alone.
+        Group {
+            switch link {
+            case .checking:
+                ProgressView().controlSize(.small)
+            case .online:
+                HStack(spacing: 6) {
+                    Circle().fill(Brand.amber).frame(width: 8, height: 8).accessibilityHidden(true)
+                    Text("Online").foregroundStyle(Brand.ink)
+                }
+            case .offline:
+                Text("Unreachable").foregroundStyle(Brand.inkSecondary)
+            case .rejected:
+                Label("Access revoked", systemImage: "exclamationmark.triangle").foregroundStyle(Brand.ink)
+            case .failed(let message):
+                Label("Problem", systemImage: "exclamationmark.triangle").foregroundStyle(Brand.ink)
+                    .help(message)
+            }
         }
+        .brandFont(.meta)
+        .labelStyle(BrandLabelStyle())
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -154,61 +168,75 @@ private struct MachineDetail: View {
 
     var body: some View {
         let status = machines.status(for: id)
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Button(action: back) { Label("Machines", systemImage: "chevron.left") }
-                    .buttonStyle(.borderless)
-                Spacer()
-                Text(id == MachinesModel.localID ? "This Mac" : machines.name(for: id))
-                    .font(.headline)
-                Spacer()
-                LinkBadge(link: status.link)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 16) {
+                Button(action: back) { Label("All machines", systemImage: "chevron.left") }
+                    .buttonStyle(PlainActionStyle())
+                    .labelStyle(BrandLabelStyle())
+                    .keyboardShortcut("[", modifiers: .command)
+                HStack(alignment: .firstTextBaseline) {
+                    Text(id == MachinesModel.localID ? "This Mac" : machines.name(for: id))
+                        .brandFont(.section)
+                        .foregroundStyle(Brand.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    LinkBadge(link: status.link)
+                }
+                BrandSegmented(label: "View", options: Tab.allCases.map { ($0, $0.rawValue) }, selection: $tab)
             }
-            .padding([.horizontal, .top], 16)
-            Picker("", selection: $tab) {
-                ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding([.horizontal, .top], 16)
+            .padding(.horizontal, 32)
+            .padding(.top, 8)
             .padding(.bottom, 8)
-            switch tab {
-            case .overview: overview(status)
-            case .devices: DevicesList(id: id)
+            ScrollView {
+                Group {
+                    switch tab {
+                    case .overview: overview(status)
+                    case .devices: DevicesList(id: id)
+                    }
+                }
+                .padding(.horizontal, 32)
+                .padding(.top, 16)
+                .padding(.bottom, 40)
+                .frame(maxWidth: 760, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        .brandContext(.macWindow)
         .task { await machines.refresh(id) }
     }
 
     private func overview(_ status: MachinesModel.Status) -> some View {
-        Form {
-            Section {
-                LabeledContent("Status") { LinkBadge(link: status.link) }
-                if let host = status.host ?? status.me?.host { LabeledContent("Host name", value: host) }
-                if let system = status.me?.systemLabel { LabeledContent("System", value: system) }
-                if let version = status.version { LabeledContent("Companion", value: version) }
+        VStack(alignment: .leading, spacing: 32) {
+            SettingsGroup(title: "Machine") {
+                SettingsRow(title: "Status") { LinkBadge(link: status.link) }
+                if let host = status.host ?? status.me?.host { valueRow("Host name", host) }
+                if let system = status.me?.systemLabel { valueRow("System", system) }
+                if let version = status.version { valueRow("Companion", version) }
                 if let role = status.me?.role, id != MachinesModel.localID {
-                    LabeledContent("This Mac is", value: role == "owner" ? "an owner" : role)
+                    valueRow("This Mac is", role == "owner" ? "an owner" : role)
                 }
                 if let machine = machine {
-                    LabeledContent("Address") {
+                    SettingsRow(title: "Address") {
                         VStack(alignment: .trailing, spacing: 2) {
                             ForEach(machine.routes, id: \.baseURL) { route in
-                                Text(route.baseURL).font(.caption.monospaced()).textSelection(.enabled)
+                                Text(route.baseURL)
+                                    .font(.system(.caption, design: .monospaced))
+                                    .foregroundStyle(Brand.ink)
+                                    .textSelection(.enabled)
                             }
                         }
                     }
                 }
             }
             if !status.providers.isEmpty {
-                Section("Providers") {
+                SettingsGroup(title: "Providers") {
                     ForEach(status.providers) { provider in
-                        LabeledContent(provider.name) { Text(providerText(provider)).foregroundStyle(.secondary) }
+                        valueRow(provider.name, providerText(provider), secondary: true)
                     }
                 }
             }
             if let machine {
-                Section {
+                SettingsGroup(title: "Remove") {
                     Button("Remove from this Mac…", role: .destructive) { confirmRemove = true }
                     Note("This Mac's own device stays in \(machine.name)'s list until you revoke it there.")
                 }
@@ -222,7 +250,15 @@ private struct MachineDetail: View {
                 }
             }
         }
-        .formStyle(.grouped)
+    }
+
+    private func valueRow(_ title: String, _ value: String, secondary: Bool = false) -> some View {
+        SettingsRow(title: title) {
+            Text(value)
+                .brandFont(.body)
+                .foregroundStyle(secondary ? Brand.inkSecondary : Brand.ink)
+                .textSelection(.enabled)
+        }
     }
 
     private var machine: MachinesModel.Machine? {
@@ -246,18 +282,19 @@ private struct DevicesList: View {
 
     var body: some View {
         let status = machines.status(for: id)
-        List {
+        VStack(alignment: .leading, spacing: 32) {
             if let issue = status.devicesIssue {
-                Text(issue).font(.callout).foregroundStyle(.secondary)
+                Text(issue).brandFont(.body).foregroundStyle(Brand.inkSecondary)
             } else if status.link != .online && status.devices == nil {
                 Text(status.link == .checking ? "Loading…" : "The machine isn't reachable right now.")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .brandFont(.body).foregroundStyle(Brand.inkSecondary)
             }
             if let list = status.devices {
-                Section {
+                VStack(alignment: .leading, spacing: 16) {
+                    GroupHeading("Paired devices")
                     if list.devices.isEmpty {
                         Text("No devices have paired yet. Pair one with `meterkat pair`.")
-                            .font(.callout).foregroundStyle(.secondary)
+                            .brandFont(.body).foregroundStyle(Brand.inkSecondary)
                     }
                     ForEach(list.devices) { device in
                         DeviceRow(device: device) { pending = device }
@@ -265,7 +302,8 @@ private struct DevicesList: View {
                     Note("Authorized is when the pairing code was used. Last active can lag by about a minute.")
                 }
                 if let shared = list.sharedToken {
-                    Section {
+                    VStack(alignment: .leading, spacing: 16) {
+                        GroupHeading("Shared token")
                         SharedRow(shared: shared)
                         Note("Older app versions, and this Mac's widgets, use the shared token. It can't be revoked on its own. `meterkat config rotate-token` replaces it, and every client still holding it must pair again.")
                     }
@@ -318,9 +356,9 @@ private struct DeviceRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(device.name).font(.body.weight(.medium))
-                    Tag(text: device.role, tint: device.isOwner ? .orange : .secondary)
-                    if device.current { Tag(text: "this device", tint: .blue) }
+                    Text(device.name).brandFont(.label).foregroundStyle(Brand.ink)
+                    Tag(text: device.role)
+                    if device.current { Tag(text: "this device", highlighted: true) }
                 }
                 HStack(spacing: 12) {
                     TimeText(title: "Authorized", date: device.createdAt, emptyText: "unknown")
@@ -331,7 +369,6 @@ private struct DeviceRow: View {
             Button("Revoke", role: .destructive, action: onRevoke)
                 .controlSize(.small)
         }
-        .padding(.vertical, 3)
     }
 }
 
@@ -341,13 +378,12 @@ private struct SharedRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
-                Text(shared.label).font(.body.weight(.medium))
-                Tag(text: "shared", tint: .secondary)
-                if shared.current { Tag(text: "this device", tint: .blue) }
+                Text(shared.label).brandFont(.label).foregroundStyle(Brand.ink)
+                Tag(text: "shared")
+                if shared.current { Tag(text: "this device", highlighted: true) }
             }
             TimeText(title: "Last active", date: shared.lastUsedAt, emptyText: "never")
         }
-        .padding(.vertical, 3)
     }
 }
 
@@ -359,23 +395,62 @@ private struct Note: View {
 
     var body: some View {
         Text(text)
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .brandFont(.meta)
+            .foregroundStyle(Brand.inkSecondary)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
 
-private struct Tag: View {
+/// A `section` heading over a group of rows.
+private struct GroupHeading: View {
     let text: String
-    let tint: Color
+
+    init(_ text: String) { self.text = text }
 
     var body: some View {
         Text(text)
-            .font(.caption2.weight(.medium))
+            .brandFont(.section)
+            .foregroundStyle(Brand.ink)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A small fact next to a name: a wash chip with ink text, or amber with
+/// ink text for the one that matters ("this device").
+private struct Tag: View {
+    let text: String
+    var highlighted = false
+
+    var body: some View {
+        Text(text)
+            .brandFont(.meta)
             .padding(.horizontal, 6)
             .padding(.vertical, 1)
-            .background(tint.opacity(0.18), in: Capsule())
-            .foregroundStyle(tint)
+            .background(highlighted ? Brand.amber : MacChrome.wash,
+                        in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .foregroundStyle(highlighted ? Brand.onAmber : Brand.ink)
+    }
+}
+
+/// A whole row that opens something: a wash on hover and press.
+private struct RowButtonStyle: ButtonStyle {
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: MacChrome.corner, style: .continuous)
+        configuration.label
+            .padding(.horizontal, 8)
+            .padding(.vertical, 8)
+            .background {
+                if configuration.isPressed {
+                    shape.fill(MacChrome.washStrong)
+                } else if hovering {
+                    shape.fill(MacChrome.wash)
+                }
+            }
+            .padding(.horizontal, -8)
+            .contentShape(shape)
+            .onHover { hovering = $0 }
     }
 }
 
@@ -387,8 +462,8 @@ private struct TimeText: View {
 
     var body: some View {
         Text("\(title) \(relative)")
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .brandFont(.meta)
+            .foregroundStyle(Brand.inkSecondary)
             .help(date.map { Self.exact.string(from: $0) } ?? "")
     }
 
@@ -422,10 +497,10 @@ private struct AddMachineSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Add a machine").font(.title3.weight(.semibold))
+            Text("Add a machine").brandFont(.section).foregroundStyle(Brand.ink)
             Text("On the machine, run `meterkat pair --owner`. Paste the link it prints, or choose a screenshot of its QR code. The link works once and expires after five minutes.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                .brandFont(.body)
+                .foregroundStyle(Brand.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             TextField("meterkat://pair?…", text: $link, axis: .vertical)
                 .lineLimit(2...4)
@@ -440,9 +515,9 @@ private struct AddMachineSheet: View {
             }
             .controlSize(.small)
             if let error {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(.callout)
-                    .foregroundStyle(.orange)
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .brandFont(.body)
+                    .foregroundStyle(Brand.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
@@ -450,12 +525,14 @@ private struct AddMachineSheet: View {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button(machines.isAdding ? "Adding…" : "Add") { add() }
+                    .buttonStyle(InkButtonStyle())
                     .keyboardShortcut(.defaultAction)
                     .disabled(link.trimmingCharacters(in: .whitespaces).isEmpty || machines.isAdding)
             }
         }
-        .padding(20)
+        .padding(24)
         .frame(width: 440)
+        .background(Brand.ground)
     }
 
     private func add() {

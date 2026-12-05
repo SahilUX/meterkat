@@ -3,6 +3,18 @@ import SwiftUI
 
 enum MainWindow {
     static let id = "main"
+
+    /// Settings lives only in the main window, as its Settings page: there
+    /// is no separate Settings window. ⌘, (the app menu's Settings…), Check
+    /// for Updates… and the popover's Settings button all come here, so only
+    /// one Settings ever shows. `open` is SwiftUI's `openWindow(id: id)`.
+    @MainActor
+    static func showSettings(tab: SettingsTab? = nil, open: () -> Void) {
+        let defaults = UserDefaults.standard
+        if let tab { defaults.set(tab.rawValue, forKey: SettingsTab.storageKey) }
+        defaults.set(MainSection.settings.rawValue, forKey: Prefs.mainSection)
+        AppDelegate.present(open)
+    }
 }
 
 enum AboutWindow {
@@ -34,13 +46,16 @@ enum MainSection: String, CaseIterable, Identifiable {
     }
 }
 
-/// The main window: a sidebar with Usage, Machines and Settings. First-run
-/// setup takes the whole window until it's done.
+/// The main window: the brand sidebar with Usage, Machines and Settings, and
+/// a header row over the section. The title bar is hidden (the traffic
+/// lights float over the sidebar), so nothing in the window is stock chrome.
+/// First-run setup takes the whole window until it's done.
 struct DashboardView: View {
     @EnvironmentObject private var model: CompanionModel
     @AppStorage(Prefs.setupDone) private var setupDone = false
     @AppStorage(Prefs.mainSection) private var section = MainSection.usage
-    @State private var showsPairing = false
+    @AppStorage(Prefs.sidebarShown) private var sidebarShown = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// For `--render-window`: no scroll view and a fixed clock.
     var snapshotDate: Date?
 
@@ -48,61 +63,50 @@ struct DashboardView: View {
         Group {
             if !setupDone && snapshotDate == nil {
                 SetupView()
-            } else if snapshotDate != nil {
-                // An offscreen render draws a split view blank, so the
-                // preview lays the same two columns side by side.
-                HStack(spacing: 0) {
-                    previewSidebar.frame(width: 200)
-                    Divider()
-                    detailColumn
-                }
+                    .padding(.top, MacChrome.titleBarHeight)
             } else {
-                NavigationSplitView {
-                    sidebar.navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 260)
-                } detail: {
+                HStack(spacing: 0) {
+                    if sidebarShown {
+                        BrandSidebar(section: $section, host: model.host ?? "This Mac")
+                            .transition(.move(edge: .leading))
+                    }
                     detailColumn
                 }
-                .toolbar { toolbarButtons }
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: sidebarShown)
             }
         }
+        .background(Brand.ground)
+        .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 820, minHeight: 520)
-        .navigationTitle("Meterkat")
-        .navigationSubtitle(model.host ?? "This Mac")
+        .brandContext(.macWindow)
+        .macBrandChrome()
+        .navigationTitle(section.title)
+        .containerBackground(Brand.ground, for: .window)
         .onAppear { if snapshotDate == nil { Task { await model.refresh() } } }
     }
 
-    private var sidebar: some View {
-        List(selection: Binding(get: { section }, set: { if let new = $0 { section = new } })) {
-            ForEach(MainSection.allCases) { item in
-                Label(item.title, systemImage: item.symbol).tag(item)
-            }
-        }
-        .listStyle(.sidebar)
-    }
-
-    /// The sidebar as drawn in a render: an offscreen window paints the
-    /// selected row's highlight solid black.
-    private var previewSidebar: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(MainSection.allCases) { item in
-                Label(item.title, systemImage: item.symbol)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(item == section ? Color.primary.opacity(0.1) : .clear,
-                                in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            }
-            Spacer()
-        }
-        .padding(10)
-        .frame(maxHeight: .infinity)
-        .background(.background.secondary)
-    }
-
     private var detailColumn: some View {
-        detail
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Brand.ground)
+        VStack(alignment: .leading, spacing: 0) {
+            WindowHeader(title: section.title, now: snapshotDate ?? .now, isPreview: snapshotDate != nil) {
+                if !sidebarShown {
+                    Button { sidebarShown = true } label: { Image(systemName: "sidebar.left") }
+                        .buttonStyle(IconButtonStyle())
+                        .help("Show Sidebar (⌃⌘S)")
+                        .accessibilityLabel("Show Sidebar")
+                        .padding(.trailing, 4)
+                }
+            }
+            .padding(.horizontal, 32)
+            .padding(.top, MacChrome.titleBarHeight + 12)
+            .padding(.bottom, 8)
+            // minHeight 0: the window's height wins, and a render's unscrolled
+            // page runs off the bottom instead of pushing the header up.
+            detail
+                .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+                .clipped()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Brand.ground)
     }
 
     @ViewBuilder
@@ -114,27 +118,6 @@ struct DashboardView: View {
             MachinesSettings()
         case .settings:
             SettingsPage()
-        }
-    }
-
-    @ToolbarContentBuilder
-    private var toolbarButtons: some ToolbarContent {
-        ToolbarItemGroup {
-            Button { Task { await model.refresh(force: true) } } label: {
-                Label("Refresh", systemImage: "arrow.clockwise")
-            }
-            .help("Refresh")
-            .disabled(model.isRefreshing)
-            Button { showsPairing.toggle() } label: {
-                Label("Pair iPhone", systemImage: "qrcode")
-            }
-            .help("Pair iPhone")
-            .popover(isPresented: $showsPairing, arrowEdge: .bottom) {
-                PairingSection()
-                    .padding(16)
-                    .frame(width: 300)
-                    .background(Brand.ground)
-            }
         }
     }
 }
@@ -160,11 +143,13 @@ struct UsagePage: View {
             WindowDetailView(selection: selection, mode: barMode) { self.selection = nil }
                 .frame(width: 560, height: 680)
                 .brandContext(.macWindow)
+                .macBrandChrome()
         }
         .sheet(item: $costs) { costs in
             APICostSheet(providerKey: costs.providerKey) { self.costs = nil }
                 .frame(width: 560, height: 680)
                 .brandContext(.macWindow)
+                .macBrandChrome()
         }
     }
 
@@ -177,7 +162,7 @@ struct UsagePage: View {
             }
         }
         .padding(.horizontal, 32)
-        .padding(.top, 24)
+        .padding(.top, 8)
         .padding(.bottom, 40)
         .frame(maxWidth: 1200, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -186,18 +171,9 @@ struct UsagePage: View {
 
     private func page(now: Date) -> some View {
         VStack(alignment: .leading, spacing: 32) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("Usage")
-                        .brandFont(.title)
-                        .foregroundStyle(Brand.ink)
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 16)
-                    ConnectionStatus(now: now)
-                }
-                if model.snapshot != nil, !model.providers.isEmpty {
-                    UsageGraphLegend()
-                }
+            // The title and connection status are in the window header.
+            if model.snapshot != nil, !model.providers.isEmpty {
+                UsageGraphLegend()
             }
             StatusBanner()
             if let notice = model.nextLimit(now: now) {
