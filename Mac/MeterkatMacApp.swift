@@ -168,7 +168,7 @@ struct MeterkatMacApp: App {
         if let image = MenuBarIcon.image(for: stacks, options: options) {
             Image(nsImage: image)
         } else {
-            Image(systemName: "gauge.with.dots.needle.50percent")
+            Image(nsImage: MenuBarIcon.gaugeGlyph())
         }
     }
 }

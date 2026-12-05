@@ -100,6 +100,33 @@ enum MenuBarIcon {
     static let stackGap: CGFloat = 8
     static let trackAlpha: CGFloat = 0.3
 
+    static func gaugeGlyph() -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
+            let transform = AffineTransform(scale: 18.0 / 66.0)
+            NSColor.black.set()
+            let arc = NSBezierPath()
+            arc.appendArc(withCenter: NSPoint(x: 33, y: 39), radius: 24, startAngle: 180, endAngle: 360, clockwise: false)
+            arc.lineWidth = 6.5 * 18.0 / 66.0
+            arc.lineCapStyle = .round
+            arc.transform(using: transform)
+            arc.stroke()
+            let needle = NSBezierPath()
+            needle.move(to: NSPoint(x: 33, y: 39))
+            needle.line(to: NSPoint(x: 42.8, y: 25.1))
+            needle.lineWidth = 5 * 18.0 / 66.0
+            needle.lineCapStyle = .round
+            needle.transform(using: transform)
+            needle.stroke()
+            let hub = NSBezierPath(ovalIn: NSRect(x: 27.5, y: 33.5, width: 11, height: 11))
+            hub.transform(using: transform)
+            hub.fill()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Meterkat"
+        return image
+    }
+
     static func width(of stacks: [IconStack], options: IconOptions) -> CGFloat {
         let stackWidth = barWidth + (options.showLogos ? logoSize + logoGap : 0)
         return CGFloat(stacks.count) * stackWidth + CGFloat(max(stacks.count - 1, 0)) * stackGap
