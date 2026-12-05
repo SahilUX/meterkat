@@ -6,6 +6,11 @@ options:
     macOS: "15.0"
     watchOS: "10.0"
   createIntermediateGroups: true
+packages:
+  # The Mac app's updater. Up to the next minor release (2.10.x).
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    minorVersion: 2.10.1
 settings:
   base:
     DEVELOPMENT_TEAM: 627Y9R25T5
@@ -181,6 +186,8 @@ targets:
       properties:
         CFBundleDisplayName: Meterkat
         CFBundleShortVersionString: $(MARKETING_VERSION)
+        # Sparkle compares this, not the marketing version (see CURRENT_PROJECT_VERSION below).
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.developer-tools
         # Clicking a widget opens meterkat://open.
         CFBundleURLTypes:
@@ -189,6 +196,12 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
+        # Sparkle 2 (Mac/Updates/). The appcast is a release asset, EdDSA-signed by
+        # scripts/release-mac.sh; the private key never leaves the release Mac's keychain.
+        SUFeedURL: https://github.com/SahilUX/meterkat/releases/latest/download/appcast.xml
+        SUPublicEDKey: ue5LVwUruc1/l9Sbg9R8HX1a8y5gYo97H9sqq1Ml2fc=
+        SUEnableAutomaticChecks: true
+        SUScheduledCheckInterval: 86400
     entitlements:
       path: Mac/Meterkat.entitlements
       properties:
@@ -196,12 +209,19 @@ targets:
         com.apple.security.application-groups: [627Y9R25T5.com.sahil.meterkat]
     dependencies:
       - target: MeterkatMacWidgets
+      - package: Sparkle
     settings:
       base:
         PRODUCT_NAME: Meterkat
         PRODUCT_BUNDLE_IDENTIFIER: com.sahil.meterkat.mac
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        MARKETING_VERSION: "2.6.3"
+        MARKETING_VERSION: "2.7.0"
+        # The build number Sparkle compares: major * 10000 + minor * 100 + patch
+        # of MARKETING_VERSION (2.6.3 -> 20603), so every release is higher than
+        # the last. Change both together, here and in MeterkatMacWidgets.
+        # SharedTests checks the rule (UpdateFlowTests). The iPhone and Watch
+        # keep the project-wide build number, which TestFlight owns.
+        CURRENT_PROJECT_VERSION: "20700"
         # Notarization needs the hardened runtime. No sandbox: the app reads
         # ~/.config/meterkat and drives launchctl.
         ENABLE_HARDENED_RUNTIME: YES
@@ -219,6 +239,7 @@ targets:
       properties:
         CFBundleDisplayName: Meterkat
         CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
         NSAppTransportSecurity:
@@ -233,7 +254,9 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sahil.meterkat.mac.widgets
-        MARKETING_VERSION: "2.6.3"
+        MARKETING_VERSION: "2.7.0"
+        # Same rule and value as MeterkatMac.
+        CURRENT_PROJECT_VERSION: "20700"
         ENABLE_HARDENED_RUNTIME: YES
   # Unit tests for the pure logic in Shared/. No host app: the Shared files
   # it needs are compiled straight into the bundle, so it runs on macOS
@@ -255,6 +278,7 @@ targets:
       - path: Shared/Brand.swift
       - path: Shared/UsageGraphText.swift
       - path: Shared/DesignMigration.swift
+      - path: Shared/UpdateFlow.swift
       # The fonts, so a test can check their PostScript names register.
       - path: Shared/Fonts
     settings:

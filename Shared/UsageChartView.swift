@@ -29,6 +29,12 @@ struct UsageChartView: View {
     var isCached = false
     /// Appended to the reset line when the data is stale or cached, e.g. "Cached · 12 min ago".
     var freshness: String? = nil
+    /// Hover or drag over the plot to read a past value. Off where a click on
+    /// the graph opens its detail instead.
+    var inspectable = true
+    /// The one-line outlook under the plot ("Runs out in ~2 hr"). Off where
+    /// the surrounding view says it in fuller words.
+    var showsOutlook = true
 
     @State private var selectedElapsed: Double?
     @Environment(\.brandContext) private var context
@@ -56,7 +62,7 @@ struct UsageChartView: View {
                     .foregroundStyle(Brand.inkSecondary)
             }
             if case .ready(let plot) = state {
-                outlookLabel(plot.projection)
+                if showsOutlook { outlookLabel(plot.projection) }
                 if !isCompact {
                     UsageGraphLegend()
                     Text(plot.projection?.basisDescription ?? "Not enough data for a forecast")
@@ -269,7 +275,7 @@ struct UsageChartView: View {
             }
         }
         .chartLegend(.hidden)
-        .chartXSelection(value: $selectedElapsed)
+        .modifier(InspectionModifier(isOn: inspectable, selection: $selectedElapsed))
         .overlay(alignment: .topLeading) {
             if let inspectedX, let inspectedValue {
                 inspectionLabel(time: plot.start.addingTimeInterval(inspectedX), value: inspectedValue)
@@ -308,9 +314,9 @@ struct UsageChartView: View {
     private func xAxisValues(_ plot: Plot) -> [Double] {
         let fraction = plot.nowX / plot.length
         var values: [Double] = []
-        if fraction > 0.24 { values.append(0) }
+        if fraction > 0.28 { values.append(0) }
         values.append(plot.nowX)
-        if fraction < 0.76 { values.append(plot.length) }
+        if fraction < 0.72 { values.append(plot.length) }
         return values
     }
 
@@ -473,6 +479,21 @@ private struct UsageChartDescriptor: AXChartDescriptorRepresentable {
         }
         return AXChartDescriptor(title: title, summary: summary, xAxis: xAxis, yAxis: yAxis,
                                  additionalAxes: [], series: data)
+    }
+}
+
+/// Adds hover and drag reading only when wanted, so a graph that opens its
+/// detail on click has no gesture competing for the click.
+private struct InspectionModifier: ViewModifier {
+    let isOn: Bool
+    @Binding var selection: Double?
+
+    func body(content: Content) -> some View {
+        if isOn {
+            content.chartXSelection(value: $selection)
+        } else {
+            content
+        }
     }
 }
 

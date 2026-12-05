@@ -18,8 +18,8 @@ android {
         applicationId = "com.sahil.meterkat.wear"
         minSdk = 30
         targetSdk = 35
-        versionCode = 10
-        versionName = "2.6.3"
+        versionCode = 11
+        versionName = "2.7.0"
     }
     signingConfigs {
         if (releaseStore != null) {

@@ -30,8 +30,9 @@ The lead's plan for building `docs/redesign-2026.md` in every client. Task TASK-
 5. **The update flow** (00459, Mac). Sahil chose Sparkle on 2026-12-05.
    - Sparkle 2 comes in through Swift Package Manager in `project.yml`.
    - The appcast is EdDSA-signed and hosted on GitHub Releases. `appcast.xml` is a release asset, and the feed URL is `releases/latest/download/appcast.xml`.
+   - `release.yml` creates every release as a pre-release, so `scripts/release-mac.sh` marks the newest Mac release as GitHub's latest (`gh release edit --prerelease=false --latest`) after uploading the DMG and appcast.
    - `scripts/release-mac.sh` signs the DMG with `sign_update` and writes the appcast. The private EdDSA key stays in the login keychain on the release Mac and goes in no file, task or PR. It needs a backup like the Android keystore.
-   - A custom `SPUUserDriver` in SwiftUI replaces Sparkle's stock dialog. It shows one message in plain words ("A new version of Meterkat is ready") with the release's first line as "What's new", plus one button: **Update**.
+   - A custom `SPUUserDriver` in SwiftUI replaces Sparkle's stock dialog. It shows one message in plain words ("A new version of Meterkat is ready") with the release's "What's new" sentence, plus one button: **Update**. That sentence is the required `--notes` text of `scripts/release-mac.sh`, never GitHub's generated release body.
    - After Sparkle installs the app and relaunches it, the new app updates the companion from its bundled copy straight away, in the same flow. The flow shows two steps (App, Companion) with progress.
    - If the companion step fails, the app update stays and only the companion step is retried.
    - A download failure leaves everything as it was.

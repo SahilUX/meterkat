@@ -12,6 +12,36 @@ enum IconStyle: String, CaseIterable, Identifiable {
     var label: String { self == .combined ? "Combined" : "Separate" }
 }
 
+/// The app's light or dark appearance, or the system's.
+enum AppTheme: String, CaseIterable, Identifiable {
+    case system
+    case light
+    case dark
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .system: return "System"
+        case .light: return "Light"
+        case .dark: return "Dark"
+        }
+    }
+
+    static var saved: AppTheme {
+        AppTheme(rawValue: UserDefaults.standard.string(forKey: Prefs.theme) ?? "") ?? .system
+    }
+
+    /// Sets every window's and the popover's appearance. Menu bar items keep the system's.
+    @MainActor
+    func apply() {
+        switch self {
+        case .system: NSApp.appearance = nil
+        case .light: NSApp.appearance = NSAppearance(named: .aqua)
+        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
 /// UserDefaults keys for the app's settings.
 enum Prefs {
     /// Where the app shows up. Settings keeps at least one of them on.
@@ -25,6 +55,10 @@ enum Prefs {
     static let colored = "menuBarColored"
     static let barMode = "barMode"
     static let panelStyle = "panelStyle"
+    /// The main window's sidebar section (`MainSection`).
+    static let mainSection = "mainSection"
+    /// System, light or dark (`AppTheme`).
+    static let theme = "appTheme"
     /// Comma-separated ids of providers left out of the menu bar, so
     /// providers added by a newer companion show up by default.
     static let hiddenProviders = "menuBarHiddenProviders"
@@ -44,6 +78,7 @@ enum Prefs {
             barMode: BarMode.used.rawValue,
             panelStyle: UsageStyle.graph.rawValue,
             hiddenProviders: "",
+            theme: AppTheme.system.rawValue,
         ])
         migrateLegacy()
         DesignMigration.migratePanelStyle(defaults: .standard, styleKey: panelStyle)

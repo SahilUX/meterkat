@@ -1,13 +1,15 @@
-// Meterkat for Mac: shows the local companion's usage snapshot in a window,
-// and as stacked bars in the menu bar with per-window bars or graphs in its
-// popover. Settings holds the menu bar options and the iPhone pairing QR code. The Xcode target MeterkatMac builds it
+// Meterkat for Mac: shows the local companion's usage snapshot in a window
+// and a menu bar popover, with every provider's windows as graphs, and live
+// readouts in the menu bar. Settings holds the connection, providers,
+// appearance and platform options. The Xcode target MeterkatMac builds it
 // from Mac/ and Shared/.
 
 import AppKit
 import SwiftUI
 
-/// Handles the `--render-icon`, `--render-panel`, `--render-window`, `--render-graphs` and `--render-machines`
-/// preview modes (see RenderPreviews.swift) before starting the app.
+/// Handles the `--render-icon`, `--render-panel`, `--render-window`, `--render-graphs`, `--render-setup`,
+/// `--render-settings`, `--render-about` and `--render-machines` preview modes (see RenderPreviews.swift)
+/// before starting the app.
 /// `--background` (the login item) starts without opening the window.
 @main
 @MainActor
@@ -23,23 +25,33 @@ enum Launcher {
         if let path = value(after: "--render-icon") {
             IconPreview.run(path: path, scale: scale)
         }
+        let dark = arguments.contains("--dark")
+        let demo = arguments.contains("--demo")
         if let path = value(after: "--render-panel") {
-            PanelPreview.run(path: path, scale: scale, graph: arguments.contains("--graph"),
-                             dark: arguments.contains("--dark"), expand: value(after: "--expand"))
+            PanelPreview.run(path: path, scale: scale, dark: dark, demo: demo, expand: value(after: "--expand"))
         }
         if let path = value(after: "--render-window") {
-            PanelPreview.run(path: path, scale: scale, graph: arguments.contains("--graph"),
-                             dark: arguments.contains("--dark"), expand: value(after: "--expand"), window: true)
+            PanelPreview.run(path: path, scale: scale, dark: dark, demo: demo, expand: value(after: "--expand"),
+                             window: true, section: value(after: "--section"), costs: value(after: "--costs"))
+        }
+        if let path = value(after: "--render-settings") {
+            SettingsPreview.run(path: path, tab: value(after: "--tab"), scale: scale, dark: dark, demo: demo)
+        }
+        if let path = value(after: "--render-about") {
+            AboutPreview.run(path: path, scale: scale, dark: dark)
         }
         if let path = value(after: "--render-graphs") {
             GraphGalleryPreview.run(path: path, scale: scale, dark: arguments.contains("--dark"))
         }
         if let path = value(after: "--render-setup") {
-            SetupPreview.run(path: path, step: value(after: path) ?? "welcome", scale: scale)
+            SetupPreview.run(path: path, step: value(after: path) ?? "welcome", scale: scale, dark: dark)
+        }
+        if let path = value(after: "--render-updates") {
+            UpdatesPreview.run(path: path, state: value(after: "--state") ?? "available", scale: scale,
+                               dark: arguments.contains("--dark"))
         }
         if let path = value(after: "--render-machines") {
-            MachinesPreview.run(path: path, machine: value(after: "--machine"), scale: scale,
-                                dark: arguments.contains("--dark"))
+            MachinesPreview.run(path: path, machine: value(after: "--machine"), scale: scale, dark: dark)
         }
         AppDelegate.launchedInBackground = arguments.contains("--background")
         MeterkatMacApp.main()
@@ -48,9 +60,13 @@ enum Launcher {
 
 struct MeterkatMacApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var model = CompanionModel()
+    @StateObject private var model: CompanionModel
     @StateObject private var machines = MachinesModel()
+    /// Sparkle and the background helper step (Mac/Updates/). Never created
+    /// by the --render-* previews, which exit before the app starts.
+    @StateObject private var updates: UpdateController
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @AppStorage(Prefs.showInMenuBar) private var showInMenuBar = true
     @AppStorage(Prefs.showInDock) private var showInDock = true
     @AppStorage(Prefs.iconStyle) private var iconStyle = IconStyle.combined
@@ -58,37 +74,70 @@ struct MeterkatMacApp: App {
     @AppStorage(Prefs.colored) private var colored = false
     @AppStorage(Prefs.barMode) private var barMode = BarMode.used
     @AppStorage(Prefs.hiddenProviders) private var hiddenProviders = ""
+    @AppStorage(Prefs.theme) private var theme = AppTheme.system
+
+    init() {
+        let model = CompanionModel()
+        _model = StateObject(wrappedValue: model)
+        _updates = StateObject(wrappedValue: UpdateController(model: model))
+    }
 
     var body: some Scene {
         // Lets the app delegate open the window when the app is launched
         // again while it's running (Spotlight, Raycast, Finder, `open -a`).
         let _ = AppDelegate.registerMainWindowOpener { [openWindow] in openWindow(id: MainWindow.id) }
         Window("Meterkat", id: MainWindow.id) {
-            DashboardView().environmentObject(model)
+            DashboardView().environmentObject(model).environmentObject(machines).environmentObject(updates)
         }
-        .defaultSize(width: 760, height: 680)
+        .defaultSize(width: 1040, height: 760)
         // Opening the app shows the window (and setup, until it's done); a
         // login launch (`--background`) stays in the menu bar and Dock.
         .defaultLaunchBehavior(AppDelegate.launchedInBackground ? .suppressed : .presented)
         // Restoring an open window would override the login launch's .suppressed.
         .restorationBehavior(.disabled)
         .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("About Meterkat") {
+                    AppDelegate.present { openWindow(id: AboutWindow.id) }
+                }
+                Button("Check for Updates…") {
+                    // Settings opens on Platform, where the Updates section is
+                    // (the key SettingsView's tab @AppStorage reads).
+                    UserDefaults.standard.set(SettingsTab.platform.rawValue, forKey: "settingsTab")
+                    AppDelegate.present { openSettings() }
+                    updates.checkNow()
+                }
+                .disabled(!updates.canCheckForUpdates)
+            }
             CommandGroup(before: .toolbar) {
-                Button("Refresh") { Task { await model.refresh() } }
+                Button("Refresh") { Task { await model.refresh(force: true) } }
                     .keyboardShortcut("r")
                 Divider()
             }
         }
         .onChange(of: showInDock) { AppDelegate.applyActivationPolicy() }
+        .onChange(of: theme) { theme.apply() }
+
+        Window("About Meterkat", id: AboutWindow.id) {
+            AboutView()
+                .padding(.horizontal, 8)
+                .padding(.vertical, 8)
+                .frame(width: 400, height: 600)
+                .background(Brand.ground)
+                .brandContext(.macWindow)
+        }
+        .windowResizability(.contentSize)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
 
         Settings {
-            SettingsView().environmentObject(model).environmentObject(machines)
+            SettingsView().environmentObject(model).environmentObject(machines).environmentObject(updates)
         }
 
         // Every provider when Combined, the first one when Separate, or a
         // placeholder when there's nothing to show.
         MenuBarExtra(isInserted: mainItemInserted) {
-            PanelView().environmentObject(model)
+            PanelView().environmentObject(model).environmentObject(updates)
         } label: {
             label(for: mainStacks)
         }
@@ -160,7 +209,7 @@ struct MeterkatMacApp: App {
             }
         )
         return MenuBarExtra(isInserted: isInserted) {
-            PanelView().environmentObject(model)
+            PanelView().environmentObject(model).environmentObject(updates)
         } label: {
             label(for: stacks.filter { $0.providerID == id })
         }
@@ -335,6 +384,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // forward; the login launch stays in the menu bar.
         let regular = Self.showInDock || !Self.launchedInBackground
         NSApp.setActivationPolicy(regular ? .regular : .accessory)
+        AppTheme.saved.apply()
         NotificationCenter.default.addObserver(
             self, selector: #selector(windowWillClose(_:)),
             name: NSWindow.willCloseNotification, object: nil

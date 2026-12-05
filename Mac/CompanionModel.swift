@@ -109,11 +109,11 @@ final class CompanionModel: ObservableObject {
     @Published private(set) var qrCode: NSImage?
     @Published private(set) var isRefreshing = false
     @Published private(set) var startMessage: String?
-    /// Samples per window, keyed by `historyKey`; empty until graphs are
-    /// wanted, or when the companion doesn't record history.
+    /// Samples per window, keyed by `historyKey`; empty when the companion
+    /// doesn't record history.
     @Published private(set) var history: [String: [UsageSample]] = [:]
-    /// Rows whose graph is open in Bars mode, keyed by `historyKey`.
-    @Published private(set) var expandedRows: Set<String> = []
+    /// The companion's own forecast per window, keyed by `historyKey`.
+    @Published private(set) var predictions: [String: UsagePredictionData] = [:]
     private var historyFetchedAt: Date?
     private var isLoadingHistory = false
 
@@ -167,13 +167,19 @@ final class CompanionModel: ObservableObject {
         history[Self.historyKey(provider: provider, window: window)] ?? []
     }
 
-    /// Every window is a graph now, so history is always wanted.
-    var wantsHistory: Bool { true }
-
-    func toggleExpanded(_ key: String) {
-        if expandedRows.remove(key) == nil { expandedRows.insert(key) }
-        Task { await loadHistoryIfStale() }
+    func prediction(provider: String, window: String) -> UsagePredictionData? {
+        predictions[Self.historyKey(provider: provider, window: window)]
     }
+
+    /// The forecast the app shows for a window: the companion's, or one
+    /// worked out from the recorded samples.
+    func projection(provider: String, window: UsageWindow, now: Date) -> UsageProjection? {
+        UsageProjection.resolve(window: window, samples: samples(provider: provider, window: window.id),
+                                data: prediction(provider: provider, window: window.id), now: now)
+    }
+
+    /// Every window is a graph since the 2026 redesign, so history is always wanted.
+    var wantsHistory: Bool { true }
 
     /// Fetches history when a graph appears, unless the last fetch is recent.
     func loadHistoryIfStale() async {
@@ -252,15 +258,11 @@ final class CompanionModel: ObservableObject {
             switch code {
             case 200:
                 let decoded = try JSONDecoder.usage.decode(UsageHistory.self, from: data)
-                var byWindow: [String: [UsageSample]] = [:]
-                for series in decoded.series {
-                    byWindow[Self.historyKey(provider: series.provider, window: series.window)] =
-                        series.samples.sorted { $0.date < $1.date }
-                }
-                history = byWindow
+                apply(decoded)
                 historyFetchedAt = .now
             case 404:
                 history = [:]
+                predictions = [:]
                 historyFetchedAt = .now
             default:
                 break
@@ -268,6 +270,31 @@ final class CompanionModel: ObservableObject {
         } catch {
             // Keep what we had; the next poll retries.
         }
+    }
+
+    /// The local companion names each series by provider id ("claude").
+    /// `DemoData` names them by account ("claude|sample.user@…"), so only the
+    /// part before "|" is kept.
+    private func apply(_ decoded: UsageHistory) {
+        var byWindow: [String: [UsageSample]] = [:]
+        var forecasts: [String: UsagePredictionData] = [:]
+        for series in decoded.series {
+            let provider = series.provider.split(separator: "|").first.map(String.init) ?? series.provider
+            let key = Self.historyKey(provider: provider, window: series.window)
+            byWindow[key] = series.samples.sorted { $0.date < $1.date }
+            if let prediction = series.prediction { forecasts[key] = prediction }
+        }
+        history = byWindow
+        predictions = forecasts
+    }
+
+    /// Fills the model with `DemoData`'s made-up snapshot and history, for
+    /// the render previews (`--demo`). Never used by the running app.
+    func loadSample(now: Date) {
+        snapshot = DemoData.snapshot(now: now)
+        apply(DemoData.history(now: now))
+        lastUpdated = now
+        state = .online
     }
 
     private func loadPairing(_ settings: CompanionSettings) async {

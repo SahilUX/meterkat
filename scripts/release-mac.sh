@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Build the checked-out release tag with existing keychain credentials and upload it.
+# --notes is one plain sentence for the app's "What's new" (GitHub's generated
+# release body is PR titles and links, so it's never used).
 set -euo pipefail
-[[ $# == 1 && $1 == v* ]] || { echo "usage: $0 vX.Y.Z" >&2; exit 2; }
+[[ $# == 3 && $1 == v* && $2 == --notes && -n ${3//[[:space:]]/} ]] || {
+    echo "usage: $0 vX.Y.Z --notes \"One plain sentence on what's new.\"" >&2; exit 2;
+}
 cd "$(dirname "$0")/.."
 tag=$1
 [[ $(git rev-parse HEAD) == $(git rev-parse "$tag^{commit}") ]] || {
@@ -11,5 +15,36 @@ tag=$1
     echo "Commit or discard tracked changes before building." >&2; exit 1;
 }
 gh release view "$tag" --repo SahilUX/meterkat >/dev/null
+sparkle_bin=${SPARKLE_BIN:-"$HOME/.config/meterkat/sparkle/bin"}
+[[ -x "$sparkle_bin/generate_appcast" ]] || { echo "Sparkle generate_appcast not found in $sparkle_bin" >&2; exit 1; }
+notes=$3
 Mac/build.sh --notarize
-gh release upload "$tag" build/mac/Meterkat.dmg --repo SahilUX/meterkat
+feed_dir=$(mktemp -d "${TMPDIR:-/tmp}/meterkat-appcast.XXXXXXXX")
+trap 'rm -r "$feed_dir"' EXIT
+cp build/mac/Meterkat.dmg "$feed_dir/Meterkat.dmg"
+# The appcast carries only the --notes text, as one plain paragraph.
+printf '%s\n' "$notes" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//' > "$feed_dir/Meterkat.md"
+"$sparkle_bin/generate_appcast" --account meterkat --embed-release-notes \
+    --download-url-prefix "https://github.com/SahilUX/meterkat/releases/download/$tag/" "$feed_dir"
+cp "$feed_dir/appcast.xml" build/mac/appcast.xml
+gh release upload "$tag" build/mac/Meterkat.dmg build/mac/appcast.xml --clobber --repo SahilUX/meterkat
+# release.yml creates every release as a pre-release, which releases/latest
+# skips; the Mac feed (SUFeedURL, releases/latest/download/appcast.xml)
+# needs this release to be GitHub's latest.
+# A re-run for an older tag must not move "latest" (and the feed) backwards.
+# Fail closed: only a confirmed "no latest release" (404) counts as none.
+if ! latest=$(gh api repos/SahilUX/meterkat/releases/latest --jq .tag_name 2>"$feed_dir/latest.err"); then
+    if grep -q "HTTP 404" "$feed_dir/latest.err"; then
+        latest=""
+    else
+        cat "$feed_dir/latest.err" >&2
+        echo "Couldn't read the latest release; $tag is uploaded but not marked latest. Rerun or mark it by hand." >&2
+        exit 1
+    fi
+fi
+if [[ -n $latest && $latest != "$tag" && $(printf '%s\n%s\n' "${latest#v}" "${tag#v}" | sort -V | tail -1) == "${latest#v}" ]]; then
+    gh release edit "$tag" --repo SahilUX/meterkat --prerelease=false --latest=false
+    echo "Left $latest as the latest release; $tag is older." >&2
+else
+    gh release edit "$tag" --repo SahilUX/meterkat --prerelease=false --latest
+fi
