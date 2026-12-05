@@ -20,12 +20,20 @@ sparkle_bin=${SPARKLE_BIN:-"$HOME/.config/meterkat/sparkle/bin"}
 notes=$3
 Mac/build.sh --notarize
 feed_dir=$(mktemp -d "${TMPDIR:-/tmp}/meterkat-appcast.XXXXXXXX")
-trap 'rm -r "$feed_dir"' EXIT
+key_dir=$(mktemp -d "${TMPDIR:-/tmp}/meterkat-key.XXXXXXXX")
+chmod 700 "$key_dir"
+trap 'rm -r "$feed_dir" "$key_dir"' EXIT
 cp build/mac/Meterkat.dmg "$feed_dir/Meterkat.dmg"
 # The appcast carries only the --notes text, as one plain paragraph.
 printf '%s\n' "$notes" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//' > "$feed_dir/Meterkat.md"
-"$sparkle_bin/generate_appcast" --account meterkat --embed-release-notes \
-    --download-url-prefix "https://github.com/SahilUX/meterkat/releases/download/$tag/" "$feed_dir"
+# generate_appcast can't read the keychain while the screen is locked (it
+# waits on an access prompt nobody can answer); generate_keys can, so it
+# exports the key to a private file that is fed on stdin and removed.
+"$sparkle_bin/generate_keys" --account meterkat -x "$key_dir/key" >/dev/null
+chmod 600 "$key_dir/key"
+"$sparkle_bin/generate_appcast" --ed-key-file - --embed-release-notes \
+    --download-url-prefix "https://github.com/SahilUX/meterkat/releases/download/$tag/" "$feed_dir" < "$key_dir/key"
+rm "$key_dir/key"
 cp "$feed_dir/appcast.xml" build/mac/appcast.xml
 gh release upload "$tag" build/mac/Meterkat.dmg build/mac/appcast.xml --clobber --repo SahilUX/meterkat
 # release.yml creates every release as a pre-release, which releases/latest
