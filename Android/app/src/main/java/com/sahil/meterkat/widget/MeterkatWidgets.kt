@@ -29,6 +29,10 @@ import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.updateAll
 import androidx.glance.background
+import androidx.glance.layout.Box
+import androidx.glance.layout.size
+import androidx.glance.semantics.contentDescription
+import androidx.glance.semantics.semantics
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
@@ -254,13 +258,13 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
                     when {
                         state.clients.isEmpty() -> "Open Meterkat to pair a client."
                         requiresAccount && account == null -> "Choose an account in widget settings."
+                        kind == WidgetKind.SINGLE -> "This limit is unavailable. Edit this widget to choose another."
                         else -> "No limits available. Open Meterkat to check your accounts."
                     },
                     GlanceModifier.defaultWeight().clickable(actionStartActivity(destination(context))),
                     style = TextStyle(color = ink, fontSize = 14.sp),
                 )
-                Text("↻", GlanceModifier.padding(start = 4.dp).clickable(actionRunCallback<RefreshWidgetAction>()),
-                    style = TextStyle(color = ink, fontSize = 14.sp))
+                RefreshButton(ink)
             }
         } else {
             val (provider, window) = limits.first()
@@ -270,8 +274,7 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
                 Text(widgetLimitLabel(provider.name, window.label),
                     GlanceModifier.defaultWeight().clickable(actionStartActivity(destination(context, provider.identityKey, window.id))),
                     style = TextStyle(color = ink, fontSize = 12.sp), maxLines = 1)
-                Text("↻", GlanceModifier.padding(start = 4.dp).clickable(actionRunCallback<RefreshWidgetAction>()),
-                    style = TextStyle(color = ink, fontSize = 14.sp), maxLines = 1)
+                RefreshButton(ink)
             }
             Row(GlanceModifier.fillMaxWidth().clickable(actionStartActivity(destination(context, provider.identityKey, window.id))),
                 verticalAlignment = Alignment.Bottom) {
@@ -282,7 +285,7 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
             }
             // Reserve space for the primary value, reset, and compact rows.
             val padding = if (size.height < 120.dp) 16 else 24
-            val primaryHeight = if (compact) 52 else if (primarySize == 36) 65 else 74
+            val primaryHeight = if (compact) 86 else if (primarySize == 36) 99 else 108
             val available = (size.height.value - padding - primaryHeight).coerceAtLeast(0f)
             val hasOtherLimits = kind != WidgetKind.SINGLE && limits.size > 1
             val showReset = available >= if (hasOtherLimits) 34 else 16
@@ -300,6 +303,17 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
             if (available - (if (showReset) 16 else 0) - rows.coerceAtMost(limits.size - 1) * 18 >= 18)
                 Text(freshness(state, providers, now), style = TextStyle(color = sub, fontSize = 12.sp), maxLines = 1)
         }
+    }
+}
+
+@Composable
+private fun RefreshButton(ink: androidx.glance.unit.ColorProvider) {
+    Box(
+        GlanceModifier.size(48.dp).clickable(actionRunCallback<RefreshWidgetAction>())
+            .semantics { contentDescription = "Refresh usage" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("↻", style = TextStyle(color = ink, fontSize = 14.sp), maxLines = 1)
     }
 }
 

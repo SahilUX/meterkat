@@ -7,17 +7,24 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.sahil.meterkat.MeterkatApplication
 import com.sahil.meterkat.ui.MeterkatTheme
+import com.sahil.meterkat.ui.meterkat
 import java.time.Instant
 import kotlinx.coroutines.launch
 
@@ -122,17 +129,15 @@ class WidgetConfigurationActivity : ComponentActivity() {
                                         Text(
                                             "The saved account is unavailable. Select an account below."
                                         )
-                                    providers.forEach { provider ->
-                                        OutlinedButton(
-                                            onClick = {
+                                    Column(Modifier.selectableGroup()) {
+                                        providers.forEach { provider ->
+                                            SelectionRow(
+                                                "${provider.name} · ${provider.account ?: "Unknown account"}",
+                                                provider.identityKey == accountId,
+                                            ) {
                                                 accountId = provider.identityKey
                                                 windowId = null
-                                            },
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
-                                            Text(
-                                                "${if (provider.identityKey == accountId) "✓ " else ""}${provider.name} · ${provider.account ?: "Unknown account"}"
-                                            )
+                                            }
                                         }
                                     }
                                 }
@@ -143,44 +148,37 @@ class WidgetConfigurationActivity : ComponentActivity() {
                                     }
                                 if (kind == WidgetKind.SINGLE) {
                                     Text("Limit", style = MaterialTheme.typography.titleMedium)
-                                    windows.forEach { window ->
-                                        OutlinedButton(
-                                            onClick = { windowId = window.id },
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
-                                            Text(
-                                                "${if (window.id == windowId) "✓ " else ""}${window.label}"
-                                            )
+                                    Column(Modifier.selectableGroup()) {
+                                        windows.forEach { window ->
+                                            SelectionRow(window.label, window.id == windowId) { windowId = window.id }
                                         }
                                     }
                                 }
                                 Text("Preview", style = MaterialTheme.typography.titleMedium)
-                                Surface(Modifier.fillMaxWidth()) {
-                                    Column(Modifier.padding(16.dp)) {
-                                        val preview =
-                                            if (requiresAccount) listOfNotNull(selected) else providers
-                                        preview.take(3).forEach { provider ->
-                                            val window =
-                                                provider.windows.find { it.id == windowId }
-                                                    ?: if (kind != WidgetKind.SINGLE)
-                                                        provider.windows.firstOrNull()
-                                                    else null
-                                            window?.let {
-                                                val used = it.effectivePercent(Instant.now())
-                                                Text("${provider.name} · ${it.label}")
-                                                Text(
-                                                    "${(if (data.preferences.remaining) 100 - used else used).toInt()}% ${if (data.preferences.remaining) "left" else "used"}",
-                                                    style = MaterialTheme.typography.headlineSmall,
-                                                )
-                                                Text(com.sahil.meterkat.ui.resetText(it, Instant.now()),
-                                                    style = MaterialTheme.typography.bodySmall)
-                                            }
+                                Column(Modifier.fillMaxWidth()) {
+                                    val preview =
+                                        if (requiresAccount) listOfNotNull(selected) else providers
+                                    preview.take(3).forEach { provider ->
+                                        val window =
+                                            provider.windows.find { it.id == windowId }
+                                                ?: if (kind != WidgetKind.SINGLE)
+                                                    provider.windows.firstOrNull()
+                                                else null
+                                        window?.let {
+                                            val used = it.effectivePercent(Instant.now())
+                                            Text("${provider.name} · ${it.label}")
+                                            Text(
+                                                "${(if (data.preferences.remaining) 100 - used else used).toInt()}% ${if (data.preferences.remaining) "left" else "used"}",
+                                                style = MaterialTheme.typography.headlineSmall,
+                                            )
+                                            Text(com.sahil.meterkat.ui.resetText(it, Instant.now()),
+                                                style = MaterialTheme.typography.bodySmall)
                                         }
-                                        Text(
-                                            "Layout adapts to the widget size. Cached usage can be delayed.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                        )
                                     }
+                                    Text(
+                                        "Layout adapts to the widget size. Cached usage can be delayed.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
                                 }
                                 val valid =
                                     providers.isNotEmpty() &&
@@ -233,5 +231,17 @@ class WidgetConfigurationActivity : ComponentActivity() {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SelectionRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f), color = MaterialTheme.meterkat.ink)
+        if (selected) Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.meterkat.ink)
     }
 }

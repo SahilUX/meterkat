@@ -149,8 +149,9 @@ private fun WatchApp(providers: List<WatchProvider>, updated: String, attached: 
         }
         composable("provider/{index}") { entry ->
             val provider = entry.arguments?.getString("index")?.toIntOrNull()?.let { providers.getOrNull(it) }
-            WearList {
-                provider?.let { p ->
+            LaunchedEffect(provider) { if (provider == null) nav.popBackStack() }
+            if (provider != null) WearList {
+                provider.let { p ->
                     item { Text(p.name, style = MaterialTheme.typography.title1) }
                     items(p.windows.sortedBy { windowRank(it.id) }) { window -> LimitValue(p, window, true) }
                     if (p.windows.isEmpty()) item { Text("No limits reported", color = Sub) }

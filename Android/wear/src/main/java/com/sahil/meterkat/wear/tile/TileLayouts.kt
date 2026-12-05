@@ -71,8 +71,8 @@ object TileLayouts {
 
     private fun rows(model: TileModel, now: Instant, screenWidthDp: Float): LayoutElement {
         val row = model.rows.first()
-        val reset = row.resetAt?.let { "Resets in ${WatchUsageLogic.countdown(Duration.between(now, it).seconds)}" }
-            ?: "Reset time unavailable"
+        val reset = row.resetAt?.let { resetText(it, now) }
+            ?: text("Reset time unavailable", 14f, Sub)
         return Column.Builder()
             .setWidth(dp((screenWidthDp * .76f).coerceIn(120f, 210f)))
             .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
@@ -81,9 +81,27 @@ object TileLayouts {
             .addContent(text("${row.percent}%", 36f, Ink, bold = true))
             .addContent(text("used", 14f, Sub))
             .addContent(spacer(8f))
-            .addContent(text(reset, 14f, Sub))
+            .addContent(reset)
             .addContent(text("${if (model.stale) "Cached" else "Updated"} · ${model.updatedAgo}", 12f, Sub))
             .build()
+    }
+
+    private fun resetText(resetAt: Instant, now: Instant): LayoutElement {
+        val seconds = Duration.between(now, resetAt).seconds
+        val fallback = "Resets in ${WatchUsageLogic.countdown(seconds)}"
+        val minutes = DynamicBuilders.DynamicInstant.platformTimeWithSecondsPrecision()
+            .durationUntil(DynamicBuilders.DynamicInstant.withSecondsPrecision(resetAt)).toIntMinutes()
+        fun num(value: DynamicBuilders.DynamicInt32) = value.format()
+        fun lit(value: String) = DynamicBuilders.DynamicString.constant(value)
+        val dynamic = when {
+            seconds / 60 >= 1_440 -> lit("Resets in ").concat(num(minutes.div(1_440))).concat(lit("d ")).concat(num(minutes.rem(1_440).div(60))).concat(lit("h"))
+            seconds / 60 >= 60 -> lit("Resets in ").concat(num(minutes.div(60))).concat(lit("h ")).concat(num(minutes.rem(60))).concat(lit("m"))
+            else -> lit("Resets in ").concat(num(minutes)).concat(lit("m"))
+        }
+        return Text.Builder().setText(StringProp.Builder(fallback).setDynamicValue(dynamic).build())
+            .setMaxLines(1).setMultilineAlignment(LayoutElementBuilders.TEXT_ALIGN_CENTER)
+            .setLayoutConstraintsForDynamicText(StringLayoutConstraint.Builder("Resets in 00d 00h").build())
+            .setFontStyle(font(14f, Sub)).build()
     }
 
     private fun spacer(size: Float): LayoutElement = Spacer.Builder().setHeight(dp(size)).build()

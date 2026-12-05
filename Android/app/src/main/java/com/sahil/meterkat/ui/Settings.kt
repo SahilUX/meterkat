@@ -298,8 +298,8 @@ fun ClientsScreen(
     openDevices: (String) -> Unit,
     getOwnerAccess: (String) -> Unit,
 ) {
-    var deleting by remember { mutableStateOf<ClientRecord?>(null) }
-    var renaming by remember { mutableStateOf<ClientRecord?>(null) }
+    var deleting by rememberSaveable { mutableStateOf<String?>(null) }
+    var renaming by rememberSaveable { mutableStateOf<String?>(null) }
     val colors = MaterialTheme.meterkat
     Column(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -333,10 +333,10 @@ fun ClientsScreen(
                         Column(Modifier.offset(x = (-12).dp)) {
                             if (c.isOwner) PlainAction("Devices", { openDevices(c.id) })
                             else if (!c.authRejected) PlainAction("Get owner access", { getOwnerAccess(c.id) })
-                            PlainAction("Rename", { renaming = c })
+                            PlainAction("Rename", { renaming = c.id })
                             if (index != 0) PlainAction("Set as default", { makeDefault(c.id) })
                             PlainAction("Replace pairing", { replace(c.id) })
-                            PlainAction("Remove", { deleting = c })
+                            PlainAction("Remove", { deleting = c.id })
                         }
                     }
                 }
@@ -346,7 +346,7 @@ fun ClientsScreen(
             PrimaryButton("Add client", add)
         }
     }
-    deleting?.let { c ->
+    state.clients.find { it.id == deleting }?.let { c ->
         MeterkatDialog(
             title = "Remove ${c.name}?",
             onDismiss = { deleting = null },
@@ -359,7 +359,7 @@ fun ClientsScreen(
             Text("Its pairing and saved usage will be removed from this phone.")
         }
     }
-    renaming?.let { c ->
+    state.clients.find { it.id == renaming }?.let { c ->
         var name by rememberSaveable(c.id) { mutableStateOf(c.name) }
         MeterkatDialog(
             title = "Rename client",

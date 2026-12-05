@@ -61,17 +61,19 @@ class UsageComplicationService : SuspendingComplicationDataSourceService() {
                 if (model.stale) ", out of date" else "",
         ).build()
         val icon = MonochromaticImage.Builder(Icon.createWithResource(this, providerIcon(model.providerId))).build()
+        val title = if (model.stale) "old" else model.limitTitle.take(7)
         return when (type) {
             ComplicationType.RANGED_VALUE ->
                 RangedValueComplicationData.Builder(model.percent.toFloat(), 0f, 100f, description)
                     .setText(PlainComplicationText.Builder(model.percentText).build())
-                    .setTitle(PlainComplicationText.Builder("${model.providerName} ${model.limitTitle}").build())
+                    .setTitle(PlainComplicationText.Builder(title).build())
                     .setTapAction(tap())
                     .build()
             ComplicationType.SHORT_TEXT ->
-                // A face shows the icon or the title, not both: old data gets the "old" title.
+                // Omit the icon for stale data so faces that prefer it can show the old title.
                 ShortTextComplicationData.Builder(PlainComplicationText.Builder(model.percentText).build(), description)
-                    .setTitle(PlainComplicationText.Builder("${model.providerName} ${model.limitTitle}").build())
+                    .apply { if (!model.stale) setMonochromaticImage(icon) }
+                    .setTitle(PlainComplicationText.Builder(title).build())
                     .setTapAction(tap())
                     .build()
             ComplicationType.LONG_TEXT -> {
