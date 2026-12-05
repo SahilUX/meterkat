@@ -3,7 +3,10 @@ import WidgetKit
 
 // Widget layouts as plain views: everything they draw comes in through their
 // properties, so the widget extension and the app's DEBUG widget gallery
-// render exactly the same thing.
+// render exactly the same thing. `docs/design-system.md` is the spec: ink on
+// white or #111111, the leading value in Archivo, no bars and no boxes.
+// In accented, vibrant and tinted modes the system's own colours replace the
+// brand ones, so the system's tint reads on every wallpaper.
 
 // MARK: - Family
 
@@ -57,90 +60,188 @@ extension View {
     func widgetDynamicTypeLimit() -> some View {
         dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
+
+    /// Primary text: `ink` in full colour, the system's primary style in
+    /// accented, vibrant and tinted modes.
+    func widgetInk() -> some View { modifier(WidgetTone(tone: .ink)) }
+
+    /// Secondary text: `inkSecondary` in full colour, the system's secondary style otherwise.
+    func widgetSecondary() -> some View { modifier(WidgetTone(tone: .secondary)) }
+}
+
+private struct WidgetTone: ViewModifier {
+    enum Tone { case ink, secondary }
+
+    let tone: Tone
+    @Environment(\.widgetRenderingMode) private var renderingMode
+
+    private var style: AnyShapeStyle {
+        if renderingMode == .fullColor {
+            return AnyShapeStyle(tone == .ink ? Brand.ink : Brand.inkSecondary)
+        }
+        return AnyShapeStyle(tone == .ink ? HierarchicalShapeStyle.primary : HierarchicalShapeStyle.secondary)
+    }
+
+    func body(content: Content) -> some View {
+        content.foregroundStyle(style)
+    }
 }
 
 // MARK: - Building blocks
 
-struct WidgetStaleBadge: View {
+/// The leading value: Archivo display face with a small "used" / "left" on
+/// the same baseline. Never wraps.
+struct WidgetValue: View {
+    let text: String
+    let suffix: String?
+    var prominent = false
+
     var body: some View {
-        Text("Cached")
-            .font(.system(size: 9, weight: .semibold))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 4)
-            .padding(.vertical, 1)
-            .background(Capsule().fill(Color.secondary.opacity(0.15)))
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text(text)
+                .brandFont(.number, prominent: prominent)
+                .widgetInk()
+                .widgetAccentable()
+            if let suffix {
+                Text(suffix)
+                    .brandFont(.meta)
+                    .widgetSecondary()
+            }
+        }
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
     }
 }
 
-/// Ring version of `PaceBar`: the arc is the fill in the chosen mode and a
-/// tick across the ring marks the elapsed (or remaining) share of time.
-struct WidgetRing: View {
-    let window: UsageWindow
-    let mode: BarMode
-    let date: Date
-    var lineWidth: CGFloat = 8
+/// A small amber dot: the leading provider's marker. Never carries meaning
+/// alone; its row says which provider it is.
+struct WidgetAmberDot: View {
+    @Environment(\.widgetRenderingMode) private var renderingMode
 
     var body: some View {
-        let values = window.barValues(mode: mode, at: date)
-        ZStack {
-            Circle()
-                .stroke(Color.secondary.opacity(0.2), lineWidth: lineWidth)
-            Circle()
-                .trim(from: 0, to: CGFloat(min(max(values.fill, 0), 100) / 100))
-                .stroke(UsageFormat.tint(for: window.effectivePercent(at: date)),
-                        style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-            if let marker = values.marker {
-                Circle()
-                    .trim(from: CGFloat(max(marker - 0.006, 0)), to: CGFloat(min(marker + 0.006, 1)))
-                    .stroke(Color.primary, lineWidth: lineWidth + 4)
-                    .rotationEffect(.degrees(-90))
+        Circle()
+            .fill(renderingMode == .fullColor ? AnyShapeStyle(Brand.amber) : AnyShapeStyle(HierarchicalShapeStyle.primary))
+            .frame(width: 7, height: 7)
+            .widgetAccentable()
+            .accessibilityHidden(true)
+    }
+}
+
+/// Provider logo and name on one line; the optional second line names the window.
+private struct WidgetTitle: View {
+    let providerID: ProviderID
+    let name: String
+    var windowName: String?
+    var isLeading = false
+    var hidden = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 5) {
+                ProviderLogo(providerID: providerID.rawValue)
+                    .frame(width: 14, height: 14)
+                    .widgetInk()
+                    .accessibilityHidden(true)
+                Text(name)
+                    .brandFont(.label)
+                    .widgetInk()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                if isLeading { WidgetAmberDot() }
+                Spacer(minLength: 2)
+                WidgetMoreBadge(count: hidden)
+            }
+            if let windowName {
+                Text(windowName)
+                    .brandFont(.meta)
+                    .widgetSecondary()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
         }
     }
 }
 
-/// `PaceBar` for vibrant Lock Screen rendering: primary (white) fill and
-/// marker, no provider tint, and a track that stays visible on any wallpaper.
-struct WidgetLockScreenBar: View {
+/// One compact line for a window: its short name, the reset countdown and the value.
+private struct WidgetWindowRow: View {
     let window: UsageWindow
     let mode: BarMode
     let date: Date
-    var height: CGFloat = 5
+    var showsCountdown = true
+    var prefix = ""
+    var dense = false
 
     var body: some View {
-        PaceBar(window: window, mode: mode, tint: .primary, at: date, height: height, style: .thin)
-            // PaceBar's own track is 22% of the tint; this lifts it past 30%.
-            .background(Capsule().fill(Color.primary.opacity(0.12)).frame(height: height))
-            .widgetAccentable()
+        // The countdown goes first when the row runs out of width, so the value stays readable.
+        ViewThatFits(in: .horizontal) {
+            if showsCountdown, window.resetsAt != nil {
+                line(countdown: true)
+            }
+            line(countdown: false)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(WidgetText.windowName(window, providerID: nil))
+        .accessibilityValue(UsageGraphText.spokenValue(usedPercent: window.reportedPercent(at: date), mode: mode))
+    }
+
+    private func line(countdown: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(prefix + WidgetText.shortLabel(window))
+                .brandFont(.meta)
+                .widgetSecondary()
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            if countdown {
+                Text(WidgetText.countdown(window, at: date))
+                    .brandFont(.meta)
+                    .widgetSecondary()
+                    .lineLimit(1)
+            }
+            Text(WidgetText.value(window, mode: mode, at: date))
+                .brandFont(dense ? .meta : .label)
+                .widgetInk()
+                .lineLimit(1)
+                .fixedSize()
+                .frame(minWidth: 38, alignment: .trailing)
+        }
     }
 }
 
 struct WidgetNotPairedView: View {
     var body: some View {
-        VStack(spacing: 6) {
-            Image(systemName: "link.circle")
-                .font(.title2)
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 6) {
+            Image(systemName: "link")
+                .widgetInk()
+                .accessibilityHidden(true)
             Text(WidgetText.notPaired)
-                .font(.caption)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
+                .brandFont(.body)
+                .widgetInk()
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
 /// "+2": windows that didn't fit, so a cut-off list doesn't look complete.
 struct WidgetMoreBadge: View {
     let count: Int
-    var fontSize: CGFloat = 9
+    var fontSize: CGFloat? = nil
+    /// "+2 more" instead of "+2", where nothing else says what it counts.
+    var spelledOut = false
 
     var body: some View {
         if count > 0 {
-            Text("+\(count)")
-                .font(.system(size: fontSize, weight: .semibold))
-                .foregroundStyle(.secondary)
+            Group {
+                if let fontSize {
+                    // Complications keep the system font at the size of their line.
+                    Text(spelledOut ? "+\(count) more" : "+\(count)")
+                        .font(.system(size: fontSize, weight: .medium))
+                } else {
+                    Text(spelledOut ? "+\(count) more" : "+\(count)")
+                        .brandFont(.meta)
+                }
+            }
+                .widgetSecondary()
                 .accessibilityLabel("\(count) more")
         }
     }
@@ -151,10 +252,23 @@ struct WidgetMessageView: View {
 
     var body: some View {
         Text(text)
-            .font(.caption)
-            .multilineTextAlignment(.center)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .brandFont(.body)
+            .widgetSecondary()
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+/// A line of metadata: "Resets in 2h 10m", "Cached · 12 min ago".
+private struct WidgetMetaLine: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .brandFont(.meta)
+            .widgetSecondary()
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
     }
 }
 
@@ -173,52 +287,44 @@ private struct WidgetWindowLabel: View {
     }
 }
 
-/// Label, countdown and percent over a thin bar: the small and medium
-/// widgets' row.
-private struct WidgetBarRow: View {
+/// The leading provider's value block: provider and window, the value, the
+/// reset line and, for a cached reading, its age.
+private struct WidgetLeadBlock: View {
+    let id: ProviderID
+    let usage: ProviderUsage?
     let window: UsageWindow
-    let tint: Color
     let mode: BarMode
     let date: Date
-    var showsCountdown = true
+    let generatedAt: Date?
+    let isStale: Bool
+    var prominent = false
+    var showsCache = true
+    var isLeading = false
+    var hidden = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            // The countdown goes first when the row runs out of width, so the
-            // percent always stays readable.
-            ViewThatFits(in: .horizontal) {
-                if showsCountdown, window.resetsAt != nil {
-                    textLine(showsCountdown: true)
-                }
-                textLine(showsCountdown: false)
+        VStack(alignment: .leading, spacing: 0) {
+            WidgetTitle(providerID: id, name: WidgetText.providerName(id, usage),
+                        windowName: WidgetText.windowName(window, providerID: id), isLeading: isLeading, hidden: hidden)
+            Spacer(minLength: 4)
+            WidgetValue(text: WidgetText.value(window, mode: mode, at: date),
+                        suffix: WidgetText.valueSuffix(mode), prominent: prominent)
+            WidgetMetaLine(text: UsageFormat.resetText(window, now: date))
+            if showsCache, isStale, let generatedAt {
+                WidgetMetaLine(text: WidgetText.cacheAge(since: generatedAt, now: date))
             }
-            PaceBar(window: window, mode: mode, tint: tint, at: date, height: 5, style: .thin)
         }
-    }
-
-    private func textLine(showsCountdown: Bool) -> some View {
-        HStack(spacing: 4) {
-            WidgetWindowLabel(window: window)
-                .font(.caption2.weight(.semibold))
-            Spacer(minLength: 2)
-            if showsCountdown {
-                Text(WidgetText.countdown(window, at: date))
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-            }
-            Text(WidgetText.percent(window, mode: mode, at: date))
-                .font(.caption2.bold())
-                .monospacedDigit()
-                .layoutPriority(1)
-        }
-        .lineLimit(1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(WidgetText.spoken(provider: WidgetText.providerName(id, usage), window: window,
+                                              title: WidgetText.windowName(window, providerID: id), mode: mode,
+                                              generatedAt: generatedAt, isStale: isStale, now: date))
     }
 }
 
 // MARK: - Usage Limit (one window, configurable)
 
-/// One provider window: ring on the Home Screen, gauge, bar or one line of
-/// text on the Lock Screen.
+/// One provider window: the value in Archivo on the Home Screen, a gauge,
+/// text rows or one line of text on the Lock Screen.
 struct SingleLimitWidgetLayout: View {
     let family: WidgetLayoutFamily
     let snapshot: UsageSnapshot?
@@ -234,7 +340,6 @@ struct SingleLimitWidgetLayout: View {
     /// Nil when the provider is turned off in the app, even if the companion reports it.
     private var window: UsageWindow? { isEnabled ? usage?.widgetWindow(for: slot) : nil }
     private var mode: BarMode { settings.barMode }
-    private var tint: Color { UsageFormat.providerTint(provider.rawValue) }
     /// The chosen slot's names, or the window's own when another window stands in for it.
     private var longLabel: String { WidgetText.longLabel(slot: slot, window: window) }
     private var shortLabel: String { window.map { WidgetText.shortLabel($0) } ?? slot.shortLabel }
@@ -245,7 +350,7 @@ struct SingleLimitWidgetLayout: View {
         return WidgetText.unavailable(snapshot: snapshot, usage: usage)
     }
 
-    /// Stands in for the percentage when there's no window to show.
+    /// Stands in for the value when there's no window to show.
     private var placeholderValue: String {
         isEnabled ? "N/A" : "Off"
     }
@@ -254,81 +359,31 @@ struct SingleLimitWidgetLayout: View {
         Group {
             switch family {
             case .accessoryCircular: circular
-            // All of the provider's bars: the chosen limit alone left the
-            // larger Lock Screen widget showing one bar of three.
-            case .accessoryRectangular:
-                ProviderLimitsWidgetLayout(family: family, snapshot: snapshot, provider: provider, date: date,
-                                           settings: settings, isStale: isStale, isPaired: isPaired)
+            case .accessoryRectangular: rectangular
             case .accessoryInline: inline
-            case .small, .medium, .large: small
+            case .small, .medium, .large: home
             }
         }
+        .brandContext(.widget)
         .widgetDynamicTypeLimit()
     }
 
     @ViewBuilder
-    private var small: some View {
+    private var home: some View {
         if !isPaired {
             WidgetNotPairedView()
+        } else if let window {
+            WidgetLeadBlock(id: provider, usage: usage, window: window, mode: mode, date: date,
+                            generatedAt: snapshot?.generatedAt, isStale: isStale)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 4) {
-                    ProviderLogo(providerID: provider.rawValue)
-                        .frame(width: 14, height: 14)
-                        .accessibilityHidden(true)
-                    Text(WidgetText.providerName(provider, usage))
-                        .font(.caption.bold())
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                    Spacer(minLength: 2)
-                    if isStale { WidgetStaleBadge() }
-                }
-                .foregroundStyle(tint)
-                Text(longLabel)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                if let window {
-                    ZStack {
-                        WidgetRing(window: window, mode: mode, date: date, lineWidth: 9)
-                        VStack(spacing: 0) {
-                            Text(WidgetText.percent(window, mode: mode, at: date))
-                                .font(.title3.bold())
-                                .monospacedDigit()
-                                .minimumScaleFactor(0.6)
-                            Text(mode == .used ? "used" : "left")
-                                .font(.system(size: 9, weight: .medium))
-                                .foregroundStyle(.secondary)
-                        }
-                        .lineLimit(1)
-                        // Inside the ring's stroke.
-                        .padding(11)
-                    }
-                    .frame(width: 66, height: 66)
-                    .frame(maxWidth: .infinity)
-                    Spacer(minLength: 0)
-                    Text(UsageFormat.resetText(window, now: date))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .frame(maxWidth: .infinity)
-                } else {
-                    VStack(spacing: 4) {
-                        Text(placeholderValue)
-                            .font(.title.bold())
-                            .foregroundStyle(.secondary)
-                        Text(reason)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .lineLimit(2)
-                    }
-                    .frame(maxWidth: .infinity)
-                    Spacer(minLength: 0)
-                }
+            VStack(alignment: .leading, spacing: 0) {
+                WidgetTitle(providerID: provider, name: WidgetText.providerName(provider, usage), windowName: longLabel)
+                Spacer(minLength: 4)
+                WidgetValue(text: placeholderValue, suffix: nil)
+                WidgetMetaLine(text: reason)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 
@@ -341,8 +396,8 @@ struct SingleLimitWidgetLayout: View {
                 Image(systemName: "link")
             }
         } else if let window {
-            let used = window.effectivePercent(at: date)
-            Gauge(value: mode.value(used: used), in: 0...100) {
+            let used = window.reportedPercent(at: date)
+            Gauge(value: min(mode.value(used: used), 100), in: 0...100) {
                 Text(tinyLabel)
             } currentValueLabel: {
                 VStack(spacing: 0) {
@@ -361,7 +416,7 @@ struct SingleLimitWidgetLayout: View {
             .widgetAccentable()
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(provider.displayName) \(longLabel)")
-            .accessibilityValue(mode.percentText(used: used))
+            .accessibilityValue(UsageGraphText.spokenValue(usedPercent: used, mode: mode))
         } else {
             ZStack {
                 AccessoryWidgetBackground()
@@ -372,6 +427,20 @@ struct SingleLimitWidgetLayout: View {
                         .font(.system(size: 11, weight: .semibold))
                 }
             }
+        }
+    }
+
+    /// Provider and window, the value and its reset, in the system font.
+    @ViewBuilder
+    private var rectangular: some View {
+        if !isPaired {
+            Text(WidgetText.notPaired)
+                .font(.system(size: 13))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        } else {
+            AccessoryLimitRectangular(provider: provider, usage: usage, window: window, others: [],
+                                      mode: mode, date: date, generatedAt: snapshot?.generatedAt,
+                                      isStale: isStale, reason: reason, placeholder: placeholderValue)
         }
     }
 
@@ -395,10 +464,88 @@ struct SingleLimitWidgetLayout: View {
     }
 }
 
+/// The Lock Screen rectangular widget: "Claude · 5-hour limit", the value and
+/// its reset, then (Provider Limits) the provider's other windows on one line.
+/// System font; the system tints it.
+private struct AccessoryLimitRectangular: View {
+    let provider: ProviderID
+    let usage: ProviderUsage?
+    let window: UsageWindow?
+    let others: [UsageWindow]
+    let mode: BarMode
+    let date: Date
+    let generatedAt: Date?
+    let isStale: Bool
+    let reason: String
+    let placeholder: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let window {
+                HStack(spacing: 4) {
+                    ProviderLogo(providerID: provider.rawValue)
+                        .frame(width: 12, height: 12)
+                        .accessibilityHidden(true)
+                    Text("\(WidgetText.providerName(provider, usage)) · \(WidgetText.windowName(window, providerID: provider))")
+                        .font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+                .widgetAccentable()
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(WidgetText.value(window, mode: mode, at: date))
+                        .font(.system(size: 22, weight: .bold))
+                        .monospacedDigit()
+                        .widgetAccentable()
+                    Text(WidgetText.valueSuffix(mode))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                .lineLimit(1)
+                Text(isStale && window.resetsAt == nil
+                     ? generatedAt.map { WidgetText.cacheAge(since: $0, now: date) } ?? ""
+                     : UsageFormat.resetText(window, now: date))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if !others.isEmpty {
+                    Text(others.map { "\(WidgetText.tinyLabel($0)) \(WidgetText.value($0, mode: mode, at: date))" }
+                        .joined(separator: " · "))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            } else {
+                HStack(spacing: 4) {
+                    ProviderLogo(providerID: provider.rawValue)
+                        .frame(width: 12, height: 12)
+                        .accessibilityHidden(true)
+                    Text(WidgetText.providerName(provider, usage))
+                        .font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1)
+                }
+                Text(placeholder)
+                    .font(.system(size: 26, weight: .bold))
+                Text(reason)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(window.map {
+            WidgetText.spoken(provider: WidgetText.providerName(provider, usage), window: $0,
+                              title: WidgetText.windowName($0, providerID: provider), mode: mode,
+                              generatedAt: generatedAt, isStale: isStale, now: date)
+        } ?? "\(provider.displayName), \(reason)")
+    }
+}
+
 // MARK: - Provider Limits (every window of one provider)
 
-/// All of one provider's windows as thin bars: Lock Screen rectangular (for
-/// this widget and "Usage Limit") and Home Screen small.
+/// One provider: its leading window as the value, the other windows as compact
+/// rows. Lock Screen rectangular and Home Screen small.
 struct ProviderLimitsWidgetLayout: View {
     let family: WidgetLayoutFamily
     let snapshot: UsageSnapshot?
@@ -408,16 +555,15 @@ struct ProviderLimitsWidgetLayout: View {
     let isStale: Bool
     var isPaired = true
 
-    /// As many rows as fit a 160×72 pt Lock Screen widget; more get a "+N".
-    static let maxLockScreenRows = 5
-    /// As many rows as fit a small Home Screen widget or an overview column.
-    static let maxRows = 4
+    /// As many compact rows as fit a small Home Screen widget under the value.
+    static let maxRows = 3
 
     private var usage: ProviderUsage? { snapshot?.provider(provider) }
     private var isEnabled: Bool { settings.isEnabled(provider.rawValue) }
     private var allRows: [UsageWindow] { isEnabled ? WidgetText.windows(of: usage) : [] }
+    private var headline: UsageWindow? { isEnabled ? WidgetText.headline(of: usage) : nil }
+    private var others: [UsageWindow] { allRows.filter { $0.id != headline?.id } }
     private var mode: BarMode { settings.barMode }
-    private var tint: Color { UsageFormat.providerTint(provider.rawValue) }
 
     private var reason: String {
         guard isEnabled else { return WidgetText.turnedOff }
@@ -431,6 +577,7 @@ struct ProviderLimitsWidgetLayout: View {
             case .accessoryRectangular, .accessoryCircular, .accessoryInline: rectangular
             }
         }
+        .brandContext(.widget)
         .widgetDynamicTypeLimit()
     }
 
@@ -443,89 +590,17 @@ struct ProviderLimitsWidgetLayout: View {
                 .font(.system(size: 13))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         } else {
-            let allRows = allRows
-            let rows = Array(allRows.prefix(Self.maxLockScreenRows))
-            let fontSize: CGFloat = switch rows.count {
-            case ...2: 12
-            case 3: 11
-            case 4: 10
-            default: 9
+            ViewThatFits(in: .vertical) {
+                lockScreen(others: Array(others.prefix(3)))
+                lockScreen(others: [])
             }
-            VStack(alignment: .leading, spacing: rows.count >= 4 ? 0 : 3) {
-                lockScreenHeader(rows, hidden: allRows.count - rows.count, fontSize: fontSize)
-                if rows.isEmpty {
-                    Text(reason)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(3)
-                } else {
-                    ForEach(rows) { window in
-                        lockScreenRow(window, fontSize: fontSize, barHeight: rows.count >= 5 ? 3 : (rows.count == 4 ? 4 : 5))
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
     }
 
-    /// Logo in place of the name, and the countdown to the soonest reset.
-    private func lockScreenHeader(_ rows: [UsageWindow], hidden: Int, fontSize: CGFloat) -> some View {
-        let next = rows
-            .filter { ($0.resetsAt ?? .distantPast) > date }
-            .min { ($0.resetsAt ?? .distantFuture) < ($1.resetsAt ?? .distantFuture) }
-        return HStack(spacing: 4) {
-            ProviderLogo(providerID: provider.rawValue)
-                .frame(width: 13, height: 13)
-                .accessibilityLabel(provider.displayName)
-            if let next {
-                let label = WidgetText.tinyLabel(next)
-                let countdown = WidgetText.countdown(next, at: date)
-                ViewThatFits(in: .horizontal) {
-                    Text("\(label) resets in \(countdown)")
-                    Text("\(label) \(countdown)")
-                }
-                .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-            WidgetMoreBadge(count: hidden, fontSize: fontSize)
-            if isStale {
-                Text("Cached")
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .font(.system(size: fontSize, weight: .medium))
-        .lineLimit(1)
-    }
-
-    /// Label, bar and percent; the percent goes if the bar would get shorter than 40 pt.
-    private func lockScreenRow(_ window: UsageWindow, fontSize: CGFloat, barHeight: CGFloat) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 5) {
-                lockScreenLabel(window, fontSize: fontSize)
-                WidgetLockScreenBar(window: window, mode: mode, date: date, height: barHeight)
-                    .frame(minWidth: 40)
-                Text(WidgetText.percent(window, mode: mode, at: date))
-                    .font(.system(size: fontSize, weight: .medium, design: .monospaced))
-                    .lineLimit(1)
-                    .fixedSize()
-                    .frame(minWidth: 32, alignment: .trailing)
-            }
-            HStack(spacing: 5) {
-                lockScreenLabel(window, fontSize: fontSize)
-                WidgetLockScreenBar(window: window, mode: mode, date: date, height: barHeight)
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(WidgetText.shortLabel(window))
-        .accessibilityValue(mode.percentText(used: window.effectivePercent(at: date)))
-    }
-
-    private func lockScreenLabel(_ window: UsageWindow, fontSize: CGFloat) -> some View {
-        Text(WidgetText.tinyLabel(window))
-            .font(.system(size: fontSize, weight: .semibold))
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            .frame(width: 30, alignment: .leading)
+    private func lockScreen(others: [UsageWindow]) -> some View {
+        AccessoryLimitRectangular(provider: provider, usage: usage, window: headline, others: others,
+                                  mode: mode, date: date, generatedAt: snapshot?.generatedAt,
+                                  isStale: isStale, reason: reason, placeholder: isEnabled ? "N/A" : "Off")
     }
 
     // MARK: Home Screen
@@ -534,46 +609,47 @@ struct ProviderLimitsWidgetLayout: View {
     private var small: some View {
         if !isPaired {
             WidgetNotPairedView()
-        } else {
-            let allRows = allRows
-            let rows = Array(allRows.prefix(Self.maxRows))
-            VStack(alignment: .leading, spacing: rows.count >= 4 ? 5 : 7) {
-                HStack(spacing: 4) {
-                    ProviderLogo(providerID: provider.rawValue)
-                        .frame(width: 14, height: 14)
-                        .accessibilityHidden(true)
-                    Text(WidgetText.providerName(provider, usage))
-                        .font(.caption.bold())
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                    if let plan = usage?.planLabel {
-                        Text(plan)
-                            .font(.system(size: 9, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 2)
-                    WidgetMoreBadge(count: allRows.count - rows.count)
-                    if isStale { WidgetStaleBadge() }
+        } else if let headline {
+            // Rows give way, last first, until value and rows fit; "+N" says some were left out.
+            let rows = Array(others.prefix(Self.maxRows))
+            ViewThatFits(in: .vertical) {
+                ForEach(0..<(rows.count + 1), id: \.self) { count in
+                    content(headline, rows: Array(rows.prefix(rows.count - count)),
+                            hidden: others.count - (rows.count - count))
                 }
-                .foregroundStyle(tint)
-                if rows.isEmpty {
-                    WidgetMessageView(text: reason)
-                } else {
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                WidgetTitle(providerID: provider, name: WidgetText.providerName(provider, usage))
+                Spacer(minLength: 4)
+                WidgetValue(text: isEnabled ? "N/A" : "Off", suffix: nil)
+                WidgetMetaLine(text: reason)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+
+    private func content(_ headline: UsageWindow, rows: [UsageWindow], hidden: Int) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            WidgetLeadBlock(id: provider, usage: usage, window: headline, mode: mode, date: date,
+                            generatedAt: snapshot?.generatedAt, isStale: isStale, showsCache: rows.count < 2,
+                            hidden: hidden)
+            if !rows.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
                     ForEach(rows) { window in
-                        WidgetBarRow(window: window, tint: tint, mode: mode, date: date)
+                        WidgetWindowRow(window: window, mode: mode, date: date)
                     }
-                    Spacer(minLength: 0)
                 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
 // MARK: - Usage Overview (medium)
 
-/// Every enabled provider side by side: one column each for up to four,
-/// then a two-column grid with one bar per provider (its most-used limit).
+/// The leading provider's value on the left, every other provider's headline
+/// value as a compact row on the right.
 struct OverviewWidgetLayout: View {
     let snapshot: UsageSnapshot?
     let date: Date
@@ -581,86 +657,75 @@ struct OverviewWidgetLayout: View {
     let isStale: Bool
     var isPaired = true
 
-    /// Columns that fit before switching to the grid.
-    static let maxColumns = 4
+    /// Provider rows that fit beside the value.
+    static let maxRows = 5
 
     var body: some View {
         let providers = WidgetText.visibleProviders(snapshot: snapshot, settings: settings)
+        let lead = WidgetText.leading(snapshot: snapshot, settings: settings, at: date)
         Group {
             if !isPaired {
                 WidgetNotPairedView()
             } else if providers.isEmpty {
                 WidgetMessageView(text: WidgetText.noProviders(snapshot: snapshot, settings: settings))
-            } else {
-                VStack(alignment: .leading, spacing: 4) {
-                    if providers.count <= Self.maxColumns {
-                        columns(providers)
-                    } else {
-                        grid(providers)
-                    }
-                    if isStale {
-                        HStack(spacing: 4) {
-                            WidgetStaleBadge()
-                            if let snapshot {
-                                (Text("Updated ") + Text(snapshot.generatedAt, style: .time))
-                                    .font(.system(size: 9))
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 0)
-                        }
+            } else if let lead {
+                // Other providers; a lone provider lists its other windows instead.
+                let others = providers.filter { $0 != lead.id }
+                ViewThatFits(in: .vertical) {
+                    ForEach((0...Self.maxRows).reversed(), id: \.self) { limit in
+                        layout(lead: lead, providers: others, limit: limit)
                     }
                 }
+            } else {
+                // Providers are signed in but report no limits.
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(providers.prefix(Self.maxRows)) { id in
+                        ProviderStatusRow(id: id, snapshot: snapshot)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
         }
+        .brandContext(.widget)
         .widgetDynamicTypeLimit()
     }
 
-    private func columns(_ providers: [ProviderID]) -> some View {
-        let density = OverviewColumn.Density(columns: providers.count)
-        return HStack(alignment: .top, spacing: density == .regular ? 14 : 10) {
-            ForEach(providers) { id in
-                OverviewColumn(id: id, snapshot: snapshot, date: date, mode: settings.barMode,
-                               density: density)
-            }
-        }
-    }
-
-    /// Two columns of four cells (three when the Cached line needs the room);
-    /// the last cell becomes "+N more" if there are more providers than cells.
-    private func grid(_ providers: [ProviderID]) -> some View {
-        let capacity = isStale ? 6 : 8
-        let shown = providers.count > capacity ? Array(providers.prefix(capacity - 1)) : providers
+    private func layout(lead: (id: ProviderID, usage: ProviderUsage, window: UsageWindow),
+                        providers: [ProviderID], limit: Int) -> some View {
+        let shown = Array(providers.prefix(limit))
         let hidden = providers.count - shown.count
-        let rows = stride(from: 0, to: capacity, by: 2).map { $0 }
-        return VStack(alignment: .leading, spacing: 0) {
-            ForEach(rows, id: \.self) { start in
-                HStack(alignment: .top, spacing: 12) {
-                    ForEach(start..<start + 2, id: \.self) { index in
-                        Group {
-                            if index < shown.count {
-                                OverviewGridCell(id: shown[index], snapshot: snapshot, date: date,
-                                                 mode: settings.barMode)
-                            } else if index == shown.count, hidden > 0 {
-                                Text("+\(hidden) more in the app")
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(.secondary)
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                            } else {
-                                Color.clear
-                            }
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        let windows = WidgetText.windows(of: lead.usage).filter { $0.id != lead.window.id }
+        return HStack(alignment: .top, spacing: 18) {
+            WidgetLeadBlock(id: lead.id, usage: lead.usage, window: lead.window, mode: settings.barMode,
+                            date: date, generatedAt: snapshot?.generatedAt, isStale: isStale, prominent: true,
+                            showsCache: false)
+                .frame(width: 132)
+                .frame(maxHeight: .infinity, alignment: .topLeading)
+            VStack(alignment: .leading, spacing: 5) {
+                if providers.isEmpty {
+                    // A lone provider: its other windows.
+                    ForEach(windows.prefix(Self.maxRows).prefix(limit)) { window in
+                        WidgetWindowRow(window: window, mode: settings.barMode, date: date)
                     }
+                } else {
+                    ForEach(shown) { id in
+                        OverviewProviderRow(id: id, snapshot: snapshot, date: date, mode: settings.barMode)
+                    }
+                    WidgetMoreBadge(count: hidden, spelledOut: true)
                 }
-                .frame(maxHeight: .infinity)
+                Spacer(minLength: 0)
+                if isStale, let generatedAt = snapshot?.generatedAt {
+                    WidgetMetaLine(text: WidgetText.cacheAge(since: generatedAt, now: date))
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 }
 
-/// One provider in the overview grid: logo and name, its most-used limit
-/// with that limit's percent, and the bar.
-private struct OverviewGridCell: View {
+/// One provider on one line: logo and name, its headline window's short name
+/// and its value.
+private struct OverviewProviderRow: View {
     let id: ProviderID
     let snapshot: UsageSnapshot?
     let date: Date
@@ -668,117 +733,73 @@ private struct OverviewGridCell: View {
 
     var body: some View {
         let usage = snapshot?.provider(id)
-        let windows = WidgetText.windows(of: usage)
-        // The limit closest to running out, the one worth a glance.
-        let window = windows.max { $0.effectivePercent(at: date) < $1.effectivePercent(at: date) }
-        let tint = UsageFormat.providerTint(id.rawValue)
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 4) {
-                ProviderLogo(providerID: id.rawValue)
-                    .frame(width: 11, height: 11)
-                    .foregroundStyle(tint)
-                    .accessibilityHidden(true)
-                Text(id.displayName)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(tint)
-                    .minimumScaleFactor(0.8)
-                Spacer(minLength: 2)
-                if let window {
-                    Text(WidgetText.tinyLabel(window))
-                        .font(.system(size: 9, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .minimumScaleFactor(0.8)
-                    Text(WidgetText.percent(window, mode: mode, at: date))
-                        .font(.system(size: 11, weight: .bold))
-                        .monospacedDigit()
-                        .layoutPriority(1)
-                }
-            }
-            .lineLimit(1)
+        let window = WidgetText.headline(of: usage)
+        HStack(spacing: 5) {
+            ProviderLogo(providerID: id.rawValue)
+                .frame(width: 12, height: 12)
+                .widgetInk()
+                .accessibilityHidden(true)
+            Text(id.displayName)
+                .brandFont(.meta)
+                .widgetInk()
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 2)
             if let window {
-                PaceBar(window: window, mode: mode, tint: tint, at: date, height: 5, style: .thin)
+                Text(WidgetText.tinyLabel(window))
+                    .brandFont(.meta)
+                    .widgetSecondary()
+                    .lineLimit(1)
+                Text(WidgetText.value(window, mode: mode, at: date))
+                    .brandFont(.label)
+                    .widgetInk()
+                    .lineLimit(1)
+                    .fixedSize()
+                    .frame(minWidth: 38, alignment: .trailing)
             } else {
                 Text(WidgetText.unavailable(snapshot: snapshot, usage: usage))
-                    .font(.system(size: 9))
-                    .foregroundStyle(.secondary)
+                    .brandFont(.meta)
+                    .widgetSecondary()
                     .lineLimit(1)
             }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(window.map {
+            "\(id.displayName), \(WidgetText.windowName($0, providerID: id)), "
+                + UsageGraphText.spokenValue(usedPercent: $0.reportedPercent(at: date), mode: mode)
+        } ?? "\(id.displayName), \(WidgetText.unavailable(snapshot: snapshot, usage: usage))")
+    }
+}
+
+/// A provider that is signed in but reports no limits: its name and why.
+private struct ProviderStatusRow: View {
+    let id: ProviderID
+    let snapshot: UsageSnapshot?
+
+    var body: some View {
+        HStack(spacing: 5) {
+            ProviderLogo(providerID: id.rawValue)
+                .frame(width: 12, height: 12)
+                .widgetInk()
+                .accessibilityHidden(true)
+            Text(id.displayName)
+                .brandFont(.meta)
+                .widgetInk()
+            Spacer(minLength: 4)
+            Text(WidgetText.unavailable(snapshot: snapshot, usage: snapshot?.provider(id)))
+                .brandFont(.meta)
+                .widgetSecondary()
+                .lineLimit(1)
         }
         .accessibilityElement(children: .combine)
     }
 }
 
-private struct OverviewColumn: View {
-    enum Density {
-        /// One or two columns: name and plan.
-        case regular
-        /// Three columns: name only.
-        case compact
-        /// Four columns: logo and plan, no countdowns.
-        case tight
-
-        init(columns: Int) {
-            switch columns {
-            case ...2: self = .regular
-            case 3: self = .compact
-            default: self = .tight
-            }
-        }
-    }
-
-    let id: ProviderID
-    let snapshot: UsageSnapshot?
-    let date: Date
-    let mode: BarMode
-    let density: Density
-
-    var body: some View {
-        let usage = snapshot?.provider(id)
-        let allWindows = WidgetText.windows(of: usage)
-        let windows = allWindows.prefix(ProviderLimitsWidgetLayout.maxRows)
-        let tint = UsageFormat.providerTint(id.rawValue)
-        VStack(alignment: .leading, spacing: density == .regular ? 5 : 4) {
-            HStack(spacing: 4) {
-                ProviderLogo(providerID: id.rawValue)
-                    .frame(width: 12, height: 12)
-                    .accessibilityLabel(id.displayName)
-                if density != .tight {
-                    Text(WidgetText.providerName(id, usage))
-                        .font(.caption.bold())
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                }
-                Spacer(minLength: 2)
-                WidgetMoreBadge(count: allWindows.count - windows.count)
-                if density != .compact, let plan = usage?.planLabel {
-                    Text(plan)
-                        .font(.system(size: 9, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            .foregroundStyle(tint)
-            if windows.isEmpty {
-                Text(WidgetText.unavailable(snapshot: snapshot, usage: usage))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
-            } else {
-                ForEach(windows) { window in
-                    WidgetBarRow(window: window, tint: tint, mode: mode, date: date,
-                                 showsCountdown: density != .tight)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-}
-
 // MARK: - All Limits (large)
 
-/// Every enabled provider and window with reset times: a section per
-/// provider, or one line per provider once the sections wouldn't fit.
+/// The leading value on top, then every enabled provider and window with its
+/// reset: a section per provider, or one line per provider once the sections
+/// wouldn't fit.
 struct AllLimitsWidgetLayout: View {
     let snapshot: UsageSnapshot?
     let date: Date
@@ -786,91 +807,95 @@ struct AllLimitsWidgetLayout: View {
     let isStale: Bool
     var isPaired = true
 
-    /// Sections fit up to four providers with twelve bars between them.
-    static let maxSectionProviders = 4
-    static let maxSectionRows = 12
     /// Provider lines that fit in the one-line-per-provider mode.
     static let maxSummaryRows = 8
 
     var body: some View {
         let providers = WidgetText.visibleProviders(snapshot: snapshot, settings: settings)
+        let lead = WidgetText.leading(snapshot: snapshot, settings: settings, at: date)
         Group {
             if !isPaired {
                 WidgetNotPairedView()
             } else if providers.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    header(hidden: 0)
-                    Spacer(minLength: 0)
-                    Text(WidgetText.noProviders(snapshot: snapshot, settings: settings))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-                    Spacer(minLength: 0)
-                }
-            } else if providers.count <= Self.maxSectionProviders, rowCount(providers) <= Self.maxSectionRows {
-                sections(providers)
+                WidgetMessageView(text: WidgetText.noProviders(snapshot: snapshot, settings: settings))
             } else {
-                summary(providers)
+                // The first layout that fits wins: sections with a reset line per window, the
+                // same tighter, one line per provider with resets, then without.
+                ViewThatFits(in: .vertical) {
+                    page(providers, lead: lead, style: .sections(dense: false))
+                    page(providers, lead: lead, style: .sections(dense: true))
+                    page(providers, lead: lead, style: .summary(resets: true))
+                    page(providers, lead: lead, style: .summary(resets: false))
+                }
             }
         }
+        .brandContext(.widget)
         .widgetDynamicTypeLimit()
     }
 
-    private func sections(_ providers: [ProviderID]) -> some View {
-        let density = LimitBarRow.Density(rows: rowCount(providers))
-        return VStack(alignment: .leading, spacing: density == .regular ? 10 : 6) {
-            header(hidden: 0)
-            ForEach(providers) { id in
-                ProviderSection(id: id, snapshot: snapshot, date: date, mode: settings.barMode,
-                                density: density)
+    private enum Style {
+        case sections(dense: Bool)
+        case summary(resets: Bool)
+    }
+
+    private func page(_ providers: [ProviderID],
+                      lead: (id: ProviderID, usage: ProviderUsage, window: UsageWindow)?, style: Style) -> some View {
+        let shown: [ProviderID]
+        switch style {
+        case .sections: shown = providers
+        case .summary: shown = Array(providers.prefix(Self.maxSummaryRows))
+        }
+        return VStack(alignment: .leading, spacing: 10) {
+            if let lead {
+                WidgetLeadBlock(id: lead.id, usage: lead.usage, window: lead.window, mode: settings.barMode,
+                                date: date, generatedAt: snapshot?.generatedAt, isStale: isStale,
+                                prominent: true, showsCache: false, isLeading: true)
+            }
+            VStack(alignment: .leading, spacing: sectionSpacing(style)) {
+                ForEach(shown) { id in
+                    switch style {
+                    case .sections(let dense):
+                        ProviderSection(id: id, snapshot: snapshot, date: date, mode: settings.barMode,
+                                        dense: dense, isLeading: id == lead?.id)
+                    case .summary(let resets):
+                        ProviderSummaryRow(id: id, snapshot: snapshot, date: date, mode: settings.barMode,
+                                           showsResets: resets, isLeading: id == lead?.id)
+                    }
+                }
+                WidgetMoreBadge(count: providers.count - shown.count, spelledOut: true)
             }
             Spacer(minLength: 0)
+            footer
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func sectionSpacing(_ style: Style) -> CGFloat {
+        switch style {
+        case .sections(let dense): return dense ? 5 : 8
+        case .summary(let resets): return resets ? 5 : 6
         }
     }
 
-    private func summary(_ providers: [ProviderID]) -> some View {
-        let shown = Array(providers.prefix(Self.maxSummaryRows))
-        // Seven or eight lines only fit without the countdowns; the bars'
-        // time markers still show how far into each window you are.
-        let showsCountdowns = shown.count <= 6
-        return VStack(alignment: .leading, spacing: showsCountdowns ? 8 : 7) {
-            header(hidden: providers.count - shown.count)
-            ForEach(shown) { id in
-                ProviderSummaryRow(id: id, snapshot: snapshot, date: date, mode: settings.barMode,
-                                   showsCountdowns: showsCountdowns)
-            }
-            Spacer(minLength: 0)
-        }
-    }
-
-    private func header(hidden: Int) -> some View {
-        HStack(spacing: 4) {
-            Text(AppConstants.appName)
-                .font(.headline)
-            WidgetMoreBadge(count: hidden, fontSize: 11)
-            Spacer(minLength: 4)
-            if isStale { WidgetStaleBadge() }
-            if let snapshot {
+    /// "Updated 10:41 · sample", or how old a cached reading is.
+    @ViewBuilder
+    private var footer: some View {
+        if let snapshot {
+            if isStale {
+                WidgetMetaLine(text: WidgetText.cacheAge(since: snapshot.generatedAt, now: date))
+            } else {
                 (Text("Updated ") + Text(snapshot.generatedAt, style: .time) + Text(snapshot.host.map { " · \($0)" } ?? ""))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .brandFont(.meta)
+                    .widgetSecondary()
                     .lineLimit(1)
             }
         }
     }
-
-    /// One row per bar, or one per provider that has none (its status line).
-    private func rowCount(_ providers: [ProviderID]) -> Int {
-        providers.reduce(0) { count, id in
-            count + max(WidgetText.windows(of: snapshot?.provider(id)).count, 1)
-        }
-    }
 }
 
-/// A provider on one line: logo, name and plan, then up to three limits side
-/// by side, each with its percent, bar and (room permitting) countdown. The
-/// large widget's layout for five or more providers.
+/// A provider on one line: logo and name, then up to three windows side by
+/// side, each with its short name and value and (room permitting) its reset.
+/// The large widget's layout for many providers.
 private struct ProviderSummaryRow: View {
     static let maxWindows = 3
 
@@ -878,49 +903,41 @@ private struct ProviderSummaryRow: View {
     let snapshot: UsageSnapshot?
     let date: Date
     let mode: BarMode
-    var showsCountdowns = true
+    var showsResets = true
+    var isLeading = false
 
     var body: some View {
         let usage = snapshot?.provider(id)
         let allWindows = WidgetText.windows(of: usage)
         let windows = Array(allWindows.prefix(Self.maxWindows))
-        let tint = UsageFormat.providerTint(id.rawValue)
-        HStack(alignment: .center, spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 4) {
-                    ProviderLogo(providerID: id.rawValue)
-                        .frame(width: 12, height: 12)
-                        .accessibilityHidden(true)
-                    // The short name: the plan line says "Go", "Plus", ...
-                    Text(id.displayName)
-                        .font(.system(size: 11, weight: .semibold))
-                        .minimumScaleFactor(0.75)
-                }
-                .foregroundStyle(tint)
-                HStack(spacing: 3) {
-                    if let plan = usage?.planLabel {
-                        Text(plan)
-                            .foregroundStyle(.secondary)
-                    }
-                    WidgetMoreBadge(count: allWindows.count - windows.count)
-                }
-                .font(.system(size: 9, weight: .medium))
-                .padding(.leading, 16)
+        HStack(alignment: .top, spacing: 8) {
+            HStack(spacing: 4) {
+                ProviderLogo(providerID: id.rawValue)
+                    .frame(width: 12, height: 12)
+                    .widgetInk()
+                    .accessibilityHidden(true)
+                // The short name: the plan line says "Go", "Plus", ...
+                Text(id.displayName)
+                    .brandFont(.meta)
+                    .widgetInk()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                if isLeading { WidgetAmberDot() }
+                WidgetMoreBadge(count: allWindows.count - windows.count)
             }
-            .lineLimit(1)
-            .frame(width: 84, alignment: .leading)
+            .frame(width: 92, alignment: .leading)
 
             if windows.isEmpty {
                 Text(WidgetText.unavailable(snapshot: snapshot, usage: usage))
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
+                    .brandFont(.meta)
+                    .widgetSecondary()
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 // Empty cells keep the columns lined up from row to row.
                 ForEach(0..<Self.maxWindows, id: \.self) { index in
                     if index < windows.count {
-                        cell(windows[index], tint: tint)
+                        cell(windows[index])
                     } else {
                         Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
                     }
@@ -929,30 +946,29 @@ private struct ProviderSummaryRow: View {
         }
     }
 
-    private func cell(_ window: UsageWindow, tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 2) {
+    private func cell(_ window: UsageWindow) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 4) {
                 Text(WidgetText.tinyLabel(window))
-                    .font(.system(size: 10, weight: .semibold))
+                    .brandFont(.meta)
+                    .widgetSecondary()
                     .minimumScaleFactor(0.8)
-                Spacer(minLength: 2)
-                Text(WidgetText.percent(window, mode: mode, at: date))
-                    .font(.system(size: 10, weight: .bold))
-                    .monospacedDigit()
+                Text(WidgetText.value(window, mode: mode, at: date))
+                    .brandFont(.label)
+                    .widgetInk()
                     .layoutPriority(1)
             }
-            PaceBar(window: window, mode: mode, tint: tint, at: date, height: 4, style: .thin)
-            if showsCountdowns {
+            if showsResets {
                 Text(WidgetText.countdown(window, at: date))
-                    .font(.system(size: 9))
-                    .foregroundStyle(.secondary)
+                    .brandFont(.meta)
+                    .widgetSecondary()
             }
         }
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(id.displayName) \(WidgetText.shortLabel(window))")
-        .accessibilityValue(mode.percentText(used: window.effectivePercent(at: date)))
+        .accessibilityLabel("\(id.displayName), \(WidgetText.windowName(window, providerID: id))")
+        .accessibilityValue(UsageGraphText.spokenValue(usedPercent: window.reportedPercent(at: date), mode: mode))
     }
 }
 
@@ -961,114 +977,77 @@ private struct ProviderSection: View {
     let snapshot: UsageSnapshot?
     let date: Date
     let mode: BarMode
-    let density: LimitBarRow.Density
+    var dense = false
+    var isLeading = false
 
     var body: some View {
         let usage = snapshot?.provider(id)
         let windows = WidgetText.windows(of: usage)
-        let tint = UsageFormat.providerTint(id.rawValue)
-        VStack(alignment: .leading, spacing: density == .regular ? 4 : 3) {
-            HStack(spacing: 6) {
-                HStack(spacing: 4) {
-                    ProviderLogo(providerID: id.rawValue)
-                        .frame(width: 13, height: 13)
-                        .accessibilityHidden(true)
-                    Text(WidgetText.providerName(id, usage))
-                        .font(density == .regular ? .subheadline.bold() : .caption.bold())
-                        .lineLimit(1)
-                }
-                .foregroundStyle(tint)
+        VStack(alignment: .leading, spacing: dense ? 1 : 3) {
+            HStack(spacing: 5) {
+                ProviderLogo(providerID: id.rawValue)
+                    .frame(width: 13, height: 13)
+                    .widgetInk()
+                    .accessibilityHidden(true)
+                Text(WidgetText.providerName(id, usage))
+                    .brandFont(.label)
+                    .widgetInk()
+                    .lineLimit(1)
+                if isLeading { WidgetAmberDot() }
                 if let plan = usage?.planLabel {
                     Text(plan)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .brandFont(.meta)
+                        .widgetSecondary()
+                        .lineLimit(1)
                 }
                 Spacer(minLength: 4)
-                if let account = usage?.account {
-                    Text(account)
-                        .font(.system(size: 9))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
             }
             if windows.isEmpty {
                 Text(WidgetText.unavailable(snapshot: snapshot, usage: usage))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                    .brandFont(.meta)
+                    .widgetSecondary()
+                    .lineLimit(1)
             } else {
                 ForEach(windows) { window in
-                    LimitBarRow(window: window, tint: tint, mode: mode, date: date, density: density)
+                    LimitRow(window: window, mode: mode, date: date, dense: dense)
                 }
             }
         }
     }
 }
 
-private struct LimitBarRow: View {
-    enum Density {
-        /// Up to six rows: text line over a bar.
-        case regular
-        /// Seven or eight rows: the same, smaller.
-        case compact
-        /// Nine to twelve rows: label, bar, countdown and percent on one line.
-        case dense
-
-        init(rows: Int) {
-            switch rows {
-            case ...6: self = .regular
-            case 7...8: self = .compact
-            default: self = .dense
-            }
-        }
-    }
-
+/// One window of a provider section: its name, when it resets and its value.
+private struct LimitRow: View {
     let window: UsageWindow
-    let tint: Color
     let mode: BarMode
     let date: Date
-    let density: Density
+    let dense: Bool
 
     var body: some View {
-        if density == .dense {
-            HStack(spacing: 6) {
-                WidgetWindowLabel(window: window)
-                    .fontWeight(.semibold)
-                    .frame(width: 42, alignment: .leading)
-                PaceBar(window: window, mode: mode, tint: tint, at: date, height: 5, style: .thin)
-                Text(WidgetText.countdown(window, at: date))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 46, alignment: .trailing)
-                Text(WidgetText.percent(window, mode: mode, at: date))
-                    .bold()
-                    .monospacedDigit()
-                    .frame(width: 32, alignment: .trailing)
-            }
-            .font(.system(size: 10))
-            .lineLimit(1)
-        } else {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(WidgetText.shortLabel(window))
-                        .fontWeight(.semibold)
-                    if window.resetsAt != nil {
-                        ViewThatFits(in: .horizontal) {
-                            Text(UsageFormat.resetTextDetailed(window, now: date))
-                            Text(UsageFormat.resetText(window, now: date))
-                        }
-                        .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 4)
-                    Text(mode.percentText(used: window.effectivePercent(at: date)))
-                        .font(density == .compact ? .caption2.bold() : .caption.bold())
-                        .monospacedDigit()
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            WidgetWindowLabel(window: window)
+                .brandFont(.meta)
+                .widgetSecondary()
+            Spacer(minLength: 4)
+            if window.resetsAt != nil {
+                ViewThatFits(in: .horizontal) {
+                    Text(dense ? WidgetText.countdown(window, at: date) : UsageFormat.resetText(window, now: date))
+                    Text(WidgetText.countdown(window, at: date))
                 }
-                .font(density == .compact ? .system(size: 10) : .caption2)
+                .brandFont(.meta)
+                .widgetSecondary()
                 .lineLimit(1)
-                PaceBar(window: window, mode: mode, tint: tint, at: date, height: 6, style: .thin)
             }
+            Text(WidgetText.value(window, mode: mode, at: date))
+                .brandFont(dense ? .meta : .label)
+                .widgetInk()
+                .lineLimit(1)
+                .fixedSize()
+                .frame(minWidth: 38, alignment: .trailing)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(WidgetText.windowName(window, providerID: nil))
+        .accessibilityValue(UsageGraphText.spokenValue(usedPercent: window.reportedPercent(at: date), mode: mode))
     }
 }
 

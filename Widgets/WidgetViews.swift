@@ -1,8 +1,5 @@
 import SwiftUI
 import WidgetKit
-#if canImport(UIKit)
-import UIKit
-#endif
 
 // Entry views: each maps the widget family and timeline entry onto a layout
 // from Shared/WidgetLayouts.swift, which the app's widget gallery also renders.
@@ -24,18 +21,25 @@ extension WidgetLayoutFamily {
 }
 
 extension View {
-    /// System background on the Home Screen; the Lock Screen draws its own
-    /// (vibrant) backdrop, so accessory widgets stay clear.
+    /// The brand ground (white, or #111111 in dark) on the Home Screen and the
+    /// desktop in full-colour mode. The Lock Screen draws its own (vibrant)
+    /// backdrop, and the accented and tinted modes replace the ground with the
+    /// system's, so those stay clear.
     func usageWidgetBackground(_ family: WidgetLayoutFamily) -> some View {
-        containerBackground(for: .widget) {
-            if family.isAccessory {
+        modifier(UsageWidgetGround(family: family))
+    }
+}
+
+private struct UsageWidgetGround: ViewModifier {
+    let family: WidgetLayoutFamily
+    @Environment(\.widgetRenderingMode) private var renderingMode
+
+    func body(content: Content) -> some View {
+        content.containerBackground(for: .widget) {
+            if family.isAccessory || renderingMode != .fullColor {
                 Color.clear
             } else {
-                #if os(macOS)
-                Color(nsColor: .windowBackgroundColor)
-                #else
-                Color(UIColor.systemBackground)
-                #endif
+                Brand.ground
             }
         }
     }

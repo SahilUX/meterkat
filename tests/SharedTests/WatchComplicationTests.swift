@@ -260,6 +260,37 @@ final class WatchComplicationTests: XCTestCase {
                        ["Claude 0% · Reset", "Claude 0%"])
     }
 
+    func testOverLimitTextUsesTheReportedValue() throws {
+        // A 2.8 iPhone sends both: the capped value for gauges and older watches, and the reported one.
+        let over = WatchUsage(updatedAt: in_(-60), providers: [
+            WatchProvider(id: "claude", name: "Claude", status: "ok", windows: [
+                WatchWindow(id: "five_hour", label: "5-hour", percent: 100, resetsAt: in_(3600), reportedPercent: 140)
+            ])
+        ])
+        let limit = try XCTUnwrap(resolve(WatchLimitChoice(provider: .claude, slot: .fiveHour), over))
+        XCTAssertEqual(WatchComplication.inlineVariants(limit: limit, choice: .mostUsed, isSample: false, at: now).last,
+                       "Claude 140%")
+        // Gauges stay capped.
+        XCTAssertEqual(limit.window.effectivePercent(at: now), 100)
+
+        // A payload from an older iPhone has no reported value: the capped one shows.
+        let old = WatchUsage(updatedAt: in_(-60), providers: [
+            WatchProvider(id: "claude", name: "Claude", status: "ok", windows: [
+                WatchWindow(id: "five_hour", label: "5-hour", percent: 100, resetsAt: in_(3600))
+            ])
+        ])
+        let oldLimit = try XCTUnwrap(resolve(WatchLimitChoice(provider: .claude, slot: .fiveHour), old))
+        XCTAssertEqual(WatchComplication.inlineVariants(limit: oldLimit, choice: .mostUsed, isSample: false, at: now).last,
+                       "Claude 100%")
+    }
+
+    func testPayloadDecodesWithoutTheReportedField() throws {
+        let json = #"{"id":"five_hour","label":"5-hour","percent":42}"#
+        let window = try JSONDecoder().decode(WatchWindow.self, from: Data(json.utf8))
+        XCTAssertNil(window.reportedPercent)
+        XCTAssertEqual(window.shownPercent, 42)
+    }
+
     func testInlineTextWithoutData() {
         XCTAssertEqual(WatchComplication.inlineVariants(limit: nil, choice: .mostUsed, isSample: false, at: now),
                        ["Open Meterkat on iPhone"])
@@ -280,7 +311,7 @@ final class WatchComplicationTests: XCTestCase {
 
     func testSpokenSummary() throws {
         let limit = try XCTUnwrap(resolve(WatchLimitChoice(provider: .claude, slot: .weekly), usage()))
-        XCTAssertEqual(WatchComplication.spokenSummary(limit, at: now), "Claude Week 62% used, Resets in 3d 0h")
+        XCTAssertEqual(WatchComplication.spokenSummary(limit, at: now), "Claude, weekly limit, 62 percent used, resets in 3 days")
     }
 
     func testDemoDataGivesAnInterestingDefault() throws {

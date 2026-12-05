@@ -154,6 +154,73 @@ enum WidgetText {
         return name.isEmpty ? window.id : name.capitalizedFirst
     }
 
+    // MARK: 2026 redesign text
+
+    /// "used" or "left": the small word after a widget's leading value.
+    static func valueSuffix(_ mode: BarMode) -> String {
+        mode == .used ? "used" : "left"
+    }
+
+    /// "Claude · 5-hour limit": the provider and window a number belongs to,
+    /// as one line. A window the slot doesn't name uses its own title.
+    static func providerWindow(_ id: ProviderID, usage: ProviderUsage?, window: UsageWindow) -> String {
+        "\(providerName(id, usage)) · \(windowName(window, providerID: id))"
+    }
+
+    /// "5-hour limit", "Weekly limit", "Fable weekly": the window's name without its provider.
+    static func windowName(_ window: UsageWindow, providerID: ProviderID?) -> String {
+        if let slot = WindowSlot(windowID: window.id) { return slot.longLabel }
+        return window.displayTitle(providerID: providerID?.rawValue)
+    }
+
+    /// "Cached · 12 min ago": how old a cached reading is.
+    static func cacheAge(since date: Date, now: Date) -> String {
+        let seconds = max(0, Int(now.timeIntervalSince(date)))
+        let minutes = seconds / 60
+        if minutes < 1 { return "Cached · just now" }
+        if minutes < 60 { return "Cached · \(minutes) min ago" }
+        let hours = minutes / 60
+        if hours < 24 { return "Cached · \(hours) hr ago" }
+        return "Cached · \(hours / 24) d ago"
+    }
+
+    /// The line under a leading value: "Resets in 2h 10m", or "Reset" once it has, and the
+    /// cache age instead when the reading is cached and has no reset to name.
+    static func resetOrCache(_ window: UsageWindow, generatedAt: Date?, isStale: Bool, now: Date) -> String {
+        if window.resetsAt != nil { return UsageFormat.resetText(window, now: now) }
+        if isStale, let generatedAt { return cacheAge(since: generatedAt, now: now) }
+        return "No reset time"
+    }
+
+    /// The provider and window a widget leads with: the most-used headline window of the
+    /// visible providers (the one closest to running out), the first on a tie.
+    static func leading(snapshot: UsageSnapshot?, settings: UsageSettings, at date: Date)
+        -> (id: ProviderID, usage: ProviderUsage, window: UsageWindow)? {
+        var best: (id: ProviderID, usage: ProviderUsage, window: UsageWindow)?
+        for id in visibleProviders(snapshot: snapshot, settings: settings) {
+            guard let usage = snapshot?.provider(id), let window = headline(of: usage) else { continue }
+            if best == nil || window.effectivePercent(at: date) > best!.window.effectivePercent(at: date) {
+                best = (id, usage, window)
+            }
+        }
+        return best
+    }
+
+    /// What VoiceOver reads for one widget value, following `UsageGraphText`.
+    static func spoken(provider: String?, window: UsageWindow, title: String, mode: BarMode,
+                       generatedAt: Date?, isStale: Bool, now: Date) -> String {
+        UsageGraphText.spokenSummary(provider: provider, window: title,
+                                     usedPercent: window.reportedPercent(at: now), mode: mode,
+                                     resetsAt: window.resetsAt, updatedAt: isStale ? generatedAt : nil,
+                                     isCached: isStale, now: now)
+    }
+
+    /// A widget's leading value in the chosen mode: "42%" used, "58%" left. Used mode shows
+    /// a reported value over 100 as it is ("112%"); left never drops below 0.
+    static func value(_ window: UsageWindow, mode: BarMode, at date: Date) -> String {
+        UsageFormat.percent(mode.value(used: window.reportedPercent(at: date)))
+    }
+
     /// The number alone in the chosen mode ("32%" used, "68%" left), for rows
     /// whose bar already shows which way it reads.
     static func percent(_ window: UsageWindow, mode: BarMode, at date: Date) -> String {

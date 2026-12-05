@@ -40,7 +40,7 @@ struct UsageSingleWidget: Widget {
             SingleLimitView(entry: entry)
         }
         .configurationDisplayName("Usage Limit")
-        .description("One usage limit of any provider, with its reset countdown. The wide Lock Screen size shows all of the provider's limits.")
+        .description("One usage limit of any provider, with its reset time.")
         .supportedFamilies(WidgetFamilies.singleLimit)
     }
 }
@@ -53,7 +53,7 @@ struct ProviderLimitsWidget: Widget {
             ProviderLimitsView(entry: entry)
         }
         .configurationDisplayName("Provider Limits")
-        .description("Every limit of one provider as bars, with where you are in each window.")
+        .description("One provider's leading limit, with its other windows beside it.")
         .supportedFamilies(WidgetFamilies.providerLimits)
     }
 }
@@ -66,7 +66,7 @@ struct UsageOverviewWidget: Widget {
             OverviewView(entry: entry)
         }
         .configurationDisplayName("Usage Overview")
-        .description("Your providers' limits side by side.")
+        .description("Your most-used limit, with every other provider's beside it.")
         .supportedFamilies([.systemMedium])
     }
 }

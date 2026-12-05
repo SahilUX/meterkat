@@ -70,6 +70,9 @@ targets:
       - path: Watch
       - path: Shared/WatchPayload.swift
       - path: Shared/Brand.swift
+      # About and the gauge mark it draws on the Watch's About screen.
+      - path: Shared/AboutView.swift
+      - path: Shared/GaugeMark.swift
       - path: Shared/Fonts
       - Icon/AppIcon.icon
     info:
@@ -109,7 +112,7 @@ targets:
       - Shared/CompanionClient.swift
       - Shared/WidgetText.swift
       - Shared/WidgetLayouts.swift
-      - Shared/PaceBar.swift
+      - Shared/UsageGraphText.swift
       - Shared/ProviderLogo.swift
       - Shared/WatchPayload.swift
       - Shared/WatchComplication.swift
@@ -119,6 +122,9 @@ targets:
       path: WatchWidgets/Info.plist
       properties:
         CFBundleDisplayName: Meterkat
+        # The widget host draws fonts the extension declares; the runtime registration
+        # in Brand.registerFonts() covers the rest.
+        UIAppFonts: [Archivo-Regular.ttf, Archivo-Medium.ttf, Archivo-SemiBold.ttf, ArchivoExtraCondensed-Black.ttf]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
@@ -141,6 +147,9 @@ targets:
       path: Widgets/Info.plist
       properties:
         CFBundleDisplayName: Meterkat
+        # The widget host draws fonts the extension declares; the runtime registration
+        # in Brand.registerFonts() covers the rest.
+        UIAppFonts: [Archivo-Regular.ttf, Archivo-Medium.ttf, Archivo-SemiBold.ttf, ArchivoExtraCondensed-Black.ttf]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
@@ -279,6 +288,16 @@ targets:
       - path: Shared/UsageGraphText.swift
       - path: Shared/DesignMigration.swift
       - path: Shared/UpdateFlow.swift
+      # The widget layouts, the Watch screens and the complications, so a
+      # test can draw them for the visual proofs.
+      - path: Shared/WidgetLayouts.swift
+      - path: Shared/ProviderLogo.swift
+      - path: Shared/GaugeMark.swift
+      - path: Shared/AboutView.swift
+      - path: Watch/WatchText.swift
+      - path: Watch/WatchViews.swift
+      - path: WatchWidgets/WatchLimitView.swift
+      - path: WatchWidgets/WatchLimitEntry.swift
       # The fonts, so a test can check their PostScript names register.
       - path: Shared/Fonts
     settings:

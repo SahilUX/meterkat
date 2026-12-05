@@ -14,7 +14,8 @@ extension WatchUsage {
                           // Display order, so the Watch app's headline (its first window) is the
                           // session, or the weekly limit on a plan without one.
                           windows: WidgetText.windows(of: provider).map {
-                WatchWindow(id: $0.id, label: $0.label, percent: $0.effectivePercent(at: now), resetsAt: $0.resetsAt)
+                WatchWindow(id: $0.id, label: $0.label, percent: $0.effectivePercent(at: now), resetsAt: $0.resetsAt,
+                            reportedPercent: $0.reportedPercent(at: now))
             })
         }
     }
@@ -30,7 +31,7 @@ extension WatchUsage {
                     error: nil, fetchedAt: nil,
                     windows: provider.windows.map {
                         UsageWindow(id: $0.id, kind: WatchComplication.kind(ofWindow: $0.id), label: $0.label,
-                                    percent: $0.percent, resetsAt: $0.resetsAt, windowSeconds: nil)
+                                    percent: $0.shownPercent, resetsAt: $0.resetsAt, windowSeconds: nil)
                     },
                     details: nil, breakdown: nil)
             })
@@ -170,7 +171,7 @@ enum WatchComplication {
             if let provider = choice.provider { return ["\(provider.displayName): no data"] }
             return [notSynced]
         }
-        let percent = UsageFormat.percent(limit.window.effectivePercent(at: date))
+        let percent = UsageFormat.percent(limit.window.reportedPercent(at: date))
         let countdown = WidgetText.countdown(limit.window, at: date)
         let sample = isSample ? "Sample " : ""
         var variants = ["\(sample)\(limit.shortName) \(percent) · \(countdown)", "\(sample)\(limit.shortName) \(percent)"]
@@ -183,10 +184,13 @@ enum WatchComplication {
         WidgetText.countdown(window, at: date)
     }
 
-    /// What a screen reader says for a limit.
+    /// What a screen reader says for a limit: "Claude, weekly limit, 62 percent used,
+    /// resets in 3 days".
     static func spokenSummary(_ limit: WatchLimit, at date: Date) -> String {
-        let percent = UsageFormat.percent(limit.window.effectivePercent(at: date))
-        return "\(limit.shortName) \(WidgetText.shortLabel(limit.window)) \(percent) used, "
-            + UsageFormat.resetText(limit.window, now: date)
+        UsageGraphText.spokenSummary(
+            provider: limit.shortName,
+            window: WidgetText.windowName(limit.window, providerID: limit.provider.providerID),
+            usedPercent: limit.window.reportedPercent(at: date), mode: .used,
+            resetsAt: limit.window.resetsAt, updatedAt: nil, now: date)
     }
 }
