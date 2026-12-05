@@ -42,7 +42,6 @@ struct ProviderSettingsView: View {
     private var header: some View {
         HStack(spacing: 14) {
             ProviderLogo(providerID: provider.rawValue)
-                .foregroundStyle(Brand.ink)
                 .frame(width: logoSize, height: logoSize)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {

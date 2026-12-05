@@ -274,7 +274,7 @@ struct AppearanceSettings: View {
                         BrandSegmented(label: "Readouts", options: IconStyle.allCases.map { ($0, $0.label) }, selection: $iconStyle)
                     }
                     SettingsToggle(title: "Provider logos", isOn: $showLogos)
-                    SettingsToggle(title: "Provider colours", detail: "Off draws the readouts in the menu bar's own colour.",
+                    SettingsToggle(title: "Provider colours", detail: "Off draws the readouts in the menu bar's own colour. Keep logos on: black and white providers look alike without them.",
                                    isOn: $colored)
                 }
                 .disabled(!showInMenuBar)

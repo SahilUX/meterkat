@@ -105,6 +105,9 @@ struct WatchPrimaryBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
+                ProviderLogo(providerID: provider.id)
+                    .frame(width: 16, height: 16)
+                    .accessibilityHidden(true)
                 Text(provider.name)
                     .brandFont(.section)
                     .foregroundStyle(Brand.ink)
@@ -161,6 +164,9 @@ struct WatchProviderRow: View {
     var body: some View {
         let window = provider.windows.first
         HStack(alignment: .firstTextBaseline, spacing: 6) {
+            ProviderLogo(providerID: provider.id)
+                .frame(width: 14, height: 14)
+                .accessibilityHidden(true)
             Text(provider.name)
                 .brandFont(.label)
                 .foregroundStyle(Brand.ink)

@@ -271,6 +271,7 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
             val compact = size.height < 100.dp
             val primarySize = if (compact) 28 else if (size.width < 240.dp) 36 else 44
             Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                WidgetProviderLogo(provider.id, state.preferences.dynamicColor, ink)
                 Text(widgetLimitLabel(provider.name, window.label),
                     GlanceModifier.defaultWeight().clickable(actionStartActivity(destination(context, provider.identityKey, window.id))),
                     style = TextStyle(color = ink, fontSize = 12.sp), maxLines = 1)
@@ -304,6 +305,17 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
                 Text(freshness(state, providers, now), style = TextStyle(color = sub, fontSize = 12.sp), maxLines = 1)
         }
     }
+}
+
+@Composable
+private fun WidgetProviderLogo(id: String, tinted: Boolean, ink: androidx.glance.unit.ColorProvider) {
+    val resource = com.sahil.meterkat.ui.providerLogoResource(id) ?: return
+    val color = if (tinted) ink else androidx.glance.color.ColorProvider(
+        day = com.sahil.meterkat.ui.providerColor(id, false),
+        night = com.sahil.meterkat.ui.providerColor(id, true),
+    )
+    Image(ImageProvider(resource), null, GlanceModifier.size(16.dp).padding(end = 4.dp),
+        colorFilter = androidx.glance.ColorFilter.tint(color))
 }
 
 @Composable

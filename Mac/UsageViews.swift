@@ -193,7 +193,6 @@ struct ProviderHeader: View {
 
     private var logo: some View {
         ProviderLogo(providerID: provider.id)
-            .foregroundStyle(Brand.ink)
             .frame(width: stacked ? logoSize : logoSize * 1.25, height: stacked ? logoSize : logoSize * 1.25)
             .accessibilityHidden(true)
     }
@@ -453,7 +452,6 @@ struct WindowDetailView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     ProviderLogo(providerID: provider.id)
-                        .foregroundStyle(Brand.ink)
                         .frame(width: 14, height: 14)
                         .accessibilityHidden(true)
                     Text(provider.name)

@@ -87,6 +87,17 @@ private struct WidgetTone: ViewModifier {
     }
 }
 
+/// Full colour keeps provider branding; accented and vibrant modes inherit system styling.
+struct WidgetProviderLogo: View {
+    let providerID: String
+    @Environment(\.widgetRenderingMode) private var renderingMode
+
+    var body: some View {
+        ProviderLogo(providerID: providerID, brandColored: renderingMode == .fullColor)
+            .widgetAccentable()
+    }
+}
+
 // MARK: - Building blocks
 
 /// The leading value: Archivo display face with a small "used" / "left" on
@@ -138,7 +149,7 @@ private struct WidgetTitle: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 5) {
-                ProviderLogo(providerID: providerID.rawValue)
+                WidgetProviderLogo(providerID: providerID.rawValue)
                     .frame(width: 14, height: 14)
                     .widgetInk()
                     .accessibilityHidden(true)
@@ -401,7 +412,7 @@ struct SingleLimitWidgetLayout: View {
                 Text(tinyLabel)
             } currentValueLabel: {
                 VStack(spacing: 0) {
-                    ProviderLogo(providerID: provider.rawValue)
+                    WidgetProviderLogo(providerID: provider.rawValue)
                         .frame(width: 11, height: 11)
                     Text(UsageFormat.percent(mode.value(used: used)).replacingOccurrences(of: "%", with: ""))
                         .font(.system(size: 17, weight: .semibold))
@@ -421,7 +432,7 @@ struct SingleLimitWidgetLayout: View {
             ZStack {
                 AccessoryWidgetBackground()
                 VStack(spacing: 1) {
-                    ProviderLogo(providerID: provider.rawValue)
+                    WidgetProviderLogo(providerID: provider.rawValue)
                         .frame(width: 16, height: 16)
                     Text(placeholderValue)
                         .font(.system(size: 11, weight: .semibold))
@@ -483,7 +494,7 @@ private struct AccessoryLimitRectangular: View {
         VStack(alignment: .leading, spacing: 0) {
             if let window {
                 HStack(spacing: 4) {
-                    ProviderLogo(providerID: provider.rawValue)
+                    WidgetProviderLogo(providerID: provider.rawValue)
                         .frame(width: 12, height: 12)
                         .accessibilityHidden(true)
                     Text("\(WidgetText.providerName(provider, usage)) · \(WidgetText.windowName(window, providerID: provider))")
@@ -517,7 +528,7 @@ private struct AccessoryLimitRectangular: View {
                 }
             } else {
                 HStack(spacing: 4) {
-                    ProviderLogo(providerID: provider.rawValue)
+                    WidgetProviderLogo(providerID: provider.rawValue)
                         .frame(width: 12, height: 12)
                         .accessibilityHidden(true)
                     Text(WidgetText.providerName(provider, usage))
@@ -735,7 +746,7 @@ private struct OverviewProviderRow: View {
         let usage = snapshot?.provider(id)
         let window = WidgetText.headline(of: usage)
         HStack(spacing: 5) {
-            ProviderLogo(providerID: id.rawValue)
+            WidgetProviderLogo(providerID: id.rawValue)
                 .frame(width: 12, height: 12)
                 .widgetInk()
                 .accessibilityHidden(true)
@@ -778,7 +789,7 @@ private struct ProviderStatusRow: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            ProviderLogo(providerID: id.rawValue)
+            WidgetProviderLogo(providerID: id.rawValue)
                 .frame(width: 12, height: 12)
                 .widgetInk()
                 .accessibilityHidden(true)
@@ -912,7 +923,7 @@ private struct ProviderSummaryRow: View {
         let windows = Array(allWindows.prefix(Self.maxWindows))
         HStack(alignment: .top, spacing: 8) {
             HStack(spacing: 4) {
-                ProviderLogo(providerID: id.rawValue)
+                WidgetProviderLogo(providerID: id.rawValue)
                     .frame(width: 12, height: 12)
                     .widgetInk()
                     .accessibilityHidden(true)
@@ -985,7 +996,7 @@ private struct ProviderSection: View {
         let windows = WidgetText.windows(of: usage)
         VStack(alignment: .leading, spacing: dense ? 1 : 3) {
             HStack(spacing: 5) {
-                ProviderLogo(providerID: id.rawValue)
+                WidgetProviderLogo(providerID: id.rawValue)
                     .frame(width: 13, height: 13)
                     .widgetInk()
                     .accessibilityHidden(true)

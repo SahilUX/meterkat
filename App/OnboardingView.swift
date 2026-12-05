@@ -707,7 +707,6 @@ private struct NotSignedInList: View {
         Toggle(isOn: store.binding(provider, \.enabled).animation()) {
             HStack(spacing: 12) {
                 ProviderLogo(providerID: provider.rawValue)
-                    .foregroundStyle(Brand.ink)
                     .frame(width: logoSize, height: logoSize)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
@@ -745,7 +744,6 @@ private struct ProviderAlertBlock: View {
             Toggle(isOn: store.binding(provider, \.enabled).animation()) {
                 HStack(spacing: 12) {
                     ProviderLogo(providerID: provider.rawValue)
-                        .foregroundStyle(Brand.ink)
                         .frame(width: logoSize, height: logoSize)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
@@ -812,7 +810,6 @@ private struct ReadingStep: View {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack(spacing: 8) {
                             ProviderLogo(providerID: reading.provider.id)
-                                .foregroundStyle(Brand.ink)
                                 .frame(width: 18, height: 18)
                                 .accessibilityHidden(true)
                             Text(reading.provider.name)

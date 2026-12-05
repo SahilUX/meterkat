@@ -1,5 +1,8 @@
 package com.sahil.meterkat.ui
 
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithCache
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -59,16 +62,29 @@ fun providerLogoResource(id: String): Int? =
         else -> null
     }
 
-/** A provider's logo (or its first letter) in one colour, with no background. */
+/** Brand-coloured logo with no background. An explicit tint overrides branding on amber. */
 @Composable
-fun ProviderGlyph(id: String, size: Int, tint: Color = MaterialTheme.meterkat.ink) {
+fun ProviderGlyph(id: String, size: Int, tint: Color = Color.Unspecified) {
     val logo = providerLogoResource(id)
-    if (logo != null) Icon(painterResource(logo), null, Modifier.size(size.dp), tint = tint)
+    val brand = providerColor(id, MaterialTheme.meterkat.dark)
+    val resolved = if (tint == Color.Unspecified) brand else tint
+    val gradientColors = providerLogoColors(id, MaterialTheme.meterkat.dark)
+    if (logo != null) {
+        if (id == "gemini" && tint == Color.Unspecified) {
+            // Google's blue/red gradient, masked to the vector silhouette.
+            androidx.compose.foundation.Image(painterResource(logo), null,
+                Modifier.size(size.dp).graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                    .drawWithCache {
+                        val brush = androidx.compose.ui.graphics.Brush.linearGradient(gradientColors)
+                        onDrawWithContent { drawContent(); drawRect(brush, blendMode = androidx.compose.ui.graphics.BlendMode.SrcIn) }
+                    })
+        } else Icon(painterResource(logo), null, Modifier.size(size.dp), tint = resolved)
+    }
     else
         Box(Modifier.size(size.dp), contentAlignment = Alignment.Center) {
             Text(
                 (providerNames[id] ?: id).take(1),
-                color = tint,
+                color = resolved,
                 fontWeight = FontWeight.Bold,
             )
         }

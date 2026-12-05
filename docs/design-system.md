@@ -4,7 +4,7 @@ The build spec every client follows. It refines `docs/redesign-2026.md` (the ste
 
 ## Colour
 
-There is one accent. Cobalt, pink and lime from the steer are not used.
+The UI has one accent, amber. Provider logo colours are the only exception; they do not colour text, headings, graphs, or controls.
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
@@ -21,7 +21,7 @@ Rules:
 - Amber is never used as text colour, on either ground.
 - Content has no box, so it gets no outline of any weight.
 - No coloured left stripe on anything.
-- Provider tints are no longer used for text, headings or graph lines. Provider logos keep their official artwork in ink.
+- Provider tints are no longer used for text, headings or graph lines. Provider logos use their brand colours, with light and dark variants that pass 3:1 against the ground. Monochrome marks stay in ink. A selected logo is ink on its amber square. Provider logos sit only on `ground`, never on `surface` (Claude's coral is 2.79:1 on `#F2F2F2`). Full-colour widgets use the same colours; system-accented and tinted widgets keep system tinting.
 - Links are underlined `ink` text. Focus rings are the platform's own, except Meterkat's custom Mac sidebar, tab and segmented controls, which draw an always-visible 2 pt ink ring when focused.
 - Status:
   - Error: text plus an SF Symbol or Material icon in ink, never colour alone.
@@ -87,7 +87,7 @@ There are no progress bars or segmented meters anywhere. The `UsageStyle` bars/g
   - Sample data adds the body line "Sample data. Pair a computer to see yours." under the header on every screen that shows data.
 - **Provider selector** (phone only; on iPhone Duo it sits in the right-hand vertical bar instead, as a scrolling column above the tabs, in every pose where that bar exists):
   - A row of provider logos, 44 pt targets, pinned above the tab bar.
-  - The selected logo sits on an amber rounded square with an ink logo. The others are plain ink logos with no capsules.
+  - The selected logo sits on an amber rounded square with an ink logo. The others use their brand colours with no capsules.
   - Each logo carries its provider name as its accessible label.
 - **Next-limit notice:** an amber filled block with ink text, a 12 pt corner, 16 pt padding and no stripe. It names the provider and window, for example "Claude session will run out before it resets, around 13:20." Tapping it opens that window's detail.
 - **Primary button:** an ink fill with `ground`-coloured text on one line, full width and pinned at the bottom. There is at most one per screen.

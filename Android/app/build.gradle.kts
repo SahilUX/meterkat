@@ -13,6 +13,7 @@ require(releaseStore == null || signingValues.all { !System.getenv(it).isNullOrB
 }
 
 android {
+    sourceSets["main"].java.srcDir("../shared")
     namespace = "com.sahil.meterkat"
     compileSdk = 36
     defaultConfig {

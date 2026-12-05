@@ -111,7 +111,7 @@ struct ProviderBar: View {
     }
 }
 
-/// One provider's logo in the bar: ink on the ground, or the dark ink on the amber square when
+/// One provider's logo in the bar: in its brand colour on the ground, or the dark ink on the amber square when
 /// selected, with the account number and the attention dot. Drawn only; the bar's own item and
 /// the iPhone Duo's side-bar button each add their own accessibility.
 struct ProviderBarGlyph: View {
@@ -125,7 +125,7 @@ struct ProviderBarGlyph: View {
     private var hasProblem: Bool { !provider.isOK && !provider.isNoPlan }
 
     var body: some View {
-        ProviderLogo(providerID: provider.id)
+        ProviderLogo(providerID: provider.id, brandColored: !isSelected)
             // White on amber is forbidden, so the selected logo is the dark ink in both appearances.
             .foregroundStyle(isSelected ? Brand.onAmber : Brand.ink)
             .frame(width: size * 0.5, height: size * 0.5)

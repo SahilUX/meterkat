@@ -182,7 +182,7 @@ struct WatchRectangularView: View {
 
     private func header(_ limit: WatchLimit, hidden: Int, fontSize: CGFloat) -> some View {
         HStack(spacing: 4) {
-            ProviderLogo(providerID: limit.provider.id)
+            WidgetProviderLogo(providerID: limit.provider.id)
                 .frame(width: 12, height: 12)
                 .accessibilityHidden(true)
             Text(limit.shortName)

@@ -61,23 +61,77 @@ enum UsageFormat {
         }
     }
 
-    static func providerTint(_ id: String) -> Color {
-        switch ProviderID(rawValue: id) {
-        case .claude: return Color(red: 0.85, green: 0.47, blue: 0.34)   // #D97757
-        case .openai: return Color(red: 0.06, green: 0.64, blue: 0.50)   // #10A37F
-        case .opencode: return Color(red: 0.36, green: 0.51, blue: 0.96) // #5B82F5
-        case .openrouter: return Color(red: 0.58, green: 0.40, blue: 0.95) // #9466F2
-        case .copilot: return Color(red: 0.54, green: 0.34, blue: 0.90)    // #8957E5
-        case .gemini: return Color(red: 0.11, green: 0.41, blue: 1.00)     // #1C69FF
-        case .cursor: return Color(red: 0.55, green: 0.55, blue: 0.58)     // #8C8C94
-        case .zai: return Color(red: 0.08, green: 0.72, blue: 0.65)        // #14B8A6
-        case .kimi: return Color(red: 0.95, green: 0.35, blue: 0.35)     // Kimi coral
-        case .minimax: return Color(red: 0.30, green: 0.52, blue: 0.98) // MiniMax blue
-        case .bailian: return Color(red: 0.94, green: 0.47, blue: 0.20) // Alibaba orange
-        case .deepseek: return Color(red: 0.20, green: 0.43, blue: 0.82) // DeepSeek blue
-        case .tokenharbor: return Color(red: 0.93, green: 0.28, blue: 0.60) // #EC4899
-        case .antigravity: return Color(red: 0.92, green: 0.70, blue: 0.03) // #EAB308
-        case nil: return .accentColor
+    /// RGB entries are explicit for both grounds; only logos and the opt-in menu bar use these.
+    static let providerLogoPalette: [ProviderID: (light: UInt32, dark: UInt32)] = [
+        // https://github.com/anthropics/skills/blob/main/skills/brand-guidelines/SKILL.md
+        // Claude Crail orange.
+        .claude: (0xD97757, 0xD97757),
+        // https://openai.com/brand/
+        // Monochrome Blossom; Meterkat ink.
+        .openai: (0x111111, 0xFFFFFF),
+        // https://opencode.ai/brand
+        // Monochrome mark; Meterkat ink.
+        .opencode: (0x111111, 0xFFFFFF),
+        // https://openrouter.ai/brand/
+        // Official Grape on light and Volt on dark.
+        .openrouter: (0x7624F4, 0xC8FF00),
+        // https://brand.github.com/brand-identity/copilot
+        // Monochrome mark; Meterkat ink.
+        .copilot: (0x111111, 0xFFFFFF),
+        // https://blog.google/company-news/inside-google/company-announcements/gradient-g-logo-design/
+        // Google blue; gradient to Google red EA4335.
+        .gemini: (0x4285F4, 0x4285F4),
+        // https://cursor.com/brand
+        // Monochrome cube; Meterkat ink.
+        .cursor: (0x111111, 0xFFFFFF),
+        // https://chat.z.ai/
+        // Monochrome Z lettermark; Meterkat ink.
+        .zai: (0x111111, 0xFFFFFF),
+        // https://www.kimi.com/resources/kimi-brand
+        // Brand blue from the colour system.
+        .kimi: (0x007CFF, 0x007CFF),
+        // https://www.minimax.io/
+        // Pink F52C6B from the official pink/orange logo.
+        .minimax: (0xF52C6B, 0xF52C6B),
+        // https://www.alibabacloud.com/en/brand
+        // Alibaba Cloud orange FF6A00, darkened on white for 3:1 contrast.
+        .bailian: (0xC95300, 0xFF6A00),
+        // https://www.deepseek.com/
+        // DeepSeek blue.
+        .deepseek: (0x4D6BFE, 0x4D6BFE),
+        // https://tokenharbor.ai/
+        // Official mark uses currentColor; Meterkat ink.
+        .tokenharbor: (0x111111, 0xFFFFFF),
+        // https://antigravity.google/press/
+        // Primary blue from the full-colour icon; compact single-colour fallback.
+        .antigravity: (0x3186FF, 0x3186FF),
+    ]
+
+    /// True for marks drawn in ink (near-black on light, white on dark), such as OpenAI's, and
+    /// for providers without a palette entry. A menu bar draws these in its own label colour.
+    static func isMonochromeLogo(_ id: String) -> Bool {
+        guard let entry = ProviderID(rawValue: id.lowercased()).flatMap({ providerLogoPalette[$0] }) else { return true }
+        return entry.light == 0x111111 && entry.dark == 0xFFFFFF
+    }
+
+    static func providerLogoColor(_ id: String, scheme: ColorScheme) -> Color {
+        let entry = ProviderID(rawValue: id.lowercased()).flatMap { providerLogoPalette[$0] }
+        let rgb = scheme == .dark ? (entry?.dark ?? 0xFFFFFF) : (entry?.light ?? 0x111111)
+        return Color(.sRGB, red: Double((rgb >> 16) & 255) / 255,
+                     green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255, opacity: 1)
+    }
+
+    /// A small two-stop approximation of Google's current multicolour spark.
+    static func providerLogoStyle(_ id: String, scheme: ColorScheme) -> AnyShapeStyle {
+        if id.lowercased() == "gemini" {
+            return AnyShapeStyle(LinearGradient(colors: [providerLogoColor(id, scheme: scheme),
+                Color(.sRGB, red: 234 / 255, green: 67 / 255, blue: 53 / 255, opacity: 1)],
+                startPoint: .bottomTrailing, endPoint: .topLeading))
         }
+        return AnyShapeStyle(providerLogoColor(id, scheme: scheme))
+    }
+
+    static func providerTint(_ id: String, scheme: ColorScheme = .light) -> Color {
+        providerLogoColor(id, scheme: scheme)
     }
 }

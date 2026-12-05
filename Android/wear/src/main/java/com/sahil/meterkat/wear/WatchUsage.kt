@@ -76,24 +76,8 @@ fun ringTitle(window: WatchWindow): String = when {
     else -> window.label.trim().take(4).ifEmpty { "Use" }
 }
 
-/** Provider tints as ARGB, the same as the iPhone and Android apps. */
-fun providerTint(id: String): Int = when (id) {
-    "claude" -> 0xFFD97757
-    "openai" -> 0xFF10A37F
-    "opencode" -> 0xFF5B82F5
-    "openrouter" -> 0xFF9466F2
-    "copilot" -> 0xFF8957E5
-    "gemini" -> 0xFF1C69FF
-    "cursor" -> 0xFF8C8C94
-    "zai" -> 0xFF14B8A6
-    "kimi" -> 0xFFF25959
-    "minimax" -> 0xFF4D85FA
-    "bailian" -> 0xFFF07833
-    "deepseek" -> 0xFF336ED1
-    "tokenharbor" -> 0xFFEC4899
-    "antigravity" -> 0xFFEAB308
-    else -> 0xFFD97757
-}.toInt()
+/** Wear logos use the same dark-ground palette as the phone. */
+fun providerTint(id: String): Int = com.sahil.meterkat.brand.providerLogoArgb(id, dark = true)
 
 /** One limit of one provider: the unit complications and the tile show. */
 data class Limit(val provider: WatchProvider, val window: WatchWindow)

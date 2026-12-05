@@ -220,6 +220,8 @@ private fun WatchDashboard(
                 val window = provider.windows.minByOrNull { windowRank(it.id) }
                 item {
                     Column(Modifier.fillMaxWidth().clickable { openProvider(index) }) {
+                        Icon(androidx.compose.ui.res.painterResource(providerIcon(provider.id)), null,
+                            Modifier.size(18.dp), tint = Color(providerTint(provider.id)))
                         if (window != null) LimitValue(provider, window, index == 0)
                         else {
                             Text(provider.name, fontSize = 17.sp)

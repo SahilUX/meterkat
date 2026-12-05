@@ -1,16 +1,21 @@
 import SwiftUI
 
-/// Provider logo drawn from SVG path data, so it scales crisply, tints like
-/// text (`foregroundStyle`) and works as a template on the Lock Screen and in
-/// the macOS menu bar. Unknown providers fall back to an SF Symbol.
-///
-/// Also compiled into the macOS menu bar app, so this file must stay
-/// self-contained: SwiftUI and CoreGraphics only, no UIKit/AppKit and no
-/// types from the other Shared files.
+/// Scalable provider artwork. Brand colour by default; inherited style for selected chips
+/// and system-tinted widgets. The raw Shape remains available for menu bar templates.
 struct ProviderLogo: View {
     var providerID: String
+    var brandColored = true
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        if brandColored {
+            artwork.foregroundStyle(UsageFormat.providerLogoStyle(providerID, scheme: scheme))
+        } else {
+            artwork
+        }
+    }
+
+    @ViewBuilder private var artwork: some View {
         if let name = ProviderLogoShape.name(for: providerID) {
             ProviderLogoShape(providerID: providerID)
                 .fill(style: FillStyle(eoFill: false))
