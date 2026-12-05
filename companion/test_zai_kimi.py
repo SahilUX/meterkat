@@ -81,6 +81,7 @@ class ZaiTests(unittest.TestCase):
         ]}
         windows, _, _ = meterkat.parse_zai(payload)
         self.assertEqual([w["id"] for w in windows], ["five_hour", "five_hour_credit_limit"])
+        self.assertEqual([w["label"] for w in windows], ["5-hour", "5-hour (credits)"])
 
     def test_time_limit_is_always_monthly_whatever_the_order(self):
         payload = {"limits": [

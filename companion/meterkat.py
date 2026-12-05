@@ -2074,7 +2074,7 @@ def parse_cursor_plan(usage, plan_info=None, sand=None):
     # The X Subscription: one weekly pool shared with Grok. Older responses omit isUnified; then a
     # weekly plan period says the pool is Cursor's own.
     if weekly and (weekly[2] is True or (weekly[2] is None and period == "weekly")):
-        windows.append(make_window("weekly", "weekly", "Weekly (shared with Grok)", weekly[0],
+        windows.append(make_window("weekly", "weekly", CURSOR_SAND_LABEL, weekly[0],
                                    weekly[1] or (resets if period == "weekly" else None), ONE_WEEK))
     elif pool is not None:
         auto = _cursor_percent(pool.get("autoPercentUsed"))
@@ -2123,6 +2123,12 @@ def parse_cursor_plan(usage, plan_info=None, sand=None):
 
 
 CURSOR_PROBE_TIMEOUT = 8  # seconds, for the dashboard API calls that may not answer for this account
+CURSOR_SAND_LABEL = "Weekly (shared with Grok)"
+# What this process last returned for Cursor. `current`: a dashboard or summary reading was returned at
+# least once, so a transient dashboard failure is raised (last good reading and backoff) instead of
+# falling back to request counts. `sand_weekly`: the last reading had the weekly pool shared with Grok,
+# so a transient GetSandUsageStatus failure is raised rather than letting the windows flip.
+_cursor_seen = {"current": False, "sand_weekly": False}
 
 
 class _CursorCalls:
@@ -2138,7 +2144,7 @@ class _CursorCalls:
         try:
             return http_get_json(url, headers, CURSOR_REJECTED, json_body=json_body, timeout=timeout)
         except ProviderError as e:
-            if e.transient or e.rate_limited:
+            if (e.transient or e.rate_limited) and e.http_code != 501:  # 501: not implemented, permanent
                 self.transient = self.transient or e
             elif e.http_code in (401, 403):
                 self.rejected = self.rejected or e
@@ -2200,18 +2206,27 @@ def fetch_cursor():
             log_shapes()
             raise calls.transient
 
-    # 1. Current plans: the dashboard API. A transient failure anywhere here is raised, with no fallback.
+    # 1. Current plans: the dashboard API. A transient failure of GetCurrentPeriodUsage is raised once this
+    # process has shown a current reading; before that it falls through, so request-count accounts still
+    # work when api2.cursor.sh is unreachable.
     usage = responses["GetCurrentPeriodUsage"] = calls.get(
         "GetCurrentPeriodUsage", CURSOR_DASHBOARD_URL + "GetCurrentPeriodUsage", bearer, {}, CURSOR_PROBE_TIMEOUT)
-    raise_transient()
-    plan_info = responses["GetPlanInfo"] = calls.get(
-        "GetPlanInfo", CURSOR_DASHBOARD_URL + "GetPlanInfo", bearer, {}, CURSOR_PROBE_TIMEOUT)
-    sand = responses["GetSandUsageStatus"] = calls.get(
-        "GetSandUsageStatus", CURSOR_DASHBOARD_URL + "GetSandUsageStatus", bearer, {}, CURSOR_PROBE_TIMEOUT)
-    raise_transient()
+    plan_info = sand = None
+    if calls.transient is not None:
+        if _cursor_seen["current"]:
+            raise_transient()
+    else:
+        # Optional: the plan's name and period, and the weekly pool shared with Grok. A transient failure
+        # here only matters when the last reading had that pool; otherwise parse without them.
+        plan_info = responses["GetPlanInfo"] = calls.get(
+            "GetPlanInfo", CURSOR_DASHBOARD_URL + "GetPlanInfo", bearer, {}, CURSOR_PROBE_TIMEOUT)
+        sand = responses["GetSandUsageStatus"] = calls.get(
+            "GetSandUsageStatus", CURSOR_DASHBOARD_URL + "GetSandUsageStatus", bearer, {}, CURSOR_PROBE_TIMEOUT)
+        if _cursor_seen["sand_weekly"]:
+            raise_transient()
     parsed = parse_cursor_plan(usage, plan_info, sand)
 
-    # 2. The web dashboard's summary of the same pools, when the dashboard API refused or wasn't recognised.
+    # 2. The web dashboard's summary of the same pools, when the dashboard API gave nothing readable.
     if parsed is None:
         summary = responses["usage-summary"] = calls.get("usage-summary", CURSOR_SUMMARY_URL, cookie)
         parsed = parse_cursor_plan(summary, plan_info, sand)
@@ -2219,16 +2234,22 @@ def fetch_cursor():
             plan = summary["membershipType"]
     if parsed is not None:
         windows, details, plan_name = parsed
+        _cursor_seen["current"] = True
+        _cursor_seen["sand_weekly"] = any(w["label"] == CURSOR_SAND_LABEL for w in windows)
         return provider_result("cursor", name, plan=plan, account=account, windows=windows,
                                details=details, plan_name=plan_name)
 
-    # 3. Older plans: request counts. Not after a transient failure, which could hide a current reading.
-    raise_transient()
+    # 3. Older plans: request counts. Not after a transient failure once a current reading has been shown,
+    # which could hide it.
+    if _cursor_seen["current"]:
+        raise_transient()
     data = responses["usage"] = calls.get(
         "usage", CURSOR_USAGE_URL + "?user=" + urllib.parse.quote(user_id, safe=""), cookie)
-    raise_transient()
+    if data is None:
+        raise_transient()
     legacy = parse_cursor_usage(data) if data is not None else None
     if legacy is not None:
+        _cursor_seen["sand_weekly"] = False
         stripe = _CursorCalls().get("stripe", CURSOR_STRIPE_URL, cookie)  # optional: the plan name only
         if isinstance(stripe, dict) and isinstance(stripe.get("membershipType"), str):
             plan = stripe["membershipType"]
@@ -2238,6 +2259,7 @@ def fetch_cursor():
                                    error=CURSOR_NO_LIMIT, details=details)
         return provider_result("cursor", name, plan=plan, account=account, windows=windows, details=details)
 
+    raise_transient()
     if calls.rejected is not None and all(r is None for r in responses.values()):
         raise calls.rejected
     log_shapes()
@@ -2348,10 +2370,11 @@ def parse_zai(payload):
             secs = month_before_seconds(resets) or ONE_MONTH
         else:
             wid, wkind, label, noun = "zai_" + slug(kind or "limit"), "model", type_label, type_label
-        if wid in seen:  # a second entry for the same window: keep it under its own id
+        if wid in seen:  # a second entry for the same window: keep it under its own id and label
             wid = "%s_%s" % (wid, slug(kind or "limit"))
             if wid in seen:
                 continue
+            label = "%s (%s)" % (label, unit_word or (kind or "limit").replace("_", " ").lower())
         seen.add(wid)
         detail = None
         if total and current is not None:

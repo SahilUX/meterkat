@@ -12,6 +12,7 @@ SEALED = "cursor-safe-storage:v1:" + base64.b64encode(b"fake-sealed-bytes").deco
 
 
 def reset_cursor_state():
+    meterkat._cursor_seen.update(current=False, sand_weekly=False)
     meterkat._shapes_logged.difference_update({k for k in meterkat._shapes_logged if k.startswith("cursor")})
 
 
@@ -238,6 +239,7 @@ class CursorCurrentPlanTests(unittest.TestCase):
         self.assertTrue(caught.exception.rate_limited)
 
     def test_network_error_on_first_dashboard_call_raises_without_fallback(self):
+        meterkat._cursor_seen["current"] = True  # this process has shown a current reading
         down = meterkat.ProviderError("Network error: unreachable", transient=True)
         legacy = {"gpt-4": {"numRequests": 1, "maxRequestUsage": 10}}
         calls = []
@@ -247,17 +249,50 @@ class CursorCurrentPlanTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)  # no other dashboard call, no summary, no request counts
         self.assertEqual(self.timeouts["GetCurrentPeriodUsage"], meterkat.CURSOR_PROBE_TIMEOUT)
 
-    def test_transient_on_later_dashboard_call_raises_without_fallback(self):
+    def test_request_count_account_survives_api2_timeout(self):
+        # Never shown a current reading: a dashboard timeout falls through to the request counts.
+        down = meterkat.ProviderError("Timed out after 8s", transient=True)
+        legacy = {"gpt-4": {"numRequests": 50, "maxRequestUsage": 500}}
+        result, calls, _ = self.fetch({"GetCurrentPeriodUsage": down, "?user=user_fake": legacy})
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["windows"][0]["label"], "Included requests")
+        self.assertEqual(result["windows"][0]["percent"], 10.0)
+        self.assertFalse(any(url.endswith(("GetPlanInfo", "GetSandUsageStatus")) for url in calls))
+
+    def test_current_reading_sets_the_flag(self):
+        self.fetch({"GetCurrentPeriodUsage": {"planUsage": {"autoPercentUsed": 1.0}}})
+        self.assertTrue(meterkat._cursor_seen["current"])
+        self.assertFalse(meterkat._cursor_seen["sand_weekly"])
+
+    def test_501_on_sand_is_permanent_and_legacy_user_falls_back(self):
+        meterkat._cursor_seen.update(current=True, sand_weekly=True)
+        missing = meterkat.ProviderError("HTTP 501 from fake", transient=True, http_code=501)
+        legacy = {"gpt-4": {"numRequests": 50, "maxRequestUsage": 500}}
+        result, _, _ = self.fetch({"GetSandUsageStatus": missing, "?user=user_fake": legacy})
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["windows"][0]["label"], "Included requests")
+        self.assertFalse(meterkat._cursor_seen["sand_weekly"])
+
+    def test_503_on_sand_without_earlier_sand_reading_still_reads(self):
         busy = meterkat.ProviderError("HTTP 503 from fake", transient=True, http_code=503)
-        legacy = {"gpt-4": {"numRequests": 1, "maxRequestUsage": 10}}
-        calls = []
+        usage = {"planUsage": {"autoPercentUsed": 5.0, "apiPercentUsed": 6.0}}
+        result, _, _ = self.fetch({"GetCurrentPeriodUsage": usage, "GetSandUsageStatus": busy})
+        self.assertEqual({w["id"] for w in result["windows"]}, {"monthly_cursor_models", "monthly_other_models"})
+
+    def test_503_on_sand_after_a_sand_weekly_reading_raises(self):
+        usage = {"planUsage": {"totalPercentUsed": 0.0}}
+        info = {"planInfo": {"includedUsagePeriod": 2}}
+        sand = {"usagePercent": 37.5, "isUnified": True}
+        first, _, _ = self.fetch({"GetCurrentPeriodUsage": usage, "GetPlanInfo": info, "GetSandUsageStatus": sand})
+        self.assertEqual(first["windows"][0]["label"], "Weekly (shared with Grok)")
+        self.assertTrue(meterkat._cursor_seen["sand_weekly"])
+        busy = meterkat.ProviderError("HTTP 503 from fake", transient=True, http_code=503)
         with self.assertRaises(meterkat.ProviderError) as caught:
-            self.fetch({"GetCurrentPeriodUsage": {"planUsage": {"autoPercentUsed": 1.0}},
-                        "GetSandUsageStatus": busy, "?user=user_fake": legacy}, calls)
+            self.fetch({"GetCurrentPeriodUsage": usage, "GetPlanInfo": info, "GetSandUsageStatus": busy})
         self.assertIs(caught.exception, busy)
-        self.assertFalse(any("cursor.com" in url for url in calls))
 
     def test_transient_summary_doesnt_let_request_counts_replace_last_good(self):
+        meterkat._cursor_seen["current"] = True
         busy = meterkat.ProviderError("HTTP 502 from fake", transient=True, http_code=502)
         legacy = {"gpt-4": {"numRequests": 1, "maxRequestUsage": 10}}
         calls = []
