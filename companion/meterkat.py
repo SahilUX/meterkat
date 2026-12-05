@@ -1902,33 +1902,56 @@ def fetch_gemini():
 # Antigravity CLI
 # UNTESTED: nobody has run this against a real Antigravity account. The report
 # shape comes from the CLI's changelog (google-antigravity/antigravity-cli) and
-# CodexBar's parser tests. Antigravity keeps its sign-in in the OS keyring and
-# Google says third-party apps may not reuse that token, so the companion never
-# reads it: it runs the official `agy usage` command, which prints the same
-# quota as `/usage` without starting a conversation or spending quota.
+# CodexBar's parser tests, not from a live response. Antigravity keeps its
+# sign-in in the OS keyring and a Google forum reply says third-party apps may
+# not reuse that token, so the companion never reads it: it runs the CLI's own
+# `agy usage --output-format json` (1.5.22+), which the changelog says prints
+# the /usage quota without starting a conversation. Older CLIs are refused
+# rather than risk a command they'd treat as a prompt.
 # --------------------------------------------------------------------------
 
 ANTIGRAVITY_NAME = "Antigravity"
-ANTIGRAVITY_TIMEOUT = 30
+ANTIGRAVITY_TIMEOUT = 15
+ANTIGRAVITY_MIN_INTERVAL = 300  # serve the last good reading this long before running agy again
+ANTIGRAVITY_BACKOFF = 600       # after a failure or timeout, wait this long before running agy again
 ANTIGRAVITY_MAX_OUTPUT = 1 << 20
+ANTIGRAVITY_MIN_VERSION = (1, 5, 22)  # first release with `agy usage`
 ANTIGRAVITY_NOT_SIGNED_IN = "Antigravity CLI is not signed in on this machine — install it and sign in with `agy`."
 ANTIGRAVITY_UNRECOGNISED = "Unrecognised Antigravity usage report"
+ANTIGRAVITY_TOO_OLD = "Antigravity CLI is too old to report usage; update it to 1.5.22 or later."
+ANTIGRAVITY_NO_VERSION = "Couldn't read Antigravity CLI's version, so its usage wasn't checked."
+ANTIGRAVITY_CANT_START = "Antigravity CLI couldn't start; are `agy` and its runtime on the service's PATH?"
+ANTIGRAVITY_FAILED = "Antigravity CLI couldn't report usage (exit %s)."
 ANTIGRAVITY_API_KEY = ("Antigravity CLI is using a Gemini API key, which has no plan quota; "
                        "sign in with Google in `agy` to track it.")
-# stderr fragments that mean the CLI has no usable sign-in (from CodexBar's agy failure mapping).
+ANTIGRAVITY_INELIGIBLE = "This Google account isn't eligible for Antigravity."
+# Output fragments that mean the CLI has no usable sign-in (after CodexBar's agy failure mapping),
+# including a sign-in prompt it printed before timing out.
 ANTIGRAVITY_SIGNED_OUT_HINTS = ("not logged in", "not signed in", "unauthenticated", "authentication required",
-                                "login required", "please log in", "please sign in")
+                                "login required", "please log in", "please sign in", "sign in with google",
+                                "accounts.google.com")
 ANTIGRAVITY_INELIGIBLE_HINTS = ("not eligible", "eligibility check failed", "unsupported country",
                                 "unsupported region", "does not support google tos")
 ANTIGRAVITY_SLOTS = {
     "five_hour": ("session", "5-hour", FIVE_HOURS),
     "weekly": ("weekly", "Weekly", ONE_WEEK),
 }
-
-
+# Variables the child gets from the service's environment; nothing else (no API keys) is passed on.
+ANTIGRAVITY_ENV_KEEP = ("HOME", "PATH", "USER", "LANG", "DBUS_SESSION_BUS_ADDRESS", "TMPDIR")
+ANTIGRAVITY_ENV_PREFIXES = ("LC_", "XDG_")
+ANTIGRAVITY_ENV_FLAGS = {
+    "AGY_CLI_DISABLE_AUTO_UPDATE": "true",  # lowercase `true` is what agy checks (per CodexBar)
+    "NO_BROWSER": "true",
+    "CI": "1",
+    "NO_COLOR": "1",
+}
 # "5h", "5-hour", "five_hour"; not the "5" of a model version such as "gemini-2.5-hydrogen".
 ANTIGRAVITY_FIVE_HOUR_RE = re.compile(r"(?<![\d.])5[\s_-]*h(?:ou)?r?s?\b|five[\s_-]*h(?:ou)?rs?\b")
 ANTIGRAVITY_WEEKLY_RE = re.compile(r"week|(?<!\d)7[\s_-]*d(?:ays?)?\b|seven[\s_-]*days?")
+ANTIGRAVITY_VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+
+_antigravity_lock = threading.Lock()
+_antigravity_cache = {}  # "ok"/"failed" -> (monotonic time, result); "version" -> ((path, mtime), version)
 
 
 def antigravity_dir():
@@ -1939,7 +1962,8 @@ def antigravity_binary():
     found = shutil.which("agy")
     if found:
         return found
-    # A launchd or systemd service has a short PATH; these are where the installers put it.
+    # A launchd or systemd service has a short PATH. Google's install.sh writes ~/.local/bin/agy;
+    # the Homebrew cask (antigravity-cli) links it into the Homebrew prefix.
     for path in ("~/.local/bin/agy", "/opt/homebrew/bin/agy", "/usr/local/bin/agy"):
         path = os.path.expanduser(path)
         if os.path.isfile(path) and os.access(path, os.X_OK):
@@ -1959,20 +1983,32 @@ def antigravity_slot(bucket):
     return None
 
 
+def _antigravity_fraction(value, bucket):
+    """A remaining fraction from 0..1, or a percentage (above 1, up to 100) as a fraction.
+    Anything else is logged once and skipped."""
+    left = to_float(value)
+    if left is None or not math.isfinite(left):
+        return None
+    if 0.0 <= left <= 1.0:
+        return left
+    if 1.0 < left <= 100.0:
+        return left / 100.0
+    log_shape_once("antigravity", "remaining value (out of range)", bucket, once_key="antigravity-range")
+    return None
+
+
 def antigravity_remaining(bucket):
     for key in ("remaining_fraction", "remainingFraction"):
-        left = to_float(bucket.get(key))
-        if left is not None:
-            return left
+        if bucket.get(key) is not None:
+            return _antigravity_fraction(bucket.get(key), bucket)
     remaining = bucket.get("remaining")
     if isinstance(remaining, dict):
         for key in ("remaining_fraction", "remainingFraction"):
-            left = to_float(remaining.get(key))
-            if left is not None:
-                return left
+            if remaining.get(key) is not None:
+                return _antigravity_fraction(remaining.get(key), bucket)
         # Proto oneof as JSON: {"case": "remainingFraction", "value": 0.5}
         if remaining.get("case") in ("remainingFraction", "remaining_fraction"):
-            return to_float(remaining.get("value"))
+            return _antigravity_fraction(remaining.get("value"), bucket)
     return None
 
 
@@ -1996,7 +2032,7 @@ def antigravity_payload(report):
 def parse_antigravity_windows(report):
     """Model groups' 5-hour and weekly buckets -> the most-used of each as `five_hour` (session) and
     `weekly` (weekly), plus `five_hour_<group>` / `weekly_<group>` (model) windows when there's more
-    than one group. Disabled buckets and ones without a remaining fraction are left out.
+    than one group. Disabled buckets and ones without a remaining value are left out.
     Returns [] when no bucket is readable."""
     payload = antigravity_payload(report)
     groups = payload.get("groups") if isinstance(payload, dict) else None
@@ -2012,7 +2048,7 @@ def parse_antigravity_windows(report):
                 continue
             slot = antigravity_slot(bucket)
             left = antigravity_remaining(bucket)
-            if slot is None or left is None or not math.isfinite(left):
+            if slot is None or left is None:
                 continue
             pct = max(0.0, min(100.0, (1.0 - left) * 100.0))
             resets = normalize_time(bucket.get("reset_time") or bucket.get("resetTime"))
@@ -2035,20 +2071,52 @@ def parse_antigravity_windows(report):
     return windows
 
 
-def run_antigravity_usage(binary, args):
-    """Run `agy <args>` in an empty directory with auto-update off. Returns (code, stdout, stderr)."""
-    env = dict(os.environ, AGY_CLI_DISABLE_AUTO_UPDATE="true", NO_COLOR="1")
-    with tempfile.TemporaryDirectory(prefix="meterkat-agy-") as cwd:
+def antigravity_env(binary):
+    """A minimal environment for agy: the variables it needs to find its home, keyring and locale,
+    agy's own folder first on PATH, and the non-interactive flags."""
+    env = {k: v for k, v in os.environ.items()
+           if k in ANTIGRAVITY_ENV_KEEP or k.startswith(ANTIGRAVITY_ENV_PREFIXES)}
+    path = env.get("PATH") or "/usr/bin:/bin:/usr/sbin:/sbin"
+    env["PATH"] = os.pathsep.join([os.path.dirname(os.path.realpath(binary)), path])
+    env.update(ANTIGRAVITY_ENV_FLAGS)
+    return env
+
+
+def _kill_group(pid):
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
+
+
+def _read_capped(f):
+    f.seek(0)
+    return f.read(ANTIGRAVITY_MAX_OUTPUT).decode("utf-8", "replace")
+
+
+def run_antigravity(binary, args, timeout=ANTIGRAVITY_TIMEOUT):
+    """Run `agy <args>` in its own process group, in an empty directory, with a minimal environment.
+    Output goes to temp files, read up to 1 MiB each. The whole group is killed afterwards, so
+    nothing agy started outlives the call. Returns (exit code, or None on timeout; stdout; stderr)."""
+    with tempfile.TemporaryDirectory(prefix="meterkat-agy-") as cwd, \
+            tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         try:
-            out = subprocess.run([binary] + args, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=ANTIGRAVITY_TIMEOUT)
+            proc = subprocess.Popen([binary] + args, cwd=cwd, env=antigravity_env(binary),
+                                    stdin=subprocess.DEVNULL, stdout=out, stderr=err, start_new_session=True)
+        except OSError:
+            return 127, "", ""
+        code = None
+        try:
+            code = proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            raise ProviderError("Antigravity CLI took over %ds to report usage" % ANTIGRAVITY_TIMEOUT,
-                                transient=True)
-        except OSError as e:
-            raise ProviderError("Couldn't run Antigravity CLI: %s" % (e.strerror or type(e).__name__))
-    stdout = out.stdout[:ANTIGRAVITY_MAX_OUTPUT].decode("utf-8", "replace")
-    return out.returncode, stdout, out.stderr.decode("utf-8", "replace")
+            pass
+        _kill_group(proc.pid)  # on timeout, and any child left running after a normal exit
+        if code is None:
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+        return code, _read_capped(out), _read_capped(err)
 
 
 def antigravity_json(stdout):
@@ -2068,38 +2136,104 @@ def antigravity_json(stdout):
     return None
 
 
-def fetch_antigravity():
+def _antigravity_hint(text, hints):
+    lowered = text.lower()
+    return next((h for h in hints if h in lowered), None)
+
+
+def _log_antigravity_run(what, code, stderr, hint=None):
+    """One log line per (what, exit code, hint): never the output itself, only its size."""
+    key = "antigravity-%s-%s-%s" % (what, code, hint)
+    if key in _shapes_logged:
+        return
+    _shapes_logged.add(key)
+    log("antigravity: `agy %s` exited %s, stderr %d bytes%s"
+        % (what, "timeout" if code is None else code, len(stderr.encode("utf-8")),
+           ", matched %r" % hint if hint else ""))
+
+
+def antigravity_version(binary):
+    """(major, minor, patch) from `agy --version`, cached per binary path and mtime; None if unreadable."""
+    try:
+        stamp = (os.path.realpath(binary), os.stat(binary).st_mtime)
+    except OSError:
+        stamp = (binary, None)
+    cached = _antigravity_cache.get("version")
+    if cached and cached[0] == stamp:
+        return cached[1]
+    code, stdout, stderr = run_antigravity(binary, ["--version"], timeout=5)
+    if code in (126, 127):
+        raise ProviderError(ANTIGRAVITY_CANT_START)
+    match = ANTIGRAVITY_VERSION_RE.search(stdout) if code == 0 else None
+    if not match:
+        _log_antigravity_run("--version", code, stderr)
+        return None
+    version = tuple(int(n) for n in match.groups())
+    _antigravity_cache["version"] = (stamp, version)
+    return version
+
+
+def fetch_antigravity_now(binary):
     name = ANTIGRAVITY_NAME
+    try:
+        version = antigravity_version(binary)
+    except ProviderError as e:
+        return provider_result("antigravity", name, status="error", error=str(e))
+    if version is None:
+        return provider_result("antigravity", name, status="error", error=ANTIGRAVITY_NO_VERSION)
+    if version < ANTIGRAVITY_MIN_VERSION:
+        return provider_result("antigravity", name, status="error", error=ANTIGRAVITY_TOO_OLD)
+    code, stdout, stderr = run_antigravity(binary, ["usage", "--output-format", "json"])
+    report = antigravity_json(stdout)
+    windows = parse_antigravity_windows(report) if code == 0 else []
+    if windows:
+        return provider_result("antigravity", name, windows=windows)
+    output = stderr + "\n" + stdout
+    signed_out = _antigravity_hint(output, ANTIGRAVITY_SIGNED_OUT_HINTS)
+    if signed_out:
+        _log_antigravity_run("usage", code, stderr, signed_out)
+        return provider_result("antigravity", name, status="not_signed_in", fetched=False,
+                               error=ANTIGRAVITY_NOT_SIGNED_IN)
+    if code is None:
+        _log_antigravity_run("usage", code, stderr)
+        raise ProviderError("Antigravity CLI took over %ds to report usage" % ANTIGRAVITY_TIMEOUT,
+                            transient=True, rate_limited=True, retry_after=ANTIGRAVITY_BACKOFF)
+    if code in (126, 127):
+        _log_antigravity_run("usage", code, stderr)
+        return provider_result("antigravity", name, status="error", error=ANTIGRAVITY_CANT_START)
+    ineligible = _antigravity_hint(output, ANTIGRAVITY_INELIGIBLE_HINTS)
+    if ineligible:
+        _log_antigravity_run("usage", code, stderr, ineligible)
+        return provider_result("antigravity", name, status="error", error=ANTIGRAVITY_INELIGIBLE)
+    if code == 2 and _antigravity_hint(output, ("api key", "api_key")):
+        _log_antigravity_run("usage", code, stderr, "api key")
+        return provider_result("antigravity", name, status="error", error=ANTIGRAVITY_API_KEY)
+    if code == 0 and report is not None:
+        log_shape_once("antigravity", "usage report", report)
+        return provider_result("antigravity", name, status="error", error=ANTIGRAVITY_UNRECOGNISED)
+    _log_antigravity_run("usage", code, stderr)
+    return provider_result("antigravity", name, status="error", error=ANTIGRAVITY_FAILED % code)
+
+
+def fetch_antigravity():
     binary = antigravity_binary()
     # agy makes ~/.gemini/antigravity-cli on first run; without it (or the CLI) there's no sign-in.
     if not binary or not os.path.isdir(antigravity_dir()):
-        return provider_result("antigravity", name, status="not_signed_in", fetched=False,
+        return provider_result("antigravity", ANTIGRAVITY_NAME, status="not_signed_in", fetched=False,
                                error=ANTIGRAVITY_NOT_SIGNED_IN)
-    # `agy usage` is 1.5.22+; `-p /usage` answers the same without a conversation on older builds.
-    report, stderr = None, ""
-    for args in (["usage", "--output-format", "json"], ["-p", "/usage", "--output-format", "json"]):
-        code, stdout, stderr = run_antigravity_usage(binary, args)
-        report = antigravity_json(stdout)
-        if code != 0:
-            lowered = stderr.lower() + " " + stdout.lower()
-            if any(hint in lowered for hint in ANTIGRAVITY_SIGNED_OUT_HINTS):
-                return provider_result("antigravity", name, status="not_signed_in", fetched=False,
-                                       error=ANTIGRAVITY_NOT_SIGNED_IN)
-            if any(hint in lowered for hint in ANTIGRAVITY_INELIGIBLE_HINTS):
-                return provider_result("antigravity", name, status="error",
-                                       error="This Google account isn't eligible for Antigravity.")
-            if code == 2 and "api key" in lowered:
-                return provider_result("antigravity", name, status="error", error=ANTIGRAVITY_API_KEY)
-        if report is not None:
-            break  # a JSON report, even a failed one, means this agy knows the command
-    windows = parse_antigravity_windows(report)
-    if not windows:
-        if report is None:
-            log("antigravity: no JSON from `agy usage`: %s" % (_one_line(stderr) or "empty output"))
-        else:
-            log_shape_once("antigravity", "usage report", report)
-        return provider_result("antigravity", name, status="error", error=ANTIGRAVITY_UNRECOGNISED)
-    return provider_result("antigravity", name, windows=windows)
+    # Running agy is far heavier than an HTTP call, so it runs at most every ANTIGRAVITY_MIN_INTERVAL,
+    # and at most every ANTIGRAVITY_BACKOFF after a failure. A timeout backs off through the poller.
+    with _antigravity_lock:
+        now = time.monotonic()
+        for key, age in (("ok", ANTIGRAVITY_MIN_INTERVAL), ("failed", ANTIGRAVITY_BACKOFF)):
+            cached = _antigravity_cache.get(key)
+            if cached and now - cached[0] < age:
+                return cached[1]
+        result = fetch_antigravity_now(binary)
+        key = "ok" if result.get("status") == "ok" else "failed"
+        _antigravity_cache.pop("failed", None)
+        _antigravity_cache[key] = (time.monotonic(), result)
+        return result
 
 
 # --------------------------------------------------------------------------

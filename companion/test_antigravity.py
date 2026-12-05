@@ -1,5 +1,6 @@
 import json
 import os
+import signal
 import subprocess
 import tempfile
 import unittest
@@ -44,8 +45,29 @@ STARTER = {"groups": [{"displayName": "Gemini Models", "buckets": [
 ]}]}
 
 
-def done(code=0, stdout="", stderr=""):
-    return subprocess.CompletedProcess([], code, stdout.encode(), stderr.encode())
+class FakeAgy:
+    """Stands in for subprocess.Popen: each call takes the next (code, stdout, stderr) from `runs`;
+    code None means the process never exits (wait times out)."""
+    pid = 4242
+
+    def __init__(self, runs):
+        self.runs = list(runs)
+        self.calls = []
+
+    def __call__(self, args, **kwargs):
+        self.calls.append((args, kwargs))
+        code, out, err = self.runs.pop(0)
+        kwargs["stdout"].write(out.encode())
+        kwargs["stderr"].write(err.encode())
+        proc = mock.Mock(pid=self.pid)
+        if code is None:
+            proc.wait.side_effect = subprocess.TimeoutExpired(args, 1)
+        else:
+            proc.wait.return_value = code
+        return proc
+
+
+VERSION = (0, "agy 1.5.24\n", "")
 
 
 class AntigravityParseTests(unittest.TestCase):
@@ -79,6 +101,16 @@ class AntigravityParseTests(unittest.TestCase):
                        dict(REPORT, status="ERROR"), dict(REPORT, command=dict(REPORT["command"], name="model"))):
             self.assertEqual(meterkat.parse_antigravity_windows(report), [], report)
 
+    def test_percentages_read_as_fractions_and_out_of_range_values_are_skipped(self):
+        report = {"groups": [{"name": "G", "buckets": [
+            {"window": "5h", "remaining_fraction": 40},
+            {"window": "weekly", "remaining_fraction": 250}]}]}
+        meterkat._shapes_logged.discard("antigravity-range")
+        with mock.patch.object(meterkat, "log") as log:
+            windows = meterkat.parse_antigravity_windows(report)
+        self.assertEqual([(w["id"], w["percent"]) for w in windows], [("five_hour", 60.0)])
+        self.assertEqual(log.call_count, 1)
+
     def test_json_found_after_log_lines(self):
         self.assertEqual(meterkat.antigravity_json("Checking quota...\n" + json.dumps(STARTER) + "\n"), STARTER)
         self.assertIsNone(meterkat.antigravity_json("no json here"))
@@ -88,61 +120,136 @@ class AntigravityFetchTests(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.mkdtemp()
         os.makedirs(os.path.join(self.home, ".gemini", "antigravity-cli"))
-        patches = [mock.patch.dict(os.environ, {"HOME": self.home}),
+        meterkat._antigravity_cache.clear()
+        patches = [mock.patch.dict(os.environ, {"HOME": self.home, "GEMINI_API_KEY": "fake-key",
+                                                "PATH": "/usr/bin:/bin", "LC_ALL": "en_US.UTF-8"}),
                    mock.patch.object(meterkat, "antigravity_binary", return_value="/fake/bin/agy")]
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
 
-    def run_fetch(self, *results):
-        with mock.patch.object(meterkat.subprocess, "run", side_effect=list(results)) as run:
-            return meterkat.fetch_antigravity(), run
+    def run_fetch(self, *runs):
+        agy = FakeAgy(runs)
+        with mock.patch.object(meterkat.subprocess, "Popen", side_effect=agy), \
+                mock.patch.object(meterkat.os, "killpg") as killpg:
+            result = meterkat.fetch_antigravity()
+        return result, agy, killpg
 
-    def test_ok_runs_agy_usage_once_without_auto_update(self):
-        result, run = self.run_fetch(done(stdout=json.dumps(REPORT)))
+    def test_ok_checks_version_then_runs_agy_usage_in_its_own_group(self):
+        result, agy, killpg = self.run_fetch(VERSION, (0, json.dumps(REPORT), ""))
         self.assertEqual(result["status"], "ok")
         self.assertEqual(result["windows"][0]["id"], "five_hour")
-        self.assertEqual(run.call_count, 1)
-        args, kwargs = run.call_args
-        self.assertEqual(args[0], ["/fake/bin/agy", "usage", "--output-format", "json"])
-        self.assertEqual(kwargs["env"]["AGY_CLI_DISABLE_AUTO_UPDATE"], "true")
+        self.assertEqual([c[0][1:] for c in agy.calls], [["--version"], ["usage", "--output-format", "json"]])
+        kwargs = agy.calls[1][1]
+        self.assertTrue(kwargs["start_new_session"])
         self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
+        # Leftover children are killed after a normal exit too.
+        killpg.assert_called_with(FakeAgy.pid, signal.SIGKILL)
 
-    def test_older_cli_falls_back_to_print_mode(self):
-        result, run = self.run_fetch(done(1, stderr="unknown command \"usage\""), done(stdout=json.dumps(REPORT)))
-        self.assertEqual(result["status"], "ok")
-        self.assertEqual(run.call_args[0][0][1:3], ["-p", "/usage"])
+    def test_child_gets_a_minimal_environment_with_non_interactive_flags(self):
+        _, agy, _ = self.run_fetch(VERSION, (0, json.dumps(REPORT), ""))
+        env = agy.calls[1][1]["env"]
+        self.assertNotIn("GEMINI_API_KEY", env)
+        self.assertEqual(env["LC_ALL"], "en_US.UTF-8")
+        self.assertEqual((env["AGY_CLI_DISABLE_AUTO_UPDATE"], env["NO_BROWSER"], env["CI"]), ("true", "true", "1"))
+        self.assertTrue(env["PATH"].startswith(os.path.dirname(os.path.realpath("/fake/bin/agy")) + os.pathsep))
+        self.assertTrue(env["PATH"].endswith("/usr/bin:/bin"))
+
+    def test_old_cli_is_refused_without_running_usage(self):
+        result, agy, _ = self.run_fetch((0, "agy 1.5.21", ""))
+        self.assertEqual((result["status"], result["error"]), ("error", meterkat.ANTIGRAVITY_TOO_OLD))
+        self.assertEqual(len(agy.calls), 1)
+
+    def test_no_print_mode_fallback_when_usage_fails(self):
+        result, agy, _ = self.run_fetch(VERSION, (1, "", "unknown command \"usage\""))
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(len(agy.calls), 2)
+        self.assertFalse(any("-p" in c[0] for c in agy.calls))
+
+    def test_timeout_kills_the_group_and_backs_off_through_the_poller(self):
+        with self.assertRaises(meterkat.ProviderError) as ctx:
+            self.run_fetch(VERSION, (None, "", ""))
+        self.assertTrue(ctx.exception.transient)
+        self.assertTrue(ctx.exception.rate_limited)
+        self.assertGreaterEqual(ctx.exception.retry_after, 300)
+        agy = FakeAgy([VERSION, (None, "", "")])
+        with mock.patch.object(meterkat.subprocess, "Popen", side_effect=agy), \
+                mock.patch.object(meterkat.os, "killpg") as killpg, self.assertRaises(meterkat.ProviderError):
+            meterkat._antigravity_cache.pop("version", None)
+            meterkat.fetch_antigravity()
+        killpg.assert_called_with(FakeAgy.pid, signal.SIGKILL)
+
+    def test_sign_in_prompt_before_a_timeout_is_not_signed_in(self):
+        result, _, _ = self.run_fetch(VERSION, (None, "Sign in with Google: https://accounts.google.com/o/oauth2/x", ""))
+        self.assertEqual(result["status"], "not_signed_in")
 
     def test_missing_cli_or_folder_is_not_signed_in_without_running_anything(self):
         with mock.patch.object(meterkat, "antigravity_binary", return_value=None):
-            result, run = self.run_fetch()
+            result, agy, _ = self.run_fetch()
         self.assertEqual((result["status"], result["fetchedAt"]), ("not_signed_in", None))
         os.rmdir(os.path.join(self.home, ".gemini", "antigravity-cli"))
-        result, run = self.run_fetch()
+        result, agy, _ = self.run_fetch()
         self.assertEqual(result["status"], "not_signed_in")
-        run.assert_not_called()
+        self.assertEqual(agy.calls, [])
 
     def test_signed_out_cli_is_not_signed_in(self):
-        result, _ = self.run_fetch(done(1, stderr="Error: not signed in. Run agy to sign in."))
+        result, _, _ = self.run_fetch(VERSION, (1, "", "Error: not signed in. Run agy to sign in."))
         self.assertEqual(result["status"], "not_signed_in")
 
     def test_api_key_session_explains_there_is_no_plan_quota(self):
-        result, _ = self.run_fetch(done(2, stderr="/usage isn't available with a GEMINI_API_KEY (API key)"))
+        result, _, _ = self.run_fetch(VERSION, (2, "", "/usage isn't available with a GEMINI_API_KEY (API key)"))
         self.assertEqual((result["status"], result["error"]), ("error", meterkat.ANTIGRAVITY_API_KEY))
+
+    def test_exit_127_reports_the_runtime_message(self):
+        result, _, _ = self.run_fetch(VERSION, (127, "", "env: node: No such file or directory"))
+        self.assertEqual((result["status"], result["error"]), ("error", meterkat.ANTIGRAVITY_CANT_START))
+        meterkat._antigravity_cache.clear()
+        result, _, _ = self.run_fetch((126, "", ""))
+        self.assertEqual(result["error"], meterkat.ANTIGRAVITY_CANT_START)
+
+    def test_stderr_text_is_never_logged(self):
+        meterkat._shapes_logged.clear()
+        with mock.patch.object(meterkat, "log") as log:
+            self.run_fetch(VERSION, (1, "", "secret-stderr-text token=fake-value"))
+            meterkat._antigravity_cache.pop("failed")
+            self.run_fetch((1, "", "secret-stderr-text not signed in"))
+        logged = " ".join(str(c) for c in log.call_args_list)
+        self.assertIn("stderr 35 bytes", logged)
+        self.assertNotIn("secret-stderr-text", logged)
+        self.assertNotIn("fake-value", logged)
+
+    def test_failure_is_logged_once_per_key(self):
+        meterkat._shapes_logged.clear()
+        with mock.patch.object(meterkat, "log") as log:
+            for _ in range(3):
+                meterkat._antigravity_cache.pop("failed", None)
+                self.run_fetch(*([VERSION] if "version" not in meterkat._antigravity_cache else []), (1, "", "boom"))
+        self.assertEqual(log.call_count, 1)
 
     def test_unknown_report_logs_keys_not_values(self):
         meterkat._shapes_logged.discard("antigravity")
         with mock.patch.object(meterkat, "log") as log:
-            result, _ = self.run_fetch(done(stdout=json.dumps({"secret": "fake-value", "status": "SUCCESS"})))
+            result, _, _ = self.run_fetch(VERSION, (0, json.dumps({"secret": "fake-value", "status": "SUCCESS"}), ""))
         self.assertEqual((result["status"], result["error"]), ("error", meterkat.ANTIGRAVITY_UNRECOGNISED))
         logged = " ".join(str(c) for c in log.call_args_list)
         self.assertIn("secret", logged)
         self.assertNotIn("fake-value", logged)
 
-    def test_timeout_is_transient(self):
-        with self.assertRaises(meterkat.ProviderError) as ctx:
-            self.run_fetch(subprocess.TimeoutExpired("agy", 30))
-        self.assertTrue(ctx.exception.transient)
+    def test_throttle_serves_the_last_good_reading_then_runs_again(self):
+        first, _, _ = self.run_fetch(VERSION, (0, json.dumps(REPORT), ""))
+        again, agy, _ = self.run_fetch()  # no runs queued: agy must not be started
+        self.assertIs(again, first)
+        self.assertEqual(agy.calls, [])
+        stamp, result = meterkat._antigravity_cache["ok"]
+        meterkat._antigravity_cache["ok"] = (stamp - meterkat.ANTIGRAVITY_MIN_INTERVAL - 1, result)
+        _, agy, _ = self.run_fetch((0, json.dumps(REPORT), ""))  # version is cached for the same binary
+        self.assertEqual(len(agy.calls), 1)
+
+    def test_failures_back_off(self):
+        self.run_fetch(VERSION, (1, "", "boom"))
+        result, agy, _ = self.run_fetch()
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(agy.calls, [])
 
     def test_detector_reports_the_cli_and_hints_when_missing(self):
         source, hint = meterkat.DETECTORS["antigravity"]()

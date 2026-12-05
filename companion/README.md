@@ -150,7 +150,7 @@ Not every plan has a 5-hour window. Claude Ultra reports only `weekly` and its `
 | `bailian` | Alibaba Coding Plan | Console access token in `~/.bailian/config.json`, created by `bl auth login --console` | `five_hour`, `weekly`, `monthly` |
 | `deepseek` | DeepSeek API | `$DEEPSEEK_API_KEY` or the key saved with `meterkat config set-key deepseek` | Available balance in account currencies (no plan windows) |
 | `tokenharbor` | Token Harbor | `$TOKEN_HARBOR_API_KEY` or the key saved with `meterkat config set-key tokenharbor` | `weekly` (the Pass allowance, or the free-model allowance on an account without a Pass) |
-| `antigravity` | Antigravity | Antigravity CLI's own sign-in (OS keyring), through `agy usage`; the companion never reads the token | `five_hour`, `weekly`, plus `five_hour_<group>`, `weekly_<group>` (kind `model`) when the account has several model groups |
+| `antigravity` | Antigravity | Antigravity CLI's own sign-in (OS keyring), through `agy usage` (1.5.22+); the companion never reads the token | `five_hour`, `weekly`, plus `five_hour_<group>`, `weekly_<group>` (kind `model`) when the account has several model groups |
 
 Missing credentials report `not_signed_in` without any network call. A failed keychain or `gh auth token` read (retried three times) on a machine that still shows a signed-in account is treated as transient: the last good reading is served, up to an hour, instead of `not_signed_in`.
 
@@ -209,19 +209,26 @@ Reads `~/.gemini/oauth_creds.json`. If `expiry_date` has passed, the provider re
 
 ### Antigravity (untested)
 
-Since 2026-06-18, Google One AI plans (AI Pro, Ultra) and the free tier use Antigravity CLI (`agy`) instead of Gemini CLI, so the `gemini` provider no longer covers them. Its quota refreshes every 5 hours up to a weekly limit on AI Pro and Ultra, and weekly only on other plans; paid AI credits cover overages.
+Since 2026-06-18, Google One AI plans (AI Pro, Ultra) and the free tier use Antigravity CLI (`agy`) instead of Gemini CLI, so the `gemini` provider no longer covers them. Google's plan docs say the quota refreshes every 5 hours up to a weekly limit on AI Pro and Ultra, and weekly only on other plans, with paid AI credits for overages.
 
-Antigravity CLI keeps its sign-in in the OS keyring (the macOS Keychain on a Mac), or in its own file storage when no keyring is available, and Google says third-party software may not read or reuse that token. So the companion doesn't touch it. It runs the official `agy usage --output-format json` (Antigravity CLI 1.5.22 and later; older versions get `agy -p /usage --output-format json`), which prints the `/usage` quota without starting a conversation or spending quota. The command runs in an empty temporary directory with `AGY_CLI_DISABLE_AUTO_UPDATE=true` and a 30-second timeout. `agy` is found on `PATH`, or in `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`.
+Antigravity CLI keeps its sign-in in the OS keyring (the macOS Keychain on a Mac), or in its own file storage when no keyring is available. A reply on Google's developer forum says third-party software may not read or reuse that token, so the companion doesn't touch it. Instead it runs `agy usage --output-format json`. The CLI changelog (1.5.22) says this prints the `/usage` quota without starting a conversation; that is the changelog's claim, not something checked here. The companion first runs `agy --version` (cached per binary) and refuses anything older than 1.5.22 with `Antigravity CLI is too old to report usage; update it to 1.5.22 or later.` It never falls back to `agy -p`, because a prompt might spend quota.
 
-The report is `{"status": "SUCCESS", "command": {"name": "usage", "data": {"groups": [...]}}}`. Each model group (for example `Gemini Models`, `Claude and GPT models`) has buckets with `window` (`5h` or `weekly`), `remaining_fraction` and `reset_time`.
+How the companion runs it:
+
+- At most every 5 minutes; in between it serves the last reading. After a failure it waits 10 minutes, and a timeout backs off through the poller, which serves the last good reading meanwhile.
+- In its own process group, in an empty temporary directory, with a 15-second timeout. The whole group is killed afterwards, so nothing it started keeps running. Output is read up to 1 MiB.
+- With a minimal environment: `HOME`, `PATH` (with `agy`'s own directory first), `USER`, `LANG`, `LC_*`, `XDG_*`, `DBUS_SESSION_BUS_ADDRESS` and `TMPDIR`, plus `AGY_CLI_DISABLE_AUTO_UPDATE=true`, `NO_BROWSER=true`, `CI=1` and `NO_COLOR=1`. API keys in the service's environment aren't passed on.
+- `agy` is found on `PATH`, or in `~/.local/bin` (where Google's `install.sh` puts it), `/opt/homebrew/bin` or `/usr/local/bin`.
+
+The expected report is `{"status": "SUCCESS", "command": {"name": "usage", "data": {"groups": [...]}}}`. Each model group (for example `Gemini Models`, `Claude and GPT models`) has buckets with `window` (`5h` or `weekly`), `remaining_fraction` and `reset_time`. This shape comes from CodexBar's tests and is unverified. A remaining value above 1 (up to 100) is read as a percentage; anything else is skipped and its shape logged once.
 
 - `five_hour` (kind `session`): the most-used 5-hour bucket across groups.
 - `weekly` (kind `weekly`): the most-used weekly bucket across groups.
 - `five_hour_<group>` and `weekly_<group>` (kind `model`): each group's own buckets, when there is more than one group.
 
-Disabled buckets and buckets without a remaining fraction are left out. Without `agy` or `~/.gemini/antigravity-cli/`, the provider reports `not_signed_in` without running anything. A CLI that says it isn't signed in also reports `not_signed_in`; a Gemini API key sign-in, which has no plan quota, reports an error. An unrecognised report gives `Unrecognised Antigravity usage report`, and the log lists its top-level keys.
+Disabled buckets are left out. Without `agy` or `~/.gemini/antigravity-cli/`, the provider reports `not_signed_in` without running anything. Output asking to sign in, including a sign-in prompt before a timeout, also reports `not_signed_in`. Exit 126 or 127 reports that the CLI couldn't start. A Gemini API key sign-in, which has no plan quota, an ineligible account and an unrecognised report each report an error. The log never includes the CLI's output: it records the exit code, the stderr size and which hint matched, once per combination.
 
-Untested: nobody has run this against a real Antigravity account. The report shape comes from the CLI's changelog and from CodexBar's tests, not from a live response. Google hasn't published a quota API and hasn't said whether running `agy usage` from another app is allowed.
+Untested: nobody has run this against a real Antigravity account or a real `agy`. Google hasn't published a quota API and hasn't said whether running `agy usage` from another app is allowed.
 
 ### Cursor (untested)
 
