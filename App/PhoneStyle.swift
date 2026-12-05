@@ -199,3 +199,155 @@ extension UsageStore {
                                  isCached: false, updatedAt: date)
     }
 }
+
+// MARK: - Native chrome
+
+/// App-only appearances. Keep TabView and NavigationStack in charge of safe
+/// areas, swipe back, accessibility and the Duo's vertical tab placement.
+@MainActor
+enum PhoneChrome {
+    static func configure() {
+        let ink = UIColor(Brand.ink)
+        let secondary = UIColor(Brand.inkSecondary)
+        let ground = UIColor(Brand.ground)
+
+        let tabs = UITabBarAppearance()
+        tabs.configureWithOpaqueBackground()
+        tabs.backgroundColor = ground
+        tabs.shadowColor = .clear
+        tabs.selectionIndicatorTintColor = .clear
+        // A fixed size, as the system's own tab labels are: at accessibility sizes the Large Content
+        // Viewer shows the item when it's held, so the bar keeps its height.
+        let label = UIFont(name: Brand.Face.medium.rawValue, size: 11) ?? .systemFont(ofSize: 11, weight: .medium)
+        for item in [tabs.stackedLayoutAppearance, tabs.inlineLayoutAppearance, tabs.compactInlineLayoutAppearance] {
+            item.normal.iconColor = secondary
+            item.normal.titleTextAttributes = [.foregroundColor: secondary, .font: label]
+            item.selected.iconColor = ink
+            item.selected.titleTextAttributes = [.foregroundColor: ink, .font: label]
+        }
+        UITabBar.appearance().standardAppearance = tabs
+        UITabBar.appearance().scrollEdgeAppearance = tabs
+        UITabBar.appearance().tintColor = ink
+        UITabBar.appearance().unselectedItemTintColor = secondary
+
+        let navigation = UINavigationBarAppearance()
+        navigation.configureWithOpaqueBackground()
+        navigation.backgroundColor = ground
+        navigation.shadowColor = .clear
+        navigation.titleTextAttributes = [.foregroundColor: ink]
+        UINavigationBar.appearance().standardAppearance = navigation
+        UINavigationBar.appearance().scrollEdgeAppearance = navigation
+        UINavigationBar.appearance().compactAppearance = navigation
+        UINavigationBar.appearance().compactScrollEdgeAppearance = navigation
+        UINavigationBar.appearance().tintColor = ink
+
+        UISegmentedControl.appearance().selectedSegmentTintColor = ink
+        styleSegments(for: UIApplication.shared.preferredContentSizeCategory)
+        if textSizeObserver == nil {
+            textSizeObserver = NotificationCenter.default.addObserver(
+                forName: UIContentSizeCategory.didChangeNotification, object: nil, queue: .main
+            ) { note in
+                let category = note.userInfo?[UIContentSizeCategory.newValueUserInfoKey] as? UIContentSizeCategory
+                MainActor.assumeIsolated {
+                    styleSegments(for: category ?? UIApplication.shared.preferredContentSizeCategory,
+                                  restyleExisting: true)
+                }
+            }
+        }
+        UIRefreshControl.appearance().tintColor = ink
+    }
+
+    private static var textSizeObserver: NSObjectProtocol?
+
+    /// Native segmented pickers don't use SwiftUI's font or tint for all states. Their titles follow
+    /// Dynamic Type up to a cap, so the control stays one row high at accessibility sizes. When the
+    /// text size changes, the appearance is set again for new controls, and the controls already in
+    /// a window, which the appearance doesn't reach, are restyled directly.
+    private static func styleSegments(for category: UIContentSizeCategory, restyleExisting: Bool = false) {
+        let base = UIFont(name: Brand.Face.medium.rawValue, size: 15) ?? .systemFont(ofSize: 15, weight: .medium)
+        let metrics = UIFontMetrics(forTextStyle: .subheadline)
+        // Before the first scene connects the category can still be unspecified; then the metrics
+        // read the current traits themselves.
+        let font = category == .unspecified
+            ? metrics.scaledFont(for: base, maximumPointSize: 24)
+            : metrics.scaledFont(for: base, maximumPointSize: 24,
+                                 compatibleWith: UITraitCollection(preferredContentSizeCategory: category))
+        let normal: [NSAttributedString.Key: Any] = [.foregroundColor: UIColor(Brand.ink), .font: font]
+        let selected: [NSAttributedString.Key: Any] = [.foregroundColor: UIColor(Brand.ground), .font: font]
+        let segments = UISegmentedControl.appearance()
+        segments.setTitleTextAttributes(normal, for: .normal)
+        segments.setTitleTextAttributes(selected, for: .selected)
+        guard restyleExisting else { return }
+        func restyle(_ view: UIView) {
+            if let control = view as? UISegmentedControl {
+                control.setTitleTextAttributes(normal, for: .normal)
+                control.setTitleTextAttributes(selected, for: .selected)
+                // New titles don't change the control's size on their own: ask it, and each view
+                // above it up to the window, to measure and lay out again so it grows or shrinks.
+                var next: UIView? = control
+                while let current = next, !(current is UIWindow) {
+                    current.invalidateIntrinsicContentSize()
+                    current.setNeedsLayout()
+                    next = current.superview
+                }
+                return
+            }
+            view.subviews.forEach(restyle)
+        }
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            scene.windows.forEach(restyle)
+        }
+    }
+}
+
+extension View {
+    /// The native title remains available for Back and navigation semantics;
+    /// the visible inline title uses Archivo and follows Dynamic Type.
+    func brandNavigationTitle(_ title: String) -> some View {
+        navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text(title)
+                        .brandFont(.label)
+                        .foregroundStyle(Brand.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .accessibilityAddTraits(.isHeader)
+                }
+            }
+    }
+
+    /// Sheets set their own tint so controls also work when presented from onboarding.
+    func brandSheet() -> some View {
+        tint(Brand.ink)
+            .presentationBackground(Brand.ground)
+            .presentationDragIndicator(.visible)
+    }
+}
+
+/// A plain close target without the shared glass capsule on newer iOS.
+struct PhoneDismissToolbar: ToolbarContent {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some ToolbarContent {
+        if #available(iOS 26.0, *) {
+            item.sharedBackgroundVisibility(.hidden)
+        } else {
+            item
+        }
+    }
+
+    private var item: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            // The label itself is the 44 pt target, so the whole square takes the tap.
+            Button { dismiss() } label: {
+                Image(systemName: "xmark")
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PlainActionStyle())
+            .accessibilityLabel("Cancel")
+        }
+    }
+}

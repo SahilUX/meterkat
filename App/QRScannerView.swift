@@ -30,15 +30,13 @@ struct QRScannerSheet: View {
                     .background(Brand.ground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .padding(16)
             }
-            .navigationTitle("Scan pairing code")
-            .navigationBarTitleDisplayMode(.inline)
+            .brandNavigationTitle("Scan pairing code")
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
+                PhoneDismissToolbar()
             }
         }
+        .brandSheet()
         .task {
             if access == .notDetermined {
                 _ = await AVCaptureDevice.requestAccess(for: .video)

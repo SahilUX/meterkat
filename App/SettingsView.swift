@@ -105,8 +105,7 @@ struct SettingsView: View {
                 case .widgets: WidgetGuideView()
                 case .about:
                     AboutView()
-                        .navigationTitle("About")
-                        .navigationBarTitleDisplayMode(.inline)
+                        .brandNavigationTitle("About")
                 case .provider(let provider): ProviderSettingsView(provider: provider)
                 }
             }
@@ -260,7 +259,9 @@ struct SettingsView: View {
                 MetaText("Save SKILL.md to Downloads in Files, then add it to your AI tool on the computer running the companion.")
             }
             Link("Privacy policy", destination: URL(string: "https://sahilsaleem.com/apps/meterkat/privacy")!)
+                .underline()
             Link("Send feedback", destination: URL(string: "mailto:support@sahilsaleem.com?subject=Meterkat%20feedback")!)
+                .underline()
             NavigationLink(value: SettingsPage.about) {
                 Text("About Meterkat")
             }

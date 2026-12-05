@@ -48,8 +48,7 @@ struct ClientsView: View {
             }
         }
         .brandList()
-        .navigationTitle("Clients")
-        .navigationBarTitleDisplayMode(.inline)
+        .brandNavigationTitle("Clients")
         .task { await store.refreshMachineInfo() }
         .refreshable {
             await store.refresh()
@@ -163,8 +162,7 @@ struct CompanionSettingsView: View {
             }
         }
         .brandList()
-        .navigationTitle(clientID == nil ? "Add client" : "Client")
-        .navigationBarTitleDisplayMode(.inline)
+        .brandNavigationTitle(clientID == nil ? "Add client" : "Client")
         .sheet(isPresented: $showScanner) {
             QRScannerSheet { config in apply(config) }
         }

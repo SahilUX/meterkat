@@ -35,8 +35,7 @@ struct ProviderSettingsView: View {
             }
         }
         .brandList()
-        .navigationTitle(provider.displayName)
-        .navigationBarTitleDisplayMode(.inline)
+        .brandNavigationTitle(provider.displayName)
     }
 
     /// Logo, name and plan, e.g. "Claude · Max plan".

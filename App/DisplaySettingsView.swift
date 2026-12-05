@@ -24,8 +24,7 @@ struct DisplaySettingsView: View {
             }
         }
         .brandList()
-        .navigationTitle("Show usage as")
-        .navigationBarTitleDisplayMode(.inline)
+        .brandNavigationTitle("Show usage as")
     }
 
     private var footer: String {
@@ -110,8 +109,7 @@ struct WidgetGuideView: View {
             .padding(16)
         }
         .background(Brand.ground)
-        .navigationTitle("Widgets")
-        .navigationBarTitleDisplayMode(.inline)
+        .brandNavigationTitle("Widgets")
     }
 
     private func group(_ title: String, _ items: [(String, String)]) -> some View {

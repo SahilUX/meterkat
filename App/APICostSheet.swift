@@ -28,8 +28,7 @@ struct APICostSheet: View {
         .background(Brand.ground)
         .pinnedPrimaryAction("Done") { dismiss() }
         .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
-        .presentationBackground(Brand.ground)
+        .brandSheet()
         .brandContext(.phone)
     }
 

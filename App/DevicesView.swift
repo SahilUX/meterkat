@@ -58,8 +58,7 @@ struct DevicesView: View {
             }
         }
         .brandList()
-        .navigationTitle(client?.name ?? "Devices")
-        .navigationBarTitleDisplayMode(.inline)
+        .brandNavigationTitle(client?.name ?? "Devices")
         .refreshable { await load() }
         .task { await load() }
         .alert(item: $pending) { device in
@@ -237,15 +236,15 @@ struct OwnerAccessSheet: View {
                 .disabled(isWorking)
             }
             .brandList()
-            .navigationTitle("Get owner access")
-            .navigationBarTitleDisplayMode(.inline)
+            .brandNavigationTitle("Get owner access")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                PhoneDismissToolbar()
             }
             .sheet(isPresented: $showScanner) {
                 QRScannerSheet { config in redeem(config) }
             }
         }
+        .brandSheet()
     }
 
     private func paste() {
