@@ -33,7 +33,7 @@ enum WatchText {
     /// The window's percentage, 0 once its reset time has passed.
     static func percent(_ window: WatchWindow, now: Date) -> Double {
         if let reset = window.resetsAt, reset <= now { return 0 }
-        return max(window.percent, 0)
+        return max(window.shownPercent, 0)
     }
 
     /// "2h 14m", "3d 4h", "12m".

@@ -14,7 +14,8 @@ extension WatchUsage {
                           // Display order, so the Watch app's headline (its first window) is the
                           // session, or the weekly limit on a plan without one.
                           windows: WidgetText.windows(of: provider).map {
-                WatchWindow(id: $0.id, label: $0.label, percent: $0.effectivePercent(at: now), resetsAt: $0.resetsAt)
+                WatchWindow(id: $0.id, label: $0.label, percent: $0.effectivePercent(at: now), resetsAt: $0.resetsAt,
+                            reportedPercent: $0.reportedPercent(at: now))
             })
         }
     }
@@ -30,7 +31,7 @@ extension WatchUsage {
                     error: nil, fetchedAt: nil,
                     windows: provider.windows.map {
                         UsageWindow(id: $0.id, kind: WatchComplication.kind(ofWindow: $0.id), label: $0.label,
-                                    percent: $0.percent, resetsAt: $0.resetsAt, windowSeconds: nil)
+                                    percent: $0.shownPercent, resetsAt: $0.resetsAt, windowSeconds: nil)
                     },
                     details: nil, breakdown: nil)
             })

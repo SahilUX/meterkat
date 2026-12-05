@@ -23,8 +23,15 @@ struct WatchProvider: Codable, Equatable, Identifiable {
 struct WatchWindow: Codable, Equatable, Identifiable {
     var id: String
     var label: String
+    /// Capped at 100: what Watch builds before 2.8 expect, and what gauges draw.
     var percent: Double
     var resetsAt: Date?
+    /// The reading as reported, so over-limit usage shows as it is. Optional and
+    /// additive: older Watch builds ignore it, and older payloads leave it nil.
+    var reportedPercent: Double? = nil
+
+    /// What text shows: the reported value when the iPhone sent one.
+    var shownPercent: Double { reportedPercent ?? percent }
 }
 
 /// The last payload the Watch app received, kept in the App Group container so
