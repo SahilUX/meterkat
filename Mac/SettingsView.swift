@@ -369,6 +369,7 @@ struct HelpSettings: View {
     private static let feedback = URL(string: "mailto:support@sahilsaleem.com?subject=Meterkat%20feedback")!
 
     @AppStorage(Prefs.setupDone) private var setupDone = false
+    @AppStorage(Prefs.mainSection) private var section = MainSection.usage
     @Environment(\.openWindow) private var openWindow
     @State private var skillExportError: String?
 
@@ -377,6 +378,7 @@ struct HelpSettings: View {
             SettingsGroup(title: "Help") {
                 SettingsRow(title: "Setup guide", detail: "Install or update the companion and choose providers again.") {
                     Button("Run Setup Again…") {
+                        section = .usage
                         setupDone = false
                         AppDelegate.present { openWindow(id: MainWindow.id) }
                     }

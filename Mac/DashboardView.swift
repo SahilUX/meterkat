@@ -49,7 +49,8 @@ enum MainSection: String, CaseIterable, Identifiable {
 /// The main window: the brand sidebar with Usage, Machines and Settings, and
 /// a header row over the section. The title bar is hidden (the traffic
 /// lights float over the sidebar), so nothing in the window is stock chrome.
-/// First-run setup takes the whole window until it's done.
+/// First-run setup takes the whole window until it's done, except when the
+/// user opens Settings.
 struct DashboardView: View {
     @EnvironmentObject private var model: CompanionModel
     @AppStorage(Prefs.setupDone) private var setupDone = false
@@ -61,7 +62,7 @@ struct DashboardView: View {
 
     var body: some View {
         Group {
-            if !setupDone && snapshotDate == nil {
+            if !setupDone && section != .settings && snapshotDate == nil {
                 SetupView()
                     .padding(.top, MacChrome.titleBarHeight)
             } else {
@@ -88,6 +89,10 @@ struct DashboardView: View {
     private var detailColumn: some View {
         VStack(alignment: .leading, spacing: 0) {
             WindowHeader(title: section.title, now: snapshotDate ?? .now, isPreview: snapshotDate != nil) {
+                if !setupDone && snapshotDate == nil {
+                    Button("Back to setup") { section = .usage }
+                        .padding(.trailing, 4)
+                }
                 if !sidebarShown {
                     Button { sidebarShown = true } label: { Image(systemName: "sidebar.left") }
                         .buttonStyle(IconButtonStyle())

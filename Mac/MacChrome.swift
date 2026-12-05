@@ -88,10 +88,6 @@ struct BrandNav<Value: Hashable>: View {
 
     @FocusState private var focused: Bool
     @State private var hovered: Value?
-    /// The focus ring shows once the keyboard is in use here (an arrow key,
-    /// or Full Keyboard Access on), not when a click or the window's first
-    /// key view puts focus here.
-    @State private var usedKeyboard = false
 
     var body: some View {
         layout {
@@ -106,7 +102,6 @@ struct BrandNav<Value: Hashable>: View {
         .onKeyPress(axis == .vertical ? .downArrow : .rightArrow) { move(1) }
         .onKeyPress(.home) { select(items.first?.value) }
         .onKeyPress(.end) { select(items.last?.value) }
-        .onChange(of: focused) { if !focused { usedKeyboard = false } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
     }
@@ -146,7 +141,7 @@ struct BrandNav<Value: Hashable>: View {
         }
         // Keyboard focus: a 2 pt ink ring just outside the selected item.
         .overlay {
-            if selected && focused && (usedKeyboard || NSApp.isFullKeyboardAccessEnabled) {
+            if selected && focused {
                 shape.inset(by: -3).stroke(Brand.ink, lineWidth: 2)
                     .accessibilityHidden(true)
             }
@@ -168,14 +163,12 @@ struct BrandNav<Value: Hashable>: View {
         guard let index = items.firstIndex(where: { $0.value == selection }) else { return .ignored }
         let next = min(max(index + step, 0), items.count - 1)
         selection = items[next].value
-        usedKeyboard = true
         return .handled
     }
 
     private func select(_ value: Value?) -> KeyPress.Result {
         guard let value else { return .ignored }
         selection = value
-        usedKeyboard = true
         return .handled
     }
 }
@@ -413,51 +406,83 @@ extension ToggleStyle where Self == BrandSwitchStyle {
 // MARK: - Segmented choice
 
 /// A segmented choice: plain ink labels on a wash track, the chosen one an
-/// ink fill with ground-coloured text. Each segment is a button with the
-/// selected trait; the group carries the label for VoiceOver.
+/// ink fill with ground-coloured text. The group is one keyboard stop, and
+/// VoiceOver can select each choice or adjust the selection.
 struct BrandSegmented<Value: Hashable>: View {
     let label: String
     let options: [(value: Value, title: String)]
     @Binding var selection: Value
+    @Environment(\.isEnabled) private var isEnabled
+    @FocusState private var focused: Bool
     @State private var hovered: Value?
 
     var body: some View {
         HStack(spacing: 2) {
             ForEach(options, id: \.value) { option in
                 let selected = option.value == selection
-                Button { selection = option.value } label: {
-                    Text(option.title)
-                        .brandFont(.label)
-                        .lineLimit(1)
-                        .fixedSize()
-                        .foregroundStyle(selected ? Brand.ground : Brand.ink)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 26)
-                        .background {
-                            let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            if selected {
-                                shape.fill(Brand.ink)
-                            } else if hovered == option.value {
-                                shape.fill(MacChrome.wash)
-                            }
+                Text(option.title)
+                    .brandFont(.label)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .foregroundStyle(selected ? Brand.ground : Brand.ink)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 26)
+                    .background {
+                        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        if selected {
+                            shape.fill(Brand.ink)
+                        } else if hovered == option.value && isEnabled {
+                            shape.fill(MacChrome.wash)
                         }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(SegmentPressStyle())
+                    }
+                    .contentShape(Rectangle())
                 .onHover { hovered = $0 ? option.value : (hovered == option.value ? nil : hovered) }
+                .onTapGesture {
+                    guard isEnabled else { return }
+                    selection = option.value
+                    focused = true
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(option.title)
+                .accessibilityAddTraits(.isButton)
                 .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityAction {
+                    guard isEnabled else { return }
+                    selection = option.value
+                }
             }
         }
         .padding(2)
         .background(MacChrome.wash, in: RoundedRectangle(cornerRadius: MacChrome.corner, style: .continuous))
+        .overlay {
+            if focused && isEnabled {
+                RoundedRectangle(cornerRadius: MacChrome.corner, style: .continuous)
+                    .inset(by: -3).stroke(Brand.ink, lineWidth: 2)
+                    .accessibilityHidden(true)
+            }
+        }
+        .opacity(isEnabled ? 1 : 0.4)
         .fixedSize()
+        .focusable(isEnabled, interactions: .edit)
+        .focused($focused)
+        .focusEffectDisabled()
+        .onKeyPress(.leftArrow) { move(-1) }
+        .onKeyPress(.rightArrow) { move(1) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: _ = move(1)
+            case .decrement: _ = move(-1)
+            @unknown default: break
+            }
+        }
     }
 
-    private struct SegmentPressStyle: ButtonStyle {
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label.opacity(configuration.isPressed ? 0.75 : 1)
-        }
+    private func move(_ step: Int) -> KeyPress.Result {
+        guard isEnabled, let index = options.firstIndex(where: { $0.value == selection }) else { return .ignored }
+        let next = min(max(index + step, 0), options.count - 1)
+        selection = options[next].value
+        return .handled
     }
 }
