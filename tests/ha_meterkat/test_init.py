@@ -123,6 +123,15 @@ async def test_plan_name(hass: HomeAssistant, config_entry, aioclient_mock, snap
     assert hass.states.get("sensor.chatgpt_codex_status").attributes["plan_name"] is None
 
 
+async def test_untested_attribute(hass: HomeAssistant, config_entry, aioclient_mock, snapshot) -> None:
+    """Companions that mark a provider `untested` show it on the status sensor; older ones read False."""
+    snapshot = copy.deepcopy(snapshot)
+    snapshot["providers"][0]["untested"] = True
+    await _setup(hass, config_entry, aioclient_mock, snapshot)
+    assert hass.states.get("sensor.claude_status").attributes["untested"] is True
+    assert hass.states.get("sensor.chatgpt_codex_status").attributes["untested"] is False
+
+
 async def test_plan_change_updates_the_device_model(hass: HomeAssistant, config_entry, aioclient_mock, snapshot) -> None:
     """The companion upgrades to 2.5.18 (planName appears), then the plan changes: no restart needed."""
     await _setup(hass, config_entry, aioclient_mock, snapshot)

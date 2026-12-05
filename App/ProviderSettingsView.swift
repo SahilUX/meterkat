@@ -50,8 +50,11 @@ struct ProviderSettingsView: View {
                 .frame(width: logoSize, height: logoSize)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(provider.displayName)
-                    .font(.title3.weight(.semibold))
+                HStack(spacing: 8) {
+                    Text(provider.displayName)
+                        .font(.title3.weight(.semibold))
+                    if store.snapshot?.provider(provider)?.isUntested == true { UntestedBadge() }
+                }
                 Text(provider.statusSummary(in: store.snapshot))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)

@@ -168,7 +168,8 @@ struct SettingsView: View {
         SettingsRowLabel(
             title: provider.displayName,
             subtitle: provider.statusSummary(in: store.snapshot),
-            trailing: store.settings[provider].enabled ? nil : "Off"
+            trailing: store.settings[provider].enabled ? nil : "Off",
+            untested: store.snapshot?.provider(provider)?.isUntested == true
         ) {
             ProviderLogo(providerID: provider.rawValue)
                 .foregroundStyle(UsageFormat.providerTint(provider.rawValue))
@@ -251,14 +252,16 @@ struct SettingsRowLabel<Icon: View>: View {
     var title: String
     var subtitle: String
     var trailing: String?
+    var untested = false
     @ViewBuilder var icon: Icon
 
     @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 18
 
-    init(title: String, subtitle: String, trailing: String? = nil, @ViewBuilder icon: () -> Icon) {
+    init(title: String, subtitle: String, trailing: String? = nil, untested: Bool = false, @ViewBuilder icon: () -> Icon) {
         self.title = title
         self.subtitle = subtitle
         self.trailing = trailing
+        self.untested = untested
         self.icon = icon()
     }
 
@@ -268,8 +271,11 @@ struct SettingsRowLabel<Icon: View>: View {
                 .frame(width: iconSize * 1.3, height: iconSize)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.body.weight(.semibold))
+                HStack(spacing: 6) {
+                    Text(title)
+                        .font(.body.weight(.semibold))
+                    if untested { UntestedBadge() }
+                }
                 Text(subtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)

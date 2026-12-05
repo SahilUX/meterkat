@@ -214,7 +214,12 @@ struct MenuBarSettings: View {
             }
             Section("Providers in the menu bar") {
                 ForEach(providerChoices, id: \.id) { choice in
-                    Toggle(choice.name, isOn: shown(choice.id))
+                    Toggle(isOn: shown(choice.id)) {
+                        HStack(spacing: 6) {
+                            Text(choice.name)
+                            if choice.untested { UntestedBadge() }
+                        }
+                    }
                         .disabled(!choice.hasLimits)
                         .help(choice.hasLimits ? "" : "No limits to show right now")
                 }
@@ -225,12 +230,12 @@ struct MenuBarSettings: View {
     }
 
     /// Providers the companion reports, or the known ones before the first fetch.
-    private var providerChoices: [(id: String, name: String, hasLimits: Bool)] {
+    private var providerChoices: [(id: String, name: String, hasLimits: Bool, untested: Bool)] {
         let providers = model.providers
         guard !providers.isEmpty else {
-            return ProviderID.allCases.map { ($0.rawValue, $0.displayName, true) }
+            return ProviderID.allCases.map { ($0.rawValue, $0.displayName, true, false) }
         }
-        return providers.map { ($0.id, $0.name, !$0.menuBarWindows.isEmpty) }
+        return providers.map { ($0.id, $0.name, !$0.menuBarWindows.isEmpty, $0.isUntested) }
     }
 
     private func shown(_ id: String) -> Binding<Bool> {

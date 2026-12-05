@@ -147,10 +147,12 @@ fun ProviderCard(
                 ProviderGlyph(provider.id, 22)
                 Text(
                     provider.name,
+                    Modifier.weight(1f, fill = false),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = providerTextColor(provider.id),
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 provider.planLabel?.let {
                     Text(
@@ -164,6 +166,7 @@ fun ProviderCard(
                         maxLines = 1,
                     )
                 }
+                if (provider.untested == true) UntestedBadge()
                 Text(
                     provider.account.orEmpty(),
                     Modifier.weight(1f),
@@ -574,4 +577,23 @@ fun updatedFooter(state: MeterkatState, now: Instant): String {
             else -> ""
         }
     return "$updated from ${client.name}$via"
+}
+
+/** Small "Untested" capsule for providers the companion marks `untested`. */
+@Composable
+internal fun UntestedBadge(modifier: Modifier = Modifier) {
+    val help = "Untested against real accounts. Numbers may be wrong."
+    val color = MaterialTheme.meterkat.warn
+    Text(
+        "Untested",
+        modifier
+            .clip(CircleShape)
+            .background(color.copy(alpha = .15f))
+            .padding(horizontal = 9.dp, vertical = 3.dp)
+            .semantics { contentDescription = help },
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = color,
+        maxLines = 1,
+    )
 }

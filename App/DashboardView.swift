@@ -264,6 +264,7 @@ struct ProviderCard: View {
                 logo
                 name(lineLimit: 1)
                 planBadge
+                untestedBadge
                 Spacer(minLength: 8)
                 accountText
             }
@@ -272,6 +273,7 @@ struct ProviderCard: View {
                     logo
                     name(lineLimit: 1)
                     planBadge
+                untestedBadge
                 }
                 accountText
             }
@@ -282,6 +284,7 @@ struct ProviderCard: View {
                 }
                 HStack(spacing: 8) {
                     planBadge
+                untestedBadge
                     accountText
                 }
             }
@@ -315,6 +318,11 @@ struct ProviderCard: View {
                 .background(tint.opacity(0.15), in: Capsule())
                 .fixedSize()
         }
+    }
+
+    @ViewBuilder
+    private var untestedBadge: some View {
+        if provider.isUntested { UntestedBadge() }
     }
 
     @ViewBuilder

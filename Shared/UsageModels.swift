@@ -75,6 +75,9 @@ struct ProviderUsage: Codable, Equatable, Identifiable {
     var plan: String?         // "max", "pro", "plus", "go", ...
     /// The plan's display name ("Ultra", "Pro Max"). Companion 2.5.18+, Claude and Codex only.
     var planName: String? = nil
+    /// True when the companion has never been checked against a real account of this provider.
+    /// Absent from older companions and from providers that were tested.
+    var untested: Bool? = nil
     var account: String?      // email if known
     var status: String        // "ok" | "error" | "not_signed_in" | "no_plan"
     var error: String?        // human-readable detail for any non-ok status
@@ -113,6 +116,9 @@ struct ProviderUsage: Codable, Equatable, Identifiable {
         guard let plan, !plan.isEmpty else { return nil }
         return plan.capitalized
     }
+
+    /// Shown as an "Untested" badge. False when the companion doesn't send `untested`.
+    var isUntested: Bool { untested == true }
 
     var isOK: Bool { status == "ok" }
     /// Old data: the companion's token expired, or the phone couldn't reach that computer.
