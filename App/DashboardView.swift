@@ -11,8 +11,8 @@ struct DashboardView: View {
     @State private var costs: CostSelection?
     /// The `identityKey` of the provider whose page is showing.
     @AppStorage("dashboardProvider") private var selectedKey = ""
-    /// Where the iPhone Duo's fold and the page lie. Kept here, above the page's `.id`, so a
-    /// newly selected provider's page draws its two columns on its first frame.
+    /// Where the iPhone Duo's fold and the page lie. Kept here, above the page's scroll view,
+    /// so a newly selected provider's page draws its two columns on its first frame.
     @State private var foldGeometry = FoldColumnsGeometry()
 
     var body: some View {
@@ -42,9 +42,9 @@ struct DashboardView: View {
                 page(providers: providers, selected: selected, now: context.date)
             }
         }
-        // A new page starts at the top.
-        .id(selected?.identityKey)
-        .measuringFoldColumns($foldGeometry)
+        // A new page starts at the top: this gives each provider its own scroll view, as
+        // `.id` would, and measures the iPhone Duo's fold across it.
+        .measuringFoldColumns($foldGeometry, page: selected?.identityKey)
         .background(Brand.ground)
         .refreshable { await store.refresh() }
         // Sits just above the tab bar and stays put while the page scrolls.

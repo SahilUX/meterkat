@@ -187,24 +187,24 @@ private struct FoldColumnBreakKey: LayoutValueKey {
     static let defaultValue = false
 }
 
+/// A block's view id, so the layout's choice of break follows the block, not its index.
+private struct FoldColumnBlockKey: LayoutValueKey {
+    static let defaultValue: AnyHashable? = nil
+}
+
 /// Where the iPhone Duo's fold and a `FoldColumns` page lie across the scroll view that
-/// holds the page. Keep it in state above any `.id` that resets the page, so a new
-/// page draws its two columns on its first frame.
+/// holds the page. Keep it in state above the scroll view, so a new page draws its two
+/// columns on its first frame.
 struct FoldColumnsGeometry: Equatable {
     /// The active vertical fold, in the scroll view's coordinates.
     fileprivate var fold: FoldSpan?
     /// The page's left edge and width, in the scroll view's coordinates.
     fileprivate var pageMinX: CGFloat?
     fileprivate var pageWidth: CGFloat = 0
-    fileprivate let scrolling = ScrollTracker()
 
     fileprivate static let space = "FoldColumns.scrollView"
 
     init() {}
-
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.fold == rhs.fold && lhs.pageMinX == rhs.pageMinX && lhs.pageWidth == rhs.pageWidth
-    }
 
     fileprivate func split(gutter: CGFloat) -> FoldColumnSplit? {
         guard let fold, let pageMinX else { return nil }
@@ -213,63 +213,113 @@ struct FoldColumnsGeometry: Equatable {
     }
 }
 
-/// The scroll view's offset and how often the reader has scrolled it. A class, so
-/// scrolling updates it without redrawing anything.
-private final class ScrollTracker {
-    var offset: CGFloat = 0
-    var interactions = 0
-}
-
 extension View {
     /// Measures the fold across this scroll view for the `FoldColumns` page inside it,
     /// and lets the page scroll it back to the reader's place after a fold. The scroll
     /// view is measured, not the page, because the page moves off screen while it
     /// scrolls and changes height when it splits, and the fold must still be found.
+    ///
+    /// Use it in place of `.id(page)` on the scroll view: each page gets a new scroll
+    /// view that starts at the top, with nothing carried over from the page before.
+    /// The fold's measurement is kept across pages.
     @ViewBuilder
-    func measuringFoldColumns(_ geometry: Binding<FoldColumnsGeometry>) -> some View {
+    func measuringFoldColumns<Page: Hashable>(_ geometry: Binding<FoldColumnsGeometry>, page: Page) -> some View {
         if #available(iOS 27.1, *) {
-            modifier(FoldColumnsScrolling(geometry: geometry))
+            // Applied on every iPhone and in every pose, so a flicker of the vertical-bar
+            // signal can't rebuild the scroll view. None of it changes what is drawn.
+            modifier(FoldColumnsScrolling())
+                .id(page)
+                .coordinateSpace(.named(FoldColumnsGeometry.space))
+                .onGeometryChange(for: FoldSpan?.self) { FoldSpan.vertical(in: $0) } action: {
+                    geometry.wrappedValue.fold = $0
+                }
         } else {
-            self
+            id(page)
         }
     }
 }
 
+/// The scroll view's position, kept per page: it sits inside the page's `.id`.
 @available(iOS 27.1, *)
 private struct FoldColumnsScrolling: ViewModifier {
-    @Binding var geometry: FoldColumnsGeometry
-    @Environment(\.toolbarVerticalEdge) private var verticalEdge
     @State private var position = ScrollPosition()
+    @State private var tracker = ScrollTracker()
 
     func body(content: Content) -> some View {
-        // Only the Duo, where the vertical-bar signal is set in every pose, gets any of
-        // this, so other iPhones keep their scroll view untouched.
-        if verticalEdge != nil {
-            content
-                .scrollPosition($position)
-                .environment(\.foldColumnsScroll, FoldColumnsScroll { distance in
-                    position.scrollTo(y: geometry.scrolling.offset + distance)
-                })
-                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, offset in
-                    geometry.scrolling.offset = offset
-                }
-                .onScrollPhaseChange { _, phase in
-                    if phase == .interacting { geometry.scrolling.interactions += 1 }
-                }
-                .coordinateSpace(.named(FoldColumnsGeometry.space))
-                .onGeometryChange(for: FoldSpan?.self) { FoldSpan.vertical(in: $0) } action: {
-                    geometry.fold = $0
-                }
-        } else {
-            content
+        content
+            .scrollPosition($position)
+            .environment(\.foldColumnsScroll, FoldColumnsScroll(tracker: tracker) { y in
+                position.scrollTo(y: y)
+            })
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, offset in
+                tracker.moved(to: offset)
+            }
+            .onScrollPhaseChange { _, phase in
+                tracker.phaseChanged(isIdle: phase == .idle)
+            }
+    }
+}
+
+/// The scroll view's offset and phase, and a restore waiting for the scroll view to
+/// settle. A class, so scrolling updates it without redrawing anything.
+private final class ScrollTracker {
+    private(set) var offset: CGFloat = 0
+    private(set) var isIdle = true
+    /// Runs once the scroll view stops moving.
+    var pending: (() -> Void)?
+    /// Told where a scroll started by `FoldColumnsScroll.by(_:)` landed.
+    var onLanding: ((CGFloat) -> Void)?
+
+    func moved(to offset: CGFloat) {
+        self.offset = offset
+        if let landed = onLanding {
+            onLanding = nil
+            landed(offset)
+        }
+    }
+
+    func phaseChanged(isIdle: Bool) {
+        self.isIdle = isIdle
+        // The reader took over before a programmatic scroll reported where it landed.
+        if !isIdle { onLanding = nil }
+        if isIdle, let pending {
+            self.pending = nil
+            DispatchQueue.main.async(execute: pending)
         }
     }
 }
 
 /// Scrolls the scroll view that holds a `FoldColumns` page.
 private struct FoldColumnsScroll {
-    /// Moves the content up by a distance, or down when the distance is negative.
-    let by: (CGFloat) -> Void
+    let tracker: ScrollTracker
+    /// Scrolls to an offset. A closure, as `ScrollPosition` is newer than the app's
+    /// deployment target.
+    let scrollTo: (CGFloat) -> Void
+
+    var offset: CGFloat { tracker.offset }
+
+    /// Runs `action` on the next turn of the main queue, once the scroll view is still:
+    /// not dragged, decelerating or showing the refresh control. A later call replaces
+    /// one still waiting.
+    func whenSettled(_ action: @escaping () -> Void) {
+        if tracker.isIdle {
+            tracker.pending = nil
+            DispatchQueue.main.async(execute: action)
+        } else {
+            tracker.pending = action
+        }
+    }
+
+    /// Moves the content up by a distance, or down when the distance is negative, and
+    /// reports the offset it lands at.
+    func by(_ distance: CGFloat, landed: @escaping (CGFloat) -> Void) {
+        guard abs(distance) >= 1 else {
+            landed(tracker.offset)
+            return
+        }
+        tracker.onLanding = landed
+        scrollTo(tracker.offset + distance)
+    }
 }
 
 /// A page that turns into two columns, one on each side of the fold, while the
@@ -287,7 +337,7 @@ private struct FoldColumnsScroll {
 /// its edge of the container to `gutter` short of the fold, so the container's own
 /// margin is the outer one. VoiceOver reads the first column, then the second.
 ///
-/// Put the page in a `ScrollView` that has `measuringFoldColumns(_:)` with the same
+/// Put the page in a `ScrollView` that has `measuringFoldColumns(_:page:)` with the same
 /// `geometry`.
 struct FoldColumns<Single: View, Columns: View>: View {
     @Binding var geometry: FoldColumnsGeometry
@@ -352,6 +402,7 @@ private struct FoldColumnsSwitch<Single: View, Columns: View>: View {
                 ?? AnyLayout(SingleColumnLayout(spacing: spacing))
             layout {
                 ForEach(Array(blocks.enumerated()), id: \.element.id) { index, block in
+                    let id = AnyHashable(block.id)
                     block
                         // VoiceOver goes by position, which would zigzag between the
                         // columns. Each block is ranked by its order instead.
@@ -359,76 +410,107 @@ private struct FoldColumnsSwitch<Single: View, Columns: View>: View {
                         .accessibilitySortPriority(Double(blocks.count - index))
                         .onGeometryChange(for: ReadingPlace.Report.self) { proxy in
                             let frame = proxy.frame(in: .named(FoldColumnsGeometry.space))
-                            return ReadingPlace.Report(inColumns: inColumns, top: frame.minY, onScreen: frame.maxY > 0)
+                            return ReadingPlace.Report(inColumns: inColumns, order: index, top: frame.minY,
+                                                       notScrolledOff: frame.maxY > 0)
                         } action: { report in
-                            place.update(report, index: index)
+                            place.update(report, id: id)
                         }
+                        .layoutValue(key: FoldColumnBlockKey.self, value: id)
                         .layoutValue(key: FoldColumnSpacingKey.self, value: block.containerValues.foldColumnSpacing)
                         .layoutValue(key: FoldColumnBreakKey.self, value: block.containerValues.foldColumnBreak)
                 }
             }
             // The sort priorities compete only inside the page.
             .accessibilityElement(children: .contain)
+            .onChange(of: blocks.map { AnyHashable($0.id) }, initial: true) { _, ids in
+                place.keep(only: ids)
+            }
         }
         .onChange(of: inColumns) { wasInColumns, _ in
             // Bring the reader's block in the old layout back to the top. Scrolling by
             // its distance from the top works where scrolling to a view's id doesn't find
             // the block inside the layout.
-            if let index = place.anchor(leaving: wasInColumns, scrolls: geometry.scrolling.interactions) {
-                // On the next turn, once the blocks have reported their new places.
-                DispatchQueue.main.async {
-                    if let top = place.top(of: index) { scroll?.by(top) }
+            guard let scroll else { return }
+            let anchor = place.anchor(leaving: wasInColumns, offset: scroll.offset)
+            // Once the blocks have reported their new places, and the reader's own
+            // scrolling or a refresh has stopped, so the page isn't pulled from under them.
+            scroll.whenSettled {
+                guard let anchor, let top = place.top(of: anchor) else {
+                    place.carry(nil)
+                    return
                 }
+                scroll.by(top) { offset in place.carry(anchor, landedAt: offset) }
             }
         }
     }
 }
 
 /// Which blocks are on screen in each layout, so the reader's place in one layout is
-/// still known after the blocks have moved to the other. A plain class: scrolling
-/// updates it, and nothing on screen depends on it.
+/// still known after the blocks have moved to the other. Blocks are known by their
+/// view's id, so a block appearing or going away doesn't move the place to another.
+/// A plain class: scrolling updates it, and nothing on screen depends on it.
 private final class ReadingPlace {
     struct Report: Equatable {
         var inColumns: Bool
+        /// The block's place in reading order.
+        var order: Int
         /// The block's top, from the top of the scroll view.
         var top: CGFloat
-        var onScreen: Bool
+        /// The block's bottom is below the top of the scroll view: it is on screen, or
+        /// further down the page. Of these, the first in reading order is the topmost
+        /// block the reader can see.
+        var notScrolledOff: Bool
     }
 
     /// Each block's latest top, from the top of the scroll view.
-    private var tops: [Int: CGFloat] = [:]
-    /// The blocks on screen in each layout, by index.
-    private var onScreen: [Bool: Set<Int>] = [:]
-    /// The block brought to the top by the last change of layout, and the reader's scroll
-    /// count then.
-    private var carried: (index: Int?, scrolls: Int)?
+    private var tops: [AnyHashable: CGFloat] = [:]
+    /// Each block's place in reading order.
+    private var order: [AnyHashable: Int] = [:]
+    /// The blocks not scrolled off the top in each layout.
+    private var notScrolledOff: [Bool: Set<AnyHashable>] = [:]
+    /// The block the last change of layout brought to the top, and the scroll offset it
+    /// landed at.
+    private var carried: (id: AnyHashable, offset: CGFloat)?
 
-    func top(of index: Int) -> CGFloat? { tops[index] }
+    func top(of id: AnyHashable) -> CGFloat? { tops[id] }
 
-    func update(_ report: Report, index: Int) {
-        tops[index] = report.top
-        if report.onScreen {
-            onScreen[report.inColumns, default: []].insert(index)
+    func update(_ report: Report, id: AnyHashable) {
+        tops[id] = report.top
+        order[id] = report.order
+        if report.notScrolledOff {
+            notScrolledOff[report.inColumns, default: []].insert(id)
         } else {
-            onScreen[report.inColumns]?.remove(index)
+            notScrolledOff[report.inColumns]?.remove(id)
         }
     }
 
-    /// The block to bring to the top when the page leaves a layout. Until the reader
-    /// scrolls, that's the block carried over from the layout before, so folding and
-    /// unfolding come back to the same place. After a scroll it's the first block on
-    /// screen, in reading order. Nil when the page is at its top, which stays put.
-    func anchor(leaving inColumns: Bool, scrolls: Int) -> Int? {
-        let index: Int?
-        if let carried, carried.scrolls == scrolls {
-            index = carried.index
-        } else if let first = onScreen[inColumns]?.min(), first > 0 {
-            index = first
-        } else {
-            index = nil
+    /// Forgets blocks that have left the page.
+    func keep(only ids: [AnyHashable]) {
+        let kept = Set(ids)
+        tops = tops.filter { kept.contains($0.key) }
+        order = order.filter { kept.contains($0.key) }
+        notScrolledOff = notScrolledOff.mapValues { $0.intersection(kept) }
+        if let carried, !kept.contains(carried.id) { self.carried = nil }
+    }
+
+    func carry(_ id: AnyHashable?, landedAt offset: CGFloat = 0) {
+        carried = id.map { ($0, offset) }
+    }
+
+    /// The block to bring to the top when the page leaves a layout. While the scroll
+    /// view is still where the last restore left it, that's the block carried over from
+    /// the layout before, so folding and unfolding come back to the same place. Once
+    /// the reader has moved the page, by any means, it's the topmost block they can
+    /// see. Nil when that is the first block: the page is at its top and stays put.
+    func anchor(leaving inColumns: Bool, offset: CGFloat) -> AnyHashable? {
+        if let carried, abs(offset - carried.offset) <= 1, tops[carried.id] != nil {
+            return carried.id
         }
-        carried = (index, scrolls)
-        return index
+        let topmost = notScrolledOff[inColumns]?
+            .compactMap { id in order[id].map { (id: id, order: $0) } }
+            .min { $0.order < $1.order }
+        guard let topmost, topmost.order > 0 else { return nil }
+        return topmost.id
     }
 }
 
@@ -453,6 +535,16 @@ private func gap(before index: Int, _ subviews: LayoutSubviews, spacing: CGFloat
     subviews[index][FoldColumnSpacingKey.self] ?? spacing
 }
 
+/// A proposed width that a layout can lay out to: nil for none, or for an infinite one.
+private func finiteWidth(_ proposal: ProposedViewSize) -> CGFloat? {
+    proposal.width.flatMap { $0.isFinite ? $0 : nil }
+}
+
+/// The widest block at its ideal size.
+private func idealWidth(_ subviews: LayoutSubviews) -> CGFloat {
+    subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+}
+
 /// One column, the way `VStack(alignment: .leading)` stacks it, with each block's
 /// `foldColumnSpacing` above it.
 private struct SingleColumnLayout: Layout {
@@ -469,14 +561,14 @@ private struct SingleColumnLayout: Layout {
     func updateCache(_ cache: inout Plan?, subviews: Subviews) { cache = nil }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Plan?) -> CGSize {
-        let plan = plan(width: proposal.width, subviews, cache: &cache)
-        let width = proposal.width ?? subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
-        return CGSize(width: width, height: plan.height)
+        let width = finiteWidth(proposal)
+        let plan = plan(width: width, subviews, cache: &cache)
+        return CGSize(width: width ?? idealWidth(subviews), height: plan.height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Plan?) {
-        let plan = plan(width: proposal.width, subviews, cache: &cache)
-        let child = ProposedViewSize(width: proposal.width, height: nil)
+        let plan = plan(width: bounds.width, subviews, cache: &cache)
+        let child = ProposedViewSize(width: bounds.width, height: nil)
         var y = bounds.minY
         for index in subviews.indices {
             if index > 0 { y += gap(before: index, subviews, spacing: spacing) }
@@ -496,8 +588,8 @@ private struct SingleColumnLayout: Layout {
     }
 }
 
-/// Stacks blocks in two columns. The first `breakIndex` blocks go in the leading
-/// column, the rest in the trailing one.
+/// Stacks blocks in two columns. The blocks before the break go in the leading column,
+/// the rest in the trailing one.
 private struct FoldColumnsLayout: Layout {
     let split: FoldColumnSplit
     let spacing: CGFloat
@@ -516,8 +608,17 @@ private struct FoldColumnsLayout: Layout {
 
     struct Cache {
         var plan: Plan?
-        /// The break in use, kept when the blocks change.
-        var breakIndex: Int?
+        /// The break in use, kept when blocks come and go above or below it. Nil before
+        /// the first plan.
+        var breakChoice: Break?
+    }
+
+    /// Where the trailing column starts, by the view id of its first block, so it follows
+    /// that block rather than an index.
+    enum Break: Equatable {
+        /// Every block is in the leading column.
+        case allLeading
+        case before(AnyHashable?)
     }
 
     func makeCache(subviews: Subviews) -> Cache { Cache() }
@@ -525,7 +626,7 @@ private struct FoldColumnsLayout: Layout {
     func updateCache(_ cache: inout Cache, subviews: Subviews) { cache.plan = nil }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
-        let width = proposal.width ?? split.trailingX + split.leadingWidth
+        let width = finiteWidth(proposal) ?? split.trailingX + idealWidth(subviews)
         let plan = plan(width: width, subviews, cache: &cache)
         return CGSize(width: width, height: plan.height)
     }
@@ -569,17 +670,23 @@ private struct FoldColumnsLayout: Layout {
         func tallest(_ breakIndex: Int) -> CGFloat {
             max(height(leading, 0..<breakIndex), height(trailing, breakIndex..<subviews.count))
         }
+        // `subviews.count` is no break: every block in the leading column.
         var breaks = [subviews.count]
         breaks += subviews.indices.filter { $0 > 0 && subviews[$0][FoldColumnBreakKey.self] }
         var best = breaks[0]
         for index in breaks.dropFirst() where tallest(index) < tallest(best) { best = index }
-        if let current = cache.breakIndex, breaks.contains(current),
-           tallest(current) <= tallest(best) + Self.stickiness {
+        let current: Int? = switch cache.breakChoice {
+        case nil: nil
+        case .allLeading: subviews.count
+        case .before(let id): subviews.indices.first { subviews[$0][FoldColumnBlockKey.self] == id }
+        }
+        if let current, breaks.contains(current), tallest(current) <= tallest(best) + Self.stickiness {
             best = current
         }
         let plan = Plan(width: width, breakIndex: best, height: tallest(best),
                         leadingHeights: leading, trailingHeights: trailing)
-        cache = Cache(plan: plan, breakIndex: best)
+        let choice: Break = best < subviews.count ? .before(subviews[best][FoldColumnBlockKey.self]) : .allLeading
+        cache = Cache(plan: plan, breakChoice: choice)
         return plan
     }
 }
