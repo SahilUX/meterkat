@@ -6,9 +6,12 @@
 #   Mac/build.sh --notarize   Developer ID build, notarized and stapled, packed in a DMG for download
 #
 # --notarize needs a "Developer ID Application" certificate for team 627Y9R25T5
-# in the keychain, and notarytool credentials saved under the profile in
-# $NOTARY_PROFILE (default "meterkat-notary"). Store credentials with
-# `xcrun notarytool store-credentials meterkat-notary` before releasing.
+# in the keychain, and notarytool credentials: the profile in $NOTARY_PROFILE
+# (default "meterkat-notary", made with `xcrun notarytool store-credentials
+# meterkat-notary`), or an App Store Connect API key in $ASC_KEY_PATH,
+# $ASC_KEY_ID and $ASC_ISSUER_ID. The key works while the screen is locked,
+# when the keychain profile can't be read. `$ASC_ENV` (default
+# ~/.claude/meterkat-asc.env) is read for those three if they aren't set.
 #
 # Output goes to build/mac/ in the repo.
 set -euo pipefail
@@ -18,6 +21,21 @@ OUT="$REPO/build/mac"
 APP_NAME="Meterkat.app"
 TEAM_ID="627Y9R25T5"
 NOTARY_PROFILE="${NOTARY_PROFILE:-meterkat-notary}"
+ASC_ENV="${ASC_ENV:-$HOME/.claude/meterkat-asc.env}"
+
+# notarytool credentials in `auth`: the API key when one is configured, else
+# the keychain profile. Plain array assignment, so macOS's bash 3.2 runs it.
+notary_auth() {
+    if [ -z "${ASC_KEY_ID:-}" ] && [ -f "$ASC_ENV" ]; then
+        set -a; . "$ASC_ENV"; set +a
+    fi
+    if [ -n "${ASC_KEY_ID:-}" ] && [ -n "${ASC_ISSUER_ID:-}" ] && [ -n "${ASC_KEY_PATH:-}" ]; then
+        # The env file may hold a literal $HOME in the path.
+        auth=(--key "${ASC_KEY_PATH//\$HOME/$HOME}" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID")
+    else
+        auth=(--keychain-profile "$NOTARY_PROFILE")
+    fi
+}
 
 install=false
 notarize=false
@@ -63,7 +81,8 @@ PLIST
     # Notarize the app first (from a throwaway zip) so its ticket can be stapled inside the DMG.
     zip="$OUT/Meterkat-notarize.zip"
     ditto -c -k --keepParent "$OUT/$APP_NAME" "$zip"
-    xcrun notarytool submit "$zip" --keychain-profile "$NOTARY_PROFILE" --wait
+    notary_auth
+    xcrun notarytool submit "$zip" "${auth[@]}" --wait
     rm "$zip"
     xcrun stapler staple "$OUT/$APP_NAME"
 
@@ -78,7 +97,7 @@ PLIST
     hdiutil create -volname "Meterkat" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"
     rm -r "$stage"
     codesign --force --sign "$identity" --timestamp "$dmg"
-    xcrun notarytool submit "$dmg" --keychain-profile "$NOTARY_PROFILE" --wait
+    xcrun notarytool submit "$dmg" "${auth[@]}" --wait
     xcrun stapler staple "$dmg"
     echo "$dmg"
 else
