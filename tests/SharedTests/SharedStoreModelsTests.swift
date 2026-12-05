@@ -99,7 +99,7 @@ final class SharedStoreModelsTests: XCTestCase {
 
     func testSettingsDecodeWithMissingKeys() throws {
         let settings = try decodeUsage(UsageSettings.self, #"{"providers": {"openai": {"enabled": false}}}"#)
-        XCTAssertEqual(settings.usageStyle, .bars)
+        XCTAssertEqual(settings.usageStyle, .graph)  // Bars are gone since the 2026 redesign.
         XCTAssertEqual(settings.barMode, .used)
         XCTAssertFalse(settings.isEnabled("openai"))
         XCTAssertTrue(settings.isEnabled("claude"))

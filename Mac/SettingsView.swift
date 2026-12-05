@@ -28,7 +28,6 @@ struct GeneralSettings: View {
     @AppStorage(Prefs.showInMenuBar) private var showInMenuBar = true
     @AppStorage(Prefs.showInDock) private var showInDock = true
     @AppStorage(Prefs.barMode) private var barMode = BarMode.used
-    @AppStorage(Prefs.panelStyle) private var panelStyle = UsageStyle.bars
     @State private var skillExportError: String?
     @AppStorage(Prefs.setupDone) private var setupDone = false
     @Environment(\.openWindow) private var openWindow
@@ -59,10 +58,6 @@ struct GeneralSettings: View {
             Section("Usage") {
                 Picker("Show", selection: $barMode) {
                     ForEach(BarMode.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                Picker("Windows", selection: $panelStyle) {
-                    ForEach(UsageStyle.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
             }
@@ -101,7 +96,6 @@ struct GeneralSettings: View {
             }
         }
         .formStyle(.grouped)
-        .onChange(of: panelStyle) { Task { await model.loadHistoryIfStale() } }
         .alert("Couldn't update the companion", isPresented: Binding(
             get: { updateError != nil },
             set: { if !$0 { updateError = nil } }

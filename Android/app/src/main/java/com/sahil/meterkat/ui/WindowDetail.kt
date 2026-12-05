@@ -6,7 +6,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.Canvas
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.WarningAmber
@@ -15,10 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -41,12 +37,13 @@ fun WindowDetails(
     onDone: () -> Unit,
 ) {
     val colors = MaterialTheme.meterkat
-    val tint = providerColor(provider.id)
     val series = history?.series?.firstOrNull { it.provider == provider.identityKey && it.window == window.id }
     val points = series?.points.orEmpty()
     val projection = UsageOutlook.projection(provider, window, history, now)
     val used = window.effectivePercent(now)
-    val shown = if (prefs.remaining) 100 - used else used
+    // The readout shows over-limit usage; pace and budget keep the 0–100 value.
+    val reported = window.reportedPercent(now)
+    val shown = if (prefs.remaining) (100 - reported).coerceAtLeast(0.0) else reported
     val evenPace = window.elapsed(now)?.let { it * 100 }
     val delta = Pace.delta(used, window.elapsed(now))
     val status = Pace.status(used, window.elapsed(now))
@@ -78,11 +75,7 @@ fun WindowDetails(
                 Text(
                     percent(shown),
                     Modifier.alignByBaseline(),
-                    fontSize = 52.sp,
-                    lineHeight = 56.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-1).sp,
-                    style = MaterialTheme.typography.displaySmall,
+                    style = MaterialTheme.typography.displayLarge,
                 )
                 Text(
                     if (prefs.remaining) "left" else "used",
@@ -98,40 +91,21 @@ fun WindowDetails(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Card(
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        ) {
-            Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 10.dp)) {
-                UsageChart(
-                    window,
-                    points,
-                    prefs.remaining,
-                    tint,
-                    now,
-                    Modifier.fillMaxWidth().height(200.dp),
-                    allowProjection = provider.status == "ok" && !provider.stale && !provider.sourceIsStale,
-                    predictionData = series?.prediction,
-                )
-                ChartAxis(window, Modifier.padding(top = 6.dp, start = 8.dp, end = 8.dp))
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    LegendItem("Actual") { Canvas(Modifier.size(14.dp, 3.dp)) { drawRect(tint) } }
-                    LegendItem("Projected") { DashSwatch(tint) }
-                    LegendItem("Even pace") { DashSwatch(colors.evenPace) }
-                    if (projection?.runsOutAt != null)
-                        LegendItem("Blocked") { Canvas(Modifier.size(14.dp, 3.dp)) { drawRect(colors.warn) } }
-                }
-            }
-        }
-        if (points.isEmpty())
-            Text(
-                "No recorded history for this cycle.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Column {
+            UsageChart(
+                window,
+                points,
+                prefs.remaining,
+                Color.Unspecified,
+                now,
+                Modifier.fillMaxWidth().height(220.dp),
+                allowProjection = provider.status == "ok" && !provider.stale && !provider.sourceIsStale,
+                predictionData = series?.prediction,
+                providerName = provider.name,
+                updatedAt = instant(provider.fetchedAt) ?: instant(history?.generatedAt),
             )
+            UsageLegend(Modifier.padding(top = 8.dp))
+        }
         projection?.let { Outlook(it, window, budget, now) }
         Card(
             shape = RoundedCornerShape(20.dp),
@@ -139,7 +113,7 @@ fun WindowDetails(
         ) {
             val stats =
                 listOf(
-                    Stat("Used now", percent(used), MaterialTheme.colorScheme.onSurface),
+                    Stat("Used now", percent(reported), MaterialTheme.colorScheme.onSurface),
                     Stat("Even pace now", evenPace?.let(::percent) ?: "—", MaterialTheme.colorScheme.onSurface),
                     Stat(
                         "Current vs even pace",
@@ -195,27 +169,6 @@ fun WindowDetails(
 
 private data class Stat(val label: String, val value: String, val color: Color)
 
-@Composable
-private fun LegendItem(label: String, swatch: @Composable () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        swatch()
-        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun DashSwatch(color: Color) {
-    Canvas(Modifier.size(14.dp, 3.dp)) {
-        drawLine(
-            color,
-            Offset(0f, size.height / 2),
-            Offset(size.width, size.height / 2),
-            2.dp.toPx(),
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.dp.toPx())),
-        )
-    }
-}
-
 /** The sentence under the chart: when the limit runs out, or how much will be left. */
 @Composable
 private fun Outlook(projection: Projection, window: UsageWindow, budget: Budget?, now: Instant) {
@@ -224,9 +177,9 @@ private fun Outlook(projection: Projection, window: UsageWindow, budget: Budget?
     val reset = instant(window.resetsAt)
     Row(
         Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (runsOut != null) colors.urgentBg else MaterialTheme.colorScheme.surface)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (runsOut != null) colors.amber else colors.ground)
+            .padding(if (runsOut != null) 16.dp else 0.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.Top,
     ) {
@@ -234,7 +187,7 @@ private fun Outlook(projection: Projection, window: UsageWindow, budget: Budget?
             if (runsOut != null) Icons.Default.WarningAmber else Icons.Default.CheckCircle,
             null,
             Modifier.padding(top = 1.dp).size(20.dp),
-            tint = if (runsOut != null) colors.warn else colors.ok,
+            tint = if (runsOut != null) colors.onAmber else colors.ink,
         )
         Column {
             Text(
@@ -252,11 +205,12 @@ private fun Outlook(projection: Projection, window: UsageWindow, budget: Budget?
                     }
                 },
                 style = MaterialTheme.typography.bodyMedium,
+                color = if (runsOut != null) colors.onAmber else colors.ink,
             )
             Text(
                 projection.basis,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (runsOut != null) colors.onAmber else colors.inkSecondary,
             )
         }
     }

@@ -16,7 +16,7 @@ import com.sahil.meterkat.model.providerNames
 
 /*
  * The app keeps its position in a single page id: "usage" and "settings" are the two tabs,
- * "clients", "display" and "provider:<id>" open from Settings, and "devices:<client>" opens from
+ * "clients", "display", "about" and "provider:<id>" open from Settings, and "devices:<client>" opens from
  * Clients. These helpers turn that into a stack for back navigation and for the page transitions.
  */
 
@@ -43,6 +43,7 @@ internal fun pageTitle(page: String): String =
         page == "clients" -> "Clients"
         page.startsWith("devices:") -> "Devices"
         page == "display" -> "Display"
+        page == "about" -> "About"
         page.startsWith("provider:") -> providerNames[page.substringAfter(':')] ?: "Provider"
         else -> "Setup"
     }

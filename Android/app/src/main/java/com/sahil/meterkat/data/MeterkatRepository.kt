@@ -1,6 +1,7 @@
 package com.sahil.meterkat.data
 
 import android.content.Context
+import com.sahil.meterkat.domain.DesignMigration
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -33,10 +34,17 @@ class MeterkatRepository(private val context: Context) {
     val state = mutable.asStateFlow()
     private var ready = false
 
-    private suspend fun readPreferences(): UsagePreferences =
-        context.preferences.data.first()[preferencesKey]?.let {
-            usageJson.decodeFromString<UsagePreferences>(it)
-        } ?: UsagePreferences()
+    private suspend fun readPreferences(): UsagePreferences {
+        val stored =
+            context.preferences.data.first()[preferencesKey]?.let {
+                usageJson.decodeFromString<UsagePreferences>(it)
+            } ?: UsagePreferences()
+        if (!DesignMigration.needed(stored)) return stored
+        // The 2026 design drops the bars/graphs choice: move to graphs once and remember that.
+        val migrated = DesignMigration.apply(stored)
+        context.preferences.edit { it[preferencesKey] = usageJson.encodeToString(migrated) }
+        return migrated
+    }
 
     /**
      * Whether onboarding is over. A phone that already has a client was paired before this flag

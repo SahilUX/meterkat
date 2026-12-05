@@ -119,5 +119,7 @@ final class FormattingTests: XCTestCase {
         XCTAssertEqual(BarMode.remaining.percentText(used: 32), "68% left")
         XCTAssertEqual(BarMode.used.value(used: 32), 32)
         XCTAssertEqual(BarMode.remaining.value(used: 32), 68)
+        XCTAssertEqual(BarMode.remaining.value(used: 140), 0)
+        XCTAssertEqual(BarMode.used.value(used: 140), 140)
     }
 }

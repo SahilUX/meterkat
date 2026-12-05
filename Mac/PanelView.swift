@@ -8,7 +8,7 @@ struct PanelView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
     @AppStorage(Prefs.barMode) private var barMode = BarMode.used
-    @AppStorage(Prefs.panelStyle) private var panelStyle = UsageStyle.bars
+    @AppStorage(Prefs.panelStyle) private var panelStyle = UsageStyle.graph
     /// For `--render-panel`: no scroll view (ImageRenderer can't size one)
     /// and a fixed clock, since a TimelineView doesn't render offscreen.
     var snapshotDate: Date?
@@ -45,6 +45,7 @@ struct PanelView: View {
         }
         .padding(padding)
         .frame(width: 320)
+        .brandContext(.macPopover)
         .onPreferenceChange(ListHeightKey.self) { listHeight = $0 }
         .onPreferenceChange(ChromeHeightKey.self) { chromeHeight = $0 }
         .onAppear { Task { await model.refresh() } }
@@ -78,7 +79,7 @@ struct PanelView: View {
 
     private func providerList(now: Date) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            ForEach(model.providers) { ProviderSection(provider: $0, mode: barMode, style: panelStyle, now: now) }
+            ForEach(model.providers) { ProviderSection(provider: $0, mode: barMode, style: .graph, now: now) }
         }
     }
 
@@ -89,11 +90,7 @@ struct PanelView: View {
                 Text(model.host ?? "This Mac").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            VStack(alignment: .trailing, spacing: 4) {
-                StatusIndicator()
-                UsageStylePicker()
-                    .controlSize(.mini)
-            }
+            StatusIndicator()
         }
     }
 
@@ -123,22 +120,6 @@ struct PanelView: View {
                 .keyboardShortcut("q")
         }
         .controlSize(.small)
-    }
-}
-
-/// Bars or graphs, as icons.
-struct UsageStylePicker: View {
-    @AppStorage(Prefs.panelStyle) private var panelStyle = UsageStyle.bars
-
-    var body: some View {
-        Picker("Show windows as", selection: $panelStyle) {
-            ForEach(UsageStyle.allCases) { style in
-                Image(systemName: style.symbol).help(style.label).tag(style)
-            }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .fixedSize()
     }
 }
 
@@ -387,15 +368,10 @@ struct WindowRow: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
-            if style == .bars {
-                PaceBar(fill: values.fill, marker: values.marker, tint: tint, height: 6)
-            }
-            if style == .graph || expanded {
-                UsageChartView(window: window, providerID: providerID, mode: mode,
-                               samples: model.samples(provider: providerID, window: window.id), now: now,
-                               isCompact: true, compactChartHeight: 90)
-                    .padding(.top, expanded ? 4 : 0)
-            }
+            // Always the graph: the stored style is kept for older builds only.
+            UsageChartView(window: window, providerID: providerID, mode: mode,
+                           samples: model.samples(provider: providerID, window: window.id), now: now,
+                           isCompact: true, compactChartHeight: 90)
             if window.resetsAt != nil {
                 Text(UsageFormat.resetTextDetailed(window, now: now))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -404,11 +380,5 @@ struct WindowRow: View {
                 PaceHint(delta: delta)
             }
         }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard style == .bars else { return }
-            withAnimation(.easeInOut(duration: 0.15)) { model.toggleExpanded(key) }
-        }
-        .help(style == .bars ? (expanded ? "Click to hide the graph" : "Click to show a graph") : "")
     }
 }

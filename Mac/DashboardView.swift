@@ -11,7 +11,7 @@ enum MainWindow {
 struct DashboardView: View {
     @EnvironmentObject private var model: CompanionModel
     @AppStorage(Prefs.barMode) private var barMode = BarMode.used
-    @AppStorage(Prefs.panelStyle) private var panelStyle = UsageStyle.bars
+    @AppStorage(Prefs.panelStyle) private var panelStyle = UsageStyle.graph
     @AppStorage(Prefs.setupDone) private var setupDone = false
     /// The `identityKey` of the provider whose page is showing.
     @AppStorage("dashboardProvider") private var selectedKey = ""
@@ -54,7 +54,6 @@ struct DashboardView: View {
     @ToolbarContentBuilder
     private var toolbarButtons: some ToolbarContent {
             ToolbarItemGroup {
-                UsageStylePicker()
                 Button { Task { await model.refresh() } } label: {
                     Label("Refresh", systemImage: "arrow.clockwise")
                 }
@@ -93,7 +92,7 @@ struct DashboardView: View {
         VStack(alignment: .leading, spacing: spacing) {
             if let provider = selected {
                 card {
-                    ProviderSection(provider: provider, mode: barMode, style: panelStyle, now: now,
+                    ProviderSection(provider: provider, mode: barMode, style: .graph, now: now,
                                     showsBreakdown: false)
                 }
                 ProviderInsightSections(provider: provider)

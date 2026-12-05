@@ -67,7 +67,7 @@ struct DashboardView: View {
                             ProviderPage(
                                 provider: selected,
                                 now: context.date,
-                                style: store.settings.usageStyle,
+                                style: .graph,
                                 barMode: store.settings.barMode,
                                 history: store.history
                             ) { window in
@@ -170,7 +170,7 @@ struct WindowDetail: Identifiable, Hashable {
 struct ProviderCard: View {
     let provider: ProviderUsage
     let now: Date
-    var style: UsageStyle = .bars
+    var style: UsageStyle = .graph
     var barMode: BarMode = .used
     var history: UsageHistory?
     /// Opens a window's chart and stats. Rows are tappable in the bars and graph styles.
@@ -403,7 +403,7 @@ struct WindowRow: View {
     let window: UsageWindow
     let providerID: String
     let now: Date
-    var style: UsageStyle = .bars
+    var style: UsageStyle = .graph
     var barMode: BarMode = .used
     /// Recorded samples for the graph style.
     var samples: [UsageSample] = []
@@ -427,7 +427,7 @@ struct WindowRow: View {
 
     @ViewBuilder
     private var rowContent: some View {
-        let percent = window.effectivePercent(at: now)
+        let percent = window.reportedPercent(at: now)
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(Self.title(for: window, providerID: providerID))
@@ -439,32 +439,14 @@ struct WindowRow: View {
                         .foregroundStyle(.tertiary)
                 }
             }
-            if style == .bars, let summary = projection?.resetSummary(mode: barMode) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        UsageReadout(used: percent, mode: barMode)
-                        Spacer(minLength: 8)
-                        ProjectionLabel(summary: summary)
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        UsageReadout(used: percent, mode: barMode)
-                        ProjectionLabel(summary: summary)
-                    }
-                }
-            } else {
-                UsageReadout(used: percent, mode: barMode)
-            }
-            if style == .graph {
-                UsageChartView(window: window, providerID: providerID, mode: barMode, samples: samples, now: now,
-                               predictionData: predictionData, isCompact: true)
-                    // The row's button takes the tap; the chart has nothing to touch.
-                    .allowsHitTesting(onSelect == nil)
-                    // The row's button already reads the chart's summary once.
-                    .accessibilityHidden(onSelect != nil)
-            } else {
-                PaceBar(window: window, mode: barMode, tint: UsageFormat.providerTint(providerID), at: now,
-                        projection: projection)
-            }
+            UsageReadout(used: percent, mode: barMode)
+            // Always the graph: the stored style is kept for older builds only.
+            UsageChartView(window: window, providerID: providerID, mode: barMode, samples: samples, now: now,
+                           predictionData: predictionData, isCompact: true)
+                // The row's button takes the tap; the chart has nothing to touch.
+                .allowsHitTesting(onSelect == nil)
+                // The row's button already reads the chart's summary once.
+                .accessibilityHidden(onSelect != nil)
             HStack(alignment: .firstTextBaseline) {
                 Text(UsageFormat.resetTextDetailed(window, now: now))
                     .font(.footnote)
@@ -502,14 +484,14 @@ private struct ProjectionLabel: View {
 
 /// "68%" with a smaller "left" (or "used") after it.
 private struct UsageReadout: View {
-    /// Percent used, 0...100.
+    /// Percent used; can pass 100 when the provider reports usage over the limit.
     let used: Double
     let mode: BarMode
     var font: Font = .title
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text(UsageFormat.percent(mode.value(used: used)))
+            Text(UsageFormat.percent(max(mode.value(used: used), 0)))
                 .font(font.weight(.bold))
                 .monospacedDigit()
             Text(mode == .used ? "used" : "left")
@@ -605,7 +587,7 @@ struct WindowDetailSheet: View {
                         .font(.subheadline.weight(.semibold))
                 }
                 .foregroundStyle(UsageFormat.providerTint(provider.id))
-                UsageReadout(used: window.effectivePercent(at: now), mode: mode, font: .largeTitle)
+                UsageReadout(used: window.reportedPercent(at: now), mode: mode, font: .largeTitle)
                 Text(UsageFormat.resetTextDetailed(window, now: now))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -623,7 +605,7 @@ struct WindowDetailSheet: View {
         let current = window.effectivePercent(at: now)
         return VStack(spacing: 0) {
             StatRow(title: mode == .used ? "Used now" : "Left now") {
-                Text(UsageFormat.percent(mode.value(used: current)))
+                Text(UsageFormat.percent(mode.value(used: window.reportedPercent(at: now))))
             }
             Divider()
             StatRow(title: "Even pace now") {

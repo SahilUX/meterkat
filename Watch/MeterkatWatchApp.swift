@@ -7,6 +7,7 @@ struct MeterkatWatchApp: App {
     @StateObject private var store = WatchStore.shared
 
     init() {
+        Brand.registerFonts()
         // The iPhone's payload can arrive while the app is in the background; the
         // session's delegate has to exist by then, not only once a view appears.
         _ = WatchStore.shared

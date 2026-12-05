@@ -64,6 +64,8 @@ targets:
     sources:
       - path: Watch
       - path: Shared/WatchPayload.swift
+      - path: Shared/Brand.swift
+      - path: Shared/Fonts
       - Icon/AppIcon.icon
     info:
       path: Watch/AppInfo.plist
@@ -106,6 +108,8 @@ targets:
       - Shared/ProviderLogo.swift
       - Shared/WatchPayload.swift
       - Shared/WatchComplication.swift
+      - Shared/Brand.swift
+      - Shared/Fonts
     info:
       path: WatchWidgets/Info.plist
       properties:
@@ -248,6 +252,11 @@ targets:
       - path: Shared/WidgetText.swift
       - path: Shared/WatchPayload.swift
       - path: Shared/WatchComplication.swift
+      - path: Shared/Brand.swift
+      - path: Shared/UsageGraphText.swift
+      - path: Shared/DesignMigration.swift
+      # The fonts, so a test can check their PostScript names register.
+      - path: Shared/Fonts
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sahil.meterkat.sharedtests

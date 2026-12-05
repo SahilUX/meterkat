@@ -362,6 +362,12 @@ struct UsageWindow: Codable, Equatable, Identifiable {
         isReset(at: date) ? 0 : min(max(percent, 0), 100)
     }
 
+    /// Like `effectivePercent` but not capped at 100, for readouts and graphs
+    /// that show over-limit usage honestly.
+    func reportedPercent(at date: Date = .now) -> Double {
+        isReset(at: date) ? 0 : max(percent, 0)
+    }
+
     /// When the current cycle began, if the window length is known.
     var windowStart: Date? {
         guard let resetsAt, let windowSeconds, windowSeconds > 0 else { return nil }

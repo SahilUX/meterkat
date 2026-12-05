@@ -119,8 +119,8 @@ fun UpdateSheet(
             is UpdatePhase.Downloading ->
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val fraction = phase.fraction
-                    if (fraction == null) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Coral)
-                    else LinearProgressIndicator({ fraction }, Modifier.fillMaxWidth(), color = Coral)
+                    if (fraction == null) LinearProgressIndicator(Modifier.fillMaxWidth(), color = MaterialTheme.meterkat.ink)
+                    else LinearProgressIndicator({ fraction }, Modifier.fillMaxWidth(), color = MaterialTheme.meterkat.ink)
                     Text(
                         phaseLine(phase).orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
@@ -129,7 +129,7 @@ fun UpdateSheet(
                 }
             UpdatePhase.Verifying, UpdatePhase.Installing ->
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth(), color = Coral)
+                    LinearProgressIndicator(Modifier.fillMaxWidth(), color = MaterialTheme.meterkat.ink)
                     Text(
                         phaseLine(phase).orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
@@ -144,7 +144,7 @@ fun UpdateSheet(
                 onClick = onUpdate,
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Coral, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.meterkat.ink, contentColor = MaterialTheme.meterkat.ground),
             ) {
                 Text(if (phase is UpdatePhase.Failed) "Try again" else "Update", fontWeight = FontWeight.SemiBold)
             }

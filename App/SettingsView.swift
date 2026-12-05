@@ -191,9 +191,9 @@ struct SettingsView: View {
         }
     }
 
-    /// "Bars · Used" / "Graph · Remaining".
+    /// "Used" / "Remaining".
     private var displaySummary: String {
-        "\(store.settings.usageStyle.label) · \(store.settings.barMode.label)"
+        store.settings.barMode.label
     }
 
     // MARK: About

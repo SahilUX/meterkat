@@ -76,6 +76,10 @@ data class UsageWindow(
     fun effectivePercent(now: Instant): Double =
         if (instant(resetsAt)?.let { it <= now } == true) 0.0 else percent.coerceIn(0.0, 100.0)
 
+    /** Like [effectivePercent] but not capped at 100, so graphs and readouts show over-limit usage honestly. */
+    fun reportedPercent(now: Instant): Double =
+        if (instant(resetsAt)?.let { it <= now } == true) 0.0 else percent.coerceAtLeast(0.0)
+
     fun elapsed(now: Instant): Double? {
         val reset = instant(resetsAt) ?: return null
         val seconds = windowSeconds?.takeIf { it > 0 } ?: return null
@@ -227,8 +231,12 @@ data class ProviderPreferences(
 @Serializable
 data class UsagePreferences(
     val remaining: Boolean = false,
+    /** Stored for compatibility. The bars/graphs choice is gone; graphs is the only view. */
     val graphs: Boolean = false,
+    /** "Use system colours" (wallpaper colours). Off by default; a saved value is kept as it is. */
     val dynamicColor: Boolean = false,
+    /** 1 once the move to the 2026 design has run (see `DesignMigration`). */
+    val designMigration2026: Int = 0,
     val providers: Map<String, ProviderPreferences> = emptyMap(),
 )
 

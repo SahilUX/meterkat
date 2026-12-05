@@ -21,7 +21,7 @@ enum WidgetBridge {
         let defaults = UserDefaults.standard
         var usage = SharedStore.usageSettings
         let barMode = BarMode(rawValue: defaults.string(forKey: Prefs.barMode) ?? "") ?? .used
-        let style = UsageStyle(rawValue: defaults.string(forKey: Prefs.panelStyle) ?? "") ?? .bars
+        let style = UsageStyle(rawValue: defaults.string(forKey: Prefs.panelStyle) ?? "") ?? .graph
         if usage.barMode != barMode || usage.usageStyle != style {
             usage.barMode = barMode
             usage.usageStyle = style

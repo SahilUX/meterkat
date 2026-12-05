@@ -6,7 +6,7 @@
 import AppKit
 import SwiftUI
 
-/// Handles the `--render-icon`, `--render-panel`, `--render-window` and `--render-machines`
+/// Handles the `--render-icon`, `--render-panel`, `--render-window`, `--render-graphs` and `--render-machines`
 /// preview modes (see RenderPreviews.swift) before starting the app.
 /// `--background` (the login item) starts without opening the window.
 @main
@@ -14,6 +14,7 @@ import SwiftUI
 enum Launcher {
     static func main() {
         Prefs.register()
+        Brand.registerFonts()
         let arguments = CommandLine.arguments
         func value(after flag: String) -> String? {
             arguments.firstIndex(of: flag).flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
@@ -29,6 +30,9 @@ enum Launcher {
         if let path = value(after: "--render-window") {
             PanelPreview.run(path: path, scale: scale, graph: arguments.contains("--graph"),
                              dark: arguments.contains("--dark"), expand: value(after: "--expand"), window: true)
+        }
+        if let path = value(after: "--render-graphs") {
+            GraphGalleryPreview.run(path: path, scale: scale, dark: arguments.contains("--dark"))
         }
         if let path = value(after: "--render-setup") {
             SetupPreview.run(path: path, step: value(after: path) ?? "welcome", scale: scale)
@@ -168,7 +172,7 @@ struct MeterkatMacApp: App {
         if let image = MenuBarIcon.image(for: stacks, options: options) {
             Image(nsImage: image)
         } else {
-            Image(systemName: "gauge.with.dots.needle.50percent")
+            Image(nsImage: MenuBarIcon.gaugeGlyph())
         }
     }
 }

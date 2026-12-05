@@ -12,18 +12,24 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.TextStyle
 import androidx.core.view.WindowCompat
 
-/** The Meterkat coral. Provider tint for Claude, and the accent of the whole app. */
-val Coral = Color(0xFFD97757)
+/** One accent. Amber is a fill (selected provider, notices, the "now" point), never text. */
+val Amber = Color(0xFFFFB000)
 
-/** Provider tints, the same as the iPhone app (`UsageFormat.providerTint`). */
+/** Text and icons on amber. White on amber is forbidden. */
+val OnAmber = Color(0xFF111111)
+
+/**
+ * Legacy provider tints. The 2026 design never colours text or graph lines with these; only the
+ * home-screen widgets (a later phase) still read them.
+ */
 fun providerColor(id: String): Color =
     when (id) {
-        "claude" -> Coral
+        "claude" -> Color(0xFFD97757)
         "openai" -> Color(0xFF10A37F)
         "opencode" -> Color(0xFF5B82F5)
         "openrouter" -> Color(0xFF9466F2)
@@ -37,69 +43,68 @@ fun providerColor(id: String): Color =
         "deepseek" -> Color(0xFF336ED1)
         "tokenharbor" -> Color(0xFFEC4899)
         "antigravity" -> Color(0xFFEAB308)
-        else -> Coral
+        else -> Color(0xFFD97757)
     }
 
 /**
- * Colours that Material 3's scheme has no slot for. They follow the light and dark palettes of the
- * design, also when the wallpaper-based dynamic scheme is on.
+ * The 2026 design tokens (`docs/design-system.md`). Material 3's scheme has no slot for some of
+ * them, so screens read them from `MaterialTheme.meterkat`.
  */
 data class MeterkatColors(
-    /** Accent for text and icons on the page: darker than the coral in light, lighter in dark. */
-    val accentText: Color,
-    /** Orange for "ahead of pace" and problems. */
-    val warn: Color,
-    /** Green for "under pace". */
-    val ok: Color,
-    /** Background of the next-limit banner and the outlook box. */
-    val urgentBg: Color,
-    val divider: Color,
-    /** Chevrons and the sheet handle. */
-    val faint: Color,
-    /** The floating provider pill. */
-    val pill: Color,
-    val pillEdge: Color,
-    val navBar: Color,
-    /** The shaded stretch of a bar that the projection says will be used up. */
-    val projected: Color,
-    /** Grid lines in charts. */
-    val grid: Color,
-    /** The even-pace line. */
-    val evenPace: Color,
+    /** Every owned content background. */
+    val ground: Color,
+    /** Text, graph strokes, icons and the primary button fill. */
+    val ink: Color,
+    /** Metadata, axis labels and captions. */
+    val inkSecondary: Color,
+    /** Graph gridlines and baselines only. Never an outline around a box. */
+    val inkFaint: Color,
+    /** Selected provider, notice fills, the "now" point and the area under the actual line. */
+    val amber: Color,
+    /** Text and icons on amber. */
+    val onAmber: Color,
+    /** Sheets and drawers only. Never behind graphs or rows. */
+    val surface: Color,
     val dark: Boolean,
-)
+) {
+    /** Text and icons that used to be the coral accent. They are ink now; amber is never text. */
+    val accentText: Color get() = ink
+    /** Problems read as ink text plus an icon, never as colour alone. */
+    val warn: Color get() = ink
+    val ok: Color get() = ink
+    /** The next-limit notice and other alerts: an amber fill (text on it is [onAmber]). */
+    val urgentBg: Color get() = amber
+    val divider: Color get() = inkFaint
+    /** Chevrons and the sheet handle. */
+    val faint: Color get() = inkSecondary
+    val pill: Color get() = ground
+    val navBar: Color get() = ground
+    val grid: Color get() = inkFaint
+    /** The dotted even-pace line. */
+    val evenPace: Color get() = inkSecondary
+}
 
 private val LightExtras =
     MeterkatColors(
-        accentText = Color(0xFFB4532F),
-        warn = Color(0xFFB25E00),
-        ok = Color(0xFF1F7A3A),
-        urgentBg = Color(0xFFFFF1DC),
-        divider = Color(0xFFE9E9ED),
-        faint = Color(0xFFC4C4C8),
-        pill = Color(0xE6FFFFFF),
-        pillEdge = Color(0x0F000000),
-        navBar = Color(0xFFFAFAFC),
-        projected = Color(0x40B25E00),
-        grid = Color(0xFFEEEEF2),
-        evenPace = Color(0xFF8E8E93),
+        ground = Color(0xFFFFFFFF),
+        ink = Color(0xFF111111),
+        inkSecondary = Color(0xFF5C5C5C),
+        inkFaint = Color(0xFF111111).copy(alpha = .10f),
+        amber = Amber,
+        onAmber = OnAmber,
+        surface = Color(0xFFF2F2F2),
         dark = false,
     )
 
 private val DarkExtras =
     MeterkatColors(
-        accentText = Color(0xFFE8906F),
-        warn = Color(0xFFFF9F0A),
-        ok = Color(0xFF30D158),
-        urgentBg = Color(0xFF3A2A12),
-        divider = Color(0xFF2C2C2E),
-        faint = Color(0xFF5A5A60),
-        pill = Color(0xCC2C2C2E),
-        pillEdge = Color(0x14FFFFFF),
-        navBar = Color(0xFF0E0E10),
-        projected = Color(0x55FF9F0A),
-        grid = Color(0xFF2C2C2E),
-        evenPace = Color(0xFF8E8E93),
+        ground = Color(0xFF111111),
+        ink = Color(0xFFFFFFFF),
+        inkSecondary = Color(0xFFA3A3A3),
+        inkFaint = Color(0xFFFFFFFF).copy(alpha = .14f),
+        amber = Amber,
+        onAmber = OnAmber,
+        surface = Color(0xFF1E1E1E),
         dark = true,
     )
 
@@ -108,40 +113,30 @@ private val LocalMeterkatColors = staticCompositionLocalOf { LightExtras }
 val MaterialTheme.meterkat: MeterkatColors
     @Composable @ReadOnlyComposable get() = LocalMeterkatColors.current
 
-/** Tabular (fixed-width) digits, so percentages and times don't jiggle as they change. */
-private fun Typography.tabular(): Typography {
-    fun TextStyle.t() = copy(fontFeatureSettings = "tnum")
-    return copy(
-        displayLarge = displayLarge.t(),
-        displayMedium = displayMedium.t(),
-        displaySmall = displaySmall.t(),
-        headlineLarge = headlineLarge.t(),
-        headlineMedium = headlineMedium.t(),
-        headlineSmall = headlineSmall.t(),
-        titleLarge = titleLarge.t(),
-        titleMedium = titleMedium.t(),
-        titleSmall = titleSmall.t(),
-        bodyLarge = bodyLarge.t(),
-        bodyMedium = bodyMedium.t(),
-        bodySmall = bodySmall.t(),
-        labelLarge = labelLarge.t(),
-        labelMedium = labelMedium.t(),
-        labelSmall = labelSmall.t(),
-    )
-}
-
+/**
+ * @param dynamic "Use system colours": take the neutral colours from the wallpaper-based scheme
+ *   (Android 12+). Amber stays amber. Off by default.
+ */
 @Composable
 fun MeterkatTheme(dynamic: Boolean = false, content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
     val context = LocalContext.current
+    val useDynamic = dynamic && Build.VERSION.SDK_INT >= 31
     val scheme =
-        if (dynamic && Build.VERSION.SDK_INT >= 31) {
+        if (useDynamic) {
             if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         } else meterkatColorScheme(dark)
+    val brand = if (dark) DarkExtras else LightExtras
     val extras =
-        (if (dark) DarkExtras else LightExtras).let {
-            if (dynamic && Build.VERSION.SDK_INT >= 31) it.copy(accentText = scheme.primary) else it
-        }
+        if (useDynamic)
+            brand.copy(
+                ground = scheme.background,
+                ink = scheme.onBackground,
+                inkSecondary = scheme.onSurfaceVariant,
+                inkFaint = scheme.onBackground.copy(alpha = if (dark) .14f else .10f),
+                surface = scheme.surfaceContainerHigh,
+            )
+        else brand
     val view = LocalView.current
     SideEffect {
         var owner = view.context
@@ -153,78 +148,87 @@ fun MeterkatTheme(dynamic: Boolean = false, content: @Composable () -> Unit) {
             }
         }
     }
+    val largeText = LocalDensity.current.fontScale >= LARGE_TEXT_SCALE
     CompositionLocalProvider(LocalMeterkatColors provides extras) {
         MaterialTheme(
             colorScheme = scheme,
-            typography = MaterialTheme.typography.tabular(),
+            typography = meterkatTypography(largeText),
             content = content,
         )
     }
 }
 
 /**
- * The default palette: a coral accent on neutral greys, the same as the iPhone app. Cards are
- * [ColorScheme.surface] on a [ColorScheme.background] page.
+ * The brand palette as a Material 3 scheme: ink is the primary, the page and cards share the
+ * ground, and amber is the selected/secondary container with [OnAmber] text.
  */
-fun meterkatColorScheme(dark: Boolean): ColorScheme =
-    if (dark) {
-        val page = Color(0xFF000000)
-        val card = Color(0xFF1C1C1E)
+fun meterkatColorScheme(dark: Boolean): ColorScheme {
+    val t = if (dark) DarkExtras else LightExtras
+    return if (dark) {
         darkColorScheme(
-            primary = Coral,
-            onPrimary = Color.White,
-            primaryContainer = Coral.copy(alpha = .18f).compositeOver(card),
-            onPrimaryContainer = Color(0xFFE8906F),
-            secondary = Color(0xFFE8906F),
-            onSecondary = Color(0xFF1C1C1E),
-            secondaryContainer = Coral.copy(alpha = .18f).compositeOver(card),
-            onSecondaryContainer = Color(0xFFE8906F),
-            tertiary = Color(0xFFE8906F),
-            background = page,
-            onBackground = Color(0xFFF2F2F7),
-            surface = card,
-            onSurface = Color(0xFFF2F2F7),
-            surfaceVariant = Color(0xFF2C2C2E),
-            onSurfaceVariant = Color(0xFFA1A1A8),
-            surfaceTint = Coral,
-            surfaceContainerLowest = page,
-            surfaceContainerLow = page,
-            surfaceContainer = card,
-            surfaceContainerHigh = Color(0xFF2C2C2E),
-            surfaceContainerHighest = Color(0xFF3A3A3C),
-            outline = Color(0xFF8E8E93),
-            outlineVariant = Color(0xFF2C2C2E),
-            errorContainer = Color(0xFF3A2A12),
-            onErrorContainer = Color(0xFFFF9F0A),
+            primary = t.ink,
+            onPrimary = t.ground,
+            primaryContainer = t.surface,
+            onPrimaryContainer = t.ink,
+            secondary = t.ink,
+            onSecondary = t.ground,
+            secondaryContainer = t.amber,
+            onSecondaryContainer = t.onAmber,
+            tertiary = t.ink,
+            onTertiary = t.ground,
+            tertiaryContainer = t.amber,
+            onTertiaryContainer = t.onAmber,
+            background = t.ground,
+            onBackground = t.ink,
+            surface = t.ground,
+            onSurface = t.ink,
+            surfaceVariant = t.surface,
+            onSurfaceVariant = t.inkSecondary,
+            surfaceTint = t.ground,
+            surfaceContainerLowest = t.ground,
+            surfaceContainerLow = t.surface,
+            surfaceContainer = t.ground,
+            surfaceContainerHigh = t.surface,
+            surfaceContainerHighest = t.surface,
+            outline = t.inkSecondary,
+            outlineVariant = t.inkFaint.compositeOver(t.ground),
+            error = t.ink,
+            onError = t.ground,
+            errorContainer = t.amber,
+            onErrorContainer = t.onAmber,
         )
     } else {
-        val page = Color(0xFFF2F2F7)
-        val card = Color(0xFFFFFFFF)
         lightColorScheme(
-            primary = Coral,
-            onPrimary = Color.White,
-            primaryContainer = Coral.copy(alpha = .15f).compositeOver(card),
-            onPrimaryContainer = Color(0xFFB4532F),
-            secondary = Color(0xFFB4532F),
-            onSecondary = Color.White,
-            secondaryContainer = Coral.copy(alpha = .15f).compositeOver(card),
-            onSecondaryContainer = Color(0xFFB4532F),
-            tertiary = Color(0xFFB4532F),
-            background = page,
-            onBackground = Color(0xFF1C1C1E),
-            surface = card,
-            onSurface = Color(0xFF1C1C1E),
-            surfaceVariant = Color(0xFFE5E5EA),
-            onSurfaceVariant = Color(0xFF6C6C72),
-            surfaceTint = Coral,
-            surfaceContainerLowest = card,
-            surfaceContainerLow = page,
-            surfaceContainer = card,
-            surfaceContainerHigh = card,
-            surfaceContainerHighest = Color(0xFFE5E5EA),
-            outline = Color(0xFF79747E),
-            outlineVariant = Color(0xFFE9E9ED),
-            errorContainer = Color(0xFFFFF1DC),
-            onErrorContainer = Color(0xFFB25E00),
+            primary = t.ink,
+            onPrimary = t.ground,
+            primaryContainer = t.surface,
+            onPrimaryContainer = t.ink,
+            secondary = t.ink,
+            onSecondary = t.ground,
+            secondaryContainer = t.amber,
+            onSecondaryContainer = t.onAmber,
+            tertiary = t.ink,
+            onTertiary = t.ground,
+            tertiaryContainer = t.amber,
+            onTertiaryContainer = t.onAmber,
+            background = t.ground,
+            onBackground = t.ink,
+            surface = t.ground,
+            onSurface = t.ink,
+            surfaceVariant = t.surface,
+            onSurfaceVariant = t.inkSecondary,
+            surfaceTint = t.ground,
+            surfaceContainerLowest = t.ground,
+            surfaceContainerLow = t.surface,
+            surfaceContainer = t.ground,
+            surfaceContainerHigh = t.surface,
+            surfaceContainerHighest = t.surface,
+            outline = t.inkSecondary,
+            outlineVariant = t.inkFaint.compositeOver(t.ground),
+            error = t.ink,
+            onError = t.ground,
+            errorContainer = t.amber,
+            onErrorContainer = t.onAmber,
         )
     }
+}

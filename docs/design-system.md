@@ -1,0 +1,144 @@
+# Meterkat design system (2026)
+
+The build spec every client follows. It refines `docs/redesign-2026.md` (the steer) with the lead's decisions from `docs/redesign-2026-plan.md`. Where the two disagree, this file wins.
+
+## Colour
+
+There is one accent. Cobalt, pink and lime from the steer are not used.
+
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| `ground` | `#FFFFFF` | `#111111` | Every owned content background. Never cream, off-white or grey grouped backgrounds. |
+| `ink` | `#111111` | `#FFFFFF` | Text, graph strokes, icons, primary button fill. |
+| `inkSecondary` | `#5C5C5C` | `#A3A3A3` | Metadata, axis labels, captions. Both pass 4.5:1 on their ground. |
+| `inkFaint` | `#111111` at 10% | `#FFFFFF` at 14% | Graph gridlines and baselines only. Never an outline around a box. |
+| `amber` | `#FFB000` | `#FFB000` | Selected provider, alert and notice fills, the "now" point on graphs, the area under the actual line (28% light, 34% dark), the app icon. |
+| `onAmber` | `#111111` | `#111111` | Text and icons on amber. White on amber is forbidden. |
+| `surface` | `#F2F2F2` | `#1E1E1E` | Only for sheets or drawers where the platform needs a raised surface. Never behind graphs or rows. |
+
+Rules:
+
+- Amber is never used as text colour, on either ground.
+- Content has no box, so it gets no outline of any weight.
+- No coloured left stripe on anything.
+- Provider tints are no longer used for text, headings or graph lines. Provider logos keep their official artwork in ink.
+- Links are underlined `ink` text. Focus rings are the platform's own.
+- Status:
+  - Error: text plus an SF Symbol or Material icon in ink, never colour alone.
+  - Warning: an amber fill with ink text.
+  - Connected: an amber dot and the word "Connected".
+
+## Type
+
+The fonts are static Archivo cuts in `Shared/Fonts/` (Apple) and `res/font/` (Android, Wear). `scripts/make-fonts.py` makes them. The licence is `Shared/Fonts/OFL.txt`.
+
+| Role | Face | Phone | Mac window / popover | Watch | Widget |
+|---|---|---|---|---|---|
+| `number` (window %) | ArchivoExtraCondensed-Black | 40 on graph list, 64 in detail | 36 / 30 | 36 | 36 small, 44 medium/large |
+| `title` (screen heading) | ArchivoExtraCondensed-Black | 34 | 32 / 24 | 24 | 20 |
+| `section` | Archivo-SemiBold | 20 | 17 / 15 | 17 | 15 |
+| `body` | Archivo-Regular | 17 | 14 / 13 | 16 | 14 |
+| `label` (buttons, row titles) | Archivo-Medium | 17 | 14 / 13 | 16 | 14 |
+| `meta` | Archivo-Regular | 14 | 12 / 11 | 14 | 12 |
+
+- Every size scales with Dynamic Type or `sp`, using `relativeTo:` the nearest text style on Apple.
+- Numbers use tabular figures (`.monospacedDigit()` or `fontFeatureSettings = "tnum"`).
+- At accessibility sizes, the condensed `title` falls back to Archivo-SemiBold so long words fit.
+- OS chrome keeps the system font: menus, navigation bar titles the system draws, alerts, complications and tiles.
+- There are no eyebrows, no uppercase decorative labels and no handwritten faces.
+
+## Spacing and shape
+
+- The base unit is 8: phone margins 16, gaps between major sections 24, label gaps 8.
+- Corners follow the platform. Amber notices and selected-provider chips use a 12 pt continuous corner. Primary buttons use the platform's large button shape.
+- Grouping comes from whitespace and type. Lists have no dividers unless the platform list supplies them.
+
+## The usage graph
+
+This is the instrument for every window, on every surface large enough for a graph. Widgets that are too small, complications and tiles show the number alone.
+
+- **Layout:**
+  - The header row has the window name (`section`) on the left and the value (`number`) on the right, baseline-aligned.
+  - The chart sits under the header with no container, background or border.
+  - Under the chart is one `meta` line: "Resets Sun 09:00 · in 3d 21h", then freshness when it is stale or cached.
+- **Plot:**
+  - **Actual:** a solid ink line, 2.5 pt with round joins and no smoothing, over an amber area fill.
+  - **Projection:** a dashed ink line, 1.5 pt, dash pattern [5, 4].
+  - **Even pace:** a dotted `inkSecondary` line, 1.5 pt, dash pattern [0.5, 4] with round caps.
+  - **Now:** an amber circle with radius 4.5 and a 2 pt ink ring.
+  - **Gridlines:** 0% and 100% only, in `inkFaint`. Axis labels in `meta`: "100%" and "0%" on the leading edge, and the window start, "Now" and the reset time along the bottom.
+- **Over 100%:**
+  - The y scale grows to include the highest value. The 100% line is labelled "Limit".
+  - The stretch past the limit is drawn in the same ink. Colour never carries the meaning on its own.
+- **Remaining mode:** the plot flips so it runs from 100% down to 0%. The value shows remaining, and the spoken summary says "remaining".
+- **Edge cases:**
+  - No history: show the `meta` text "Not enough history yet" in place of the chart, at the same height. Never draw a flat zero.
+  - Reset passed: "This window has reset. Pull to refresh."
+- **Legend:** shown once per screen, not per graph, as "Solid: so far · Dashed: forecast · Dotted: even pace", in `meta`.
+- **Accessibility:** each graph is one element whose label is the spoken summary, for example "Claude, weekly limit, 68 percent used, resets in 3 days, updated 10 minutes ago". On Apple, chart data is exposed through `accessibilityChartDescriptor`.
+- **Interaction:** tapping or clicking the graph or its header opens that window's detail sheet.
+
+There are no progress bars or segmented meters anywhere. The `UsageStyle` bars/graphs choice is gone, and saved `bars` migrates once to graphs (see Migration).
+
+## Components
+
+- **Screen header:**
+  - The `title` "Meterkat" or a screen name. On phone, the selected provider's name sits under it in `section`.
+  - Sample data adds the body line "Sample data. Pair a computer to see yours." under the header on every screen that shows data.
+- **Provider selector** (phone only):
+  - A row of provider logos, 44 pt targets, pinned above the tab bar.
+  - The selected logo sits on an amber rounded square with an ink logo. The others are plain ink logos with no capsules.
+  - Each logo carries its provider name as its accessible label.
+- **Next-limit notice:** an amber filled block with ink text, a 12 pt corner, 16 pt padding and no stripe. It names the provider and window, for example "Claude session will run out before it resets, around 13:20." Tapping it opens that window's detail.
+- **Primary button:** an ink fill with `ground`-coloured text on one line, full width and pinned at the bottom. There is at most one per screen.
+- **Secondary action:** plain `label` text in ink, with no outline.
+- **Connection status:**
+  - Live: an amber dot and "Connected".
+  - Cached: "Cached · 12 min ago" in `inkSecondary`.
+  - Offline: "Can't reach the companion" in ink with an icon.
+- **Detail sheet:**
+  - Uses the native sheet: SwiftUI `.sheet` with medium and large detents on iPhone, a sheet or popover on Mac, `ModalBottomSheet` on Android.
+  - Contents: the `number` at detail size, the full graph with axis labels, then the reset time, current pace against even pace, the prediction explanation and freshness.
+  - A pinned Done button closes it.
+  - No money or token figures appear here.
+- **API costs and tokens sheet:**
+  - Opened from its own labelled button ("API costs and tokens") at the end of a provider's graphs.
+  - Holds the range switch (24h, 7 days, 30 days, All time), cost at API rates and token stats.
+  - States in body text that these are estimates at API rates, not what was billed.
+
+## About (identical order everywhere)
+
+1. App icon (approved amber gauge) and "Meterkat" in `title`.
+2. "Version 2.7.0 (build 12)".
+3. "Tracks your AI plan usage."
+4. "Made by Sahil Saleem", linking to `https://sahilsaleem.com`.
+5. "Privacy policy", linking to `https://sahilsaleem.com/apps/meterkat/privacy`.
+6. "Send feedback", linking to `mailto:support@sahilsaleem.com?subject=Meterkat%20feedback`.
+7. "Open-source licences", listing Archivo (OFL 1.1) and Meterkat itself (AGPL-3.0).
+8. "Source code on GitHub ↗", linking to `https://github.com/SahilUX/meterkat`.
+9. Mac, Android and Wear only: "Leave a tip ↗", linking to `https://pay.ziina.com/sahil`. Never in iOS or watchOS builds.
+
+Below the list goes one body paragraph: "Your provider sign-ins stay on the computer running the companion. Meterkat's apps only read usage numbers from it."
+
+## Settings order
+
+1. Connection.
+2. Providers and alerts.
+3. Appearance: Remaining or Used, theme, and the Mac menu-bar options.
+4. Platform: only the rows that apply.
+5. Help and About.
+
+The Remaining/Used switch lives only here.
+
+## Migration (stored preferences)
+
+- `barMode` (used or remaining) is kept exactly.
+- `panelStyle`, or Android's equivalent bars/graphs preference: on first launch of the redesign, set it to graphs once and record the key `designMigration2026 = 1`.
+- The selected provider, hidden providers, alert settings, pairing, widget kinds and intents are untouched.
+- Android: `Use system colours` (wallpaper colours) keeps its saved value. New installs default to off, which uses the brand palette.
+
+## Icon
+
+- `Icon/meterkat.svg` is the approved master: an amber `#FFB000` tile, an ink arc, one needle and a hub, and a small "S.".
+- Platform exports keep it unchanged, except that the "S." moves inward where a circular mask would clip it.
+- The menu bar uses the gauge only (arc, needle and hub) as a template image.

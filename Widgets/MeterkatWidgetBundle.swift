@@ -3,6 +3,8 @@ import WidgetKit
 
 @main
 struct MeterkatWidgetBundle: WidgetBundle {
+    init() { Brand.registerFonts() }
+
     var body: some Widget {
         UsageSingleWidget()
         ProviderLimitsWidget()

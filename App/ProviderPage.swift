@@ -5,7 +5,7 @@ import SwiftUI
 struct ProviderPage: View {
     let provider: ProviderUsage
     let now: Date
-    var style: UsageStyle = .bars
+    var style: UsageStyle = .graph
     var barMode: BarMode = .used
     var history: UsageHistory?
     var onSelectWindow: ((UsageWindow) -> Void)?
