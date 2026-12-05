@@ -84,26 +84,58 @@ private struct ProviderColumn: View {
 
     var body: some View {
         let natural = CGFloat(providers.count) * itemSize + CGFloat(max(providers.count - 1, 0)) * spacing
-        ScrollViewReader { reader in
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: spacing) {
-                    ForEach(Array(providers.enumerated()), id: \.element.identityKey) { index, provider in
-                        ProviderColumnButton(provider: provider, number: providers.accountNumber(at: index),
-                                             isSelected: provider.identityKey == selection, size: itemSize) {
-                            onSelect(provider.identityKey)
+        // When the bar can't show every provider, the last slot is a More menu listing all of them,
+        // so each provider stays reachable however short the bar gets.
+        let overflows = natural > maxHeight
+        let scrollHeight = overflows ? max(maxHeight - itemSize - spacing, itemSize) : natural
+        VStack(spacing: spacing) {
+            ScrollViewReader { reader in
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: spacing) {
+                        ForEach(Array(providers.enumerated()), id: \.element.identityKey) { index, provider in
+                            ProviderColumnButton(provider: provider, number: providers.accountNumber(at: index),
+                                                 isSelected: provider.identityKey == selection, size: itemSize) {
+                                onSelect(provider.identityKey)
+                            }
+                            .id(provider.identityKey)
                         }
-                        .id(provider.identityKey)
                     }
                 }
+                .scrollBounceBehavior(.basedOnSize)
+                // The selected provider is in view when the column appears, which includes after a
+                // fold gave it a new height, and when another one is picked.
+                .onChange(of: selection, initial: true) { _, key in
+                    reader.scrollTo(key, anchor: .center)
+                }
             }
-            .scrollBounceBehavior(.basedOnSize)
-            // The selected provider is in view when the column appears, which includes after a
-            // fold gave it a new height, and when another one is picked.
-            .onChange(of: selection, initial: true) { _, key in
-                reader.scrollTo(key, anchor: .center)
+            .frame(width: itemSize, height: scrollHeight)
+            if overflows {
+                Menu {
+                    ForEach(Array(providers.enumerated()), id: \.element.identityKey) { index, provider in
+                        Button {
+                            onSelect(provider.identityKey)
+                        } label: {
+                            if provider.identityKey == selection {
+                                Label(provider.barAccessibilityLabel(number: providers.accountNumber(at: index)),
+                                      systemImage: "checkmark")
+                            } else {
+                                Text(provider.barAccessibilityLabel(number: providers.accountNumber(at: index)))
+                            }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Brand.ink)
+                        .frame(width: itemSize, height: itemSize)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .accessibilityLabel("More providers")
             }
         }
-        .frame(width: itemSize, height: min(natural, maxHeight))
+        .frame(width: itemSize)
     }
 }
 
