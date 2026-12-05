@@ -85,7 +85,7 @@ There are no progress bars or segmented meters anywhere. The `UsageStyle` bars/g
 - **Screen header:**
   - The `title` "Meterkat" or a screen name. On phone, the selected provider's name sits under it in `section`.
   - Sample data adds the body line "Sample data. Pair a computer to see yours." under the header on every screen that shows data.
-- **Provider selector** (phone only):
+- **Provider selector** (phone only; on iPhone Duo it sits in the right-hand vertical bar instead, as a scrolling column above the tabs, in every pose where that bar exists):
   - A row of provider logos, 44 pt targets, pinned above the tab bar.
   - The selected logo sits on an amber rounded square with an ink logo. The others are plain ink logos with no capsules.
   - Each logo carries its provider name as its accessible label.
