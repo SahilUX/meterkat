@@ -114,6 +114,8 @@ struct PanelView: View {
 
     private func providerList(now: Date) -> some View {
         VStack(alignment: .leading, spacing: 32) {
+            // Shows only when an update is ready, running, failed or just finished.
+            UpdateBanner()
             if let notice = model.nextLimit(now: now) {
                 NextLimitNotice(notice: notice) { show(notice.selection) }
             }

@@ -206,8 +206,6 @@ struct ConnectionSettings: View {
     @EnvironmentObject private var model: CompanionModel
     @Environment(\.openWindow) private var openWindow
     @AppStorage(Prefs.mainSection) private var section = MainSection.usage
-    @State private var isUpdating = false
-    @State private var updateError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 32) {
@@ -221,16 +219,9 @@ struct ConnectionSettings: View {
                     }
                 }
                 if let version = model.snapshot?.companionVersion {
-                    let outdated = CompanionCLI.isOutdated(version)
-                    SettingsRow(title: "Version",
-                                detail: outdated ? CompanionCLI.bundledVersion.map { "Meterkat comes with \($0)." } : nil) {
-                        HStack(spacing: 12) {
-                            Text(version).brandFont(.body).foregroundStyle(Brand.ink).monospacedDigit()
-                            if outdated, let bundled = CompanionCLI.bundledVersion {
-                                Button(isUpdating ? "Updating…" : "Update to \(bundled)") { update() }
-                                    .disabled(isUpdating)
-                            }
-                        }
+                    // Updating is in Platform > Updates, with the app.
+                    SettingsRow(title: "Version") {
+                        Text(version).brandFont(.body).foregroundStyle(Brand.ink).monospacedDigit()
                     }
                 }
                 SettingsRow(title: "Log", detail: "What the companion did, for troubleshooting.") {
@@ -250,29 +241,6 @@ struct ConnectionSettings: View {
                     }
                 }
             }
-        }
-        .alert("Couldn't update the companion", isPresented: Binding(
-            get: { updateError != nil },
-            set: { if !$0 { updateError = nil } }
-        )) {
-            Button("OK", role: .cancel) { updateError = nil }
-        } message: {
-            Text(updateError ?? "")
-        }
-    }
-
-    /// Reinstalls the companion from the copy in this app.
-    private func update() {
-        isUpdating = true
-        Task {
-            do {
-                try await CompanionCLI.install()
-                try? await Task.sleep(for: .seconds(2))
-                await model.refresh(force: true)
-            } catch {
-                updateError = error.localizedDescription
-            }
-            isUpdating = false
         }
     }
 }
@@ -391,7 +359,7 @@ struct PlatformSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 32) {
-            // UPDATES: UpdatesSettingsSection()
+            UpdatesSettingsSection()
             SettingsGroup(title: "This Mac",
                           footer: "With Show in Dock off, the Dock icon appears only while a Meterkat window is open. The menu bar item stays on so you can always reach Meterkat.") {
                 SettingsToggle(title: "Start at login", detail: "Opens in the menu bar when you log in.", isOn: Binding(

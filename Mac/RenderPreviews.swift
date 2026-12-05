@@ -207,13 +207,15 @@ enum PanelPreview {
                     width: 560, height: 1180, dark: dark, scale: scale)
             } else if window {
                 png = await OffscreenRender.png(
-                    DashboardView(snapshotDate: now).environmentObject(model).environmentObject(MachinesModel()),
+                    DashboardView(snapshotDate: now).environmentObject(model).environmentObject(MachinesModel())
+                        .environmentObject(UpdateController(preview: UpdateFlow())),
                     width: 1100, dark: dark, scale: scale)
             } else {
                 // `--large-text`: the largest accessibility text size, to check the 320 pt width.
                 let large = CommandLine.arguments.contains("--large-text")
                 png = await OffscreenRender.png(PanelView(snapshotDate: now, selection: selection)
                                                     .environmentObject(model)
+                                                    .environmentObject(UpdateController(preview: UpdateFlow()))
                                                     .dynamicTypeSize(large ? .accessibility3 : .large),
                                                 width: PanelView.width, dark: dark, scale: scale)
             }
@@ -254,6 +256,7 @@ enum SettingsPreview {
             .background(Brand.ground)
             .brandContext(.macWindow)
             .environmentObject(model)
+            .environmentObject(UpdateController(preview: UpdateFlow()))
             let png = await OffscreenRender.png(view, width: 560, dark: dark, scale: scale, settle: .seconds(3))
             OffscreenRender.finish(png, path: path, what: "settings")
         }
@@ -412,5 +415,111 @@ enum GraphGalleryPreview {
         }
         print(path)
         exit(0)
+    }
+}
+
+/// `--render-updates <path.png> --state <available|progress|partial|done|failed|helper|helper-only|idle>
+/// [--dark] [--scale <n>]`: writes the popover banner next to Settings' Updates section in one state of
+/// the update flow, with sample text, then exits. No Sparkle and no network: the controller is a
+/// fixed preview. Drawn in an offscreen window (like `--render-machines`) so the toggle and progress
+/// indicators render.
+enum UpdatesPreview {
+    @MainActor
+    static func run(path: String, state: String, scale: CGFloat, dark: Bool) -> Never {
+        NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        guard let controller = controller(for: state) else {
+            FileHandle.standardError.write(Data("Unknown state \(state)\n".utf8))
+            exit(2)
+        }
+        Task { @MainActor in
+            let size = NSSize(width: 920, height: 420)
+            let sheet = HStack(alignment: .top, spacing: 28) {
+                VStack(alignment: .leading, spacing: 8) {
+                    caption("Popover")
+                    VStack(alignment: .leading, spacing: 12) {
+                        UpdateBanner()
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Meterkat").font(.headline)
+                            Text("This Mac").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Divider()
+                        Text("Usage graphs").brandFont(.meta).foregroundStyle(Brand.inkSecondary)
+                    }
+                    .padding(14)
+                    .frame(width: 320, alignment: .leading)
+                    .background(Brand.ground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .brandContext(.macPopover)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    caption("Settings › General")
+                    Form { UpdatesSettingsSection() }
+                        .formStyle(.grouped)
+                        .frame(width: 520, height: 340)
+                        .scrollDisabled(true)
+                }
+            }
+            .padding(20)
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+            .background(Color(nsColor: .windowBackgroundColor))
+            .environmentObject(controller)
+            let hosting = NSHostingView(rootView: sheet)
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled],
+                                  backing: .buffered, defer: false)
+            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            window.contentView = hosting
+            window.orderBack(nil)
+            try? await Task.sleep(for: .seconds(1))
+            hosting.layoutSubtreeIfNeeded()
+            guard let rep = NSBitmapImageRep(
+                    bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
+                    bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                    colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { exit(1) }
+            rep.size = size
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            guard let png = rep.representation(using: .png, properties: [:]),
+                  (try? png.write(to: URL(fileURLWithPath: path))) != nil else {
+                FileHandle.standardError.write(Data("Couldn't render the update views\n".utf8))
+                exit(1)
+            }
+            print(path)
+            exit(0)
+        }
+        RunLoop.main.run()
+        exit(0)
+    }
+
+    private static func caption(_ text: String) -> some View {
+        Text(text).font(.caption).foregroundStyle(.secondary)
+    }
+
+    /// Sample states. The What's new text is what a release's first paragraph might say.
+    @MainActor
+    private static func controller(for state: String) -> UpdateController? {
+        let whatsNew = "Every limit is now a graph with a forecast, so you can see when you'll run out before it happens."
+        let checked = Date.now.addingTimeInterval(-3 * 3_600)
+        switch state {
+        case "available":
+            return UpdateController(preview: UpdateFlow(phase: .available(.init(whatsNew: whatsNew, includesApp: true))))
+        case "helper-only":
+            return UpdateController(preview: UpdateFlow(phase: .available(.init(whatsNew: nil, includesApp: false))))
+        case "progress":
+            return UpdateController(preview: UpdateFlow(phase: .downloading(progress: 0.42)))
+        case "helper":
+            return UpdateController(preview: UpdateFlow(phase: .companionUpdating, appUpdated: true))
+        case "partial":
+            return UpdateController(
+                preview: UpdateFlow(phase: .failed(stage: .companion, message: UpdateFlow.helperFailedAfterAppMessage),
+                                    appUpdated: true),
+                errorDetail: CompanionCLI.Failure.noPython.localizedDescription)
+        case "done":
+            return UpdateController(preview: UpdateFlow(phase: .allDone, appUpdated: true))
+        case "failed":
+            return UpdateController(
+                preview: UpdateFlow(phase: .failed(stage: .download, message: UpdateFlow.downloadFailedMessage)))
+        case "idle":
+            return UpdateController(preview: UpdateFlow(), lastChecked: checked)
+        default:
+            return nil
+        }
     }
 }
