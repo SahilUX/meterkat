@@ -22,6 +22,7 @@ struct MeterkatApp: App {
 
     init() {
         Brand.registerFonts()
+        PhoneChrome.configure()
         DesignMigration.migrateSharedStore()
         #if DEBUG
         // Before `store` is created, so the onboarding cover never shows.
@@ -80,9 +81,13 @@ struct RootView: View {
             }
         )) {
             DashboardView()
+                .toolbarBackground(Brand.ground, for: .tabBar)
+                .toolbarBackground(.visible, for: .tabBar)
                 .tabItem { Label("Usage", systemImage: "gauge.with.dots.needle.33percent") }
                 .tag(AppTab.dashboard)
             settings
+                .toolbarBackground(Brand.ground, for: .tabBar)
+                .toolbarBackground(.visible, for: .tabBar)
                 .tabItem { Label("Settings", systemImage: "gearshape") }
                 .tag(AppTab.settings)
         }

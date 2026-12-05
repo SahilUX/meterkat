@@ -199,3 +199,102 @@ extension UsageStore {
                                  isCached: false, updatedAt: date)
     }
 }
+
+// MARK: - Native chrome
+
+/// App-only appearances. Keep TabView and NavigationStack in charge of safe
+/// areas, swipe back, accessibility and the Duo's vertical tab placement.
+@MainActor
+enum PhoneChrome {
+    static func configure() {
+        let ink = UIColor(Brand.ink)
+        let secondary = UIColor(Brand.inkSecondary)
+        let ground = UIColor(Brand.ground)
+
+        let tabs = UITabBarAppearance()
+        tabs.configureWithOpaqueBackground()
+        tabs.backgroundColor = ground
+        tabs.shadowColor = .clear
+        tabs.selectionIndicatorTintColor = .clear
+        let label = UIFontMetrics(forTextStyle: .caption2).scaledFont(
+            for: UIFont(name: Brand.Face.medium.rawValue, size: 11) ?? .preferredFont(forTextStyle: .caption2))
+        for item in [tabs.stackedLayoutAppearance, tabs.inlineLayoutAppearance, tabs.compactInlineLayoutAppearance] {
+            item.normal.iconColor = secondary
+            item.normal.titleTextAttributes = [.foregroundColor: secondary, .font: label]
+            item.selected.iconColor = ink
+            item.selected.titleTextAttributes = [.foregroundColor: ink, .font: label]
+        }
+        UITabBar.appearance().standardAppearance = tabs
+        UITabBar.appearance().scrollEdgeAppearance = tabs
+        UITabBar.appearance().tintColor = ink
+        UITabBar.appearance().unselectedItemTintColor = secondary
+
+        let navigation = UINavigationBarAppearance()
+        navigation.configureWithOpaqueBackground()
+        navigation.backgroundColor = ground
+        navigation.shadowColor = .clear
+        navigation.titleTextAttributes = [.foregroundColor: ink]
+        UINavigationBar.appearance().standardAppearance = navigation
+        UINavigationBar.appearance().scrollEdgeAppearance = navigation
+        UINavigationBar.appearance().compactAppearance = navigation
+        UINavigationBar.appearance().compactScrollEdgeAppearance = navigation
+        UINavigationBar.appearance().tintColor = ink
+
+        // Native segmented pickers don't use SwiftUI's font or tint for all states.
+        let segments = UISegmentedControl.appearance()
+        let font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(
+            for: UIFont(name: Brand.Face.medium.rawValue, size: 15) ?? .preferredFont(forTextStyle: .subheadline))
+        segments.selectedSegmentTintColor = ink
+        segments.setTitleTextAttributes([.foregroundColor: ink, .font: font], for: .normal)
+        segments.setTitleTextAttributes([.foregroundColor: ground, .font: font], for: .selected)
+        UIRefreshControl.appearance().tintColor = ink
+    }
+}
+
+extension View {
+    /// The native title remains available for Back and navigation semantics;
+    /// the visible inline title uses Archivo and follows Dynamic Type.
+    func brandNavigationTitle(_ title: String) -> some View {
+        navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text(title)
+                        .brandFont(.label)
+                        .foregroundStyle(Brand.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .accessibilityAddTraits(.isHeader)
+                }
+            }
+    }
+
+    /// Sheets set their own tint so controls also work when presented from onboarding.
+    func brandSheet() -> some View {
+        tint(Brand.ink)
+            .presentationBackground(Brand.ground)
+            .presentationDragIndicator(.visible)
+    }
+}
+
+/// A plain close target without the shared glass capsule on newer iOS.
+struct PhoneDismissToolbar: ToolbarContent {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some ToolbarContent {
+        if #available(iOS 26.0, *) {
+            item.sharedBackgroundVisibility(.hidden)
+        } else {
+            item
+        }
+    }
+
+    private var item: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            Button("Cancel", systemImage: "xmark") { dismiss() }
+                .labelStyle(.iconOnly)
+                .frame(minWidth: 44, minHeight: 44)
+                .buttonStyle(PlainActionStyle())
+        }
+    }
+}
