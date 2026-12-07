@@ -35,7 +35,7 @@ enum UsageGraphText {
 
     /// "68 percent used", "32 percent remaining", "112 percent used".
     static func spokenValue(usedPercent: Double, mode: BarMode) -> String {
-        let used = max(usedPercent, 0)
+        let used = max(SafeNumber.percent(usedPercent), 0)
         switch mode {
         case .used: return "\(Int(used.rounded())) percent used"
         case .remaining: return "\(Int(max(100 - used, 0).rounded())) percent remaining"
@@ -45,7 +45,7 @@ enum UsageGraphText {
     /// "3 days", "1 day 4 hours", "2 hours 14 minutes", "1 hour", "12 minutes".
     /// Two days or more drop the hours, as nobody plans that finely by ear.
     static func spokenDuration(_ seconds: TimeInterval) -> String {
-        let total = max(0, Int(seconds))
+        let total = max(0, SafeNumber.seconds(seconds))
         let days = total / 86_400
         let hours = (total % 86_400) / 3_600
         let minutes = (total % 3_600) / 60
