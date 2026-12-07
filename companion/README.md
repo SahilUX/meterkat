@@ -583,7 +583,7 @@ cards:
         name: Used
 ```
 
-*Runs out* reads *Unknown* whenever the window won't hit its limit before it resets at the current rate. That is the normal state, not a fault.
+*Runs out* reads *Unknown* when the window won't hit its limit before it resets at the current rate. That is the usual state, not a fault. It also reads *Unknown* when the window is already at 100% or before the companion has a prediction.
 
 Change the entity IDs for another provider or window (`sensor.claude_weekly_used`, and so on) and `hours_to_show` to `168` for a weekly window. The usage chart card above adds the forecast and even-pace lines.
 
