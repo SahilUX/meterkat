@@ -251,30 +251,55 @@ private struct FoldColumnsScrolling: ViewModifier {
             .environment(\.foldColumnsScroll, FoldColumnsScroll(tracker: tracker) { y in
                 position.scrollTo(y: y)
             })
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, offset in
-                tracker.moved(to: offset)
+            .onScrollGeometryChange(for: ScrollExtent.self) { geometry in
+                let top = -geometry.contentInsets.top
+                let height = geometry.visibleRect.height
+                let end = geometry.contentSize.height + geometry.contentInsets.bottom - height
+                return ScrollExtent(offset: geometry.contentOffset.y, top: top, end: max(end, top),
+                                    height: height)
+            } action: { _, extent in
+                tracker.moved(to: extent)
             }
             .onScrollPhaseChange { _, phase in
                 tracker.phaseChanged(isIdle: phase == .idle)
             }
+            // What the tracker is waiting to run holds the tracker, through the page's
+            // views. A page that goes away mid-scroll never settles, so let go here.
+            .onDisappear { tracker.cancel() }
+    }
+}
+
+/// How far a scroll view is scrolled, and how far it can be.
+private struct ScrollExtent: Equatable {
+    var offset: CGFloat = 0
+    /// The offset at the top of the content, and at its end.
+    var top: CGFloat = 0
+    var end: CGFloat = 0
+    /// The height of the scroll view: one screenful.
+    var height: CGFloat = 0
+
+    /// False when the scroll view is already as far as it goes in that direction.
+    func canScroll(by distance: CGFloat) -> Bool {
+        distance > 0 ? offset < end - 1 : offset > top + 1
     }
 }
 
 /// The scroll view's offset and phase, and a restore waiting for the scroll view to
 /// settle. A class, so scrolling updates it without redrawing anything.
 private final class ScrollTracker {
-    private(set) var offset: CGFloat = 0
+    private(set) var extent = ScrollExtent()
     private(set) var isIdle = true
-    /// Runs once the scroll view stops moving.
-    var pending: (() -> Void)?
+    /// Runs once the scroll view stops moving, and the offset it was held at.
+    var pending: (run: () -> Void, offset: CGFloat)?
     /// Told where a scroll started by `FoldColumnsScroll.by(_:)` landed.
     var onLanding: ((CGFloat) -> Void)?
 
-    func moved(to offset: CGFloat) {
-        self.offset = offset
-        if let landed = onLanding {
+    func moved(to extent: ScrollExtent) {
+        let scrolled = extent.offset != self.extent.offset
+        self.extent = extent
+        if scrolled, let landed = onLanding {
             onLanding = nil
-            landed(offset)
+            landed(extent.offset)
         }
     }
 
@@ -284,8 +309,20 @@ private final class ScrollTracker {
         if !isIdle { onLanding = nil }
         if isIdle, let pending {
             self.pending = nil
-            DispatchQueue.main.async(execute: pending)
+            // A shorter layout can pull the offset back to its new end. That isn't the
+            // reader scrolling, so count from there.
+            let start = min(max(pending.offset, extent.top), extent.end)
+            // More than a screen away, the reader has moved on: leave them where they are.
+            if abs(extent.offset - start) <= extent.height {
+                DispatchQueue.main.async(execute: pending.run)
+            }
         }
+    }
+
+    /// Forgets what is waiting to run.
+    func cancel() {
+        pending = nil
+        onLanding = nil
     }
 }
 
@@ -296,29 +333,31 @@ private struct FoldColumnsScroll {
     /// deployment target.
     let scrollTo: (CGFloat) -> Void
 
-    var offset: CGFloat { tracker.offset }
+    var offset: CGFloat { tracker.extent.offset }
 
     /// Runs `action` on the next turn of the main queue, once the scroll view is still:
     /// not dragged, decelerating or showing the refresh control. A later call replaces
-    /// one still waiting.
+    /// one still waiting. One still waiting is dropped if the page has scrolled more than
+    /// a screen height by the time it stops, or if the page goes away.
     func whenSettled(_ action: @escaping () -> Void) {
         if tracker.isIdle {
             tracker.pending = nil
             DispatchQueue.main.async(execute: action)
         } else {
-            tracker.pending = action
+            tracker.pending = (action, offset)
         }
     }
 
     /// Moves the content up by a distance, or down when the distance is negative, and
     /// reports the offset it lands at.
     func by(_ distance: CGFloat, landed: @escaping (CGFloat) -> Void) {
-        guard abs(distance) >= 1 else {
-            landed(tracker.offset)
+        // At the end already, a scroll past it moves nothing and would report no landing.
+        guard abs(distance) >= 1, tracker.extent.canScroll(by: distance) else {
+            landed(offset)
             return
         }
         tracker.onLanding = landed
-        scrollTo(tracker.offset + distance)
+        scrollTo(offset + distance)
     }
 }
 
