@@ -53,7 +53,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.22"
+VERSION = "2.5.23"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -1912,9 +1912,17 @@ def fetch_gemini():
 
 ANTIGRAVITY_NAME = "Antigravity"
 ANTIGRAVITY_TIMEOUT = 15
+ANTIGRAVITY_VERSION_TIMEOUT = 5
 ANTIGRAVITY_MIN_INTERVAL = 300  # serve the last good reading this long before running agy again
 ANTIGRAVITY_BACKOFF = 600       # after a failure or timeout, wait this long before running agy again
 ANTIGRAVITY_MAX_OUTPUT = 1 << 20
+ANTIGRAVITY_MAX_STDERR = 8 << 20  # while agy runs, stderr may log this much before it is stopped
+# A "not signed in" result is cached this long: shorter than a failure, so signing in shows up sooner, but
+# never shorter than a good reading, so a signed-out machine doesn't run agy more often than a signed-in one.
+ANTIGRAVITY_SIGNED_OUT_BACKOFF = ANTIGRAVITY_MIN_INTERVAL
+ANTIGRAVITY_POLL_SLICE = 0.1  # seconds between output-size checks while agy runs
+ANTIGRAVITY_OVERFLOW = "Antigravity CLI printed more than 1 MiB of output, so it was stopped."
+ANTIGRAVITY_TIMED_OUT = "Antigravity CLI timed out after %ds; it will be retried later."
 ANTIGRAVITY_MIN_VERSION = (1, 5, 22)  # first release with `agy usage`
 ANTIGRAVITY_NOT_SIGNED_IN = "Antigravity CLI is not signed in on this machine — install it and sign in with `agy`."
 ANTIGRAVITY_UNRECOGNISED = "Unrecognised Antigravity usage report"
@@ -1948,7 +1956,9 @@ ANTIGRAVITY_ENV_FLAGS = {
 # "5h", "5-hour", "five_hour"; not the "5" of a model version such as "gemini-2.5-hydrogen".
 ANTIGRAVITY_FIVE_HOUR_RE = re.compile(r"(?<![\d.])5[\s_-]*h(?:ou)?r?s?\b|five[\s_-]*h(?:ou)?rs?\b")
 ANTIGRAVITY_WEEKLY_RE = re.compile(r"week|(?<!\d)7[\s_-]*d(?:ays?)?\b|seven[\s_-]*days?")
-ANTIGRAVITY_VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+# A whole dotted version, also after "v" or "_" (v1.6.0, agy_1.5.24), never part of a longer number such
+# as 20.1.2.3.
+ANTIGRAVITY_VERSION_RE = re.compile(r"(?<![\d.])(\d+)\.(\d+)\.(\d+)(?!\.?\d)")
 
 _antigravity_lock = threading.Lock()
 _antigravity_cache = {}  # "ok"/"failed" -> (monotonic time, result); "version" -> ((path, mtime), version)
@@ -2096,8 +2106,10 @@ def _read_capped(f):
 
 def run_antigravity(binary, args, timeout=ANTIGRAVITY_TIMEOUT):
     """Run `agy <args>` in its own process group, in an empty directory, with a minimal environment.
-    Output goes to temp files, read up to 1 MiB each. The whole group is killed afterwards, so
-    nothing agy started outlives the call. Returns (exit code, or None on timeout; stdout; stderr)."""
+    Output goes to temp files, read up to 1 MiB each. While it runs, the sizes are checked every
+    ANTIGRAVITY_POLL_SLICE and agy is stopped soon after stdout passes 1 MiB or stderr 8 MiB (there's
+    no hard limit: a fast writer can get somewhat past it first). The whole group is killed afterwards, so nothing agy
+    started outlives the call. Returns (exit code, or None on timeout; stdout; stderr)."""
     with tempfile.TemporaryDirectory(prefix="meterkat-agy-") as cwd, \
             tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         try:
@@ -2106,16 +2118,38 @@ def run_antigravity(binary, args, timeout=ANTIGRAVITY_TIMEOUT):
         except OSError:
             return 127, "", ""
         code = None
-        try:
-            code = proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            pass
+        waited = 0.0
+        overflow = False
+        while True:
+            # Wait in short slices so a runaway CLI is stopped once it passes the output cap.
+            step = min(ANTIGRAVITY_POLL_SLICE, max(timeout - waited, 0.0))
+            try:
+                code = proc.wait(timeout=step)
+                break
+            except subprocess.TimeoutExpired:
+                waited += step
+            try:
+                # Verbose logging on stderr gets a larger cap, so it doesn't stop a good run.
+                if os.fstat(out.fileno()).st_size > ANTIGRAVITY_MAX_OUTPUT \
+                        or os.fstat(err.fileno()).st_size > ANTIGRAVITY_MAX_STDERR:
+                    overflow = True
+                    break
+            except OSError:
+                pass
+            if waited >= timeout:
+                break
         _kill_group(proc.pid)  # on timeout, and any child left running after a normal exit
         if code is None:
             try:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 pass
+        if not overflow and code is not None:
+            # After a normal exit only stdout matters: verbose stderr is fine when stdout has the report.
+            overflow = os.fstat(out.fileno()).st_size > ANTIGRAVITY_MAX_OUTPUT
+        if overflow:
+            raise ProviderError(ANTIGRAVITY_OVERFLOW, transient=True, rate_limited=True,
+                                retry_after=ANTIGRAVITY_BACKOFF, fallback_message=ANTIGRAVITY_OVERFLOW)
         return code, _read_capped(out), _read_capped(err)
 
 
@@ -2161,7 +2195,12 @@ def antigravity_version(binary):
     cached = _antigravity_cache.get("version")
     if cached and cached[0] == stamp:
         return cached[1]
-    code, stdout, stderr = run_antigravity(binary, ["--version"], timeout=5)
+    code, stdout, stderr = run_antigravity(binary, ["--version"], timeout=ANTIGRAVITY_VERSION_TIMEOUT)
+    if code is None:
+        _log_antigravity_run("--version", code, stderr)
+        message = ANTIGRAVITY_TIMED_OUT % ANTIGRAVITY_VERSION_TIMEOUT
+        raise ProviderError(message, transient=True, rate_limited=True, retry_after=ANTIGRAVITY_BACKOFF,
+                            fallback_message=message)
     if code in (126, 127):
         raise ProviderError(ANTIGRAVITY_CANT_START)
     match = ANTIGRAVITY_VERSION_RE.search(stdout) if code == 0 else None
@@ -2178,6 +2217,8 @@ def fetch_antigravity_now(binary):
     try:
         version = antigravity_version(binary)
     except ProviderError as e:
+        if e.transient:  # a timeout or runaway output: back off and serve the last good reading
+            raise
         return provider_result("antigravity", name, status="error", error=str(e))
     if version is None:
         return provider_result("antigravity", name, status="error", error=ANTIGRAVITY_NO_VERSION)
@@ -2196,8 +2237,8 @@ def fetch_antigravity_now(binary):
                                error=ANTIGRAVITY_NOT_SIGNED_IN)
     if code is None:
         _log_antigravity_run("usage", code, stderr)
-        raise ProviderError("Antigravity CLI took over %ds to report usage" % ANTIGRAVITY_TIMEOUT,
-                            transient=True, rate_limited=True, retry_after=ANTIGRAVITY_BACKOFF)
+        raise ProviderError(ANTIGRAVITY_TIMED_OUT % ANTIGRAVITY_TIMEOUT, transient=True, rate_limited=True,
+                            retry_after=ANTIGRAVITY_BACKOFF, fallback_message=ANTIGRAVITY_TIMED_OUT % ANTIGRAVITY_TIMEOUT)
     if code in (126, 127):
         _log_antigravity_run("usage", code, stderr)
         return provider_result("antigravity", name, status="error", error=ANTIGRAVITY_CANT_START)
@@ -2227,6 +2268,8 @@ def fetch_antigravity():
         now = time.monotonic()
         for key, age in (("ok", ANTIGRAVITY_MIN_INTERVAL), ("failed", ANTIGRAVITY_BACKOFF)):
             cached = _antigravity_cache.get(key)
+            if cached and cached[1].get("status") == "not_signed_in":
+                age = ANTIGRAVITY_SIGNED_OUT_BACKOFF
             if cached and now - cached[0] < age:
                 return cached[1]
         result = fetch_antigravity_now(binary)
@@ -2470,6 +2513,18 @@ CURSOR_SAND_LABEL = "Weekly (shared with Grok)"
 # falling back to request counts. `sand_weekly`: the last reading had the weekly pool shared with Grok,
 # so a transient GetSandUsageStatus failure is raised rather than letting the windows flip.
 _cursor_seen = {"current": False, "sand_weekly": False}
+# stripeMembershipType values (letters only, lowercased) that can only mean The X Subscription. A guess:
+# Cursor hasn't documented them. Legacy values (free, pro, pro_plus, ultra, ...), the ambiguous "plus"
+# and "ultra", and anything unknown aren't listed, so those accounts keep the summary fallback.
+CURSOR_X_PLAN_TYPES = frozenset(("premium", "super", "xplus", "xpremium", "xsuper", "xultra"))
+
+
+def cursor_known_x_subscription(plan):
+    """True when a membership type names The X Subscription; False for legacy plans and unknown values."""
+    if not isinstance(plan, str):
+        return False
+    key = re.sub(r"[^a-z]", "", plan.lower())
+    return key in CURSOR_X_PLAN_TYPES or "xsubscription" in key
 
 
 class _CursorCalls:
@@ -2547,32 +2602,44 @@ def fetch_cursor():
             log_shapes()
             raise calls.transient
 
-    # 1. Current plans: the dashboard API. A transient failure of GetCurrentPeriodUsage is raised once this
-    # process has shown a current reading; before that it falls through, so request-count accounts still
-    # work when api2.cursor.sh is unreachable.
+    # 1. Current plans: the dashboard API. A transient failure of GetCurrentPeriodUsage (timeout, 5xx other
+    # than 501, rate limit, network) is raised once this process has shown a current reading. Before that
+    # (no current reading yet, as on the first poll after a restart) it falls through to the summary and
+    # request counts, unless the account is known to be on The X Subscription (step 2). A refused or failed
+    # request-count call after it raises the transient (the poller serves the last good reading or an error).
     usage = responses["GetCurrentPeriodUsage"] = calls.get(
         "GetCurrentPeriodUsage", CURSOR_DASHBOARD_URL + "GetCurrentPeriodUsage", bearer, {}, CURSOR_PROBE_TIMEOUT)
     plan_info = sand = None
-    if calls.transient is not None:
+    dashboard_down = calls.transient is not None
+    if dashboard_down:
         if _cursor_seen["current"]:
             raise_transient()
     else:
         # Optional: the plan's name and period, and the weekly pool shared with Grok. A transient failure
-        # here only matters when the last reading had that pool; otherwise parse without them.
+        # here only matters when the last reading had that pool and the dashboard answered; otherwise
+        # parse without them (a refused dashboard still falls through to the summary and request counts).
         plan_info = responses["GetPlanInfo"] = calls.get(
             "GetPlanInfo", CURSOR_DASHBOARD_URL + "GetPlanInfo", bearer, {}, CURSOR_PROBE_TIMEOUT)
         sand = responses["GetSandUsageStatus"] = calls.get(
             "GetSandUsageStatus", CURSOR_DASHBOARD_URL + "GetSandUsageStatus", bearer, {}, CURSOR_PROBE_TIMEOUT)
-        if _cursor_seen["sand_weekly"]:
+        if _cursor_seen["sand_weekly"] and usage is not None:
             raise_transient()
     parsed = parse_cursor_plan(usage, plan_info, sand)
 
     # 2. The web dashboard's summary of the same pools, when the dashboard API gave nothing readable.
+    # After a dashboard transient, an account known to be on The X Subscription (from the local plan or
+    # the summary's) gets the transient raised: the summary's or request counts' monthly windows could
+    # stand in for its weekly pool.
+    if dashboard_down and cursor_known_x_subscription(plan):
+        raise_transient()
     if parsed is None:
         summary = responses["usage-summary"] = calls.get("usage-summary", CURSOR_SUMMARY_URL, cookie)
+        summary_plan = summary.get("membershipType") if isinstance(summary, dict) else None
+        if dashboard_down and cursor_known_x_subscription(summary_plan):
+            raise_transient()
         parsed = parse_cursor_plan(summary, plan_info, sand)
-        if parsed and isinstance(summary, dict) and isinstance(summary.get("membershipType"), str) and not plan:
-            plan = summary["membershipType"]
+        if parsed and isinstance(summary_plan, str) and not plan:
+            plan = summary_plan
     if parsed is not None:
         windows, details, plan_name = parsed
         _cursor_seen["current"] = True
@@ -2601,6 +2668,7 @@ def fetch_cursor():
         return provider_result("cursor", name, plan=plan, account=account, windows=windows, details=details)
 
     raise_transient()
+    # A rejected sign-in wins only when nothing failed transiently, nothing answered, and a call refused it.
     if calls.rejected is not None and all(r is None for r in responses.values()):
         raise calls.rejected
     log_shapes()
@@ -2888,12 +2956,54 @@ def fetch_token_harbor():
 
 
 # Kimi Code (Moonshot's subscription coding plan)
+def kimi_credential_paths():
+    """Where Kimi Code CLI keeps its sign-in, in the order to try: $KIMI_SHARE_DIR alone when it is set,
+    else ~/.kimi and ~/.kimi-code (newer installs), the most recently written first, so a fresh sign-in
+    or sign-out in either wins over a stale file in the other. Same file name and layout in both."""
+    custom = os.environ.get("KIMI_SHARE_DIR")
+    share_dirs = [custom] if custom else ["~/.kimi", "~/.kimi-code"]
+    paths = [os.path.join(os.path.expanduser(d), "credentials", "kimi-code.json") for d in share_dirs]
+
+    def mtime(path):
+        try:
+            return os.stat(path).st_mtime
+        except OSError:
+            return float("-inf")
+    return sorted(paths, key=mtime, reverse=True)  # stable: ~/.kimi first on a tie
+
+
+def kimi_credentials():
+    """(path, token) from the newest credentials file, or (None, None) when there is none or it has no
+    access token: a signed-out CLI's file doesn't fall back to an older folder's stale token."""
+    for path in kimi_credential_paths():
+        if not os.path.exists(path):
+            continue
+        credentials = read_json_file(path)
+        token = credentials.get("access_token") if isinstance(credentials, dict) else None
+        if isinstance(token, str) and token.strip():
+            return path, token.strip()
+        return None, None
+    return None, None
+
+
 def read_kimi_token():
     """Read Kimi Code CLI's OAuth access token without changing its credentials."""
-    share_dir = os.path.expanduser(os.environ.get("KIMI_SHARE_DIR") or "~/.kimi")
-    credentials = read_json_file(os.path.join(share_dir, "credentials", "kimi-code.json"))
-    token = credentials.get("access_token") if isinstance(credentials, dict) else None
-    return token.strip() if isinstance(token, str) and token.strip() else None
+    return kimi_credentials()[1]
+
+
+def kimi_plan_name(payload):
+    """The plan's display name from `user.membership.level` (for example LEVEL_INTERMEDIATE ->
+    "Intermediate"), or None when the response doesn't have it."""
+    user = payload.get("user") if isinstance(payload, dict) else None
+    membership = user.get("membership") if isinstance(user, dict) else None
+    level = membership.get("level") if isinstance(membership, dict) else None
+    if not isinstance(level, str):
+        return None
+    level = level.strip()
+    if level.upper().startswith("LEVEL_"):
+        level = level[len("LEVEL_"):]
+    level = level.replace("_", " ").strip()
+    return (level.title() if level.isupper() else level) or None
 
 
 def _kimi_used_percent(item):
@@ -3001,7 +3111,8 @@ def fetch_kimi():
         log_shape_once("kimi", "usage response", payload)
         return provider_result("kimi", name, status="error", error="Unrecognised Kimi Code usage response")
     plan = payload.get("plan") or payload.get("membership")
-    return provider_result("kimi", name, plan=str(plan) if plan else "Kimi Code", windows=windows)
+    return provider_result("kimi", name, plan=str(plan) if plan else "Kimi Code", windows=windows,
+                           plan_name=kimi_plan_name(payload))
 
 
 # MiniMax Token Plan
@@ -3545,10 +3656,8 @@ def _detect_zai():
 
 
 def _detect_kimi():
-    path = os.path.join(os.path.expanduser(os.environ.get("KIMI_SHARE_DIR") or "~/.kimi"),
-                        "credentials", "kimi-code.json")
-    credentials = read_json_file(path)
-    if isinstance(credentials, dict) and credentials.get("access_token"):
+    path = kimi_credentials()[0]
+    if path:
         return tilde(path), None
     return None, "Run `kimi` and sign in to Kimi Code."
 
@@ -3671,6 +3780,7 @@ class Poller:
         self.snapshot_time = 0.0
         self.last_good = {}   # provider id -> (monotonic time, result)
         self.backoff_until = {}  # provider id -> monotonic time
+        self.backoff_message = {}  # provider id -> what to report during its backoff, when it isn't a rate limit
         self.cost_cache = {}
         self.cost_cache_time = 0.0
         self.cost_scanning = False  # guarded by state_lock
@@ -3691,12 +3801,17 @@ class Poller:
             good = self.last_good.get(pid)
             if good and now - good[0] < LAST_GOOD_MAX_AGE:
                 return good[1]
-            return provider_result(pid, name, status="error", error="Rate limited by provider; retrying shortly.")
+            return provider_result(pid, name, status="error",
+                                   error=self.backoff_message.get(pid) or "Rate limited by provider; retrying shortly.")
         try:
             result = fn()
         except ProviderError as e:
             if e.rate_limited:
                 self.backoff_until[pid] = now + max(e.retry_after or 0, 120)
+                if e.fallback_message:
+                    self.backoff_message[pid] = e.fallback_message
+                else:
+                    self.backoff_message.pop(pid, None)
             good = self.last_good.get(pid)
             if e.transient and good and now - good[0] < LAST_GOOD_MAX_AGE:
                 log("%s: %s (serving last good data)" % (pid, e))

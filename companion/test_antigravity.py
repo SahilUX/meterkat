@@ -260,6 +260,153 @@ class AntigravityFetchTests(unittest.TestCase):
         self.assertIsNone(source)
         self.assertIn("agy", hint)
 
+    def test_timeout_message_says_the_cli_timed_out_during_backoff(self):
+        poller = meterkat.Poller()
+        agy = FakeAgy([VERSION, (None, "", "")])
+        with mock.patch.object(meterkat.subprocess, "Popen", side_effect=agy), mock.patch.object(meterkat.os, "killpg"):
+            first = poller._fetch_result("antigravity", "Antigravity", meterkat.fetch_antigravity)
+        second = poller._fetch_result("antigravity", "Antigravity", meterkat.fetch_antigravity)  # in backoff
+        for result in (first, second):
+            self.assertEqual(result["status"], "error")
+            self.assertIn("timed out", result["error"])
+            self.assertNotIn("Rate limited", result["error"])
+
+    def test_output_over_one_mib_stops_the_cli_with_a_clear_error(self):
+        big = "x" * (meterkat.ANTIGRAVITY_MAX_OUTPUT + 1)
+        agy = FakeAgy([VERSION, (None, big, "")])
+        with mock.patch.object(meterkat.subprocess, "Popen", side_effect=agy), \
+                mock.patch.object(meterkat.os, "killpg") as killpg, self.assertRaises(meterkat.ProviderError) as ctx:
+            meterkat.fetch_antigravity()
+        self.assertEqual(str(ctx.exception), meterkat.ANTIGRAVITY_OVERFLOW)
+        killpg.assert_called_with(FakeAgy.pid, signal.SIGKILL)
+
+    def test_version_is_read_only_as_a_whole_dotted_number(self):
+        match = meterkat.ANTIGRAVITY_VERSION_RE.search
+        self.assertEqual(match("agy 1.5.24\n").groups(), ("1", "5", "24"))
+        self.assertEqual(match("v1.6.0").groups(), ("1", "6", "0"))
+        self.assertEqual(match("agy version 1.5.24.").groups(), ("1", "5", "24"))
+        self.assertEqual(match("agy_1.5.24").groups(), ("1", "5", "24"))
+        self.assertEqual(match("Antigravity CLI version:1.5.24-beta").groups(), ("1", "5", "24"))
+        self.assertIsNone(match("build 20.1.2.3"))
+        self.assertIsNone(match("build 1.5.240.1"))
+        self.assertIsNone(match("1.5"))
+
+    def test_not_signed_in_is_cached_as_long_as_a_good_reading(self):
+        # A signed-out machine never runs agy more often than a signed-in one, and less than a failure.
+        self.assertEqual(meterkat.ANTIGRAVITY_SIGNED_OUT_BACKOFF, meterkat.ANTIGRAVITY_MIN_INTERVAL)
+        self.assertEqual(meterkat.ANTIGRAVITY_SIGNED_OUT_BACKOFF, 300)
+        result, _, _ = self.run_fetch(VERSION, (1, "", "Error: not signed in."))
+        self.assertEqual(result["status"], "not_signed_in")
+        stamp, cached = meterkat._antigravity_cache["failed"]
+        meterkat._antigravity_cache["failed"] = (stamp - 299, cached)
+        again, agy, _ = self.run_fetch()
+        self.assertIs(again, cached)
+        self.assertEqual(agy.calls, [])
+        meterkat._antigravity_cache["failed"] = (stamp - 301, cached)
+        _, agy, _ = self.run_fetch((0, json.dumps(REPORT), ""))
+        self.assertEqual(len(agy.calls), 1)
+
+    def test_version_probe_timeout_backs_off_and_serves_last_good(self):
+        good, _, _ = self.run_fetch(VERSION, (0, json.dumps(REPORT), ""))
+        meterkat._antigravity_cache.clear()  # a new binary: the version is probed again, and hangs
+        with self.assertRaises(meterkat.ProviderError) as ctx:
+            self.run_fetch((None, "", ""))
+        self.assertTrue(ctx.exception.transient)
+        self.assertTrue(ctx.exception.rate_limited)
+        self.assertIn("timed out after 5s", str(ctx.exception))
+        self.assertNotIn("failed", meterkat._antigravity_cache)
+        self.assertNotIn("version", meterkat._antigravity_cache)
+        poller = meterkat.Poller()
+        poller.last_good["antigravity"] = (meterkat.time.monotonic(), good)
+        agy = FakeAgy([(None, "", "")])
+        with mock.patch.object(meterkat.subprocess, "Popen", side_effect=agy), mock.patch.object(meterkat.os, "killpg"):
+            result = poller._fetch_result("antigravity", "Antigravity", meterkat.fetch_antigravity)
+        self.assertIs(result, good)
+        self.assertIn("antigravity", poller.backoff_until)
+
+    def test_version_probe_overflow_is_raised_not_cached(self):
+        big = "x" * (meterkat.ANTIGRAVITY_MAX_OUTPUT + 1)
+        with self.assertRaises(meterkat.ProviderError) as ctx:
+            self.run_fetch((0, big, ""))
+        self.assertEqual(str(ctx.exception), meterkat.ANTIGRAVITY_OVERFLOW)
+        self.assertTrue(ctx.exception.transient)
+        self.assertNotIn("failed", meterkat._antigravity_cache)
+
+    def test_verbose_stderr_after_a_normal_exit_still_parses(self):
+        noisy = "debug line\n" * (meterkat.ANTIGRAVITY_MAX_OUTPUT // 10 + 1)
+        result, _, _ = self.run_fetch(VERSION, (0, json.dumps(REPORT), noisy))
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["windows"][0]["id"], "five_hour")
+
+    def test_verbose_stderr_while_running_doesnt_stop_a_good_run(self):
+        waits = []
+
+        def popen(args, **kwargs):
+            proc = mock.Mock(pid=FakeAgy.pid)
+
+            def wait(timeout=None):  # 2 MiB of logging over two size checks, then the report and exit 0
+                waits.append(timeout)
+                if len(waits) <= 2:
+                    kwargs["stderr"].write(b"debug\n" * ((1 << 20) // 6 + 1))
+                    raise subprocess.TimeoutExpired(args, timeout)
+                kwargs["stdout"].write(json.dumps(REPORT).encode())
+                return 0
+            proc.wait.side_effect = wait
+            return proc
+        with mock.patch.object(meterkat.subprocess, "Popen", side_effect=popen), mock.patch.object(meterkat.os, "killpg"):
+            code, stdout, stderr = meterkat.run_antigravity("/fake/bin/agy", ["usage"])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(waits), 3)
+        self.assertGreater(len(stderr), 0)
+        self.assertEqual(meterkat.parse_antigravity_windows(meterkat.antigravity_json(stdout))[0]["id"], "five_hour")
+
+    def test_runaway_stderr_is_still_stopped_at_its_own_cap(self):
+        waits = []
+
+        def popen(args, **kwargs):
+            proc = mock.Mock(pid=FakeAgy.pid)
+
+            def wait(timeout=None):  # never exits; 1 MiB of stderr per slice
+                waits.append(timeout)
+                kwargs["stderr"].write(b"x" * (1 << 20))
+                raise subprocess.TimeoutExpired(args, timeout)
+            proc.wait.side_effect = wait
+            return proc
+        with mock.patch.object(meterkat.subprocess, "Popen", side_effect=popen), \
+                mock.patch.object(meterkat.os, "killpg"), self.assertRaises(meterkat.ProviderError) as ctx:
+            meterkat.run_antigravity("/fake/bin/agy", ["usage"])
+        self.assertEqual(str(ctx.exception), meterkat.ANTIGRAVITY_OVERFLOW)
+        self.assertEqual(meterkat.ANTIGRAVITY_MAX_STDERR, 8 << 20)
+        self.assertEqual(len(waits), 9 + 1)  # 9 slices to pass 8 MiB, then the wait after the kill
+
+    def test_agy_is_stopped_soon_after_its_output_passes_the_cap_while_running(self):
+        waits = []
+
+        def popen(args, **kwargs):
+            proc = mock.Mock(pid=FakeAgy.pid)
+
+            def wait(timeout=None):  # never exits; writes 256 KiB per slice
+                waits.append(timeout)
+                kwargs["stdout"].write(b"x" * (256 << 10))
+                raise subprocess.TimeoutExpired(args, timeout)
+            proc.wait.side_effect = wait
+            return proc
+        with mock.patch.object(meterkat.subprocess, "Popen", side_effect=popen), \
+                mock.patch.object(meterkat.os, "killpg") as killpg, self.assertRaises(meterkat.ProviderError) as ctx:
+            meterkat.run_antigravity("/fake/bin/agy", ["usage"])
+        self.assertEqual(str(ctx.exception), meterkat.ANTIGRAVITY_OVERFLOW)
+        self.assertEqual(waits[0], meterkat.ANTIGRAVITY_POLL_SLICE)
+        self.assertLessEqual(meterkat.ANTIGRAVITY_POLL_SLICE, 0.1)
+        self.assertEqual(len(waits), 5 + 1)  # 5 slices to pass 1 MiB, then the wait after the kill
+        killpg.assert_called_with(FakeAgy.pid, signal.SIGKILL)
+
+    def test_provider_is_marked_untested(self):
+        result, _, _ = self.run_fetch(VERSION, (0, json.dumps(REPORT), ""))
+        self.assertIs(result["untested"], True)
+        meterkat._antigravity_cache.clear()
+        result, _, _ = self.run_fetch(VERSION, (1, "", "boom"))
+        self.assertIs(result["untested"], True)
+
     def test_registered_as_a_provider(self):
         self.assertIn(("antigravity", "Antigravity", meterkat.fetch_antigravity), meterkat.PROVIDERS)
 

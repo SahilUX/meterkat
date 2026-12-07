@@ -16,14 +16,14 @@ def reset_cursor_state():
     meterkat._shapes_logged.difference_update({k for k in meterkat._shapes_logged if k.startswith("cursor")})
 
 
-def make_db(folder, token):
+def make_db(folder, token, plan="pro"):
     path = os.path.join(folder, "state.vscdb")
     conn = sqlite3.connect(path)
     conn.execute("CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value BLOB)")
     conn.executemany("INSERT INTO ItemTable VALUES (?, ?)", [
         ("cursorAuth/accessToken", token),
         ("cursorAuth/cachedEmail", "fake@example.com"),
-        ("cursorAuth/stripeMembershipType", "pro"),
+        ("cursorAuth/stripeMembershipType", plan),
     ])
     conn.commit()
     conn.close()
@@ -108,7 +108,7 @@ class CursorCurrentPlanTests(unittest.TestCase):
         self.log = mock.patch.object(meterkat, "log").start()
         self.addCleanup(mock.patch.stopall)
 
-    def fetch(self, responses, calls=None):
+    def fetch(self, responses, calls=None, plan="pro"):
         calls = [] if calls is None else calls
 
         def http(url, headers, *_, timeout=None, **__):
@@ -121,7 +121,7 @@ class CursorCurrentPlanTests(unittest.TestCase):
                     return response
             raise meterkat.ProviderError("HTTP 404 from fake", http_code=404)
         with tempfile.TemporaryDirectory() as folder:
-            path = make_db(folder, FAKE_TOKEN)
+            path = make_db(folder, FAKE_TOKEN, plan)
             with mock.patch.object(meterkat, "cursor_state_db", return_value=path), \
                     mock.patch.object(meterkat, "http_get_json", side_effect=http), \
                     mock.patch.object(meterkat, "log_shape_once") as logged:
@@ -258,6 +258,118 @@ class CursorCurrentPlanTests(unittest.TestCase):
         self.assertEqual(result["windows"][0]["label"], "Included requests")
         self.assertEqual(result["windows"][0]["percent"], 10.0)
         self.assertFalse(any(url.endswith(("GetPlanInfo", "GetSandUsageStatus")) for url in calls))
+
+    SUMMARY = {"billingCycleStart": "2025-12-01T00:00:00.000Z", "billingCycleEnd": "2026-01-01T00:00:00.000Z",
+               "individualUsage": {"plan": {"enabled": True, "used": 1500, "limit": 2000,
+                                            "autoPercentUsed": 30.0, "apiPercentUsed": 75.0}}}
+
+    def test_dashboard_timeout_on_first_poll_skips_the_summary_for_the_x_subscription(self):
+        # An X Subscription account must not get monthly windows from the summary after a restart.
+        down = meterkat.ProviderError("Timed out after 8s", transient=True)
+        for failure in (down, meterkat.ProviderError("HTTP 503 from fake", transient=True, http_code=503),
+                        meterkat.ProviderError("Network error: unreachable", transient=True)):
+            reset_cursor_state()
+            calls = []
+            with self.assertRaises(meterkat.ProviderError) as caught:
+                self.fetch({"GetCurrentPeriodUsage": failure, "usage-summary": self.SUMMARY}, calls, plan="x_premium")
+            self.assertIs(caught.exception, failure)
+            self.assertFalse(any(url.endswith("usage-summary") for url in calls), calls)
+
+    def test_summary_naming_the_x_subscription_is_not_used_after_a_dashboard_timeout(self):
+        down = meterkat.ProviderError("Timed out after 8s", transient=True)
+        summary = dict(self.SUMMARY, membershipType="super")
+        with self.assertRaises(meterkat.ProviderError) as caught:
+            self.fetch({"GetCurrentPeriodUsage": down, "usage-summary": summary}, plan=None)
+        self.assertIs(caught.exception, down)
+
+    def test_legacy_dollar_pools_survive_a_dashboard_timeout_on_first_poll(self):
+        down = meterkat.ProviderError("Timed out after 8s", transient=True)
+        for plan in ("pro", "pro_plus", "ultra", "free", "plus", None, "something_new"):
+            reset_cursor_state()
+            result, calls, _ = self.fetch({"GetCurrentPeriodUsage": down, "usage-summary": self.SUMMARY}, plan=plan)
+            self.assertEqual(result["status"], "ok", plan)
+            self.assertEqual({w["id"] for w in result["windows"]}, {"monthly_cursor_models", "monthly_other_models"})
+            self.assertFalse(any("?user=" in url for url in calls))
+            self.assertTrue(meterkat._cursor_seen["current"])
+
+    def test_known_x_subscription_names(self):
+        for plan in ("premium", "Super", "x_plus", "X-Ultra", "x_premium", "the_x_subscription"):
+            self.assertTrue(meterkat.cursor_known_x_subscription(plan), plan)
+        for plan in ("pro", "pro_plus", "ultra", "plus", "free", "free_trial", "enterprise", "", None, 3):
+            self.assertFalse(meterkat.cursor_known_x_subscription(plan), plan)
+
+    def test_usage_based_account_keeps_no_plan_through_dashboard_timeouts(self):
+        # A no_plan reading never sets `current`, and the poller keeps no last good for it: every poll
+        # with a dashboard blip must still read the request counts, as before.
+        down = meterkat.ProviderError("Timed out after 8s", transient=True)
+        usage_based = {"gpt-4": {"numRequests": 50, "maxRequestUsage": None}}
+        for _ in range(2):
+            result, _, _ = self.fetch({"GetCurrentPeriodUsage": down, "?user=user_fake": usage_based}, plan="pro")
+            self.assertEqual(result["status"], "no_plan")
+            self.assertFalse(meterkat._cursor_seen["current"])
+
+    def test_known_x_subscription_never_reaches_request_counts_after_a_dashboard_timeout(self):
+        down = meterkat.ProviderError("Timed out after 8s", transient=True)
+        counts = {"gpt-4": {"numRequests": 50, "maxRequestUsage": 500}}
+        calls = []
+        with self.assertRaises(meterkat.ProviderError) as caught:
+            self.fetch({"GetCurrentPeriodUsage": down, "?user=user_fake": counts}, calls, plan="x_premium")
+        self.assertIs(caught.exception, down)
+        self.assertFalse(any("?user=" in url or url.endswith("usage-summary") for url in calls), calls)
+        # Known from the summary instead: also raised before the request counts are called.
+        calls = []
+        summary = dict(self.SUMMARY, membershipType="super")
+        with self.assertRaises(meterkat.ProviderError) as caught:
+            self.fetch({"GetCurrentPeriodUsage": down, "usage-summary": summary, "?user=user_fake": counts},
+                       calls, plan=None)
+        self.assertIs(caught.exception, down)
+        self.assertFalse(any("?user=" in url for url in calls), calls)
+
+    def test_dashboard_timeout_serves_last_good_through_the_poller(self):
+        good, _, _ = self.fetch({"GetCurrentPeriodUsage": {"planUsage": {"totalPercentUsed": 10.0}}})
+        poller = meterkat.Poller()
+        poller.last_good["cursor"] = (meterkat.time.monotonic(), good)
+        down = meterkat.ProviderError("Timed out after 8s", transient=True)
+        result = poller._fetch_result("cursor", "Cursor", lambda: self.fetch({"GetCurrentPeriodUsage": down})[0])
+        self.assertIs(result, good)
+        fresh = meterkat.Poller()
+        result = fresh._fetch_result("cursor", "Cursor", lambda: self.fetch({"GetCurrentPeriodUsage": down})[0])
+        self.assertEqual((result["status"], result["error"]), ("error", "Timed out after 8s"))
+
+    def test_rejected_request_counts_after_a_dashboard_timeout_serve_last_good(self):
+        down = meterkat.ProviderError("Timed out after 8s", transient=True)
+        for status in (401, 403):
+            reset_cursor_state()
+            rejected = meterkat.ProviderError(meterkat.CURSOR_REJECTED, http_code=status)
+            with self.assertRaises(meterkat.ProviderError) as caught:
+                self.fetch({"GetCurrentPeriodUsage": down, "usage-summary": rejected, "?user=user_fake": rejected})
+            self.assertIs(caught.exception, down)
+            self.assertTrue(caught.exception.transient)
+
+    def test_rejected_everywhere_without_a_transient_reports_sign_in_rejected(self):
+        rejected = meterkat.ProviderError(meterkat.CURSOR_REJECTED, http_code=401)
+        with self.assertRaises(meterkat.ProviderError) as caught:
+            self.fetch({"GetCurrentPeriodUsage": rejected, "GetPlanInfo": rejected, "GetSandUsageStatus": rejected,
+                        "usage-summary": rejected, "?user=user_fake": rejected})
+        self.assertIs(caught.exception, rejected)
+
+    def test_refused_dashboard_after_a_sand_weekly_reading_still_tries_summary_and_request_counts(self):
+        meterkat._cursor_seen.update(current=True, sand_weekly=True)
+        refused = meterkat.ProviderError(meterkat.CURSOR_REJECTED, http_code=401)
+        legacy = {"gpt-4": {"numRequests": 1, "maxRequestUsage": 10}}
+        calls = []
+        result, _, _ = self.fetch({"GetCurrentPeriodUsage": refused, "GetPlanInfo": refused,
+                                   "GetSandUsageStatus": refused, "?user=user_fake": legacy}, calls)
+        self.assertEqual(result["status"], "ok")
+        self.assertTrue(any(url.endswith("usage-summary") for url in calls))
+        self.assertTrue(any("?user=user_fake" in url for url in calls))
+        # The same with the summary answering: its reading is returned.
+        reset_cursor_state()
+        meterkat._cursor_seen.update(current=True, sand_weekly=True)
+        busy = meterkat.ProviderError("HTTP 503 from fake", transient=True, http_code=503)
+        result, _, _ = self.fetch({"GetCurrentPeriodUsage": refused, "GetPlanInfo": refused,
+                                   "GetSandUsageStatus": busy, "usage-summary": self.SUMMARY})
+        self.assertEqual({w["id"] for w in result["windows"]}, {"monthly_cursor_models", "monthly_other_models"})
 
     def test_current_reading_sets_the_flag(self):
         self.fetch({"GetCurrentPeriodUsage": {"planUsage": {"autoPercentUsed": 1.0}}})
