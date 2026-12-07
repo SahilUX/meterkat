@@ -25,7 +25,7 @@ enum WatchText {
         return "Synced \(hours / 24) d ago"
     }
 
-    /// "42%": a window's value, over 100 as reported, never below 0.
+    /// "42%": a window's value, over 100 as reported (see `shownPercent` for the limits).
     static func value(_ window: WatchWindow, now: Date) -> String {
         "\(Int(percent(window, now: now).rounded()))%"
     }
@@ -33,7 +33,7 @@ enum WatchText {
     /// The window's percentage, 0 once its reset time has passed.
     static func percent(_ window: WatchWindow, now: Date) -> Double {
         if let reset = window.resetsAt, reset <= now { return 0 }
-        return max(window.shownPercent, 0)
+        return window.shownPercent
     }
 
     /// "2h 14m", "3d 4h", "12m".
