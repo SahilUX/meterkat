@@ -30,6 +30,9 @@ extension WatchUsage {
                     id: provider.id, name: provider.name, plan: nil, account: nil, status: provider.status,
                     error: nil, fetchedAt: nil,
                     windows: provider.windows.map {
+                        // `shownPercent`, not the capped `percent`: complication text reads
+                        // `reportedPercent(at:)` and must show over-limit usage, while gauges
+                        // read `effectivePercent(at:)`, which caps at 100 itself.
                         UsageWindow(id: $0.id, kind: WatchComplication.kind(ofWindow: $0.id), label: $0.label,
                                     percent: $0.shownPercent, resetsAt: $0.resetsAt, windowSeconds: nil)
                     },

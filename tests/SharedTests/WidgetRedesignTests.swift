@@ -113,6 +113,35 @@ final class WidgetRedesignTests: XCTestCase {
         XCTAssertEqual(WatchText.countdown(to: in_(20), from: now), "1m")
     }
 
+    private func overWindow(_ reported: Double, resetsAt: Date? = nil) -> WatchWindow {
+        WatchWindow(id: "five_hour", label: "5-hour", percent: 100, resetsAt: resetsAt, reportedPercent: reported)
+    }
+
+    func testWatchPercentAndValueOverTheLimit() {
+        for (reported, text) in [(100.4, "100%"), (101.0, "101%"), (140.0, "140%"), (1250.6, "1251%")] {
+            XCTAssertEqual(WatchText.percent(overWindow(reported), now: now), reported)
+            XCTAssertEqual(WatchText.value(overWindow(reported), now: now), text)
+        }
+        XCTAssertEqual(WatchText.value(overWindow(140, resetsAt: in_(-1)), now: now), "0%")
+    }
+
+    func testWatchPercentAndValueClampBadReadings() {
+        let cases: [(Double, Double, String)] = [
+            (1e300, 9999, "9999%"), (.greatestFiniteMagnitude, 9999, "9999%"), (.infinity, 9999, "9999%"),
+            (-.infinity, 0, "0%"), (-1e300, 0, "0%"), (.nan, 0, "0%"), (.signalingNaN, 0, "0%")
+        ]
+        let provider = WatchProvider(id: "claude", name: "Claude", status: "ok", windows: [])
+        for (reading, percent, text) in cases {
+            // A bad reported value, and a bad `percent` from a payload with no reported one.
+            for window in [overWindow(reading), watchWindow(percent: reading)] {
+                XCTAssertEqual(WatchText.percent(window, now: now), percent, "\(reading)")
+                XCTAssertEqual(WatchText.value(window, now: now), text, "\(reading)")
+                XCTAssertEqual(WatchText.spokenSummary(provider: provider, window: window, now: now),
+                               "Claude, 5-hour limit, \(text.dropLast()) percent used", "\(reading)")
+            }
+        }
+    }
+
     func testWatchLabelsMatchTheWidgets() {
         // The Watch can't link WidgetText, so a test keeps its short labels in step.
         let ids: [(String, String, String)] = [("five_hour", "5-hour", "5h"), ("weekly", "Weekly", "Week"),

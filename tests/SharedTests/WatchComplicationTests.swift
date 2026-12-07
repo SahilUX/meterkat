@@ -284,6 +284,30 @@ final class WatchComplicationTests: XCTestCase {
                        "Claude 100%")
     }
 
+    func testPayloadRoundTripKeepsTheReportedValue() throws {
+        let payload = WatchUsage(updatedAt: in_(-60), providers: [
+            WatchProvider(id: "claude", name: "Claude", status: "ok", windows: [
+                WatchWindow(id: "five_hour", label: "5-hour", percent: 100, resetsAt: in_(3600), reportedPercent: 140),
+                WatchWindow(id: "weekly", label: "Weekly", percent: 62, resetsAt: nil, reportedPercent: 62)
+            ])
+        ])
+        let decoded = try JSONDecoder().decode(WatchUsage.self, from: JSONEncoder().encode(payload))
+        XCTAssertEqual(decoded, payload)
+        XCTAssertEqual(decoded.providers[0].windows.map(\.reportedPercent), [140, 62])
+        XCTAssertEqual(decoded.providers[0].windows.map(\.percent), [100, 62])
+    }
+
+    func testAbsurdReadingDoesNotTrapTheComplicationText() throws {
+        // A number this size is valid JSON, so it can arrive in a payload.
+        let json = #"{"updatedAt":0,"providers":[{"id":"claude","name":"Claude","status":"ok","windows":[{"id":"five_hour","label":"5-hour","percent":100,"reportedPercent":1e300}]}]}"#
+        let payload = try JSONDecoder().decode(WatchUsage.self, from: Data(json.utf8))
+        let limit = try XCTUnwrap(resolve(.mostUsed, payload))
+        XCTAssertEqual(WatchComplication.inlineVariants(limit: limit, choice: .mostUsed, isSample: false, at: now).last,
+                       "Claude 9999%")
+        XCTAssertEqual(WatchComplication.spokenSummary(limit, at: now), "Claude, 5-hour limit, 9999 percent used")
+        XCTAssertEqual(limit.window.effectivePercent(at: now), 100)
+    }
+
     func testPayloadDecodesWithoutTheReportedField() throws {
         let json = #"{"id":"five_hour","label":"5-hour","percent":42}"#
         let window = try JSONDecoder().decode(WatchWindow.self, from: Data(json.utf8))

@@ -30,8 +30,16 @@ struct WatchWindow: Codable, Equatable, Identifiable {
     /// additive: older Watch builds ignore it, and older payloads leave it nil.
     var reportedPercent: Double? = nil
 
-    /// What text shows: the reported value when the iPhone sent one.
-    var shownPercent: Double { reportedPercent ?? percent }
+    /// What text shows: the reported value when the iPhone sent one, held to
+    /// 0...`maxShownPercent` (NaN reads as 0). The Watch screens and complications
+    /// turn it into an `Int`, which traps on a non-finite or huge number.
+    var shownPercent: Double {
+        let value = reportedPercent ?? percent
+        return value.isNaN ? 0 : min(max(value, 0), Self.maxShownPercent)
+    }
+
+    /// Far above any real over-limit reading, so only a bad one is cut off.
+    static let maxShownPercent: Double = 9999
 }
 
 /// The last payload the Watch app received, kept in the App Group container so
