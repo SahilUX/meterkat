@@ -48,7 +48,7 @@ Your provider tokens never leave that computer. The apps only see usage numbers.
 | Android phone | [`Meterkat-android.apk`](https://github.com/SahilUX/meterkat/releases), or [add it to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.sahil.meterkat%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FSahilUX%2Fmeterkat%22%2C%22author%22%3A%22SahilUX%22%2C%22name%22%3A%22Meterkat%22%2C%22preferredApkIndex%22%3A0%2C%22additionalSettings%22%3A%22%7B%5C%22includePrereleases%5C%22%3A%20true%2C%20%5C%22fallbackToOlderReleases%5C%22%3A%20true%2C%20%5C%22apkFilterRegEx%5C%22%3A%20%5C%22%5EMeterkat-android%5C%5C%5C%5C.apk%24%5C%22%2C%20%5C%22invertAPKFilter%5C%22%3A%20false%2C%20%5C%22verifyLatestTag%5C%22%3A%20false%7D%22%7D), which installs new GitHub releases for you. The app also checks for updates itself (Settings > About) |
 | Wear OS | [`Meterkat-wear.apk`](https://github.com/SahilUX/meterkat/releases), installed once from a phone or with `adb install` ([Wear OS](#wear-os), below). After that the watch app updates itself |
 | iPhone and Apple Watch | [TestFlight beta](https://testflight.apple.com/join/kta4sE8n). The Watch app comes with the iPhone app |
-| Home Assistant | Home Assistant Marketplace (HACS before 2026.11): add `https://github.com/SahilUX/meterkat` as a custom repository of type *Integration* ([how](companion/README.md#home-assistant)) |
+| Home Assistant | Home Assistant Marketplace (HACS before 2026.11): add `https://github.com/SahilUX/meterkat` with **Add from link** ([how](companion/README.md#home-assistant)) |
 
 Releases are beta pre-releases, so pick the newest one on the [Releases](https://github.com/SahilUX/meterkat/releases) page.
 
