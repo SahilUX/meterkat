@@ -404,14 +404,16 @@ The service announces itself as `_meterkat._tcp` on the local network, with the 
 
 ### Install
 
-Copy `custom_components/meterkat` to `/config/custom_components/meterkat` on the Home Assistant host, then restart Home Assistant. With the SSH add-on, SFTP may be off, so pipe a tarball instead:
+**From the Marketplace.** On Home Assistant 2026.11 or later, open **Settings > Marketplace**, add `https://github.com/SahilUX/meterkat` as a custom repository of type *Integration*, install **Meterkat**, then restart Home Assistant. The Marketplace replaced HACS in 2026.11 and carries HACS custom repositories over, so an install made through HACS keeps getting updates. On 2026.10, add the same custom repository in HACS.
+
+**By hand.** Copy `custom_components/meterkat` to `/config/custom_components/meterkat` on the Home Assistant host, then restart Home Assistant. With the SSH add-on, SFTP may be off, so pipe a tarball instead:
 
 ```sh
 tar -C custom_components -czf - --exclude __pycache__ meterkat \
   | ssh hassio@homeassistant.local 'sudo -n tar -C /config/custom_components -xzf -'
 ```
 
-`hacs.json` at the repo root keeps the repository installable through HACS as a custom repository of type *Integration* later, once it is public (a private repository needs a GitHub token in HACS). The integration ships its own icon in `brand/`, which Home Assistant 2026.10 shows without a `home-assistant/brands` entry.
+`hacs.json` at the repo root is what lets the Marketplace (and HACS before it) install and update the repository; without it, the Marketplace keeps an installed copy but can't update it. Meterkat isn't in the Marketplace's default catalog, so search won't find it: add it as a custom repository as above. The integration ships its own icon in `brand/`, which Home Assistant 2026.10 shows without a `home-assistant/brands` entry.
 
 ### Pair
 
