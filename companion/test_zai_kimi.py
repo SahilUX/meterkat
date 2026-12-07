@@ -153,22 +153,48 @@ class KimiPlanAndCredentialsTests(unittest.TestCase):
         self.assertNotIn("planName", without)
         self.assertEqual(without["plan"], "Kimi Code")
 
-    def test_credentials_read_from_kimi_code_folder_too(self):
+    def test_credentials_read_from_kimi_code_folder_too_and_the_newer_file_wins(self):
         with tempfile.TemporaryDirectory() as home:
-            def write(folder, token):
+            def write(folder, token, mtime):
                 path = os.path.join(home, folder, "credentials")
-                os.makedirs(path)
-                with open(os.path.join(path, "kimi-code.json"), "w") as f:
+                os.makedirs(path, exist_ok=True)
+                path = os.path.join(path, "kimi-code.json")
+                with open(path, "w") as f:
                     json.dump({"access_token": token}, f)
+                os.utime(path, (mtime, mtime))
             env = {"HOME": home}
             with mock.patch.dict(os.environ, env), mock.patch.dict(os.environ, {"KIMI_SHARE_DIR": ""}):
                 self.assertIsNone(meterkat.read_kimi_token())
                 self.assertEqual(meterkat._detect_kimi()[0], None)
-                write(".kimi-code", "fake-new")
+                write(".kimi-code", "fake-new", 2000000000)
                 self.assertEqual(meterkat.read_kimi_token(), "fake-new")
                 self.assertIn(".kimi-code", meterkat._detect_kimi()[0])
-                write(".kimi", "fake-old")
-                self.assertEqual(meterkat.read_kimi_token(), "fake-old")  # the existing path wins
+                write(".kimi", "fake-old", 1900000000)
+                self.assertEqual(meterkat.read_kimi_token(), "fake-new")  # the newer file wins
+                self.assertIn(".kimi-code", meterkat._detect_kimi()[0])
+                write(".kimi", "fake-newest", 2100000000)
+                self.assertEqual(meterkat.read_kimi_token(), "fake-newest")
+                self.assertNotIn(".kimi-code", meterkat._detect_kimi()[0])
+                write(".kimi", "  ", 2200000000)  # the newer file has no token: the other one is used
+                self.assertEqual(meterkat.read_kimi_token(), "fake-new")
+                self.assertIn(".kimi-code", meterkat._detect_kimi()[0])
+
+    def test_kimi_share_dir_is_the_only_place_read_when_set(self):
+        with tempfile.TemporaryDirectory() as home:
+            folder = os.path.join(home, ".kimi-code", "credentials")
+            os.makedirs(folder)
+            with open(os.path.join(folder, "kimi-code.json"), "w") as f:
+                json.dump({"access_token": "fake-default"}, f)
+            custom = os.path.join(home, "custom")
+            with mock.patch.dict(os.environ, {"HOME": home, "KIMI_SHARE_DIR": custom}):
+                self.assertIsNone(meterkat.read_kimi_token())
+                self.assertIsNone(meterkat._detect_kimi()[0])
+                os.makedirs(os.path.join(custom, "credentials"))
+                with open(os.path.join(custom, "credentials", "kimi-code.json"), "w") as f:
+                    json.dump({"access_token": "fake-custom"}, f)
+                self.assertEqual(meterkat.read_kimi_token(), "fake-custom")
+                self.assertEqual(meterkat.kimi_credential_paths(),
+                                 [os.path.join(custom, "credentials", "kimi-code.json")])
 
 
 class KimiTests(unittest.TestCase):
