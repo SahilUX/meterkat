@@ -338,6 +338,47 @@ class AntigravityFetchTests(unittest.TestCase):
         self.assertEqual(result["status"], "ok")
         self.assertEqual(result["windows"][0]["id"], "five_hour")
 
+    def test_verbose_stderr_while_running_doesnt_stop_a_good_run(self):
+        waits = []
+
+        def popen(args, **kwargs):
+            proc = mock.Mock(pid=FakeAgy.pid)
+
+            def wait(timeout=None):  # 2 MiB of logging over two size checks, then the report and exit 0
+                waits.append(timeout)
+                if len(waits) <= 2:
+                    kwargs["stderr"].write(b"debug\n" * ((1 << 20) // 6 + 1))
+                    raise subprocess.TimeoutExpired(args, timeout)
+                kwargs["stdout"].write(json.dumps(REPORT).encode())
+                return 0
+            proc.wait.side_effect = wait
+            return proc
+        with mock.patch.object(meterkat.subprocess, "Popen", side_effect=popen), mock.patch.object(meterkat.os, "killpg"):
+            code, stdout, stderr = meterkat.run_antigravity("/fake/bin/agy", ["usage"])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(waits), 3)
+        self.assertGreater(len(stderr), 0)
+        self.assertEqual(meterkat.parse_antigravity_windows(meterkat.antigravity_json(stdout))[0]["id"], "five_hour")
+
+    def test_runaway_stderr_is_still_stopped_at_its_own_cap(self):
+        waits = []
+
+        def popen(args, **kwargs):
+            proc = mock.Mock(pid=FakeAgy.pid)
+
+            def wait(timeout=None):  # never exits; 1 MiB of stderr per slice
+                waits.append(timeout)
+                kwargs["stderr"].write(b"x" * (1 << 20))
+                raise subprocess.TimeoutExpired(args, timeout)
+            proc.wait.side_effect = wait
+            return proc
+        with mock.patch.object(meterkat.subprocess, "Popen", side_effect=popen), \
+                mock.patch.object(meterkat.os, "killpg"), self.assertRaises(meterkat.ProviderError) as ctx:
+            meterkat.run_antigravity("/fake/bin/agy", ["usage"])
+        self.assertEqual(str(ctx.exception), meterkat.ANTIGRAVITY_OVERFLOW)
+        self.assertEqual(meterkat.ANTIGRAVITY_MAX_STDERR, 8 << 20)
+        self.assertEqual(len(waits), 9 + 1)  # 9 slices to pass 8 MiB, then the wait after the kill
+
     def test_agy_is_stopped_soon_after_its_output_passes_the_cap_while_running(self):
         waits = []
 

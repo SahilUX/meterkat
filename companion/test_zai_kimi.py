@@ -175,9 +175,11 @@ class KimiPlanAndCredentialsTests(unittest.TestCase):
                 write(".kimi", "fake-newest", 2100000000)
                 self.assertEqual(meterkat.read_kimi_token(), "fake-newest")
                 self.assertNotIn(".kimi-code", meterkat._detect_kimi()[0])
-                write(".kimi", "  ", 2200000000)  # the newer file has no token: the other one is used
-                self.assertEqual(meterkat.read_kimi_token(), "fake-new")
-                self.assertIn(".kimi-code", meterkat._detect_kimi()[0])
+                write(".kimi", "  ", 2200000000)  # the newest file has no token: signed out, no stale fallback
+                self.assertIsNone(meterkat.read_kimi_token())
+                self.assertIsNone(meterkat._detect_kimi()[0])
+                write(".kimi-code", "fake-signed-in-again", 2300000000)
+                self.assertEqual(meterkat.read_kimi_token(), "fake-signed-in-again")
 
     def test_kimi_share_dir_is_the_only_place_read_when_set(self):
         with tempfile.TemporaryDirectory() as home:
