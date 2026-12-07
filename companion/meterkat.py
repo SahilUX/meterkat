@@ -53,7 +53,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.22"
+VERSION = "2.5.23"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -1915,6 +1915,9 @@ ANTIGRAVITY_TIMEOUT = 15
 ANTIGRAVITY_MIN_INTERVAL = 300  # serve the last good reading this long before running agy again
 ANTIGRAVITY_BACKOFF = 600       # after a failure or timeout, wait this long before running agy again
 ANTIGRAVITY_MAX_OUTPUT = 1 << 20
+ANTIGRAVITY_SIGNED_OUT_BACKOFF = 60  # a "not signed in" result is cached this long, so signing in shows up quickly
+ANTIGRAVITY_OVERFLOW = "Antigravity CLI printed more than 1 MiB of output, so it was stopped."
+ANTIGRAVITY_TIMED_OUT = "Antigravity CLI timed out after %ds; it will be retried later."
 ANTIGRAVITY_MIN_VERSION = (1, 5, 22)  # first release with `agy usage`
 ANTIGRAVITY_NOT_SIGNED_IN = "Antigravity CLI is not signed in on this machine — install it and sign in with `agy`."
 ANTIGRAVITY_UNRECOGNISED = "Unrecognised Antigravity usage report"
@@ -1948,7 +1951,7 @@ ANTIGRAVITY_ENV_FLAGS = {
 # "5h", "5-hour", "five_hour"; not the "5" of a model version such as "gemini-2.5-hydrogen".
 ANTIGRAVITY_FIVE_HOUR_RE = re.compile(r"(?<![\d.])5[\s_-]*h(?:ou)?r?s?\b|five[\s_-]*h(?:ou)?rs?\b")
 ANTIGRAVITY_WEEKLY_RE = re.compile(r"week|(?<!\d)7[\s_-]*d(?:ays?)?\b|seven[\s_-]*days?")
-ANTIGRAVITY_VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+ANTIGRAVITY_VERSION_RE = re.compile(r"(?<![\w.])v?(\d+)\.(\d+)\.(\d+)(?!\w|\.\d)", re.I)
 
 _antigravity_lock = threading.Lock()
 _antigravity_cache = {}  # "ok"/"failed" -> (monotonic time, result); "version" -> ((path, mtime), version)
@@ -2106,16 +2109,35 @@ def run_antigravity(binary, args, timeout=ANTIGRAVITY_TIMEOUT):
         except OSError:
             return 127, "", ""
         code = None
-        try:
-            code = proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            pass
+        waited = 0.0
+        overflow = False
+        while True:
+            # Wait in short slices so a runaway CLI is stopped once it passes the output cap.
+            step = min(0.25, max(timeout - waited, 0.0))
+            try:
+                code = proc.wait(timeout=step)
+                break
+            except subprocess.TimeoutExpired:
+                waited += step
+            try:
+                if any(os.fstat(f.fileno()).st_size > ANTIGRAVITY_MAX_OUTPUT for f in (out, err)):
+                    overflow = True
+                    break
+            except OSError:
+                pass
+            if waited >= timeout:
+                break
         _kill_group(proc.pid)  # on timeout, and any child left running after a normal exit
         if code is None:
             try:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 pass
+        if not overflow and code is not None:
+            overflow = any(os.fstat(f.fileno()).st_size > ANTIGRAVITY_MAX_OUTPUT for f in (out, err))
+        if overflow:
+            raise ProviderError(ANTIGRAVITY_OVERFLOW, transient=True, rate_limited=True,
+                                retry_after=ANTIGRAVITY_BACKOFF, fallback_message=ANTIGRAVITY_OVERFLOW)
         return code, _read_capped(out), _read_capped(err)
 
 
@@ -2196,8 +2218,8 @@ def fetch_antigravity_now(binary):
                                error=ANTIGRAVITY_NOT_SIGNED_IN)
     if code is None:
         _log_antigravity_run("usage", code, stderr)
-        raise ProviderError("Antigravity CLI took over %ds to report usage" % ANTIGRAVITY_TIMEOUT,
-                            transient=True, rate_limited=True, retry_after=ANTIGRAVITY_BACKOFF)
+        raise ProviderError(ANTIGRAVITY_TIMED_OUT % ANTIGRAVITY_TIMEOUT, transient=True, rate_limited=True,
+                            retry_after=ANTIGRAVITY_BACKOFF, fallback_message=ANTIGRAVITY_TIMED_OUT % ANTIGRAVITY_TIMEOUT)
     if code in (126, 127):
         _log_antigravity_run("usage", code, stderr)
         return provider_result("antigravity", name, status="error", error=ANTIGRAVITY_CANT_START)
@@ -2227,6 +2249,8 @@ def fetch_antigravity():
         now = time.monotonic()
         for key, age in (("ok", ANTIGRAVITY_MIN_INTERVAL), ("failed", ANTIGRAVITY_BACKOFF)):
             cached = _antigravity_cache.get(key)
+            if cached and cached[1].get("status") == "not_signed_in":
+                age = ANTIGRAVITY_SIGNED_OUT_BACKOFF
             if cached and now - cached[0] < age:
                 return cached[1]
         result = fetch_antigravity_now(binary)
@@ -2542,18 +2566,27 @@ def fetch_cursor():
                 log_shape_once("cursor", what + " response", response, once_key=once_key)
 
     def raise_transient():
+        # A rejected sign-in is the more useful report when every call that answered refused it.
+        if calls.rejected is not None and all(r is None for r in responses.values()):
+            log_shapes()
+            raise calls.rejected
         # A timeout, 5xx or rate limit gets the poller's last good reading and backoff, not an older source.
         if calls.transient is not None:
             log_shapes()
             raise calls.transient
 
-    # 1. Current plans: the dashboard API. A transient failure of GetCurrentPeriodUsage is raised once this
-    # process has shown a current reading; before that it falls through, so request-count accounts still
-    # work when api2.cursor.sh is unreachable.
+    # 1. Current plans: the dashboard API. A transient failure of GetCurrentPeriodUsage (timeout, 5xx other
+    # than 501, rate limit, network) is raised once this process has shown a current reading. Before that
+    # it skips the summary, which could show an X Subscription account monthly windows after a restart, and
+    # goes straight to the request counts, so request-count accounts still work when api2.cursor.sh is
+    # unreachable. If those give nothing, the transient is raised: the poller serves the last good reading
+    # or an error. Only a dashboard that refuses (401, 403, 404, 501) or answers in an unknown shape
+    # falls through to the summary.
     usage = responses["GetCurrentPeriodUsage"] = calls.get(
         "GetCurrentPeriodUsage", CURSOR_DASHBOARD_URL + "GetCurrentPeriodUsage", bearer, {}, CURSOR_PROBE_TIMEOUT)
     plan_info = sand = None
-    if calls.transient is not None:
+    dashboard_down = calls.transient is not None
+    if dashboard_down:
         if _cursor_seen["current"]:
             raise_transient()
     else:
@@ -2568,7 +2601,7 @@ def fetch_cursor():
     parsed = parse_cursor_plan(usage, plan_info, sand)
 
     # 2. The web dashboard's summary of the same pools, when the dashboard API gave nothing readable.
-    if parsed is None:
+    if parsed is None and not dashboard_down:
         summary = responses["usage-summary"] = calls.get("usage-summary", CURSOR_SUMMARY_URL, cookie)
         parsed = parse_cursor_plan(summary, plan_info, sand)
         if parsed and isinstance(summary, dict) and isinstance(summary.get("membershipType"), str) and not plan:
@@ -2888,12 +2921,41 @@ def fetch_token_harbor():
 
 
 # Kimi Code (Moonshot's subscription coding plan)
+def kimi_credential_paths():
+    """Where Kimi Code CLI keeps its sign-in: its share directory ($KIMI_SHARE_DIR or ~/.kimi), then
+    ~/.kimi-code, which newer installs use. Same file name and layout in both."""
+    share_dirs = [os.environ.get("KIMI_SHARE_DIR") or "~/.kimi", "~/.kimi-code"]
+    paths = []
+    for share_dir in share_dirs:
+        path = os.path.join(os.path.expanduser(share_dir), "credentials", "kimi-code.json")
+        if path not in paths:
+            paths.append(path)
+    return paths
+
+
 def read_kimi_token():
     """Read Kimi Code CLI's OAuth access token without changing its credentials."""
-    share_dir = os.path.expanduser(os.environ.get("KIMI_SHARE_DIR") or "~/.kimi")
-    credentials = read_json_file(os.path.join(share_dir, "credentials", "kimi-code.json"))
-    token = credentials.get("access_token") if isinstance(credentials, dict) else None
-    return token.strip() if isinstance(token, str) and token.strip() else None
+    for path in kimi_credential_paths():
+        credentials = read_json_file(path)
+        token = credentials.get("access_token") if isinstance(credentials, dict) else None
+        if isinstance(token, str) and token.strip():
+            return token.strip()
+    return None
+
+
+def kimi_plan_name(payload):
+    """The plan's display name from `user.membership.level` (for example LEVEL_INTERMEDIATE ->
+    "Intermediate"), or None when the response doesn't have it."""
+    user = payload.get("user") if isinstance(payload, dict) else None
+    membership = user.get("membership") if isinstance(user, dict) else None
+    level = membership.get("level") if isinstance(membership, dict) else None
+    if not isinstance(level, str):
+        return None
+    level = level.strip()
+    if level.upper().startswith("LEVEL_"):
+        level = level[len("LEVEL_"):]
+    level = level.replace("_", " ").strip()
+    return (level.title() if level.isupper() else level) or None
 
 
 def _kimi_used_percent(item):
@@ -3001,7 +3063,8 @@ def fetch_kimi():
         log_shape_once("kimi", "usage response", payload)
         return provider_result("kimi", name, status="error", error="Unrecognised Kimi Code usage response")
     plan = payload.get("plan") or payload.get("membership")
-    return provider_result("kimi", name, plan=str(plan) if plan else "Kimi Code", windows=windows)
+    return provider_result("kimi", name, plan=str(plan) if plan else "Kimi Code", windows=windows,
+                           plan_name=kimi_plan_name(payload))
 
 
 # MiniMax Token Plan
@@ -3545,11 +3608,10 @@ def _detect_zai():
 
 
 def _detect_kimi():
-    path = os.path.join(os.path.expanduser(os.environ.get("KIMI_SHARE_DIR") or "~/.kimi"),
-                        "credentials", "kimi-code.json")
-    credentials = read_json_file(path)
-    if isinstance(credentials, dict) and credentials.get("access_token"):
-        return tilde(path), None
+    for path in kimi_credential_paths():
+        credentials = read_json_file(path)
+        if isinstance(credentials, dict) and credentials.get("access_token"):
+            return tilde(path), None
     return None, "Run `kimi` and sign in to Kimi Code."
 
 
@@ -3671,6 +3733,7 @@ class Poller:
         self.snapshot_time = 0.0
         self.last_good = {}   # provider id -> (monotonic time, result)
         self.backoff_until = {}  # provider id -> monotonic time
+        self.backoff_message = {}  # provider id -> what to report during its backoff, when it isn't a rate limit
         self.cost_cache = {}
         self.cost_cache_time = 0.0
         self.cost_scanning = False  # guarded by state_lock
@@ -3691,12 +3754,17 @@ class Poller:
             good = self.last_good.get(pid)
             if good and now - good[0] < LAST_GOOD_MAX_AGE:
                 return good[1]
-            return provider_result(pid, name, status="error", error="Rate limited by provider; retrying shortly.")
+            return provider_result(pid, name, status="error",
+                                   error=self.backoff_message.get(pid) or "Rate limited by provider; retrying shortly.")
         try:
             result = fn()
         except ProviderError as e:
             if e.rate_limited:
                 self.backoff_until[pid] = now + max(e.retry_after or 0, 120)
+                if e.fallback_message:
+                    self.backoff_message[pid] = e.fallback_message
+                else:
+                    self.backoff_message.pop(pid, None)
             good = self.last_good.get(pid)
             if e.transient and good and now - good[0] < LAST_GOOD_MAX_AGE:
                 log("%s: %s (serving last good data)" % (pid, e))

@@ -259,6 +259,40 @@ class CursorCurrentPlanTests(unittest.TestCase):
         self.assertEqual(result["windows"][0]["percent"], 10.0)
         self.assertFalse(any(url.endswith(("GetPlanInfo", "GetSandUsageStatus")) for url in calls))
 
+    def test_dashboard_timeout_on_first_poll_never_tries_the_summary(self):
+        # An X Subscription account must not get monthly windows from the summary after a restart.
+        down = meterkat.ProviderError("Timed out after 8s", transient=True)
+        summary = {"billingCycleStart": "2025-12-01T00:00:00.000Z", "billingCycleEnd": "2026-01-01T00:00:00.000Z",
+                   "individualUsage": {"plan": {"enabled": True, "used": 1500, "limit": 2000,
+                                                "autoPercentUsed": 30.0, "apiPercentUsed": 75.0}}}
+        for failure in (down, meterkat.ProviderError("HTTP 503 from fake", transient=True, http_code=503),
+                        meterkat.ProviderError("Network error: unreachable", transient=True)):
+            reset_cursor_state()
+            calls = []
+            with self.assertRaises(meterkat.ProviderError) as caught:
+                self.fetch({"GetCurrentPeriodUsage": failure, "usage-summary": summary}, calls)
+            self.assertIs(caught.exception, failure)
+            self.assertFalse(any(url.endswith("usage-summary") for url in calls), calls)
+
+    def test_dashboard_timeout_serves_last_good_through_the_poller(self):
+        good, _, _ = self.fetch({"GetCurrentPeriodUsage": {"planUsage": {"totalPercentUsed": 10.0}}})
+        poller = meterkat.Poller()
+        poller.last_good["cursor"] = (meterkat.time.monotonic(), good)
+        down = meterkat.ProviderError("Timed out after 8s", transient=True)
+        result = poller._fetch_result("cursor", "Cursor", lambda: self.fetch({"GetCurrentPeriodUsage": down})[0])
+        self.assertIs(result, good)
+        fresh = meterkat.Poller()
+        result = fresh._fetch_result("cursor", "Cursor", lambda: self.fetch({"GetCurrentPeriodUsage": down})[0])
+        self.assertEqual((result["status"], result["error"]), ("error", "Timed out after 8s"))
+
+    def test_rejected_legacy_call_reports_sign_in_rejected_not_a_timeout(self):
+        down = meterkat.ProviderError("Timed out after 8s", transient=True)
+        rejected = meterkat.ProviderError(meterkat.CURSOR_REJECTED, http_code=401)
+        with self.assertRaises(meterkat.ProviderError) as caught:
+            self.fetch({"GetCurrentPeriodUsage": down, "?user=user_fake": rejected})
+        self.assertEqual(str(caught.exception), meterkat.CURSOR_REJECTED)
+        self.assertFalse(caught.exception.transient)
+
     def test_current_reading_sets_the_flag(self):
         self.fetch({"GetCurrentPeriodUsage": {"planUsage": {"autoPercentUsed": 1.0}}})
         self.assertTrue(meterkat._cursor_seen["current"])

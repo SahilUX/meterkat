@@ -2,7 +2,10 @@
 import json
 import math
 import time
+import os
+import tempfile
 import unittest
+from unittest import mock
 
 import meterkat
 
@@ -127,6 +130,45 @@ class MakeWindowTests(unittest.TestCase):
             self.assertEqual(meterkat.make_window("w", "weekly", "W", value, None, 1)["percent"], expected)
         for value, expected in ((float("inf"), None), (0, None), (-1, None), (10 ** 10, 366 * 86400), (3600.7, 3600)):
             self.assertEqual(meterkat.make_window("w", "weekly", "W", 1, None, value)["windowSeconds"], expected)
+
+
+class KimiPlanAndCredentialsTests(unittest.TestCase):
+    def test_membership_level_is_the_plan_name(self):
+        for level, name in (("LEVEL_INTERMEDIATE", "Intermediate"), ("Pro", "Pro"), ("LEVEL_BASIC", "Basic")):
+            self.assertEqual(meterkat.kimi_plan_name({"user": {"membership": {"level": level}}}), name)
+        for payload in ({}, [], {"user": None}, {"user": {"membership": {"level": 3}}},
+                        {"user": {"membership": {"level": "  "}}}, {"plan": "x"}):
+            self.assertIsNone(meterkat.kimi_plan_name(payload))
+
+    def fetch(self, payload):
+        with mock.patch.object(meterkat, "read_kimi_token", return_value="fake-token"), \
+                mock.patch.object(meterkat, "http_get_json", return_value=payload):
+            return meterkat.fetch_kimi()
+
+    def test_fetch_sets_plan_name_only_when_present(self):
+        usages = {"limit_5h": {"used_ratio": 0.25, "reset_time": "2026-12-20T00:00:00Z"}}
+        with_level = self.fetch({"usages": usages, "user": {"membership": {"level": "LEVEL_INTERMEDIATE"}}})
+        self.assertEqual((with_level["plan"], with_level["planName"]), ("Kimi Code", "Intermediate"))
+        without = self.fetch({"usages": usages})
+        self.assertNotIn("planName", without)
+        self.assertEqual(without["plan"], "Kimi Code")
+
+    def test_credentials_read_from_kimi_code_folder_too(self):
+        with tempfile.TemporaryDirectory() as home:
+            def write(folder, token):
+                path = os.path.join(home, folder, "credentials")
+                os.makedirs(path)
+                with open(os.path.join(path, "kimi-code.json"), "w") as f:
+                    json.dump({"access_token": token}, f)
+            env = {"HOME": home}
+            with mock.patch.dict(os.environ, env), mock.patch.dict(os.environ, {"KIMI_SHARE_DIR": ""}):
+                self.assertIsNone(meterkat.read_kimi_token())
+                self.assertEqual(meterkat._detect_kimi()[0], None)
+                write(".kimi-code", "fake-new")
+                self.assertEqual(meterkat.read_kimi_token(), "fake-new")
+                self.assertIn(".kimi-code", meterkat._detect_kimi()[0])
+                write(".kimi", "fake-old")
+                self.assertEqual(meterkat.read_kimi_token(), "fake-old")  # the existing path wins
 
 
 class KimiTests(unittest.TestCase):
