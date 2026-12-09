@@ -160,11 +160,11 @@ struct MetaText: View {
 enum Freshness {
     /// "just now", "4 min ago", "3 hr ago", "2 days ago".
     static func age(since date: Date, now: Date) -> String {
-        let seconds = max(0, now.timeIntervalSince(date))
+        let seconds = max(0, SafeNumber.limited(now.timeIntervalSince(date)))
         if seconds < 60 { return "just now" }
-        if seconds < 3_600 { return "\(Int(seconds / 60)) min ago" }
-        if seconds < 2 * 86_400 { return "\(Int(seconds / 3_600)) hr ago" }
-        return "\(Int(seconds / 86_400)) days ago"
+        if seconds < 3_600 { return "\(SafeNumber.int(seconds / 60)) min ago" }
+        if seconds < 2 * 86_400 { return "\(SafeNumber.int(seconds / 3_600)) hr ago" }
+        return "\(SafeNumber.int(seconds / 86_400)) days ago"
     }
 }
 

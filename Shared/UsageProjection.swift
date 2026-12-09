@@ -196,10 +196,10 @@ struct UsageProjection: Equatable {
         /// "11" at 10 or above, otherwise to one decimal: "4.8", "0.5", and
         /// "<0.1" for a budget too small to show.
         var pointsText: String {
-            if points >= 10 { return String(Int(points.rounded())) }
+            if points >= 10 { return String(SafeNumber.int(points.rounded())) }
             let rounded = (points * 10).rounded() / 10
             if rounded == 0 { return "<0.1" }
-            return rounded == rounded.rounded() ? String(Int(rounded)) : String(format: "%.1f", rounded)
+            return rounded == rounded.rounded() ? String(SafeNumber.int(rounded)) : String(format: "%.1f", rounded)
         }
 
         /// "11 pts / day", for a stat row.
@@ -250,14 +250,14 @@ struct UsageProjection: Equatable {
     /// "27 hr before it resets", "40 min before it resets", "2 days before it resets".
     var leadBeforeResetText: String? {
         guard let runsOutAt else { return nil }
-        let seconds = max(0, resetsAt.timeIntervalSince(runsOutAt))
+        let seconds = max(0, SafeNumber.limited(resetsAt.timeIntervalSince(runsOutAt)))
         let amount: String
         if seconds < 3_600 {
-            amount = "\(max(Int((seconds / 60).rounded()), 1)) min"
+            amount = "\(max(SafeNumber.int((seconds / 60).rounded()), 1)) min"
         } else if seconds < 2 * 86_400 {
-            amount = "\(Int((seconds / 3_600).rounded())) hr"
+            amount = "\(SafeNumber.int((seconds / 3_600).rounded())) hr"
         } else {
-            amount = "\(Int((seconds / 86_400).rounded())) days"
+            amount = "\(SafeNumber.int((seconds / 86_400).rounded())) days"
         }
         return "\(amount) before it resets"
     }
@@ -289,7 +289,7 @@ struct UsageProjection: Equatable {
     var basisDescription: String {
         switch basis {
         case .recentTrend(let minutes):
-            let span = minutes >= 120 ? "\(Int((minutes / 60).rounded())) hr" : "\(Int(minutes)) min"
+            let span = minutes >= 120 ? "\(SafeNumber.int((minutes / 60).rounded())) hr" : "\(SafeNumber.int(minutes)) min"
             return "Projection from the last \(span)"
         case .windowAverage: return "Projection from the average since the window started"
         }

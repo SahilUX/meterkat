@@ -111,7 +111,7 @@ enum NotificationManager {
             for window in provider.windows {
                 let percent = window.effectivePercent(at: now)
                 guard percent >= threshold else { continue }
-                let epoch = Int(window.resetsAt?.timeIntervalSince1970 ?? 0)
+                let epoch = SafeNumber.int(window.resetsAt?.timeIntervalSince1970 ?? 0)
 
                 if !alreadyFired(fired, provider: provider.alertID, window: window.id, threshold: threshold, epoch: epoch) {
                     let content = UNMutableNotificationContent()

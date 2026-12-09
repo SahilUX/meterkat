@@ -175,7 +175,7 @@ enum WidgetText {
 
     /// "Cached · 12 min ago": how old a cached reading is.
     static func cacheAge(since date: Date, now: Date) -> String {
-        let seconds = max(0, Int(now.timeIntervalSince(date)))
+        let seconds = max(0, SafeNumber.seconds(now.timeIntervalSince(date)))
         let minutes = seconds / 60
         if minutes < 1 { return "Cached · just now" }
         if minutes < 60 { return "Cached · \(minutes) min ago" }

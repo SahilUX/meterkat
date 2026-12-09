@@ -123,6 +123,68 @@ final class AbsurdValueTests: XCTestCase {
         XCTAssertEqual(left(.nan), "100 percent remaining")
     }
 
+    // MARK: - Cache age, projection text, whole numbers
+
+    func testSafeNumberIntWithAbsurdValues() {
+        XCTAssertEqual(SafeNumber.int(1e300), 1_000_000_000_000_000)
+        XCTAssertEqual(SafeNumber.int(.infinity), 1_000_000_000_000_000)
+        XCTAssertEqual(SafeNumber.int(-1e300), -1_000_000_000_000_000)
+        XCTAssertEqual(SafeNumber.int(-.infinity), -1_000_000_000_000_000)
+        XCTAssertEqual(SafeNumber.int(.nan), 0)
+        XCTAssertEqual(SafeNumber.limited(1e300), SafeNumber.maxSeconds)
+        XCTAssertEqual(SafeNumber.limited(-.infinity), -SafeNumber.maxSeconds)
+        XCTAssertEqual(SafeNumber.limited(.nan), 0)
+    }
+
+    func testCacheAgeWithAbsurdDates() {
+        XCTAssertEqual(WidgetText.cacheAge(since: hugePast, now: now), "Cached · 3650 d ago")
+        XCTAssertEqual(WidgetText.cacheAge(since: endlessPast, now: now), "Cached · 3650 d ago")
+        XCTAssertEqual(WidgetText.cacheAge(since: hugeFuture, now: now), "Cached · just now")
+        XCTAssertEqual(WidgetText.cacheAge(since: endlessFuture, now: now), "Cached · just now")
+        XCTAssertEqual(WidgetText.cacheAge(since: notADate, now: now), "Cached · just now")
+    }
+
+    private func projection(runsOutAt: Date, resetsAt: Date) -> UsageProjection {
+        UsageProjection(current: 40, now: now, resetsAt: resetsAt, ratePerHour: 5, projectedAtReset: 120,
+                        runsOutAt: runsOutAt, basis: .windowAverage)
+    }
+
+    func testLeadBeforeResetWithAbsurdDates() {
+        func lead(runsOutAt: Date, resetsAt: Date) -> String? {
+            projection(runsOutAt: runsOutAt, resetsAt: resetsAt).leadBeforeResetText
+        }
+        XCTAssertEqual(lead(runsOutAt: now, resetsAt: hugeFuture), "3650 days before it resets")
+        XCTAssertEqual(lead(runsOutAt: now, resetsAt: endlessFuture), "3650 days before it resets")
+        XCTAssertEqual(lead(runsOutAt: hugePast, resetsAt: now), "3650 days before it resets")
+        XCTAssertEqual(lead(runsOutAt: endlessPast, resetsAt: endlessFuture), "3650 days before it resets")
+        XCTAssertEqual(lead(runsOutAt: hugeFuture, resetsAt: now), "1 min before it resets")
+        XCTAssertEqual(lead(runsOutAt: now, resetsAt: notADate), "1 min before it resets")
+        XCTAssertEqual(lead(runsOutAt: notADate, resetsAt: now), "1 min before it resets")
+        // The banner and the sheet's outlook build on it, and a far run-out date reaches them too.
+        XCTAssertNotNil(projection(runsOutAt: now, resetsAt: hugeFuture).detailOutlook(windowSeconds: nil))
+    }
+
+    func testBudgetPointsTextWithAbsurdValues() {
+        func text(_ points: Double) -> String { UsageProjection.Budget(points: points, unit: .day).pointsText }
+        XCTAssertEqual(text(1e300), "1000000000000000")
+        XCTAssertEqual(text(.infinity), "1000000000000000")
+        XCTAssertEqual(text(-1e300), "-1000000000000000")
+        XCTAssertEqual(text(-.infinity), "-1000000000000000")
+        XCTAssertEqual(UsageProjection.Budget(points: .infinity, unit: .hour).statText, "1000000000000000 pts / hr")
+    }
+
+    func testBasisDescriptionWithAbsurdTrendMinutes() {
+        func text(_ minutes: Double) -> String {
+            UsageProjection(current: 40, now: now, resetsAt: in_(3600), ratePerHour: 5, projectedAtReset: 60,
+                            runsOutAt: nil, basis: .recentTrend(minutes: minutes)).basisDescription
+        }
+        XCTAssertEqual(text(1e300), "Projection from the last 1000000000000000 hr")
+        XCTAssertEqual(text(.infinity), "Projection from the last 1000000000000000 hr")
+        XCTAssertEqual(text(-1e300), "Projection from the last -1000000000000000 min")
+        XCTAssertEqual(text(-.infinity), "Projection from the last -1000000000000000 min")
+        XCTAssertEqual(text(.nan), "Projection from the last 0 min")
+    }
+
     // MARK: - Normal values
 
     func testNormalValuesAreUnchanged() {
@@ -146,5 +208,42 @@ final class AbsurdValueTests: XCTestCase {
         let years = in_(9 * 365 * 86_400)
         XCTAssertEqual(WatchText.countdown(to: years, from: now), "3285d 0h")
         XCTAssertEqual(UsageFormat.countdown(to: years, from: now), "3285d 0h")
+
+        XCTAssertEqual(SafeNumber.int(42.9), 42)
+        XCTAssertEqual(SafeNumber.int(-42.9), -42)
+        XCTAssertEqual(SafeNumber.int(0), 0)
+        XCTAssertEqual(SafeNumber.limited(86_400.5), 86_400.5)
+
+        XCTAssertEqual(WidgetText.cacheAge(since: in_(-30), now: now), "Cached · just now")
+        XCTAssertEqual(WidgetText.cacheAge(since: in_(-12 * 60 - 20), now: now), "Cached · 12 min ago")
+        XCTAssertEqual(WidgetText.cacheAge(since: in_(-5 * 3600), now: now), "Cached · 5 hr ago")
+        XCTAssertEqual(WidgetText.cacheAge(since: in_(-3 * 86_400), now: now), "Cached · 3 d ago")
+        XCTAssertEqual(WidgetText.cacheAge(since: in_(60), now: now), "Cached · just now")
+
+        func lead(_ seconds: TimeInterval) -> String? {
+            projection(runsOutAt: now, resetsAt: in_(seconds)).leadBeforeResetText
+        }
+        XCTAssertEqual(lead(10), "1 min before it resets")
+        XCTAssertEqual(lead(40 * 60), "40 min before it resets")
+        XCTAssertEqual(lead(27 * 3600), "27 hr before it resets")
+        XCTAssertEqual(lead(2 * 86_400), "2 days before it resets")
+
+        func points(_ value: Double) -> String { UsageProjection.Budget(points: value, unit: .day).pointsText }
+        XCTAssertEqual(points(10.4), "10")
+        XCTAssertEqual(points(11.5), "12")
+        XCTAssertEqual(points(360_000), "360000")
+        XCTAssertEqual(points(4.84), "4.8")
+        XCTAssertEqual(points(5), "5")
+        XCTAssertEqual(points(0.52), "0.5")
+        XCTAssertEqual(points(0.01), "<0.1")
+
+        func basis(_ minutes: Double) -> String {
+            UsageProjection(current: 40, now: now, resetsAt: in_(3600), ratePerHour: 5, projectedAtReset: 60,
+                            runsOutAt: nil, basis: .recentTrend(minutes: minutes)).basisDescription
+        }
+        XCTAssertEqual(basis(15), "Projection from the last 15 min")
+        XCTAssertEqual(basis(119.9), "Projection from the last 119 min")
+        XCTAssertEqual(basis(120), "Projection from the last 2 hr")
+        XCTAssertEqual(basis(504), "Projection from the last 8 hr")
     }
 }

@@ -34,7 +34,7 @@ enum WidgetBridge {
 
     private static func signature(_ snapshot: UsageSnapshot?) -> [String] {
         (snapshot?.providers ?? []).map { provider in
-            let windows = provider.windows.map { "\($0.id)=\(Int($0.percent.rounded()))@\($0.resetsAt?.timeIntervalSince1970 ?? 0)" }
+            let windows = provider.windows.map { "\($0.id)=\(SafeNumber.int($0.percent.rounded()))@\($0.resetsAt?.timeIntervalSince1970 ?? 0)" }
             return "\(provider.id):\(provider.status):\(windows.joined(separator: ","))"
         }
     }
