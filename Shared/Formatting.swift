@@ -1,8 +1,30 @@
 import SwiftUI
 
+/// Readings and dates come from another device, and `Int(_:)` traps on NaN, infinity
+/// and anything out of its range. These hold a number to a safe range first (NaN
+/// reads as 0). The limits are far past any real value, so only a bad one is cut off.
+enum SafeNumber {
+    /// Ten years of 365 days.
+    static let maxSeconds: Double = 10 * 365 * 86_400
+
+    /// A time interval as whole seconds, within ±`maxSeconds`.
+    static func seconds(_ interval: TimeInterval) -> Int {
+        Int(clamp(interval, to: maxSeconds))
+    }
+
+    /// A percentage within the limit the Watch payload uses, either side of zero.
+    static func percent(_ value: Double) -> Double {
+        clamp(value, to: WatchWindow.maxShownPercent)
+    }
+
+    private static func clamp(_ value: Double, to limit: Double) -> Double {
+        value.isNaN ? 0 : min(max(value, -limit), limit)
+    }
+}
+
 enum UsageFormat {
     static func percent(_ value: Double) -> String {
-        "\(Int(value.rounded()))%"
+        "\(Int(SafeNumber.percent(value).rounded()))%"
     }
 
     /// "Resets in 2h 14m", "Resets in 3d 4h", "Reset" or "No reset time".
@@ -24,7 +46,7 @@ enum UsageFormat {
 
     /// "4 hr 43 min", "5 days 22 hr", "12 min".
     static func longCountdown(to date: Date, from now: Date = .now) -> String {
-        let seconds = max(0, Int(date.timeIntervalSince(now)))
+        let seconds = max(0, SafeNumber.seconds(date.timeIntervalSince(now)))
         let days = seconds / 86_400
         let hours = (seconds % 86_400) / 3_600
         let minutes = (seconds % 3_600) / 60
@@ -34,7 +56,7 @@ enum UsageFormat {
     }
 
     static func countdown(to date: Date, from now: Date = .now) -> String {
-        let seconds = max(0, Int(date.timeIntervalSince(now)))
+        let seconds = max(0, SafeNumber.seconds(date.timeIntervalSince(now)))
         let days = seconds / 86_400
         let hours = (seconds % 86_400) / 3_600
         let minutes = (seconds % 3_600) / 60

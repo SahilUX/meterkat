@@ -1,8 +1,8 @@
 import Foundation
 
 // The words on the Watch app's screens, as plain functions so SharedTests can
-// pin them. Foundation only: the Watch app compiles this file without the
-// rest of Shared, so it can't use `UsageFormat` or `WidgetText`.
+// pin them. The Watch app compiles only part of Shared, so this file can't use
+// `WidgetText`.
 
 enum WatchText {
     /// "Open Meterkat on iPhone": the empty state, and the status when nothing has synced.
@@ -17,7 +17,7 @@ enum WatchText {
     static func status(updatedAt: Date, isSample: Bool, now: Date) -> String {
         if isSample { return sampleData }
         let age = max(0, now.timeIntervalSince(updatedAt))
-        let minutes = Int(age) / 60
+        let minutes = SafeNumber.seconds(age) / 60
         if minutes < 1 { return "Synced just now" }
         if minutes < 60 { return "Synced \(minutes) min ago" }
         let hours = minutes / 60
@@ -38,7 +38,7 @@ enum WatchText {
 
     /// "2h 14m", "3d 4h", "12m".
     static func countdown(to date: Date, from now: Date) -> String {
-        let seconds = max(0, Int(date.timeIntervalSince(now)))
+        let seconds = max(0, SafeNumber.seconds(date.timeIntervalSince(now)))
         let days = seconds / 86_400
         let hours = (seconds % 86_400) / 3_600
         let minutes = (seconds % 3_600) / 60
@@ -96,7 +96,7 @@ enum WatchText {
 
     /// "3 days", "2 hours 14 minutes", "12 minutes".
     static func spokenDuration(_ seconds: TimeInterval) -> String {
-        let total = max(0, Int(seconds))
+        let total = max(0, SafeNumber.seconds(seconds))
         let days = total / 86_400
         let hours = (total % 86_400) / 3_600
         let minutes = (total % 3_600) / 60
