@@ -115,7 +115,7 @@ private struct MachineRow: View {
     private func providerSummary(_ status: MachinesModel.Status) -> String? {
         let parts = status.providers.filter(\.isOK).compactMap { provider -> String? in
             guard let window = WidgetText.headline(of: provider) else { return nil }
-            return "\(provider.name) \(Int(window.effectivePercent().rounded()))%"
+            return "\(provider.name) \(SafeNumber.int(window.effectivePercent().rounded()))%"
         }
         return parts.isEmpty ? nil : parts.prefix(4).joined(separator: " · ")
     }
@@ -267,7 +267,7 @@ private struct MachineDetail: View {
 
     private func providerText(_ provider: ProviderUsage) -> String {
         guard provider.isOK else { return provider.status.replacingOccurrences(of: "_", with: " ") }
-        let windows = provider.windows.prefix(3).map { "\($0.label) \(Int($0.effectivePercent().rounded()))%" }
+        let windows = provider.windows.prefix(3).map { "\($0.label) \(SafeNumber.int($0.effectivePercent().rounded()))%" }
         return windows.joined(separator: " · ")
     }
 }

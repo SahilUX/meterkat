@@ -7,9 +7,25 @@ enum SafeNumber {
     /// Ten years of 365 days.
     static let maxSeconds: Double = 10 * 365 * 86_400
 
+    /// A whole number never goes past this either side of zero. It is far below
+    /// `Int.max` and a `Double` holds it exactly.
+    static let maxWhole: Double = 1e15
+
     /// A time interval as whole seconds, within ±`maxSeconds`.
     static func seconds(_ interval: TimeInterval) -> Int {
-        Int(clamp(interval, to: maxSeconds))
+        Int(limited(interval))
+    }
+
+    /// A time interval kept to ±`maxSeconds` and still fractional, for code that
+    /// compares or divides it before it makes a whole number.
+    static func limited(_ interval: TimeInterval) -> TimeInterval {
+        clamp(interval, to: maxSeconds)
+    }
+
+    /// `Int(value)` for any `Double`: cut off at ±`maxWhole`, NaN reads as 0.
+    /// A value in range converts exactly as `Int(value)` does.
+    static func int(_ value: Double) -> Int {
+        Int(clamp(value, to: maxWhole))
     }
 
     /// A percentage within the limit the Watch payload uses, either side of zero.

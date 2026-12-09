@@ -478,7 +478,7 @@ private struct UsageChartDescriptor: AXChartDescriptorRepresentable {
             range: yDomain,
             gridlinePositions: [0, 100]
         ) { value in
-            "\(Int(value.rounded())) percent"
+            "\(SafeNumber.int(value.rounded())) percent"
         }
         let data = series.filter { !$0.points.isEmpty }.map { item in
             AXDataSeriesDescriptor(name: item.name, isContinuous: true,

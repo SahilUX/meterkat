@@ -75,8 +75,8 @@ struct PaceBar: View {
         }
         .frame(height: lineHeight)
         .accessibilityElement()
-        .accessibilityLabel("\(Int(fill.rounded())) percent" + (projectedFill == nil ? "" : ", projected to run out early"))
-        .accessibilityValue(marker.map { "Time marker at \(Int(($0 * 100).rounded())) percent" } ?? "")
+        .accessibilityLabel("\(SafeNumber.int(fill.rounded())) percent" + (projectedFill == nil ? "" : ", projected to run out early"))
+        .accessibilityValue(marker.map { "Time marker at \(SafeNumber.int(($0 * 100).rounded())) percent" } ?? "")
     }
 
     private struct ProjectedSpan {
