@@ -262,7 +262,7 @@ final class VisualProofs: XCTestCase {
 
     /// About as the watch draws it: no tip row, the drawn gauge tile.
     private var proofAbout: AboutView {
-        AboutView(showsTip: false, versionText: "Version 2.7.0 (build 12)", usesBundleIcon: false)
+        AboutView(versionText: "Version 2.7.0 (build 12)", usesBundleIcon: false)
     }
 
     private var watchUsage: WatchUsage { WatchUsage(snapshot: snapshot, now: now) }

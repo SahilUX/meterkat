@@ -186,18 +186,23 @@ enum SetupPreview {
 /// writes the popover as it would look now, then exits. `--demo` uses made-up
 /// numbers instead of this Mac's companion; `--expand` opens one window's detail.
 ///
-/// `--render-window <path.png> [--section usage|machines|settings] [--costs <provider>] [--height <n>]`
+/// `--render-window <path.png> [--section usage|machines|settings] [--costs <provider>] [--height <n>]
+/// [--machine local|<name>] [--device <name>] [--sheet add-machine|rename-machine]`
 /// does the same for the main window, sidebar and header included (only the
 /// traffic lights are missing). With `--height` (e.g. 760) it draws the
 /// window at that size, as it opens, instead of the whole page. With
 /// `--expand` it draws that window's detail sheet, and with `--costs` the
 /// provider's API costs and tokens sheet, instead of the window. `--graph`
-/// is accepted and ignored: every window is a graph now.
+/// is accepted and ignored: every window is a graph now. On the Machines
+/// section, `--machine` opens a machine's page and `--device` one of its
+/// devices; `--sheet` draws the Add a machine or Rename sheet instead of the
+/// window. With `--demo` the Machines section shows three made-up machines.
 enum PanelPreview {
     @MainActor
     static func run(path: String, scale: CGFloat, dark: Bool, demo: Bool, expand: String?,
                     window: Bool = false, section: String? = nil, costs: String? = nil,
-                    height: CGFloat? = nil) -> Never {
+                    height: CGFloat? = nil, machine: String? = nil, device: String? = nil,
+                    sheet: String? = nil) -> Never {
         if let section {
             OffscreenRender.setForThisRun(Prefs.mainSection, to: section)
         }
@@ -206,8 +211,14 @@ enum PanelPreview {
             let model = await OffscreenRender.model(demo: demo, now: now)
             let selection = expand.flatMap { selection(for: $0, in: model) }
             let mode = BarMode(rawValue: UserDefaults.standard.string(forKey: Prefs.barMode) ?? "") ?? .used
+            let machines = demo ? MachinesModel.demo(providers: model.providers, now: now) : MachinesModel()
+            // A machine or device route needs their statuses; the other renders don't.
+            if !demo, machine != nil { await machines.refreshAll() }
+            let route = MachinesPreview.route(machine: machine, device: device, in: machines)
             let png: Data?
-            if window, let selection {
+            if window, let sheet {
+                png = await sheetPNG(sheet, route: route, machines: machines, dark: dark, scale: scale)
+            } else if window, let selection {
                 png = await OffscreenRender.png(
                     WindowDetailView(selection: selection, mode: mode, snapshotDate: now, scrolls: false) {}
                         .brandContext(.macWindow).environmentObject(model),
@@ -221,7 +232,8 @@ enum PanelPreview {
                 // At a fixed height the page runs off the bottom, as it would
                 // under the window's scroll view.
                 png = await OffscreenRender.png(
-                    DashboardView(snapshotDate: now).environmentObject(model).environmentObject(MachinesModel())
+                    DashboardView(snapshotDate: now, machinesRoute: route)
+                        .environmentObject(model).environmentObject(machines)
                         .environmentObject(UpdateController(preview: UpdateFlow()))
                         .frame(height: height, alignment: .top)
                         .clipped(),
@@ -243,6 +255,33 @@ enum PanelPreview {
         exit(0)
     }
 
+    /// The Add a machine sheet, or the Rename sheet for the `--machine` page.
+    @MainActor
+    private static func sheetPNG(_ sheet: String, route: MachinesRoute, machines: MachinesModel,
+                                 dark: Bool, scale: CGFloat) async -> Data? {
+        switch sheet {
+        case "add-machine":
+            return await OffscreenRender.png(AddMachineSheet().environmentObject(machines)
+                                                .brandContext(.macWindow).macBrandChrome(),
+                                             width: 440, dark: dark, scale: scale)
+        case "rename-machine":
+            let id: String? = switch route {
+            case .machine(let id), .device(let id, _): id
+            case .list: machines.machines.first?.id.uuidString
+            }
+            guard let machine = id.flatMap(machines.machine(for:)) else {
+                FileHandle.standardError.write(Data("Rename needs a machine other than this Mac (--machine <name>)\n".utf8))
+                exit(1)
+            }
+            return await OffscreenRender.png(RenameMachineSheet(machine: machine).environmentObject(machines)
+                                                .brandContext(.macWindow).macBrandChrome(),
+                                             width: 400, dark: dark, scale: scale)
+        default:
+            FileHandle.standardError.write(Data("Unknown sheet \(sheet): use add-machine or rename-machine\n".utf8))
+            exit(2)
+        }
+    }
+
     /// "claude/weekly" to the first Claude account's weekly window.
     @MainActor
     private static func selection(for expand: String, in model: CompanionModel) -> WindowSelection? {
@@ -255,7 +294,9 @@ enum PanelPreview {
 /// `--render-settings <path.png> [--tab connection|providers|appearance|platform|help] [--provider <id>]
 /// [--size min|default|wide|<w>x<h>] [--demo] [--dark]`: writes the main window on its Settings
 /// page (Settings has no window of its own), sidebar and header included, at the window's minimum
-/// size (820×520), its default (1100×760, the default) or wide (1600×1000), then exits.
+/// size (820×520), its default (1100×760, the default) or wide (1600×1000), then exits. With
+/// `--demo`, Providers lists made-up detection results (`DemoProviders`) instead of running the
+/// companion's detection; `--provider openrouter` then shows a page with a saved key.
 enum SettingsPreview {
     @MainActor
     static func run(path: String, tab: String?, provider: String? = nil, size: String?, scale: CGFloat, dark: Bool, demo: Bool) -> Never {
@@ -272,12 +313,13 @@ enum SettingsPreview {
             frame = parts.count == 2 ? CGSize(width: parts[0], height: parts[1]) : CGSize(width: 1100, height: 760)
         default: frame = CGSize(width: 1100, height: 760)
         }
+        if demo { ProviderSetupModel.renderProviders = DemoProviders.detected }
         Task { @MainActor in
             let now = Date.now
             let model = await OffscreenRender.model(demo: demo, now: now)
             let view = DashboardView(snapshotDate: now)
                 .environmentObject(model)
-                .environmentObject(MachinesModel())
+                .environmentObject(demo ? MachinesModel.demo(providers: model.providers, now: now) : MachinesModel())
                 .environmentObject(UpdateController(preview: UpdateFlow()))
             let png = await OffscreenRender.png(view, width: frame.width, height: frame.height, dark: dark,
                                                 scale: scale, settle: .seconds(3))
@@ -305,19 +347,26 @@ enum AboutPreview {
     }
 }
 
-/// `--render-machines <path.png> [--machine local|<name>] [--scale <n>] [--dark]`: writes the
-/// Settings > Machines page (the list, or one machine's Devices tab) as it looks now, then exits.
-/// It draws the real view in an offscreen window, so it works while the screen is locked. With
-/// `$METERKAT_OWNER_LINK` set it first adds that machine, as the Add machine sheet would, and with
-/// `$METERKAT_REVOKE_DEVICE` (a device name) it revokes that device on `--machine` first, through the
-/// same call as the Revoke button. Both exist so the page can be exercised without clicking.
+/// `--render-machines <path.png> [--machine local|<name>] [--device <name>] [--demo] [--height <n>]
+/// [--scale <n>] [--dark]`: writes the main window on its Machines section (the list, one machine's
+/// page, or one of its devices) 1100 wide and 760 high (the window's default) or `--height` high, so a
+/// tall page's bottom (Remove) shows, sidebar and header included, then exits. It draws the
+/// real view in an offscreen window, so it works while the screen is locked. `--demo` uses three
+/// made-up machines (`MachinesModel.demo`); otherwise it reads this Mac's saved machines. Without
+/// `--demo`, with `$METERKAT_OWNER_LINK` set it first adds that machine, as the Add a machine sheet
+/// would, and with `$METERKAT_REVOKE_DEVICE` (a device name) it revokes that device on `--machine`
+/// first, through the same call as the device page's Revoke. Both exist so the pages can be
+/// exercised without clicking.
 enum MachinesPreview {
     @MainActor
-    static func run(path: String, machine: String?, scale: CGFloat, dark: Bool) -> Never {
-        NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    static func run(path: String, machine: String?, device: String? = nil, scale: CGFloat, dark: Bool,
+                    demo: Bool = false, height: CGFloat = 760) -> Never {
+        OffscreenRender.setForThisRun(Prefs.mainSection, to: MainSection.machines.rawValue)
         Task { @MainActor in
-            let machines = MachinesModel()
-            if let link = ProcessInfo.processInfo.environment["METERKAT_OWNER_LINK"], !link.isEmpty {
+            let now = Date.now
+            let model = await OffscreenRender.model(demo: demo, now: now)
+            let machines = demo ? MachinesModel.demo(providers: model.providers, now: now) : MachinesModel()
+            if !demo, let link = ProcessInfo.processInfo.environment["METERKAT_OWNER_LINK"], !link.isEmpty {
                 do {
                     try await machines.add(link: link)
                 } catch {
@@ -326,58 +375,112 @@ enum MachinesPreview {
                 }
             }
             await machines.refreshAll()
-            var selected: String?
-            if let machine {
-                selected = machine == "local" ? MachinesModel.localID
-                    : machines.machines.first { $0.name.lowercased() == machine.lowercased() }?.id.uuidString
-                if selected == nil {
-                    FileHandle.standardError.write(Data("No machine named \(machine)\n".utf8))
-                    exit(1)
-                }
-            }
-            if let name = ProcessInfo.processInfo.environment["METERKAT_REVOKE_DEVICE"], !name.isEmpty {
-                guard let selected,
-                      let device = machines.status(for: selected).devices?.devices.first(where: { $0.name == name })
+            var route = route(machine: machine, device: device, in: machines)
+            if !demo, let name = ProcessInfo.processInfo.environment["METERKAT_REVOKE_DEVICE"], !name.isEmpty {
+                guard case .machine(let selected) = route,
+                      let entry = machines.status(for: selected).devices?.devices.first(where: { $0.name == name })
                 else {
                     FileHandle.standardError.write(Data("No device named \(name) on that machine\n".utf8))
                     exit(1)
                 }
                 do {
-                    try await machines.revoke(device, on: selected)
-                    FileHandle.standardError.write(Data("Revoked \(device.name) (\(device.id))\n".utf8))
+                    try await machines.revoke(entry, on: selected)
+                    FileHandle.standardError.write(Data("Revoked \(entry.name) (\(entry.id))\n".utf8))
                 } catch {
                     FileHandle.standardError.write(Data("Revoke failed: \(error.localizedDescription)\n".utf8))
                     exit(1)
                 }
+                route = .machine(selected)
             }
-            let size = NSSize(width: 540, height: 560)
-            let hosting = NSHostingView(rootView: MachinesSettings(selected: selected)
-                .environmentObject(machines).frame(width: size.width, height: size.height))
-            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled],
-                                  backing: .buffered, defer: false)
-            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-            window.contentView = hosting
-            window.orderBack(nil)
-            try? await Task.sleep(for: .seconds(2))  // the list and statuses lay out asynchronously
-            hosting.layoutSubtreeIfNeeded()
-            let pixels = NSSize(width: size.width * scale, height: size.height * scale)
-            guard let rep = NSBitmapImageRep(
-                    bitmapDataPlanes: nil, pixelsWide: Int(pixels.width), pixelsHigh: Int(pixels.height),
-                    bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                    colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { exit(1) }
-            rep.size = size
-            hosting.cacheDisplay(in: hosting.bounds, to: rep)
-            guard let png = rep.representation(using: .png, properties: [:]),
-                  (try? png.write(to: URL(fileURLWithPath: path))) != nil else {
-                FileHandle.standardError.write(Data("Couldn't render the machines page\n".utf8))
-                exit(1)
-            }
-            print(path)
-            exit(0)
+            let view = DashboardView(snapshotDate: now, machinesRoute: route)
+                .environmentObject(model)
+                .environmentObject(machines)
+                .environmentObject(UpdateController(preview: UpdateFlow()))
+            let png = await OffscreenRender.png(view, width: 1100, height: height, dark: dark, scale: scale,
+                                                settle: .seconds(2))
+            OffscreenRender.finish(png, path: path, what: "the machines page")
         }
         RunLoop.main.run()
         exit(0)
     }
+
+    /// The Machines page for `--machine` and `--device`; exits when there's no such machine or device.
+    @MainActor
+    static func route(machine: String?, device: String?, in machines: MachinesModel) -> MachinesRoute {
+        guard let machine else { return .list }
+        let id = machine == "local" ? MachinesModel.localID
+            : machines.machines.first { $0.name.lowercased() == machine.lowercased() }?.id.uuidString
+        guard let id else {
+            FileHandle.standardError.write(Data("No machine named \(machine)\n".utf8))
+            exit(1)
+        }
+        guard let device else { return .machine(id) }
+        guard let entry = machines.status(for: id).devices?.devices.first(where: { $0.name.lowercased() == device.lowercased() })
+        else {
+            FileHandle.standardError.write(Data("No device named \(device) on \(machine)\n".utf8))
+            exit(1)
+        }
+        return .device(machine: id, device: entry.id)
+    }
+}
+
+extension MachinesModel {
+    /// Three made-up machines for the renders: this Mac with an iPhone and an iPad paired,
+    /// an online headless server where this Mac is an owner, and an unreachable Mac mini.
+    /// Documentation addresses only (192.0.2.x, example.ts.net).
+    static func demo(providers: [ProviderUsage], now: Date) -> MachinesModel {
+        func ago(_ seconds: TimeInterval) -> Date { now.addingTimeInterval(-seconds) }
+        let server = Machine(id: UUID(uuidString: "6F1C2A0E-0000-4000-8000-000000000001")!, name: "studio-server",
+                             localURL: "http://192.0.2.20:8765", remoteURL: "https://studio-server.example.ts.net",
+                             deviceID: "dev-this-mac", addedAt: ago(40 * 86_400))
+        let mini = Machine(id: UUID(uuidString: "6F1C2A0E-0000-4000-8000-000000000002")!, name: "Office Mac mini",
+                           localURL: "http://192.0.2.31:8765", remoteURL: nil, deviceID: "dev-this-mac-2",
+                           addedAt: ago(12 * 86_400))
+        let local = Status(
+            link: .online,
+            me: MachineMe(role: "owner", kind: "local", deviceId: nil, name: nil, host: "MacBook Pro",
+                          companionVersion: "2.5.23", platform: "macos", headless: false),
+            devices: DeviceList(host: "MacBook Pro", companionVersion: "2.5.23", devices: [
+                DeviceEntry(id: "dev-iphone", name: "iPhone 17", role: "viewer", createdAt: ago(20 * 86_400),
+                            lastUsedAt: ago(180), hint: nil, current: false),
+                DeviceEntry(id: "dev-ipad", name: "iPad Air", role: "viewer", createdAt: ago(9 * 86_400),
+                            lastUsedAt: ago(2 * 86_400), hint: nil, current: false),
+            ], sharedToken: SharedTokenEntry(label: "Shared token", lastUsedAt: ago(60), current: true), you: nil),
+            providers: providers, version: "2.5.23", host: "MacBook Pro", checkedAt: now)
+        let online = Status(
+            link: .online,
+            me: MachineMe(role: "owner", kind: "device", deviceId: "dev-this-mac", name: "MacBook Pro",
+                          host: "studio-server", companionVersion: "2.5.23", platform: "linux", headless: true),
+            devices: DeviceList(host: "studio-server", companionVersion: "2.5.23", devices: [
+                DeviceEntry(id: "dev-this-mac", name: "MacBook Pro", role: "owner", createdAt: ago(40 * 86_400),
+                            lastUsedAt: ago(30), hint: nil, current: true),
+                DeviceEntry(id: "dev-pixel", name: "Pixel 9", role: "viewer", createdAt: ago(15 * 86_400),
+                            lastUsedAt: ago(3_600), hint: nil, current: false),
+                DeviceEntry(id: "dev-ha", name: "Home Assistant", role: "viewer", createdAt: ago(5 * 86_400),
+                            lastUsedAt: ago(300), hint: nil, current: false),
+            ], sharedToken: nil, you: nil),
+            providers: Array(providers.prefix(2)), version: "2.5.23", host: "studio-server", checkedAt: now)
+        return MachinesModel(demo: [server, mini], statuses: [
+            localID: local,
+            server.id.uuidString: online,
+            mini.id.uuidString: Status(link: .offline, checkedAt: now),
+        ])
+    }
+}
+
+/// Made-up detection results for `--render-settings --demo`.
+enum DemoProviders {
+    static let detected: [DetectedProvider] = [
+        DetectedProvider(id: "claude", name: "Claude", found: true, source: "macOS Keychain", hint: nil,
+                         enabled: true, takesKey: false, savedKey: false),
+        DetectedProvider(id: "codex", name: "ChatGPT Codex", found: true, source: "~/.codex/auth.json", hint: nil,
+                         enabled: true, takesKey: false, savedKey: false),
+        DetectedProvider(id: "openrouter", name: "OpenRouter", found: false, source: nil, hint: nil,
+                         enabled: true, takesKey: true, savedKey: true),
+        DetectedProvider(id: "deepseek", name: "DeepSeek", found: false, source: nil,
+                         hint: "Save an API key from platform.deepseek.com. It is only used to read your balance.",
+                         enabled: false, takesKey: true, savedKey: false),
+    ]
 }
 
 /// `--render-graphs <path.png> [--dark] [--scale <n>]`: writes a sheet of the

@@ -399,8 +399,7 @@ struct WindowDetailView: View {
                 content.reportHeight(DetailHeightKey.self)
                 Spacer(minLength: 0)
             }
-            Button("Done", action: onDone)
-                .buttonStyle(PrimaryButtonStyle())
+            doneButton
                 .keyboardShortcut(.defaultAction)
                 .padding(margin)
                 .reportHeight(DetailHeightKey.self)
@@ -416,6 +415,19 @@ struct WindowDetailView: View {
     }
 
     private var margin: CGFloat { context == .macPopover ? 16 : 24 }
+
+    /// Full width in the narrow popover; bottom-trailing in the window's sheet, as on the Mac.
+    @ViewBuilder
+    private var doneButton: some View {
+        if context == .macPopover {
+            Button("Done", action: onDone).buttonStyle(PrimaryButtonStyle())
+        } else {
+            HStack {
+                Spacer()
+                Button("Done", action: onDone).buttonStyle(InkButtonStyle())
+            }
+        }
+    }
 
     @ViewBuilder
     private var content: some View {

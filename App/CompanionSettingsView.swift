@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// Paired clients, one row each, with "Pair a client" pinned at the bottom.
-/// The client page holds the details: system, version, owner access, routes.
+/// Paired clients, one roomy row each: name, status, one line. "Pair a client" is the
+/// plus at the top right. Every action lives on the client's own page.
 struct ClientsView: View {
     @EnvironmentObject private var store: UsageStore
     /// Pushes the pairing page; the path lives in `SettingsView`.
@@ -10,46 +10,50 @@ struct ClientsView: View {
 
     var body: some View {
         List {
+            PageHeader("Clients", subtitle: store.clients.isEmpty ? nil : "Computers running the companion")
             if store.clients.isEmpty {
                 BrandSection {
-                    Text("No clients yet. Pair a computer running the companion.")
-                        .brandFont(.body)
-                        .foregroundStyle(Brand.ink)
-                        .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("No clients yet")
+                            .brandFont(.label)
+                            .foregroundStyle(Brand.ink)
+                        MetaText("Pair a computer running the companion with the plus at the top.")
+                    }
+                    .padding(.vertical, 8)
                 }
             } else {
                 BrandSection(footer: "The default client supplies a provider when more than one client reports the same account. Another client takes over if it is unavailable. Accounts with different names appear separately.") {
                     ForEach(Array(store.clients.enumerated()), id: \.element.id) { index, client in
                         NavigationLink(value: SettingsPage.client(client.id)) {
-                            clientRow(client, isDefault: index == 0)
-                        }
-                        .swipeActions(edge: .leading) {
-                            if index != 0 {
-                                Button("Make default", systemImage: "star") { store.makeDefault(client.id) }
-                                    .tint(Brand.ink)
-                            }
-                        }
-                        .swipeActions(edge: .trailing) {
-                            Button("Remove", systemImage: "trash", role: .destructive) { store.removeClient(client.id) }
+                            ClientRow(client: client, isDefault: index == 0,
+                                      error: store.clientErrors[client.id])
                         }
                     }
                 }
             }
         }
         .brandList()
-        .brandNavigationTitle("Clients")
-        .pinnedPrimaryAction("Pair a client", action: onPair)
+        .brandHeaderPage("Clients")
+        .toolbar {
+            PhoneAddToolbar(accessibilityLabel: "Pair a client", action: onPair)
+        }
         .task { await store.refreshMachineInfo() }
         .refreshable {
             await store.refresh()
             await store.refreshMachineInfo()
         }
     }
+}
 
-    /// Name and "Default" over one meta line: "Reachable · Updated 3 min ago".
-    private func clientRow(_ client: PairedClient, isDefault: Bool) -> some View {
-        let reachability = Reachability(client: client, error: store.clientErrors[client.id])
-        return VStack(alignment: .leading, spacing: 4) {
+/// One client in the list: name and "Default" over one meta line, "Reachable · Updated 3 min ago".
+private struct ClientRow: View {
+    let client: PairedClient
+    let isDefault: Bool
+    let error: String?
+
+    var body: some View {
+        let reachability = Reachability(client: client, error: error)
+        VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline) {
                 Text(client.name)
                     .brandFont(.label)
@@ -61,23 +65,253 @@ struct ClientsView: View {
                         .foregroundStyle(Brand.inkSecondary)
                 }
             }
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                reachability.mark
-                TimelineView(.periodic(from: .now, by: 60)) { context in
-                    Text(statusLine(client, reachability: reachability, now: context.date))
-                        .brandFont(.meta)
-                        .foregroundStyle(Brand.inkSecondary)
+            ClientStatusLine(client: client, reachability: reachability)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.vertical, 12)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// "Reachable · Updated 3 min ago" with the reachability mark, in meta.
+private struct ClientStatusLine: View {
+    let client: PairedClient
+    let reachability: Reachability
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            reachability.mark
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                Text(text(now: context.date))
+                    .brandFont(.meta)
+                    .foregroundStyle(Brand.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .foregroundStyle(Brand.inkSecondary)
+    }
+
+    private func text(now: Date) -> String {
+        guard let updated = client.snapshot?.generatedAt else { return reachability.label }
+        return "\(reachability.label) · Updated \(Freshness.age(since: updated, now: now))"
+    }
+}
+
+/// One client's page. The name is the title, with a pen beside it to rename. Neutral
+/// actions are plain text, the details are muted and lower down, and "Remove client"
+/// sits alone at the bottom, red, and asks first.
+struct ClientPageView: View {
+    let clientID: UUID
+
+    @EnvironmentObject private var store: UsageStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var renaming = false
+    @State private var showOwnerAccess = false
+    @State private var isTesting = false
+    @State private var routeChecks: [RouteCheck] = []
+
+    private var client: PairedClient? { store.clients.first { $0.id == clientID } }
+    private var isDefault: Bool { store.clients.first?.id == clientID }
+    private var machineInfo: MachineMe? { store.machineInfo[clientID] }
+
+    var body: some View {
+        List {
+            if let client {
+                header(client)
+                actionsSection(client)
+                if !routeChecks.isEmpty {
+                    BrandSection("Connection test") {
+                        ForEach(routeChecks) { check in RouteCheckRow(check: check) }
+                    }
+                }
+                detailsSection(client)
+                DestructiveRow(action: DestructiveAction(
+                    title: "Remove client",
+                    confirmTitle: "Remove \(client.name)?",
+                    message: "Removes this client's address and token from this iPhone. Its usage leaves the app, widgets and alerts."
+                ) {
+                    store.removeClient(clientID)
+                    dismiss()
+                })
+            } else {
+                BrandSection {
+                    MetaText("This client isn't paired any more.")
                 }
             }
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.vertical, 8)
-        .accessibilityElement(children: .combine)
+        .brandList()
+        // The name is the page header's title; the bar just says what kind of page this is.
+        .brandHeaderPage("Client")
+        .sheet(isPresented: $renaming) {
+            ClientRenameSheet(clientID: clientID).environmentObject(store)
+        }
+        .sheet(isPresented: $showOwnerAccess) {
+            OwnerAccessSheet(clientID: clientID).environmentObject(store)
+        }
+        .task { await store.refreshMachineInfo() }
+        .refreshable {
+            await store.refresh()
+            await store.refreshMachineInfo()
+        }
+        #if DEBUG
+        .onAppear {
+            if DebugLaunch.screen == "settings.client.rename" { renaming = true }
+            if DebugLaunch.screen == "settings.owner" { showOwnerAccess = true }
+        }
+        #endif
     }
 
-    private func statusLine(_ client: PairedClient, reachability: Reachability, now: Date) -> String {
-        guard let updated = client.snapshot?.generatedAt else { return reachability.label }
-        return "\(reachability.label) · Updated \(Freshness.age(since: updated, now: now))"
+    // MARK: Sections
+
+    /// The name at title size with the rename pen, then the status line.
+    private func header(_ client: PairedClient) -> some View {
+        let reachability = Reachability(client: client, error: store.clientErrors[clientID])
+        return VStack(alignment: .leading, spacing: 6) {
+            PageHeader(client.name) {
+                EditIconButton(accessibilityLabel: "Rename \(client.name)") { renaming = true }
+            }
+            ClientStatusLine(client: client, reachability: reachability)
+            if isDefault {
+                MetaText("Default client")
+            }
+        }
+        .listRowSeparator(.hidden)
+        .brandRows()
+    }
+
+    /// Neutral actions, plain text: make default, test, edit the connection, devices.
+    private func actionsSection(_ client: PairedClient) -> some View {
+        let isOwner = client.ownerDeviceID != nil && OwnerKeychain.token(for: clientID) != nil
+        return BrandSection(footer: isOwner
+                            ? "This iPhone is an owner of this machine: it can list and revoke the devices that read its usage."
+                            : "Paired as a viewer: this iPhone reads usage but can't see or revoke devices. Run `meterkat pair --owner` on the machine to get owner access.") {
+            if isOwner {
+                NavigationLink(value: SettingsPage.devices(clientID)) {
+                    Text("Devices")
+                }
+            } else {
+                Button("Get owner access") { showOwnerAccess = true }
+            }
+            NavigationLink(value: SettingsPage.clientConnection(clientID)) {
+                Text("Edit connection")
+            }
+            Button {
+                Task { await testConnection(client) }
+            } label: {
+                HStack {
+                    Text("Test connection")
+                    Spacer()
+                    if isTesting { ProgressView() }
+                }
+            }
+            .disabled(isTesting)
+            if !isDefault {
+                Button("Make default") { store.makeDefault(clientID) }
+            }
+        }
+    }
+
+    /// Secondary facts in muted values: route, computer, system, version, access.
+    private func detailsSection(_ client: PairedClient) -> some View {
+        BrandSection("Details") {
+            if let route = client.lastRoute {
+                SettingsValueRow("Using") {
+                    Label(route.kind.label, systemImage: route.kind.systemImage)
+                        .labelStyle(.titleAndIcon)
+                }
+            }
+            if let host = client.snapshot?.host {
+                SettingsValueRow("Computer") { Text(host) }
+            }
+            if let system = machineInfo?.systemLabel {
+                SettingsValueRow("System") { Text(system) }
+            }
+            if let version = machineInfo?.companionVersion ?? client.snapshot?.companionVersion {
+                SettingsValueRow("Companion version") { Text(version) }
+            }
+            SettingsValueRow("Access") { Text(client.ownerDeviceID != nil ? "Owner" : "Viewer") }
+            if let error = store.clientErrors[clientID] {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .brandFont(.meta)
+                    .foregroundStyle(Brand.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .brandFont(.meta)
+    }
+
+    // MARK: Actions
+
+    /// Probes each saved route on its own, then refreshes the usage.
+    private func testConnection(_ client: PairedClient) async {
+        isTesting = true
+        defer { isTesting = false }
+        let config = client.config
+        routeChecks = config.routes.map { RouteCheck(route: $0) }
+        await withTaskGroup(of: (CompanionRoute, RouteCheck.Status).self) { group in
+            for route in config.routes {
+                group.addTask {
+                    switch await CompanionClient.probe(route: route, token: config.token) {
+                    case .success(let snapshot):
+                        return (route, .connected(snapshot.host ?? "companion"))
+                    case .failure(let error):
+                        return (route, .failed(error.localizedDescription))
+                    }
+                }
+            }
+            for await (route, status) in group {
+                if let index = routeChecks.firstIndex(where: { $0.route == route }) {
+                    routeChecks[index].status = status
+                }
+            }
+        }
+        await store.refresh()
+        await store.refreshMachineInfo()
+    }
+}
+
+/// Renames a client: one field and a pinned Save.
+struct ClientRenameSheet: View {
+    let clientID: UUID
+
+    @EnvironmentObject private var store: UsageStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @FocusState private var focused: Bool
+
+    private var client: PairedClient? { store.clients.first { $0.id == clientID } }
+    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                PageHeader("Rename client", subtitle: client.map { "Now called \($0.name)" })
+                BrandSection(footer: "Shown on this iPhone, its widgets and the watch.") {
+                    TextField("Client name", text: $name)
+                        .focused($focused)
+                        .submitLabel(.done)
+                        .onSubmit(save)
+                }
+            }
+            .brandList()
+            .brandHeaderPage("Rename")
+            .toolbar { PhoneDismissToolbar() }
+            .pinnedPrimaryAction("Save", isEnabled: !trimmed.isEmpty && trimmed != client?.name, action: save)
+        }
+        .presentationDetents([.medium, .large])
+        .brandSheet()
+        .onAppear {
+            name = client?.name ?? ""
+            focused = true
+        }
+    }
+
+    private func save() {
+        guard let client, !trimmed.isEmpty else { return }
+        let newName = trimmed
+        // `updateClient` renames at once, then refetches with the unchanged config.
+        Task { _ = await store.updateClient(client.id, name: newName, config: client.config) }
+        dismiss()
     }
 }
 
@@ -118,8 +352,45 @@ struct Reachability {
     }
 }
 
-/// Pairing with the companion: scan or paste a pairing link, or edit the
-/// addresses and token by hand, then test each route. Pushed from Settings.
+/// Result of probing one route.
+struct RouteCheck: Identifiable, Equatable {
+    enum Status: Equatable {
+        case testing
+        case connected(String)
+        case failed(String)
+    }
+
+    let route: CompanionRoute
+    var status: Status = .testing
+    var id: CompanionRoute.Kind { route.kind }
+}
+
+/// "Local network   ● Connected · studio-mac", or why the route failed.
+struct RouteCheckRow: View {
+    let check: RouteCheck
+
+    var body: some View {
+        SettingsValueRow(check.route.kind.label) {
+            switch check.status {
+            case .testing:
+                ProgressView()
+            case .connected(let host):
+                HStack(spacing: 5) {
+                    Circle().fill(Brand.amber).frame(width: 8, height: 8).accessibilityHidden(true)
+                    Text("Connected · \(host)")
+                }
+            case .failed(let error):
+                Label(error, systemImage: "xmark.circle")
+                    .lineLimit(3)
+            }
+        }
+    }
+}
+
+/// Two pages share this form. With no `clientID` it is the pairing flow: its one pinned
+/// action scans the pairing QR code, a pasted link or typed addresses are the plain
+/// alternatives. With a `clientID` it edits that client's addresses, one level below its
+/// page, with a pinned "Save & Test".
 struct CompanionSettingsView: View {
     @EnvironmentObject private var store: UsageStore
     @Environment(\.dismiss) private var dismiss
@@ -136,48 +407,63 @@ struct CompanionSettingsView: View {
     @State private var routeChecks: [RouteCheck] = []
     @State private var message: String?
     @State private var showScanner = false
-    @State private var showOwnerAccess = false
 
-    /// Result of probing one route after Save & Test.
-    struct RouteCheck: Identifiable, Equatable {
-        enum Status: Equatable {
-            case testing
-            case connected(String)
-            case failed(String)
-        }
-
-        let route: CompanionRoute
-        var status: Status = .testing
-        var id: CompanionRoute.Kind { route.kind }
-    }
+    private var isPairing: Bool { clientID == nil }
 
     var body: some View {
-        List {
-            BrandSection("Name") {
-                TextField("Client name", text: $nameText)
-                if let effectiveClientID, store.clients.first?.id != effectiveClientID {
-                    Button("Make default", systemImage: "star") { store.makeDefault(effectiveClientID) }
-                }
-            }
-            if client != nil { ownerSection }
-            pairSection
-            connectionSection
-            if client != nil {
-                statusSection
-                forgetSection
+        Group {
+            if isPairing {
+                form
+                    .pinnedPrimaryAction("Scan QR code", isEnabled: !isTesting, action: { showScanner = true }) {
+                        Button("Paste pairing link", action: pastePairingLink)
+                            .buttonStyle(PlainActionStyle())
+                            .disabled(isTesting)
+                    }
+            } else {
+                form
+                    .pinnedPrimaryAction("Save & Test", isEnabled: canSave && !isTesting) {
+                        Task { await saveAndTest() }
+                    }
             }
         }
-        .brandList()
-        .brandNavigationTitle(clientID == nil ? "Pair a client" : "Client")
         .sheet(isPresented: $showScanner) {
             QRScannerSheet { config in apply(config) }
         }
-        .sheet(isPresented: $showOwnerAccess) {
-            if let effectiveClientID { OwnerAccessSheet(clientID: effectiveClientID).environmentObject(store) }
-        }
         .onAppear { loadConfig() }
-        .task { await store.refreshMachineInfo() }
         .onChange(of: store.clients) { _, _ in loadConfig() }
+    }
+
+    private var form: some View {
+        List {
+            if isPairing {
+                PageHeader("Pair a client", subtitle: "On a Mac, the Meterkat menu bar app shows a pairing QR code. On Linux, meterkat setup and meterkat pair show one. Scan it, or copy the meterkat:// link and paste it.")
+            } else {
+                PageHeader("Connection", subtitle: client.map { "How this iPhone reaches \($0.name)" })
+            }
+            if message != nil || !routeChecks.isEmpty || isTesting {
+                resultSection
+            }
+            if isPairing {
+                BrandSection("Name", footer: "Optional. A pairing link names the client for you.") {
+                    TextField("Client name", text: $nameText)
+                }
+            }
+            connectionSection
+            if !isPairing {
+                // A rotated or revoked token: pair this same client again, keeping its name
+                // and history (saveAndTest updates it in place rather than adding a client).
+                BrandSection("Replace pairing", footer: "Use a new pairing link from the companion when this iPhone's token was revoked or replaced.") {
+                    Button("Scan QR code") { showScanner = true }
+                        .buttonStyle(PlainActionStyle())
+                        .disabled(isTesting)
+                    Button("Paste pairing link", action: pastePairingLink)
+                        .buttonStyle(PlainActionStyle())
+                        .disabled(isTesting)
+                }
+            }
+        }
+        .brandList()
+        .brandHeaderPage(isPairing ? "Pair a client" : "Connection")
     }
 
     private var effectiveClientID: UUID? { clientID ?? addedClientID }
@@ -185,15 +471,26 @@ struct CompanionSettingsView: View {
 
     // MARK: Sections
 
-    private var pairSection: some View {
-        BrandSection("Pair", footer: "On a Mac, the Meterkat menu bar app shows a pairing QR code. On Linux, `meterkat setup` and `meterkat pair` show one. Scan it here or with the Camera, or copy the meterkat:// link and paste it.") {
-            Button("Scan QR code", systemImage: "qrcode.viewfinder") { showScanner = true }
-            Button("Paste pairing link", systemImage: "doc.on.clipboard", action: pastePairingLink)
+    private var resultSection: some View {
+        BrandSection(isPairing ? "Pairing" : "Connection test") {
+            if isTesting, routeChecks.isEmpty {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Pairing…").foregroundStyle(Brand.inkSecondary)
+                }
+            }
+            if let message {
+                Label(message, systemImage: "exclamationmark.octagon")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(routeChecks) { check in
+                RouteCheckRow(check: check)
+            }
         }
     }
 
     private var connectionSection: some View {
-        BrandSection("Connection", footer: client == nil
+        BrandSection(isPairing ? "Enter by hand" : "Addresses", footer: isPairing
                      ? "The local address is tried first, then the remote one. Either is optional, but at least one is needed."
                      : "The saved token stays on this iPhone and is hidden here. The local address is tried first, then the remote one.") {
             urlField(
@@ -208,99 +505,13 @@ struct CompanionSettingsView: View {
                 caption: "Tailscale or another address that works away from home",
                 text: $remoteText
             )
-            if client == nil { tokenField }
-
-            Button {
-                Task { await saveAndTest() }
-            } label: {
-                HStack {
-                    Label("Save & Test", systemImage: "checkmark.circle")
-                    Spacer()
-                    if isTesting { ProgressView() }
+            if isPairing {
+                // Once a first try has saved the client, its token is kept and not asked again.
+                if client == nil { tokenField }
+                Button("Connect") {
+                    Task { await saveAndTest() }
                 }
-            }
-            .disabled(!canSave || isTesting)
-
-            if let message {
-                Label(message, systemImage: "exclamationmark.octagon")
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            ForEach(routeChecks) { check in
-                routeCheckRow(check)
-            }
-        }
-    }
-
-    private var statusSection: some View {
-        BrandSection("Status") {
-            if let route = client?.lastRoute {
-                SettingsValueRow("Using") {
-                    Label(route.kind.label, systemImage: route.kind.systemImage)
-                        .labelStyle(.titleAndIcon)
-                }
-            }
-            if let client, let effectiveClientID {
-                let reachability = Reachability(client: client, error: store.clientErrors[effectiveClientID])
-                SettingsValueRow("Reachability") {
-                    HStack(spacing: 5) {
-                        reachability.mark
-                        Text(reachability.label)
-                    }
-                }
-            }
-            if let host = client?.snapshot?.host {
-                SettingsValueRow("Computer") { Text(host) }
-            }
-            if let system = machineInfo?.systemLabel {
-                SettingsValueRow("System") { Text(system) }
-            }
-            if let version = machineInfo?.companionVersion ?? client?.snapshot?.companionVersion {
-                SettingsValueRow("Companion version") { Text(version) }
-            }
-            if let client {
-                SettingsValueRow("Access") { Text(client.ownerDeviceID != nil ? "Owner" : "Viewer") }
-            }
-            if let effectiveClientID, let error = store.clientErrors[effectiveClientID] {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private var machineInfo: MachineMe? { effectiveClientID.flatMap { store.machineInfo[$0] } }
-
-    /// Owner machines get the Devices screen; viewer-only ones get a hint on how to become an owner.
-    @ViewBuilder
-    private var ownerSection: some View {
-        if let effectiveClientID, let client {
-            BrandSection("Devices", footer: client.ownerDeviceID != nil
-                         ? "This iPhone is an owner of this machine. It can list and revoke the devices that read its usage. Removing owner access only forgets it here; this iPhone stays in the machine's device list until you revoke it."
-                         : "Paired as a viewer, so this iPhone can read usage but not see or revoke devices. Run `meterkat pair --owner` on the machine to get owner access.") {
-                if client.ownerDeviceID != nil, OwnerKeychain.token(for: effectiveClientID) != nil {
-                    NavigationLink(value: SettingsPage.devices(effectiveClientID)) {
-                        Label("Devices", systemImage: "iphone.and.arrow.forward")
-                    }
-                    Button("Remove owner access from this iPhone", role: .destructive) {
-                        store.forgetOwnerAccess(effectiveClientID)
-                    }
-                } else {
-                    Button("Get owner access", systemImage: "key.horizontal") { showOwnerAccess = true }
-                }
-            }
-        }
-    }
-
-    private var forgetSection: some View {
-        BrandSection(footer: "Removes this client's address and token from this iPhone.") {
-            Button("Remove client", role: .destructive) {
-                if let effectiveClientID { store.removeClient(effectiveClientID) }
-                localText = ""
-                remoteText = ""
-                tokenText = ""
-                routeChecks = []
-                message = nil
-                dismiss()
+                .disabled(!canSave || isTesting)
             }
         }
     }
@@ -351,23 +562,6 @@ struct CompanionSettingsView: View {
             }
         }
         .padding(.vertical, 2)
-    }
-
-    private func routeCheckRow(_ check: RouteCheck) -> some View {
-        SettingsValueRow(check.route.kind.label) {
-            switch check.status {
-            case .testing:
-                ProgressView()
-            case .connected(let host):
-                HStack(spacing: 5) {
-                    Circle().fill(Brand.amber).frame(width: 8, height: 8).accessibilityHidden(true)
-                    Text("Connected · \(host)")
-                }
-            case .failed(let error):
-                Label(error, systemImage: "xmark.circle")
-                    .lineLimit(3)
-            }
-        }
     }
 
     // MARK: Actions

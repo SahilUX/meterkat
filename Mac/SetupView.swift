@@ -3,7 +3,8 @@ import SwiftUI
 
 /// First-run setup in the main window: install the companion, choose the
 /// providers to track, and optionally pair an iPhone. Back sits top left,
-/// the one primary action is pinned at the bottom, and Set Up Later is plain text.
+/// the one primary action is pinned bottom-trailing (the Mac's place for it),
+/// and Set Up Later or Skip is plain text beside it.
 struct SetupView: View {
     enum Step: Int, CaseIterable {
         case welcome
@@ -101,10 +102,8 @@ struct SetupView: View {
     }
 
     private var footer: some View {
-        VStack(spacing: 12) {
-            primary
-                .buttonStyle(PrimaryButtonStyle())
-                .keyboardShortcut(.defaultAction)
+        HStack(spacing: 24) {
+            Spacer()
             if step == .companion, !companionReady {
                 Button("Set Up Later") { finish() }
                     .buttonStyle(PlainActionStyle())
@@ -113,6 +112,9 @@ struct SetupView: View {
                 Button("Skip for Now") { finish() }
                     .buttonStyle(PlainActionStyle())
             }
+            primary
+                .buttonStyle(InkButtonStyle(large: true))
+                .keyboardShortcut(.defaultAction)
         }
         .frame(maxWidth: column)
         .padding(.horizontal, 32)
@@ -290,6 +292,8 @@ final class ProviderSetupModel: ObservableObject {
     @Published var busy: Set<String> = []
     /// Set by the view that owns the model, for the usage refresh after a change.
     weak var app: CompanionModel?
+    /// Made-up providers for `--render-settings --demo`; nil in the app.
+    static var renderProviders: [DetectedProvider]?
 
     init(providers: [DetectedProvider] = []) {
         self.providers = providers
@@ -361,10 +365,14 @@ final class ProviderSetupModel: ObservableObject {
     }
 }
 
-/// The key field with Save and Remove, for the providers that take a key.
+/// The key field with Save, for the providers that take a key. On a
+/// provider's page Save is that page's one filled action; in setup's list it
+/// is plain text (the step's Continue is the filled one). Removing a saved key
+/// is the provider page's red button, not here.
 struct ProviderKeyField: View {
     @ObservedObject var setup: ProviderSetupModel
     let provider: DetectedProvider
+    var prominentSave = false
 
     var body: some View {
         let draft = setup.draft(provider)
@@ -375,13 +383,22 @@ struct ProviderKeyField: View {
                 .tint(Brand.ink)
                 .frame(maxWidth: 260)
                 .onSubmit { setup.save(draft.wrappedValue, for: provider) }
-            Button("Save") { setup.save(draft.wrappedValue, for: provider) }
+            saveButton(draft)
                 .disabled(draft.wrappedValue.trimmingCharacters(in: .whitespaces).isEmpty)
-            if provider.savedKey {
-                Button("Remove") { setup.removeKey(for: provider) }
-            }
         }
         .controlSize(.small)
+    }
+}
+
+extension ProviderKeyField {
+    @ViewBuilder
+    fileprivate func saveButton(_ draft: Binding<String>) -> some View {
+        let save = { setup.save(draft.wrappedValue, for: provider) }
+        if prominentSave {
+            Button("Save Key", action: save).buttonStyle(InkButtonStyle())
+        } else {
+            Button("Save", action: save).buttonStyle(PlainActionStyle())
+        }
     }
 }
 

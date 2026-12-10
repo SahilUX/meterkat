@@ -286,12 +286,21 @@ final class MachinesModel: ObservableObject {
     @Published private(set) var machines: [Machine] = []
     @Published private(set) var statuses: [String: Status] = [:]
     @Published private(set) var isAdding = false
+    /// Made-up machines for the `--render-*` previews: never fetched, saved or put in the keychain.
+    private(set) var isDemo = false
 
     init() {
         if let data = UserDefaults.standard.data(forKey: Self.defaultsKey),
            let saved = try? JSONDecoder.usage.decode([Machine].self, from: data) {
             machines = saved
         }
+    }
+
+    /// For the render previews only.
+    init(demo machines: [Machine], statuses: [String: Status]) {
+        self.machines = machines
+        self.statuses = statuses
+        isDemo = true
     }
 
     // MARK: Endpoints
@@ -318,6 +327,7 @@ final class MachinesModel: ObservableObject {
     // MARK: Loading
 
     func refreshAll() async {
+        guard !isDemo else { return }
         await withTaskGroup(of: Void.self) { group in
             group.addTask { await self.refresh(Self.localID) }
             for machine in machines {
@@ -327,6 +337,7 @@ final class MachinesModel: ObservableObject {
     }
 
     func refresh(_ id: String) async {
+        guard !isDemo else { return }
         guard let endpoint = endpoint(for: id) else {
             statuses[id] = Status(link: id == Self.localID ? .offline : .rejected, checkedAt: .now)
             return
@@ -400,19 +411,37 @@ final class MachinesModel: ObservableObject {
 
     /// Forgets a machine on this Mac. Its device list there still holds this Mac's device until it's revoked.
     func remove(_ machine: Machine) {
-        MachineKeychain.delete(machine.id)
+        if !isDemo { MachineKeychain.delete(machine.id) }
         machines.removeAll { $0.id == machine.id }
         statuses[machine.id.uuidString] = nil
         save()
     }
 
+    /// Renames a machine on this Mac only. Its companion and its device list keep their own names.
+    func rename(_ machine: Machine, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let index = machines.firstIndex(where: { $0.id == machine.id }) else { return }
+        machines[index].name = name
+        save()
+    }
+
+    func machine(for id: String) -> Machine? {
+        UUID(uuidString: id).flatMap { uuid in machines.first { $0.id == uuid } }
+    }
+
     func revoke(_ device: DeviceEntry, on id: String) async throws {
+        if isDemo {
+            // The previews show the page after a revoke without calling anything.
+            statuses[id]?.devices?.devices.removeAll { $0.id == device.id }
+            return
+        }
         guard let endpoint = endpoint(for: id) else { throw MachineError.unauthorized }
         try await MachineAPI.revoke(device.id, on: endpoint)
         await refresh(id)
     }
 
     private func save() {
+        guard !isDemo else { return }
         if let data = try? JSONEncoder.usage.encode(machines) {
             UserDefaults.standard.set(data, forKey: Self.defaultsKey)
         }

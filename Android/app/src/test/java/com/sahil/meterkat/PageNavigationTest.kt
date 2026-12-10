@@ -22,6 +22,7 @@ class PageNavigationTest {
         assertEquals(3, pageDepth("provider-alerts:claude"))
         assertEquals("Claude alerts", pageTitle("provider-alerts:claude"))
         assertEquals("settings", previousPage("about"))
+        assertEquals("settings", previousPage("display"))
         assertEquals("usage", previousPage("settings"))
     }
 
@@ -29,7 +30,7 @@ class PageNavigationTest {
     fun pagesSitAtTheirDepth() {
         assertEquals(0, pageDepth("usage"))
         assertEquals(0, pageDepth("settings"))
-        for (page in listOf("clients", "providers", "alerts", "about")) assertEquals(page, 1, pageDepth(page))
+        for (page in listOf("clients", "providers", "alerts", "display", "about")) assertEquals(page, 1, pageDepth(page))
         for (page in listOf("client:abc", "provider:claude", "alerts:claude")) assertEquals(page, 2, pageDepth(page))
         assertEquals(3, pageDepth("devices:abc"))
     }
@@ -52,6 +53,7 @@ class PageNavigationTest {
         assertEquals("Devices", pageTitle("devices:abc"))
         assertEquals("Providers", pageTitle("providers"))
         assertEquals("Alerts", pageTitle("alerts"))
+        assertEquals("Appearance", pageTitle("display"))
         assertEquals("Claude", pageTitle("provider:claude"))
         assertEquals("Claude alerts", pageTitle("alerts:claude"))
         assertEquals("Provider", pageTitle("provider:not-a-provider"))

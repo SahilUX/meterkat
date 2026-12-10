@@ -53,12 +53,22 @@ enum MainSection: String, CaseIterable, Identifiable {
 /// user opens Settings.
 struct DashboardView: View {
     @EnvironmentObject private var model: CompanionModel
+    @EnvironmentObject private var machines: MachinesModel
     @AppStorage(Prefs.setupDone) private var setupDone = false
     @AppStorage(Prefs.mainSection) private var section = MainSection.usage
     @AppStorage(Prefs.sidebarShown) private var sidebarShown = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// For `--render-window`: no scroll view and a fixed clock.
     var snapshotDate: Date?
+    /// The Machines page on show: the list, a machine or one of its devices.
+    @State private var machinesRoute: MachinesRoute
+    @State private var addingMachine = false
+    @State private var renamingMachine: MachinesModel.Machine?
+
+    init(snapshotDate: Date? = nil, machinesRoute: MachinesRoute = .list) {
+        self.snapshotDate = snapshotDate
+        _machinesRoute = State(initialValue: machinesRoute)
+    }
 
     var body: some View {
         Group {
@@ -84,11 +94,19 @@ struct DashboardView: View {
         .navigationTitle("Meterkat")
         .containerBackground(Brand.ground, for: .window)
         .onAppear { if snapshotDate == nil { Task { await model.refresh() } } }
+        // Coming back to Machines starts at its list, as a fresh page would.
+        .onChange(of: section) { machinesRoute = .list }
+        .sheet(isPresented: $addingMachine) {
+            AddMachineSheet().brandContext(.macWindow).macBrandChrome()
+        }
+        .sheet(item: $renamingMachine) { machine in
+            RenameMachineSheet(machine: machine).brandContext(.macWindow).macBrandChrome()
+        }
     }
 
     private var detailColumn: some View {
         VStack(alignment: .leading, spacing: 0) {
-            WindowHeader(title: section.title, now: snapshotDate ?? .now, isPreview: snapshotDate != nil) {
+            WindowHeader(title: headerTitle, now: snapshotDate ?? .now, isPreview: snapshotDate != nil) {
                 if !setupDone && snapshotDate == nil {
                     Button("Back to setup") { section = .usage }
                         .padding(.trailing, 4)
@@ -99,6 +117,27 @@ struct DashboardView: View {
                         .help("Show Sidebar (⌃⌘S)")
                         .accessibilityLabel("Show Sidebar")
                         .padding(.trailing, 4)
+                }
+                if section == .machines, machinesRoute != .list {
+                    Button { machinesRoute = machinesRoute.parent } label: { Image(systemName: "chevron.left") }
+                        .buttonStyle(IconButtonStyle())
+                        .keyboardShortcut("[", modifiers: .command)
+                        .help("\(backTitle) (⌘[)")
+                        .accessibilityLabel(backTitle)
+                }
+            } accessory: {
+                if section == .machines, case .machine(let id) = machinesRoute,
+                   let machine = machines.machine(for: id) {
+                    EditIconButton(accessibilityLabel: "Rename \(machine.name)") { renamingMachine = machine }
+                        .help("Rename")
+                }
+            } trailing: {
+                if section == .machines, machinesRoute == .list {
+                    Button { addingMachine = true } label: { Image(systemName: "plus") }
+                        .buttonStyle(IconButtonStyle())
+                        .keyboardShortcut("n", modifiers: .command)
+                        .help("Add a machine (⌘N)")
+                        .accessibilityLabel("Add a machine")
                 }
             }
             .padding(.horizontal, 32)
@@ -114,13 +153,32 @@ struct DashboardView: View {
         .background(Brand.ground)
     }
 
+    /// The section's name, or on a machine's or a device's page that thing's name: the page's hero.
+    private var headerTitle: String {
+        guard section == .machines else { return section.title }
+        switch machinesRoute {
+        case .list: return section.title
+        case .machine(let id):
+            return machines.name(for: id)
+        case .device(let machine, let device):
+            return machines.status(for: machine).devices?.devices.first { $0.id == device }?.name ?? "Device"
+        }
+    }
+
+    private var backTitle: String {
+        switch machinesRoute.parent {
+        case .machine(let id): return "Back to \(machines.name(for: id))"
+        default: return "All machines"
+        }
+    }
+
     @ViewBuilder
     private var detail: some View {
         switch section {
         case .usage:
             UsagePage(snapshotDate: snapshotDate)
         case .machines:
-            MachinesSettings()
+            MachinesSettings(route: $machinesRoute)
         case .settings:
             SettingsPage()
         }
@@ -176,13 +234,15 @@ struct UsagePage: View {
 
     private func page(now: Date) -> some View {
         VStack(alignment: .leading, spacing: 32) {
-            // The title and connection status are in the window header.
-            if model.snapshot != nil, !model.providers.isEmpty {
-                UsageGraphLegend()
-            }
+            // The title and connection status are in the window header. The
+            // next limit to run out is the page's hero; the legend is a muted
+            // key under it.
             StatusBanner()
             if let notice = model.nextLimit(now: now) {
                 NextLimitNotice(notice: notice) { selection = notice.selection }
+            }
+            if model.snapshot != nil, !model.providers.isEmpty {
+                UsageGraphLegend()
             }
             if model.snapshot == nil {
                 message(model.state == .connecting

@@ -18,9 +18,13 @@ struct APICostSheet: View {
                     .padding(.bottom, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Button("Done", action: onDone)
-                .buttonStyle(PrimaryButtonStyle())
-                .keyboardShortcut(.defaultAction)
+            // The sheet's one primary action, bottom-trailing as on the Mac.
+            HStack {
+                Spacer()
+                Button("Done", action: onDone)
+                    .buttonStyle(InkButtonStyle())
+                    .keyboardShortcut(.defaultAction)
+            }
                 .padding(24)
                 .background {
                     Button("Close", action: onDone)

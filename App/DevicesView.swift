@@ -1,21 +1,24 @@
 import SwiftUI
 
 /// The devices that can read one machine's usage, for a machine this iPhone is an owner of.
-/// Revoking asks for Face ID, Touch ID or the passcode first.
+/// One row per device: name, role, last active. A tap opens the device's sheet, where
+/// Revoke sits alone at the bottom and asks first, then asks for Face ID, Touch ID or the
+/// passcode. This page's own one destructive action, at its bottom, removes owner access
+/// from this iPhone.
 struct DevicesView: View {
     let clientID: UUID
 
     @EnvironmentObject private var store: UsageStore
     @Environment(\.dismiss) private var dismiss
     @StateObject private var model = DevicesModel()
-    /// Rows showing their exact times.
-    @State private var expanded: Set<String> = []
-    @State private var pending: DeviceEntry?
+    /// The row whose sheet is open.
+    @State private var selected: DeviceSelection?
     @State private var isRevoking = false
     @State private var notice: String?
 
     private var client: PairedClient? { store.clients.first { $0.id == clientID } }
     private var token: String? { OwnerKeychain.token(for: clientID) }
+    private var machine: String { client?.name ?? "this machine" }
 
     private var routes: [CompanionRoute] {
         guard let client else { return [] }
@@ -28,6 +31,7 @@ struct DevicesView: View {
 
     var body: some View {
         List {
+            PageHeader("Devices", subtitle: "Who can read \(machine)'s usage")
             if let error = model.error {
                 BrandSection {
                     Label(error, systemImage: "exclamationmark.triangle")
@@ -44,30 +48,38 @@ struct DevicesView: View {
                 let mine = list.devices.filter(isThisPhone)
                 let others = list.devices.filter { !isThisPhone($0) }
                 if !mine.isEmpty {
-                    BrandSection("This iPhone", footer: "This iPhone has two devices here: one for managing devices, one for the dashboard, widgets and alerts. Revoking either asks first.") {
+                    BrandSection("This iPhone", footer: "This iPhone has two devices here: one for managing devices, one for the dashboard, widgets and alerts.") {
                         ForEach(mine) { device in row(device) }
                     }
                 }
                 BrandSection(mine.isEmpty ? "Authorized devices" : "Other devices",
-                             footer: "Tap a row for exact times. Revoking a device stops it at once; it has to pair again. Last active can be a minute behind.") {
+                             footer: "Tap a device for its details or to revoke it. Last active can be a minute behind.") {
                     ForEach(others) { device in row(device) }
                     if let shared = list.sharedToken { sharedRow(shared) }
                 }
             } else if model.isLoading {
                 BrandSection { HStack { Spacer(); ProgressView(); Spacer() } }
             }
+            if token != nil {
+                DestructiveRow(action: DestructiveAction(
+                    title: "Remove owner access",
+                    confirmTitle: "Remove owner access to \(machine)?",
+                    message: "Only forgets it on this iPhone. Usage keeps coming in, and this iPhone stays in \(machine)'s device list until you revoke it."
+                ) {
+                    store.forgetOwnerAccess(clientID)
+                    dismiss()
+                })
+            }
         }
         .brandList()
-        .brandNavigationTitle(client?.name ?? "Devices")
+        .brandHeaderPage("Devices")
         .refreshable { await load() }
         .task { await load() }
-        .alert(item: $pending) { device in
-            Alert(
-                title: Text("Revoke \(device.name)?"),
-                message: Text(warning(for: device)),
-                primaryButton: .destructive(Text("Revoke")) { Task { await revoke(device) } },
-                secondaryButton: .cancel()
-            )
+        .sheet(item: $selected) { selection in
+            DeviceSheet(selection: selection, isRevoking: isRevoking) { device in
+                selected = nil
+                Task { await revoke(device) }
+            }
         }
     }
 
@@ -76,67 +88,42 @@ struct DevicesView: View {
     private func isUsageDevice(_ device: DeviceEntry) -> Bool { device.id == client?.usageDeviceID }
     private func isThisPhone(_ device: DeviceEntry) -> Bool { device.current || isUsageDevice(device) }
 
+    /// Name, role, last active. Nothing else: the rest is on the device's sheet.
     private func row(_ device: DeviceEntry) -> some View {
-        let isOpen = expanded.contains(device.id)
-        return VStack(alignment: .leading, spacing: 6) {
-            Text(device.name).brandFont(.label)
-                // On a focusable element, so VoiceOver lists it (a container's action isn't).
-                .accessibilityAction(named: isOpen ? "Show relative times" : "Show exact times") { toggle(device.id) }
-            MetaText(([device.role.capitalized] + (device.current ? ["This device"] : [])).joined(separator: " · "))
-            if device.current {
-                MetaText("This iPhone: owner access, for managing devices")
-            } else if isUsageDevice(device) {
-                MetaText("This iPhone: usage for the dashboard, widgets and alerts")
-            }
-            detail("Authorized", isOpen ? DeviceTime.exact(device.createdAt) : DeviceTime.relative(device.createdAt))
-            detail("Last active", isOpen ? DeviceTime.exact(device.lastUsedAt) : DeviceTime.relative(device.lastUsedAt))
-            Button(role: .destructive) {
-                pending = device
-            } label: {
-                Label("Revoke", systemImage: "xmark.shield")
-            }
-            .buttonStyle(PlainActionStyle())
-            .disabled(isRevoking)
+        Button {
+            selected = .device(device, warning: warning(for: device), purpose: purpose(of: device))
+        } label: {
+            DeviceRowLabel(
+                name: device.name,
+                status: ([device.role.capitalized] + (device.current ? ["This device"] : [])).joined(separator: " · "),
+                detail: "Last active \(DeviceTime.relative(device.lastUsedAt))"
+            )
         }
-        .padding(.vertical, 4)
-        .contentShape(Rectangle())
-        .onTapGesture { toggle(device.id) }
-        .accessibilityElement(children: .contain)
+        .disabled(isRevoking)
     }
 
     private func sharedRow(_ shared: SharedTokenEntry) -> some View {
-        let isOpen = expanded.contains("shared")
-        return VStack(alignment: .leading, spacing: 6) {
-            Text(shared.label).brandFont(.label)
-                .accessibilityAction(named: isOpen ? "Show relative times" : "Show exact times") { toggle("shared") }
-            MetaText(([ "Shared" ] + (shared.current ? ["This device"] : [])).joined(separator: " · "))
-            detail("Last active", isOpen ? DeviceTime.exact(shared.lastUsedAt) : DeviceTime.relative(shared.lastUsedAt))
-            MetaText("Can't be revoked here. Run meterkat config rotate-token on the machine to retire it.")
-        }
-        .padding(.vertical, 4)
-        .contentShape(Rectangle())
-        .onTapGesture { toggle("shared") }
-    }
-
-    private func detail(_ title: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(title).foregroundStyle(Brand.inkSecondary)
-            Text(value)
-        }
-        .brandFont(.meta)
-        .accessibilityElement(children: .combine)
-    }
-
-    private func toggle(_ id: String) {
-        withAnimation {
-            if expanded.contains(id) { expanded.remove(id) } else { expanded.insert(id) }
+        Button {
+            selected = .shared(shared)
+        } label: {
+            DeviceRowLabel(
+                name: shared.label,
+                status: (["Shared"] + (shared.current ? ["This device"] : [])).joined(separator: " · "),
+                detail: "Last active \(DeviceTime.relative(shared.lastUsedAt))"
+            )
         }
     }
 
     // MARK: Actions
 
+    /// Which of this iPhone's two devices it is, if either.
+    private func purpose(of device: DeviceEntry) -> String? {
+        if device.current { return "This iPhone: owner access, for managing devices" }
+        if isUsageDevice(device) { return "This iPhone: usage for the dashboard, widgets and alerts" }
+        return nil
+    }
+
     private func warning(for device: DeviceEntry) -> String {
-        let machine = client?.name ?? "this machine"
         if device.current {
             return "This is this iPhone. You'll lose owner access to \(machine) and won't be able to manage its devices from here until you pair as an owner again. Dashboard, widgets and alerts keep working."
         }
@@ -161,13 +148,17 @@ struct DevicesView: View {
     #if DEBUG
     private static var debugRevokeDone = false
 
-    /// `-MeterkatDebugRevoke NAME` opens the revoke warning for that device, and adding
-    /// `-MeterkatDebugConfirm YES` confirms it, so a simulator run can exercise the call.
+    /// `-MeterkatDebugRevoke NAME` opens that device's sheet, and adding
+    /// `-MeterkatDebugConfirm YES` revokes it, so a simulator run can exercise the call.
     private func runDebugRevoke() async {
         guard !Self.debugRevokeDone, let name = UserDefaults.standard.string(forKey: "MeterkatDebugRevoke"),
               let device = model.list?.devices.first(where: { $0.name == name }) else { return }
         Self.debugRevokeDone = true
-        if UserDefaults.standard.bool(forKey: "MeterkatDebugConfirm") { await revoke(device) } else { pending = device }
+        if UserDefaults.standard.bool(forKey: "MeterkatDebugConfirm") {
+            await revoke(device)
+        } else {
+            selected = .device(device, warning: warning(for: device), purpose: purpose(of: device))
+        }
     }
     #endif
 
@@ -177,7 +168,7 @@ struct DevicesView: View {
         isRevoking = true
         defer { isRevoking = false }
         do {
-            try await BiometricGate.confirm(reason: "Revoke \(device.name) from \(client?.name ?? "this machine")")
+            try await BiometricGate.confirm(reason: "Revoke \(device.name) from \(machine)")
         } catch let error as BiometricGate.BiometricError {
             if let message = error.errorDescription { model.error = message }
             return
@@ -201,6 +192,82 @@ struct DevicesView: View {
     }
 }
 
+/// A device row: name, status, one line.
+private struct DeviceRowLabel: View {
+    let name: String
+    let status: String
+    let detail: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(name)
+                .brandFont(.label)
+                .foregroundStyle(Brand.ink)
+            MetaText("\(status) · \(detail)")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 8)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The row whose sheet is open: a device, or the older shared token.
+enum DeviceSelection: Identifiable {
+    case device(DeviceEntry, warning: String, purpose: String?)
+    case shared(SharedTokenEntry)
+
+    var id: String {
+        switch self {
+        case .device(let device, _, _): return device.id
+        case .shared: return "shared"
+        }
+    }
+}
+
+/// One device: its name as the title, exact times, and Revoke alone at the bottom.
+private struct DeviceSheet: View {
+    let selection: DeviceSelection
+    let isRevoking: Bool
+    let onRevoke: (DeviceEntry) -> Void
+
+    var body: some View {
+        NavigationStack {
+            List {
+                switch selection {
+                case .device(let device, let warning, let purpose):
+                    PageHeader(device.name, subtitle: ([device.role.capitalized] + (device.current ? ["This device"] : [])).joined(separator: " · "))
+                    BrandSection("Details") {
+                        if let purpose { MetaText(purpose) }
+                        SettingsValueRow("Authorized") { Text(DeviceTime.exact(device.createdAt)) }
+                        SettingsValueRow("Last active") { Text(DeviceTime.exact(device.lastUsedAt)) }
+                    }
+                    .brandFont(.meta)
+                    DestructiveRow(action: DestructiveAction(
+                        title: "Revoke device",
+                        confirmTitle: "Revoke \(device.name)?",
+                        message: warning
+                    ) {
+                        onRevoke(device)
+                    })
+                    .disabled(isRevoking)
+                case .shared(let shared):
+                    PageHeader(shared.label, subtitle: (["Shared"] + (shared.current ? ["This device"] : [])).joined(separator: " · "))
+                    BrandSection("Details", footer: "The older shared token can't be revoked here. Run meterkat config rotate-token on the machine to retire it.") {
+                        SettingsValueRow("Last active") { Text(DeviceTime.exact(shared.lastUsedAt)) }
+                    }
+                    .brandFont(.meta)
+                }
+            }
+            .brandList()
+            .brandHeaderPage("Device")
+            .toolbar { PhoneDismissToolbar() }
+        }
+        .presentationDetents([.medium, .large])
+        .brandSheet()
+    }
+}
+
 /// Explains how to get owner access for a machine paired as a viewer, and takes the owner link.
 struct OwnerAccessSheet: View {
     let clientID: UUID
@@ -216,6 +283,7 @@ struct OwnerAccessSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                PageHeader("Get owner access", subtitle: "Needs companion 2.5.0 or newer on the machine.")
                 BrandSection {
                     Text("Owner access lets this iPhone see which devices can read \(client?.name ?? "this machine") and revoke them, for example when one is lost. It never creates new owners: that stays on the machine.")
                     Text("On \(client?.name ?? "the machine"), run:")
@@ -224,21 +292,25 @@ struct OwnerAccessSheet: View {
                         .textSelection(.enabled)
                     Text("Then scan the QR code it shows, or copy the meterkat:// link and paste it here. The link works once and expires after five minutes.")
                 }
-                BrandSection(footer: "Needs companion 2.5.0 or newer on the machine.") {
-                    Button("Scan QR code", systemImage: "qrcode.viewfinder") { showScanner = true }
-                    Button("Paste owner link", systemImage: "doc.on.clipboard", action: paste)
-                    if isWorking { HStack { ProgressView(); Text("Pairing…").foregroundStyle(Brand.inkSecondary) } }
-                    if let message {
-                        Label(message, systemImage: "exclamationmark.octagon")
-                            .fixedSize(horizontal: false, vertical: true)
+                if isWorking || message != nil {
+                    BrandSection {
+                        if isWorking { HStack { ProgressView(); Text("Pairing…").foregroundStyle(Brand.inkSecondary) } }
+                        if let message {
+                            Label(message, systemImage: "exclamationmark.octagon")
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
-                .disabled(isWorking)
             }
             .brandList()
-            .brandNavigationTitle("Get owner access")
+            .brandHeaderPage("Get owner access")
             .toolbar {
                 PhoneDismissToolbar()
+            }
+            .pinnedPrimaryAction("Scan QR code", isEnabled: !isWorking, action: { showScanner = true }) {
+                Button("Paste owner link", action: paste)
+                    .buttonStyle(PlainActionStyle())
+                    .disabled(isWorking)
             }
             .sheet(isPresented: $showScanner) {
                 QRScannerSheet { config in redeem(config) }

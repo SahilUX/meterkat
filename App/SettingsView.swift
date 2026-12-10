@@ -7,6 +7,8 @@ import UserNotifications
 enum SettingsPage: Hashable {
     case clients
     case client(UUID)
+    /// One client's addresses, one level below its page.
+    case clientConnection(UUID)
     case addClient
     case devices(UUID)
     case display
@@ -41,7 +43,7 @@ struct SettingsView: View {
     private var isEditingClient: Bool {
         path.contains { page in
             switch page {
-            case .addClient, .client: return true
+            case .addClient, .client, .clientConnection: return true
             case .clients, .devices, .display, .widgets, .about,
                  .providers, .provider, .alerts, .providerAlerts: return false
             }
@@ -83,7 +85,8 @@ struct SettingsView: View {
             .navigationDestination(for: SettingsPage.self) { page in
                 switch page {
                 case .clients: ClientsView { path.append(.addClient) }
-                case .client(let id): CompanionSettingsView(clientID: id)
+                case .client(let id): ClientPageView(clientID: id)
+                case .clientConnection(let id): CompanionSettingsView(clientID: id)
                 case .addClient: CompanionSettingsView()
                 case .devices(let id): DevicesView(clientID: id)
                 case .display: DisplaySettingsView()
@@ -138,8 +141,10 @@ struct SettingsView: View {
                     Text("Sample data")
                         .brandFont(.label)
                     MetaText("Meterkat is showing made-up usage so you can look around. Nothing here comes from a real account, and exiting leaves nothing behind.")
-                    Button("Exit sample data", role: .destructive) { store.endDemo() }
+                    // Neutral, not destructive: the sample leaves nothing behind.
+                    Button("Exit sample data") { store.endDemo() }
                         .buttonStyle(PlainActionStyle())
+                        .underline()
                 }
             }
             NavigationLink(value: SettingsPage.clients) {

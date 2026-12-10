@@ -2,23 +2,39 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Settings > Machines: this Mac's companion, and the headless or remote machines you manage
-/// from here. Each machine's Devices tab lists who is paired with it and lets you revoke them.
+/// Where the Machines section is: the list, one machine's page, or one of its devices.
+/// The window header draws the title, back, rename and add for each (DashboardView).
+enum MachinesRoute: Hashable {
+    case list
+    case machine(String)
+    case device(machine: String, device: String)
+
+    /// The page one level up.
+    var parent: MachinesRoute {
+        switch self {
+        case .list, .machine: return .list
+        case .device(let machine, _): return .machine(machine)
+        }
+    }
+}
+
+/// The Machines section: this Mac's companion, and the headless or remote machines you manage
+/// from here. Each machine's page lists who is paired with it; each device's page revokes it.
+/// The Mac's equivalent of the iPhone's Clients pages (docs/design-system.md, "Page rules").
 struct MachinesSettings: View {
     @EnvironmentObject private var machines: MachinesModel
-    @State private var selected: String?
-    @State private var showAdd = false
-
-    init(selected: String? = nil) {
-        _selected = State(initialValue: selected)
-    }
+    @Binding var route: MachinesRoute
 
     var body: some View {
         Group {
-            if let selected {
-                MachineDetail(id: selected) { self.selected = nil }
-            } else {
-                list
+            switch route {
+            case .list:
+                MachinesList { route = .machine($0) }
+            case .machine(let id):
+                MachineDetail(id: id, openDevice: { route = .device(machine: id, device: $0) },
+                              removed: { route = .list })
+            case .device(let machine, let device):
+                DeviceDetail(machineID: machine, deviceID: device) { route = .machine(machine) }
             }
         }
         .task {
@@ -28,39 +44,51 @@ struct MachinesSettings: View {
             }
         }
     }
+}
 
-    private var list: some View {
+/// The page column every Machines page uses.
+private struct MachinesPage<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
         ScrollView {
+            content
+                .padding(.horizontal, 32)
+                .padding(.top, 16)
+                .padding(.bottom, 40)
+                .frame(maxWidth: 760, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+// MARK: - The list
+
+/// One roomy row per machine: name, status and one line. Adding is the + in the window header.
+private struct MachinesList: View {
+    @EnvironmentObject private var machines: MachinesModel
+    let open: (String) -> Void
+
+    var body: some View {
+        MachinesPage {
             VStack(alignment: .leading, spacing: 32) {
                 VStack(alignment: .leading, spacing: 8) {
                     GroupHeading("This Mac")
-                    MachineRow(id: MachinesModel.localID) { selected = MachinesModel.localID }
+                    MachineRow(id: MachinesModel.localID) { open(MachinesModel.localID) }
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .firstTextBaseline) {
-                        GroupHeading("Other machines")
-                        Spacer()
-                        Button("Add machine…", systemImage: "plus") { showAdd = true }
-                    }
+                    GroupHeading("Other machines")
                     if machines.machines.isEmpty {
-                        Text("No other machines yet. Run `meterkat pair --owner` on a server or another computer, then add it here with the link it prints.")
+                        Text("No other machines yet. Run `meterkat pair --owner` on a server or another computer, then add it with + at the top right.")
                             .brandFont(.body)
                             .foregroundStyle(Brand.inkSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     ForEach(machines.machines) { machine in
-                        MachineRow(id: machine.id.uuidString) { selected = machine.id.uuidString }
+                        MachineRow(id: machine.id.uuidString) { open(machine.id.uuidString) }
                     }
                 }
             }
-            .padding(.horizontal, 32)
-            .padding(.top, 16)
-            .padding(.bottom, 40)
-            .frame(maxWidth: 760, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .sheet(isPresented: $showAdd) {
-            AddMachineSheet().brandContext(.macWindow).macBrandChrome()
         }
     }
 }
@@ -78,21 +106,22 @@ private struct MachineRow: View {
                     .font(.system(size: 20, weight: .regular))
                     .foregroundStyle(Brand.ink)
                     .frame(width: 32)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title(status)).brandFont(.label).foregroundStyle(Brand.ink)
                     Text(subtitle(status)).brandFont(.meta).foregroundStyle(Brand.inkSecondary)
-                    if let summary = providerSummary(status) {
-                        Text(summary).brandFont(.meta).foregroundStyle(Brand.inkSecondary)
-                    }
                 }
                 Spacer()
                 LinkBadge(link: status.link)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Brand.inkSecondary)
+                    .accessibilityHidden(true)
             }
+            .padding(.vertical, 4)
         }
         .buttonStyle(RowButtonStyle())
+        .accessibilityHint("Opens the machine's page")
     }
 
     private func title(_ status: MachinesModel.Status) -> String {
@@ -110,14 +139,6 @@ private struct MachineRow: View {
         if let system = status.me?.systemLabel { parts.append(system) }
         if let version = status.version { parts.append("companion \(version)") }
         return parts.isEmpty ? (id == MachinesModel.localID ? "The companion on this Mac" : "Checking…") : parts.joined(separator: " · ")
-    }
-
-    private func providerSummary(_ status: MachinesModel.Status) -> String? {
-        let parts = status.providers.filter(\.isOK).compactMap { provider -> String? in
-            guard let window = WidgetText.headline(of: provider) else { return nil }
-            return "\(provider.name) \(SafeNumber.int(window.effectivePercent().rounded()))%"
-        }
-        return parts.isEmpty ? nil : parts.prefix(4).joined(separator: " · ")
     }
 }
 
@@ -153,116 +174,89 @@ private struct LinkBadge: View {
 
 // MARK: - One machine
 
+/// A machine's page. The window header carries its name (the hero), back and the
+/// rename pen. Under it: its status, muted; the paired devices at full weight; the
+/// machine's facts and providers, muted; and Remove alone at the bottom.
 private struct MachineDetail: View {
-    enum Tab: String, CaseIterable, Identifiable {
-        case overview = "Overview"
-        case devices = "Devices"
-        var id: String { rawValue }
-    }
-
     @EnvironmentObject private var machines: MachinesModel
     let id: String
-    let back: () -> Void
-    @State private var tab = Tab.devices
-    @State private var confirmRemove = false
+    let openDevice: (String) -> Void
+    let removed: () -> Void
 
     var body: some View {
         let status = machines.status(for: id)
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 16) {
-                Button(action: back) { Label("All machines", systemImage: "chevron.left") }
-                    .buttonStyle(PlainActionStyle())
-                    .labelStyle(BrandLabelStyle())
-                    .keyboardShortcut("[", modifiers: .command)
-                HStack(alignment: .firstTextBaseline) {
-                    Text(id == MachinesModel.localID ? "This Mac" : machines.name(for: id))
-                        .brandFont(.section)
-                        .foregroundStyle(Brand.ink)
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer()
+        MachinesPage {
+            VStack(alignment: .leading, spacing: 32) {
+                HStack(spacing: 12) {
                     LinkBadge(link: status.link)
-                }
-                BrandSegmented(label: "View", options: Tab.allCases.map { ($0, $0.rawValue) }, selection: $tab)
-            }
-            .padding(.horizontal, 32)
-            .padding(.top, 8)
-            .padding(.bottom, 8)
-            ScrollView {
-                Group {
-                    switch tab {
-                    case .overview: overview(status)
-                    case .devices: DevicesList(id: id)
+                    if let summary = summary(status) {
+                        Text(summary).brandFont(.meta).foregroundStyle(Brand.inkSecondary)
                     }
                 }
-                .padding(.horizontal, 32)
-                .padding(.top, 16)
-                .padding(.bottom, 40)
-                .frame(maxWidth: 760, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                DevicesList(id: id, open: openDevice)
+                facts(status)
+                if !status.providers.isEmpty {
+                    SettingsGroup(title: "Providers") {
+                        ForEach(status.providers) { provider in
+                            valueRow(provider.name, providerText(provider))
+                        }
+                    }
+                }
+                if let machine = machines.machine(for: id) {
+                    DestructiveAction(
+                        title: "Remove from this Mac",
+                        confirmTitle: "Remove \(machine.name)?",
+                        message: "Meterkat forgets its access. This Mac's own device stays in \(machine.name)'s list until you revoke it there. You can add the machine again with a new owner link.",
+                        fullWidth: false
+                    ) {
+                        machines.remove(machine)
+                        removed()
+                    }
+                    .padding(.top, 8)
+                }
             }
         }
-        .brandContext(.macWindow)
         .task { await machines.refresh(id) }
     }
 
-    private func overview(_ status: MachinesModel.Status) -> some View {
-        VStack(alignment: .leading, spacing: 32) {
-            SettingsGroup(title: "Machine") {
-                SettingsRow(title: "Status") { LinkBadge(link: status.link) }
-                if let host = status.host ?? status.me?.host { valueRow("Host name", host) }
-                if let system = status.me?.systemLabel { valueRow("System", system) }
-                if let version = status.version { valueRow("Companion", version) }
-                if let role = status.me?.role, id != MachinesModel.localID {
-                    valueRow("This Mac is", role == "owner" ? "an owner" : role)
-                }
-                if let machine = machine {
-                    SettingsRow(title: "Address") {
-                        VStack(alignment: .trailing, spacing: 2) {
-                            ForEach(machine.routes, id: \.baseURL) { route in
-                                Text(route.baseURL)
-                                    .font(.system(.caption, design: .monospaced))
-                                    .foregroundStyle(Brand.ink)
-                                    .textSelection(.enabled)
-                            }
+    /// "macOS · companion 2.5.23"
+    private func summary(_ status: MachinesModel.Status) -> String? {
+        var parts: [String] = []
+        if let system = status.me?.systemLabel { parts.append(system) }
+        if let version = status.version { parts.append("companion \(version)") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private func facts(_ status: MachinesModel.Status) -> some View {
+        SettingsGroup(title: "Machine") {
+            if let host = status.host ?? status.me?.host { valueRow("Host name", host) }
+            if let system = status.me?.systemLabel { valueRow("System", system) }
+            if let version = status.version { valueRow("Companion", version) }
+            if let role = status.me?.role, id != MachinesModel.localID {
+                valueRow("This Mac is", role == "owner" ? "an owner" : role)
+            }
+            if let machine = machines.machine(for: id) {
+                SettingsRow(title: "Address") {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        ForEach(machine.routes, id: \.baseURL) { route in
+                            Text(route.baseURL)
+                                .font(.system(.caption, design: .monospaced))
+                                .foregroundStyle(Brand.inkSecondary)
+                                .textSelection(.enabled)
                         }
                     }
                 }
             }
-            if !status.providers.isEmpty {
-                SettingsGroup(title: "Providers") {
-                    ForEach(status.providers) { provider in
-                        valueRow(provider.name, providerText(provider), secondary: true)
-                    }
-                }
-            }
-            if let machine {
-                SettingsGroup(title: "Remove") {
-                    Button("Remove from this Mac…", role: .destructive) { confirmRemove = true }
-                    Note("This Mac's own device stays in \(machine.name)'s list until you revoke it there.")
-                }
-                .confirmationDialog("Remove \(machine.name) from this Mac?", isPresented: $confirmRemove) {
-                    Button("Remove", role: .destructive) {
-                        machines.remove(machine)
-                        back()
-                    }
-                } message: {
-                    Text("Meterkat forgets its access. You can add the machine again with a new owner link.")
-                }
-            }
         }
     }
 
-    private func valueRow(_ title: String, _ value: String, secondary: Bool = false) -> some View {
+    private func valueRow(_ title: String, _ value: String) -> some View {
         SettingsRow(title: title) {
             Text(value)
                 .brandFont(.body)
-                .foregroundStyle(secondary ? Brand.inkSecondary : Brand.ink)
+                .foregroundStyle(Brand.inkSecondary)
                 .textSelection(.enabled)
         }
-    }
-
-    private var machine: MachinesModel.Machine? {
-        UUID(uuidString: id).flatMap { uuid in machines.machines.first { $0.id == uuid } }
     }
 
     private func providerText(_ provider: ProviderUsage) -> String {
@@ -274,11 +268,11 @@ private struct MachineDetail: View {
 
 // MARK: - Devices
 
+/// The devices paired with a machine: one row each, which opens the device's page.
 private struct DevicesList: View {
     @EnvironmentObject private var machines: MachinesModel
     let id: String
-    @State private var pending: DeviceEntry?
-    @State private var revokeError: String?
+    let open: (String) -> Void
 
     var body: some View {
         let status = machines.status(for: id)
@@ -290,19 +284,18 @@ private struct DevicesList: View {
                     .brandFont(.body).foregroundStyle(Brand.inkSecondary)
             }
             if let list = status.devices {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 8) {
                     GroupHeading("Paired devices")
                     if list.devices.isEmpty {
                         Text("No devices have paired yet. Pair one with `meterkat pair`.")
                             .brandFont(.body).foregroundStyle(Brand.inkSecondary)
                     }
                     ForEach(list.devices) { device in
-                        DeviceRow(device: device) { pending = device }
+                        DeviceRow(device: device) { open(device.id) }
                     }
-                    Note("Authorized is when the pairing code was used. Last active can lag by about a minute.")
                 }
                 if let shared = list.sharedToken {
-                    VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 12) {
                         GroupHeading("Shared token")
                         SharedRow(shared: shared)
                         Note("Older app versions, and this Mac's widgets, use the shared token. It can't be revoked on its own. `meterkat config rotate-token` replaces it, and every client still holding it must pair again.")
@@ -310,14 +303,84 @@ private struct DevicesList: View {
                 }
             }
         }
-        .confirmationDialog(
-            pending.map { "Revoke \($0.name)?" } ?? "",
-            isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
-            presenting: pending
-        ) { device in
-            Button("Revoke \(device.name)", role: .destructive) { revoke(device) }
-        } message: { device in
-            Text(warning(for: device))
+    }
+}
+
+/// Name, status ("Owner", "this device") and when it was last active. Revoke is on its page.
+private struct DeviceRow: View {
+    let device: DeviceEntry
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(device.name).brandFont(.label).foregroundStyle(Brand.ink)
+                        if device.current { Tag(text: "this device", highlighted: true) }
+                    }
+                    HStack(spacing: 0) {
+                        Text("\(device.role.capitalized) · ")
+                            .brandFont(.meta)
+                            .foregroundStyle(Brand.inkSecondary)
+                        TimeText(title: "Last active", date: device.lastUsedAt, emptyText: "never")
+                    }
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Brand.inkSecondary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.vertical, 4)
+        }
+        .buttonStyle(RowButtonStyle())
+        .accessibilityHint("Opens the device's page")
+    }
+}
+
+/// One paired device: its role and times, muted, and Revoke alone at the bottom.
+private struct DeviceDetail: View {
+    @EnvironmentObject private var machines: MachinesModel
+    let machineID: String
+    let deviceID: String
+    let revoked: () -> Void
+    @State private var revokeError: String?
+
+    var body: some View {
+        MachinesPage {
+            if let device = machines.status(for: machineID).devices?.devices.first(where: { $0.id == deviceID }) {
+                VStack(alignment: .leading, spacing: 32) {
+                    HStack(spacing: 6) {
+                        Text(device.isOwner ? "Owner: it can manage this machine's devices." : "\(device.role.capitalized): it reads usage.")
+                            .brandFont(.body)
+                            .foregroundStyle(Brand.inkSecondary)
+                        if device.current { Tag(text: "this device", highlighted: true) }
+                    }
+                    VStack(alignment: .leading, spacing: 12) {
+                        SettingsRow(title: "Authorized") {
+                            TimeText(title: "", date: device.createdAt, emptyText: "unknown", role: .body)
+                        }
+                        SettingsRow(title: "Last active") {
+                            TimeText(title: "", date: device.lastUsedAt, emptyText: "never", role: .body)
+                        }
+                        Note("Authorized is when the pairing code was used. Last active can lag by about a minute.")
+                    }
+                    DestructiveAction(
+                        title: "Revoke \(device.name)",
+                        confirmTitle: "Revoke \(device.name)?",
+                        message: warning(for: device),
+                        fullWidth: false
+                    ) {
+                        revoke(device)
+                    }
+                    .padding(.top, 8)
+                }
+            } else {
+                Text("This device isn't paired with \(machines.name(for: machineID)) any more.")
+                    .brandFont(.body)
+                    .foregroundStyle(Brand.inkSecondary)
+            }
         }
         .alert("Couldn't revoke", isPresented: Binding(get: { revokeError != nil }, set: { if !$0 { revokeError = nil } })) {
             Button("OK", role: .cancel) { revokeError = nil }
@@ -329,7 +392,7 @@ private struct DevicesList: View {
     private func warning(for device: DeviceEntry) -> String {
         var text = "It stops working at once and has to pair again to come back."
         if device.current {
-            text = "This is the device this Mac uses to manage \(machines.name(for: id)). " +
+            text = "This is the device this Mac uses to manage \(machines.name(for: machineID)). " +
                 "Revoking it ends that access, and you would need a new owner link to add the machine again. " + text
         } else if device.isOwner {
             text = "It is an owner: it can manage this machine's devices. " + text
@@ -340,34 +403,11 @@ private struct DevicesList: View {
     private func revoke(_ device: DeviceEntry) {
         Task {
             do {
-                try await machines.revoke(device, on: id)
+                try await machines.revoke(device, on: machineID)
+                revoked()
             } catch {
                 revokeError = error.localizedDescription
             }
-        }
-    }
-}
-
-private struct DeviceRow: View {
-    let device: DeviceEntry
-    let onRevoke: () -> Void
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(device.name).brandFont(.label).foregroundStyle(Brand.ink)
-                    Tag(text: device.role)
-                    if device.current { Tag(text: "this device", highlighted: true) }
-                }
-                HStack(spacing: 12) {
-                    TimeText(title: "Authorized", date: device.createdAt, emptyText: "unknown")
-                    TimeText(title: "Last active", date: device.lastUsedAt, emptyText: "never")
-                }
-            }
-            Spacer()
-            Button("Revoke", role: .destructive, action: onRevoke)
-                .controlSize(.small)
         }
     }
 }
@@ -379,7 +419,6 @@ private struct SharedRow: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 Text(shared.label).brandFont(.label).foregroundStyle(Brand.ink)
-                Tag(text: "shared")
                 if shared.current { Tag(text: "this device", highlighted: true) }
             }
             TimeText(title: "Last active", date: shared.lastUsedAt, emptyText: "never")
@@ -459,12 +498,17 @@ private struct TimeText: View {
     let title: String
     let date: Date?
     let emptyText: String
+    var role: BrandRole = .meta
 
     var body: some View {
-        Text("\(title) \(relative)")
-            .brandFont(.meta)
+        Text(title.isEmpty ? capitalized(relative) : "\(title) \(relative)")
+            .brandFont(role)
             .foregroundStyle(Brand.inkSecondary)
             .help(date.map { Self.exact.string(from: $0) } ?? "")
+    }
+
+    private func capitalized(_ text: String) -> String {
+        text.prefix(1).uppercased() + text.dropFirst()
     }
 
     private var relative: String {
@@ -489,15 +533,19 @@ private struct TimeText: View {
 
 // MARK: - Adding a machine
 
-private struct AddMachineSheet: View {
+/// A flow: the one filled Add sits bottom-trailing, Cancel and the helpers are plain text.
+struct AddMachineSheet: View {
     @EnvironmentObject private var machines: MachinesModel
     @Environment(\.dismiss) private var dismiss
     @State private var link = ""
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Add a machine").brandFont(.section).foregroundStyle(Brand.ink)
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Add a machine")
+                .brandFont(.title)
+                .foregroundStyle(Brand.ink)
+                .accessibilityAddTraits(.isHeader)
             Text("On the machine, run `meterkat pair --owner`. Paste the link it prints, or choose a screenshot of its QR code. The link works once and expires after five minutes.")
                 .brandFont(.body)
                 .foregroundStyle(Brand.inkSecondary)
@@ -507,29 +555,32 @@ private struct AddMachineSheet: View {
                 .textFieldStyle(.roundedBorder)
                 .tint(Brand.ink)
                 .font(.callout.monospaced())
-            HStack {
+            HStack(spacing: 20) {
                 Button("Paste", systemImage: "doc.on.clipboard") {
                     if let text = NSPasteboard.general.string(forType: .string) { link = text }
                 }
                 Button("Choose QR image…", systemImage: "qrcode") { chooseImage() }
                 Spacer()
             }
-            .controlSize(.small)
+            .buttonStyle(PlainActionStyle())
+            .labelStyle(BrandLabelStyle())
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .brandFont(.body)
                     .foregroundStyle(Brand.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack {
+            HStack(spacing: 20) {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
+                    .buttonStyle(PlainActionStyle())
                     .keyboardShortcut(.cancelAction)
-                Button(machines.isAdding ? "Adding…" : "Add") { add() }
+                Button(machines.isAdding ? "Adding…" : "Add Machine") { add() }
                     .buttonStyle(InkButtonStyle())
                     .keyboardShortcut(.defaultAction)
                     .disabled(link.trimmingCharacters(in: .whitespaces).isEmpty || machines.isAdding)
             }
+            .padding(.top, 8)
         }
         .padding(24)
         .frame(width: 440)
@@ -559,5 +610,60 @@ private struct AddMachineSheet: View {
         } else {
             error = "No QR code found in that image."
         }
+    }
+}
+
+// MARK: - Renaming a machine
+
+/// The pen beside a machine's name opens this: the name, then Save bottom-trailing.
+struct RenameMachineSheet: View {
+    @EnvironmentObject private var machines: MachinesModel
+    @Environment(\.dismiss) private var dismiss
+    let machine: MachinesModel.Machine
+    @State private var name: String
+
+    init(machine: MachinesModel.Machine) {
+        self.machine = machine
+        _name = State(initialValue: machine.name)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Rename \(machine.name)")
+                .brandFont(.title)
+                .foregroundStyle(Brand.ink)
+                .lineLimit(2)
+                .accessibilityAddTraits(.isHeader)
+            Text("The name is only used on this Mac. The machine's own device list doesn't change.")
+                .brandFont(.body)
+                .foregroundStyle(Brand.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            TextField("Name", text: $name)
+                .textFieldStyle(.roundedBorder)
+                .tint(Brand.ink)
+                .onSubmit(save)
+            HStack(spacing: 20) {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .buttonStyle(PlainActionStyle())
+                    .keyboardShortcut(.cancelAction)
+                Button("Save", action: save)
+                    .buttonStyle(InkButtonStyle())
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(trimmed.isEmpty)
+            }
+            .padding(.top, 8)
+        }
+        .padding(24)
+        .frame(width: 400)
+        .background(Brand.ground)
+    }
+
+    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func save() {
+        guard !trimmed.isEmpty else { return }
+        machines.rename(machine, to: trimmed)
+        dismiss()
     }
 }

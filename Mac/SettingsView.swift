@@ -236,7 +236,7 @@ struct ConnectionSettings: View {
 /// so switching Settings tab or leaving Settings returns to the list.
 struct ProvidersSettings: View {
     @EnvironmentObject private var model: CompanionModel
-    @StateObject private var setup = ProviderSetupModel()
+    @StateObject private var setup = ProviderSetupModel(providers: ProviderSetupModel.renderProviders ?? [])
     /// `--render-settings --provider <id>` opens a page for the renderer.
     @State private var openID: String? = UserDefaults.standard.string(forKey: "settingsProvider")
 
@@ -253,6 +253,11 @@ struct ProvidersSettings: View {
         }
         .task {
             setup.app = model
+            // `--render-settings --demo` shows made-up providers and runs nothing.
+            guard ProviderSetupModel.renderProviders == nil else {
+                setup.isLoading = false
+                return
+            }
             await setup.load()
         }
     }
@@ -349,8 +354,9 @@ enum ProviderStatus {
     }
 }
 
-/// One provider's page: back, the logo and name, what was found, the switch,
-/// and the key field.
+/// One provider's page: back, the logo and name (the hero), what was found
+/// (muted), the switch, the key field with its filled Save, Check Again as
+/// plain text, and Remove Key alone at the bottom in red.
 private struct ProviderPage: View {
     @ObservedObject var setup: ProviderSetupModel
     let providerID: String
@@ -394,10 +400,10 @@ private struct ProviderPage: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
                 ProviderLogo(providerID: provider.id)
-                    .frame(width: 22, height: 22)
+                    .frame(width: 26, height: 26)
                     .accessibilityHidden(true)
                 Text(provider.name)
-                    .brandFont(.section)
+                    .brandFont(.title)
                     .foregroundStyle(Brand.ink)
                     .accessibilityAddTraits(.isHeader)
             }
@@ -430,7 +436,7 @@ private struct ProviderPage: View {
                     Text(provider.id == "copilot" ? "GitHub token" : "API key")
                         .brandFont(.label)
                         .foregroundStyle(Brand.ink)
-                    ProviderKeyField(setup: setup, provider: provider)
+                    ProviderKeyField(setup: setup, provider: provider, prominentSave: true)
                 }
             }
             if let error = setup.error {
@@ -446,6 +452,18 @@ private struct ProviderPage: View {
             }
             .buttonStyle(PlainActionStyle())
             .disabled(setup.isLoading)
+            if provider.takesKey && provider.savedKey {
+                DestructiveAction(
+                    title: "Remove Key",
+                    confirmTitle: "Remove the saved \(provider.name) key?",
+                    message: "Meterkat stops checking \(provider.name) with it until you save a key again.",
+                    fullWidth: false
+                ) {
+                    setup.removeKey(for: provider)
+                }
+                .disabled(setup.busy.contains(provider.id))
+                .padding(.top, 16)
+            }
         }
     }
 }

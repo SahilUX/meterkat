@@ -52,6 +52,8 @@ data class MeterkatColors(
     /** Sheets and drawers only. Never behind graphs or rows. */
     val surface: Color,
     val dark: Boolean,
+    val danger: Color = Color(0xFFD11F1F),
+    val onDanger: Color = Color.White,
 ) {
     /** Text and icons that used to be the coral accent. They are ink now; amber is never text. */
     val accentText: Color get() = ink

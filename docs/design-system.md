@@ -15,6 +15,7 @@ The UI has one accent, amber. Provider logo colours are the only exception; they
 | `amber` | `#FFB000` | `#FFB000` | Selected provider, the selected navigation item on the Mac (sidebar, Settings tab row; ink text), alert and notice fills, the "now" point on graphs, the area under the actual line (28% light, 34% dark), the app icon. |
 | `onAmber` | `#111111` | `#111111` | Text and icons on amber. White on amber is forbidden. |
 | `surface` | `#F2F2F2` | `#1E1E1E` | Only for sheets or drawers where the platform needs a raised surface, and the Mac sidebar panel. Never behind graphs or rows. |
+| `danger` | `#D11F1F` | `#D11F1F` | Fill of a page's one destructive button (remove, delete, revoke). White text and icon on it (5.4:1). Never text on the ground. |
 
 Rules:
 
@@ -90,8 +91,11 @@ There are no progress bars or segmented meters anywhere. The `UsageStyle` bars/g
   - The selected logo sits on an amber rounded square with an ink logo. The others use their brand colours with no capsules.
   - Each logo carries its provider name as its accessible label.
 - **Next-limit notice:** an amber filled block with ink text, a 12 pt corner, 16 pt padding and no stripe. It names the provider and window, for example "Claude session will run out before it resets, around 13:20." Tapping it opens that window's detail.
-- **Primary button:** an ink fill with `ground`-coloured text on one line, full width and pinned at the bottom. There is at most one per screen.
-- **Secondary action:** plain `label` text in ink, with no outline.
+- **Primary button:** an ink fill with `ground`-coloured text on one line, full width and pinned at the bottom (bottom-trailing in Mac windows and sheets). There is at most one per screen, and only flows and forms have one.
+- **Secondary action:** plain `label` text in ink, with no outline, fill or box.
+- **Edit icon:** a pen beside the thing it changes, for example the rename pen beside a client's name. 44 pt target, accessible label "Rename <name>".
+- **Destructive button:** a `danger` fill with white text and a trash icon, alone at the very bottom of the page, and a confirmation naming the thing ("Remove Studio Mac?") before it acts. At most one per page; a second destructive action moves one level deeper. Apple: `DestructiveAction` in `Shared/Brand.swift`. Android: `DestructiveAction` in `ui/Components.kt`.
+- **Add:** a + icon at the top right of a list page (the Duo's side bar on iPhone Duo, the window header on the Mac).
 - **Connection status:**
   - Live: an amber dot and "Connected".
   - Cached: "Cached · 12 min ago" in `inkSecondary`.
@@ -106,6 +110,21 @@ There are no progress bars or segmented meters anywhere. The `UsageStyle` bars/g
   - Holds the range switch (24h, 7 days, 30 days, All time), cost at API rates and token stats.
   - States in body text that these are estimates at API rates, not what was billed.
 
+## Page rules
+
+Every page follows section 1e, "Page rules", of the shared brand system in `SahilUX/sahilsaleem.com` (`docs/redesign/design.md`). Sahil's complaint about 2.8.2 was "it all looks like it gets the same priority. no cta. no hierarchy". In short:
+
+1. **One CTA.** A flow or form (pair, save, continue) has one filled primary button pinned at the bottom. A list page has none; it adds an item with a + at the top right.
+2. **Hierarchy.** One hero and a large `title`; main content at full weight; secondary information and actions in `meta` and `inkSecondary`, lower down or one level deeper. A page where everything has the same weight fails.
+3. **Lists.** One roomy row per item: name, status, one line of detail. Details and actions live on the item's own page or a sheet, never inline. No swipe-only actions and no stacks of controls in a row.
+4. **Actions by kind.** Edit is a pen beside the thing. Destructive actions are the red trash button alone at the bottom, then a confirmation. Neutral actions are plain text. Never a row of same-looking buttons.
+5. **Brand colours only.** No "Use system colors" option anywhere. Light, Dark and System appearance are fine, since both themes are the brand palette.
+6. **Brand styling**, not stock SwiftUI or Material. iPhone pages lay out for iPhone Duo (`App/FoldAvoidance.swift`). One Settings entry point per app.
+
+Clients, the reference page: Settings > Clients lists one row per client with + at the top right ("Pair a client"). A client's page has its name as the hero with the rename pen beside it, muted status, neutral actions as plain text (Devices or Get owner access, Edit connection, Test connection, Make default; Edit connection also holds Replace pairing) and "Remove client" alone at the bottom. Mac: Machines works the same way, and each paired device has its own page with "Revoke" at the bottom.
+
+`docs/audit-2.8.3/index.html` has the before and after screenshots of the 2.8.3 audit.
+
 ## About (identical order everywhere)
 
 1. App icon (approved amber gauge) and "Meterkat" in `title`.
@@ -116,7 +135,7 @@ There are no progress bars or segmented meters anywhere. The `UsageStyle` bars/g
 6. "Send feedback", linking to `mailto:support@sahilsaleem.com?subject=Meterkat%20feedback`.
 7. "Open-source licences", listing Archivo (OFL 1.1) and Meterkat itself (AGPL-3.0).
 8. "Source code on GitHub ↗", linking to `https://github.com/SahilUX/meterkat`.
-9. Mac, Android and Wear only: a tip link to `https://pay.ziina.com/sahil`. Android shows it as "Support my work ↗"; Mac and Wear keep "Leave a tip ↗". Never in iOS or watchOS builds.
+9. Android and Wear only: a tip link to `https://pay.ziina.com/sahil`. Android shows it as "Support my work ↗"; Wear keeps "Leave a tip ↗". Never in iOS, watchOS or Mac builds (the Mac's was removed in 2.8.3).
 
 Below the list goes one body paragraph: "Your provider sign-ins stay on the computer running the companion. Meterkat's apps only read usage numbers from it."
 

@@ -230,16 +230,21 @@ struct BrandSidebar: View {
 
 // MARK: - Window header
 
-/// The header row at the top of the window's content: the section's title
-/// in the display face on the left; the connection status, Refresh and Pair
-/// iPhone on the right.
-struct WindowHeader<Leading: View>: View {
+/// The header row at the top of the window's content: back (when a page is
+/// one level deep), the page's title in the display face with its edit pen
+/// beside it; then the connection status, Refresh, Pair iPhone and the
+/// page's own add button on the right.
+struct WindowHeader<Leading: View, Accessory: View, Trailing: View>: View {
     @EnvironmentObject private var model: CompanionModel
     let title: String
     var now: Date = .now
     /// For renders: no live spinner.
     var isPreview = false
     @ViewBuilder var leading: Leading
+    /// Beside the title: the pen that renames the thing the page is about.
+    @ViewBuilder var accessory: Accessory
+    /// The page's own action at the far right, e.g. + to add a machine.
+    @ViewBuilder var trailing: Trailing
     @State private var showsPairing = false
 
     var body: some View {
@@ -248,7 +253,10 @@ struct WindowHeader<Leading: View>: View {
             Text(title)
                 .brandFont(.title)
                 .foregroundStyle(Brand.ink)
+                .lineLimit(1)
+                .truncationMode(.middle)
                 .accessibilityAddTraits(.isHeader)
+            accessory
             Spacer(minLength: 16)
             Group {
                 if isPreview {
@@ -284,6 +292,7 @@ struct WindowHeader<Leading: View>: View {
                     .brandContext(.macWindow)
                     .macBrandChrome()
             }
+            trailing
         }
         .frame(minHeight: 40)
     }
@@ -318,45 +327,55 @@ struct IconButtonStyle: ButtonStyle {
     }
 }
 
-/// The default button in Meterkat's windows: `label` text in ink on a light
-/// wash, a stronger wash on hover and press. No bezel, no outline, no blue.
-/// Destructive buttons read the same; their dialogs carry the warning.
+/// The default button in Meterkat's windows: a neutral secondary action in
+/// plain `label` ink text, with no fill, box or outline at rest
+/// (docs/design-system.md, "Page rules"). A wash shows just outside the text
+/// on hover. The one primary action on a page uses `InkButtonStyle`, and the
+/// one destructive action `DestructiveButtonStyle`.
 struct BrandButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.controlSize) private var controlSize
     @State private var hovering = false
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         let small = controlSize == .small || controlSize == .mini
         configuration.label
             .brandFont(small ? .meta : .label)
             .labelStyle(BrandLabelStyle())
             .lineLimit(1)
             .foregroundStyle(Brand.ink)
-            .padding(.horizontal, small ? 8 : 12)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.55 : 1) : 0.35)
+            // Hover: a wash just outside the text, so the layout doesn't move.
+            .background {
+                if hovering && isEnabled {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(configuration.isPressed ? MacChrome.washStrong : MacChrome.wash)
+                        .padding(.horizontal, -6)
+                        .padding(.vertical, -3)
+                }
+            }
             .frame(minHeight: small ? 22 : 28)
-            .background(configuration.isPressed || hovering && isEnabled ? MacChrome.washStrong : MacChrome.wash,
-                        in: shape)
-            .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.35)
-            .contentShape(shape)
+            .contentShape(Rectangle())
             .onHover { hovering = $0 }
     }
 }
 
-/// A compact primary action for dialogs and sheets: an ink fill with
-/// ground-coloured text. (`PrimaryButtonStyle` is the full-width one.)
+/// The one primary action of a window, sheet or flow, placed bottom-trailing
+/// as on the Mac: an ink fill with ground-coloured text. `large` for a flow's
+/// pinned footer (first-run setup). (`PrimaryButtonStyle` is the full-width
+/// one, for the narrow popover.)
 struct InkButtonStyle: ButtonStyle {
+    var large = false
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: large ? 9 : 7, style: .continuous)
         configuration.label
             .brandFont(.label)
             .lineLimit(1)
             .foregroundStyle(Brand.ground)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 28)
+            .padding(.horizontal, large ? 20 : 14)
+            .frame(minWidth: large ? 112 : nil, minHeight: large ? 34 : 28)
             .background(Brand.ink.opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.3), in: shape)
             .contentShape(shape)
     }

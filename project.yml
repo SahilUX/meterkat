@@ -17,7 +17,7 @@ settings:
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "9"
+    CURRENT_PROJECT_VERSION: "10"
 targets:
   Meterkat:
     type: application
@@ -232,13 +232,13 @@ targets:
         # Ink (Mac/Assets.xcassets), so no system blue reaches the app's own
         # controls, focus rings or selections.
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
-        MARKETING_VERSION: "2.8.2"
+        MARKETING_VERSION: "2.8.3"
         # The build number Sparkle compares: major * 10000 + minor * 100 + patch
         # of MARKETING_VERSION (2.6.3 -> 20603), so every release is higher than
         # the last. Change both together, here and in MeterkatMacWidgets.
         # SharedTests checks the rule (UpdateFlowTests). The iPhone and Watch
         # keep the project-wide build number, which TestFlight owns.
-        CURRENT_PROJECT_VERSION: "20802"
+        CURRENT_PROJECT_VERSION: "20803"
         # Notarization needs the hardened runtime. No sandbox: the app reads
         # ~/.config/meterkat and drives launchctl.
         ENABLE_HARDENED_RUNTIME: YES
@@ -271,9 +271,9 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sahil.meterkat.mac.widgets
-        MARKETING_VERSION: "2.8.2"
+        MARKETING_VERSION: "2.8.3"
         # Same rule and value as MeterkatMac.
-        CURRENT_PROJECT_VERSION: "20802"
+        CURRENT_PROJECT_VERSION: "20803"
         ENABLE_HARDENED_RUNTIME: YES
   # Unit tests for the pure logic in Shared/. No host app: the Shared files
   # it needs are compiled straight into the bundle, so it runs on macOS

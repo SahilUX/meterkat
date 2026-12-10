@@ -1,5 +1,6 @@
 package com.sahil.meterkat.ui
 
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -33,14 +34,20 @@ fun DevicesScreen(
     confirm: (title: String, subtitle: String, (BiometricGate.Outcome) -> Unit) -> Unit,
     onRevokedSelf: () -> Unit,
     now: Instant,
+    initialDevice: DeviceEntry? = null,
+    /** The open device's id when the caller owns it (so the top bar's back can close it); null otherwise. */
+    selectedId: String? = null,
+    onSelect: ((String?) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     var list by remember { mutableStateOf<DeviceList?>(null) }
     var loading by remember { mutableStateOf(true) }
     var problem by remember { mutableStateOf<String?>(null) }
     var warning by remember { mutableStateOf(false) }
-    var asking by remember { mutableStateOf<DeviceEntry?>(null) }
     var working by remember { mutableStateOf(false) }
+    var localSelectedId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialDevice?.id) }
+    val currentId = if (onSelect != null) selectedId else localSelectedId
+    fun select(id: String?) { if (onSelect != null) onSelect(id) else localSelectedId = id }
     var showExact by remember { mutableStateOf(setOf<String>()) }
 
     suspend fun reload() {
@@ -85,6 +92,33 @@ fun DevicesScreen(
         }
     }
 
+    val selected = currentId?.let { id -> list?.devices?.firstOrNull { it.id == id } ?: initialDevice?.takeIf { it.id == id } }
+    selected?.let { device ->
+        androidx.activity.compose.BackHandler { select(null) }
+        Column(Modifier.fillMaxSize().padding(16.dp)) {
+            Column(Modifier.weight(1f).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                PlainAction("Back to devices", { select(null) })
+                Text(device.name, style = MaterialTheme.typography.displayMedium, color = MaterialTheme.meterkat.ink)
+                Field("Role", device.role)
+                Field("Authorized", exactTime(device.createdAt))
+                Field("Last active", exactTime(device.lastUsedAt))
+                problem?.let { Notice(it, warning) }
+            }
+            DestructiveAction("Revoke", device.name,
+                if (device.current) "This phone will stop receiving usage. Pair it again to restore access."
+                else "This device will stop receiving usage from $client. Confirm with your fingerprint, face or screen lock.", enabled = !working) {
+                confirm("Revoke ${device.name}", client) { outcome ->
+                    when (outcome) {
+                        BiometricGate.Outcome.Approved -> { select(null); doRevoke(device) }
+                        BiometricGate.Outcome.Cancelled -> Unit
+                        is BiometricGate.Outcome.Failed -> { problem = outcome.message; warning = true }
+                    }
+                }
+            }
+        }
+        return
+    }
+
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp),
@@ -93,7 +127,7 @@ fun DevicesScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(client, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.meterkat.ink)
-                    MetaText("Devices that can read this client's usage. Tap a device for exact times.")
+                    MetaText("Devices that can read this client's usage. Tap a device for details and access controls.")
                 }
                 PlainAction("Refresh", { scope.launch { reload() } }, enabled = !loading && !working)
             }
@@ -109,15 +143,11 @@ fun DevicesScreen(
         problem?.let { item { Notice(it, warning) } }
         list?.let { current ->
             items(current.devices, key = { it.id }) { device ->
-                val exact = device.id in showExact
-                DeviceBlock(
-                    device = device,
-                    exact = exact,
-                    now = now,
-                    enabled = !working,
-                    toggle = { showExact = if (exact) showExact - device.id else showExact + device.id },
-                    revoke = { asking = device },
-                )
+                Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { select(device.id) }.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(device.name, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.meterkat.ink)
+                    MetaText(device.role + if (device.current) " · This device" else "")
+                    MetaText(lastActive(device.lastUsedAt, now))
+                }
             }
             current.sharedToken?.let { shared ->
                 item(key = "shared") {
@@ -143,75 +173,6 @@ fun DevicesScreen(
         }
     }
 
-    asking?.let { device ->
-        val own = device.current
-        MeterkatDialog(
-            title = if (own) "Revoke this phone?" else "Revoke ${device.name}?",
-            onDismiss = { asking = null },
-            confirmLabel = "Revoke",
-            onConfirm = {
-                asking = null
-                confirm(
-                    if (own) "Revoke this phone" else "Revoke ${device.name}",
-                    client,
-                ) { outcome ->
-                    when (outcome) {
-                        BiometricGate.Outcome.Approved -> doRevoke(device)
-                        BiometricGate.Outcome.Cancelled -> Unit
-                        is BiometricGate.Outcome.Failed -> {
-                            problem = outcome.message
-                            warning = true
-                        }
-                    }
-                }
-            },
-        ) {
-            Text(
-                if (own)
-                    "This is the phone you're holding. Revoking it removes your owner access and usage on this phone, and you'll have to pair this client again."
-                else
-                    "${device.name} stops getting usage from $client straight away. Nothing else has to pair again. You'll be asked to confirm with your fingerprint, face or screen lock."
-            )
-        }
-    }
-}
-
-@Composable
-private fun DeviceBlock(
-    device: DeviceEntry,
-    exact: Boolean,
-    now: Instant,
-    enabled: Boolean,
-    toggle: () -> Unit,
-    revoke: () -> Unit,
-) {
-    val colors = MaterialTheme.meterkat
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Column(
-            Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = toggle),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(device.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = colors.ink)
-                if (device.current) Text("This device", style = MaterialTheme.typography.labelLarge, color = colors.ink)
-            }
-            Field("Role", device.role)
-            Field(
-                "Authorized",
-                if (exact) exactTime(device.createdAt) else relativeTime(device.createdAt, now) ?: "unknown",
-            )
-            Field(
-                "Last active",
-                if (exact) exactTime(device.lastUsedAt) else lastActive(device.lastUsedAt, now),
-            )
-        }
-        PlainAction(
-            if (device.current) "Revoke this phone" else "Revoke",
-            revoke,
-            Modifier.offset(x = (-12).dp),
-            enabled = enabled,
-        )
-    }
 }
 
 @Composable

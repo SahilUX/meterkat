@@ -15,13 +15,9 @@ struct AboutView: View {
     private static let source = URL(string: "https://github.com/SahilUX/meterkat")!
     private static let fontLicence = URL(string: "https://github.com/SahilUX/meterkat/blob/main/Shared/Fonts/OFL.txt")!
     private static let appLicence = URL(string: "https://github.com/SahilUX/meterkat/blob/main/LICENSE")!
-    #if os(macOS)
-    /// The tip link exists only in the Mac build: never compiled into iOS or watchOS.
-    private static let tip = URL(string: "https://pay.ziina.com/sahil")!
     /// Overridable so the visual proofs, which draw this on a Mac, show what the
-    /// watch shows: no tip row, the drawn gauge tile, a fixed version.
-    var showsTip = true
-    #endif
+    /// watch shows: the drawn gauge tile and a fixed version. No Apple build has
+    /// a tip or support link (docs/design-system.md, "Page rules").
     var versionText = AboutView.versionText
     var usesBundleIcon = true
 
@@ -58,11 +54,6 @@ struct AboutView: View {
                         AboutLink(title: "Meterkat, GNU AGPL 3.0", url: Self.appLicence, role: .meta)
                     }
                     AboutLink(title: "Source code on GitHub ↗\u{FE0E}", url: Self.source)
-                    #if os(macOS)
-                    if showsTip {
-                        AboutLink(title: "Leave a tip ↗\u{FE0E}", url: Self.tip)
-                    }
-                    #endif
                 }
 
                 Text("Your provider sign-ins stay on the computer running the companion. Meterkat's apps only read usage numbers from it.")

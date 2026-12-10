@@ -44,7 +44,7 @@ fun UpdateChip(update: AvailableUpdate, onClick: () -> Unit) {
         onClick = onClick,
         label = { Text("Update", fontWeight = FontWeight.SemiBold) },
         secondaryLabel = { Text("A new version of Meterkat is ready") },
-        colors = ChipDefaults.primaryChipColors(backgroundColor = Ink, contentColor = CardColor),
+        colors = ChipDefaults.secondaryChipColors(backgroundColor = CardColor, contentColor = Ink),
         modifier = Modifier.fillMaxWidth(),
     )
 }
@@ -120,7 +120,9 @@ fun UpdateScreen(updater: AppUpdater, updates: UpdateState, onClose: () -> Unit)
     }
     val state = rememberScalingLazyListState()
     Scaffold(modifier = Modifier.background(CardColor), timeText = { TimeText() }, positionIndicator = { PositionIndicator(state) }) {
+        Column(Modifier.fillMaxSize().padding(bottom = 24.dp)) {
         ScalingLazyColumn(
+            modifier = Modifier.weight(1f),
             state = state,
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 28.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -139,8 +141,7 @@ fun UpdateScreen(updater: AppUpdater, updates: UpdateState, onClose: () -> Unit)
             item {
                 Text(
                     "A new version of Meterkat is ready",
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.title1,
                     color = AccentText,
                     textAlign = TextAlign.Center,
                 )
@@ -161,14 +162,6 @@ fun UpdateScreen(updater: AppUpdater, updates: UpdateState, onClose: () -> Unit)
             if (notes.isNotEmpty()) item { Text(notes, fontSize = 14.sp, color = Ink, modifier = Modifier.fillMaxWidth()) }
             when (view) {
                 WearUpdateView.Offer -> {
-                    item {
-                        Chip(
-                            onClick = { start(update) },
-                            label = { Text("Update", fontWeight = FontWeight.SemiBold) },
-                            colors = ChipDefaults.primaryChipColors(backgroundColor = Ink, contentColor = CardColor),
-                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                        )
-                    }
                     item { BackChip("Later", onClose) }
                 }
                 is WearUpdateView.Progress -> {
@@ -195,18 +188,20 @@ fun UpdateScreen(updater: AppUpdater, updates: UpdateState, onClose: () -> Unit)
                 }
                 is WearUpdateView.Error -> {
                     item { Text(view.message, fontSize = 14.sp, color = Warn, textAlign = TextAlign.Center) }
-                    item {
-                        Chip(
-                            onClick = { start(update) },
-                            label = { Text("Try again", fontWeight = FontWeight.SemiBold) },
-                            colors = ChipDefaults.primaryChipColors(backgroundColor = Ink, contentColor = CardColor),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
                     item { BackChip("Later", onClose) }
                 }
                 WearUpdateView.InstallFromPhone -> {}
             }
+        }
+        if (update != null && view == WearUpdateView.InstallFromPhone) {
+            Box(Modifier.padding(horizontal = 28.dp)) { OpenOnPhoneChip(primary = true) }
+        }
+        if (update != null && (view == WearUpdateView.Offer || view is WearUpdateView.Error)) {
+            Chip(onClick = { start(update) },
+                label = { Text(if (view is WearUpdateView.Error) "Try again" else "Update") },
+                colors = ChipDefaults.primaryChipColors(backgroundColor = Ink, contentColor = CardColor),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp).heightIn(min = 48.dp))
+        }
         }
     }
 }
@@ -216,8 +211,7 @@ private fun ScalingLazyListScope.installFromPhone(update: AvailableUpdate) {
     item {
         Text(
             "A new version of Meterkat is ready",
-            fontSize = 24.sp,
-            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.title1,
             color = AccentText,
             textAlign = TextAlign.Center,
         )
@@ -230,12 +224,11 @@ private fun ScalingLazyListScope.installFromPhone(update: AvailableUpdate) {
             textAlign = TextAlign.Center,
         )
     }
-    item { OpenOnPhoneChip() }
 }
 
 /** Opens the README's Wear OS section on the paired phone. */
 @Composable
-private fun OpenOnPhoneChip() {
+private fun OpenOnPhoneChip(primary: Boolean = false) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var result by remember { mutableStateOf<String?>(null) }
@@ -259,7 +252,8 @@ private fun OpenOnPhoneChip() {
         },
         label = { Text("Open on phone") },
         secondaryLabel = { Text(result ?: "README: Wear OS") },
-        colors = ChipDefaults.secondaryChipColors(backgroundColor = CardColor),
+        colors = if (primary) ChipDefaults.primaryChipColors(backgroundColor = Ink, contentColor = CardColor)
+            else ChipDefaults.secondaryChipColors(backgroundColor = CardColor, contentColor = Ink),
         modifier = Modifier.fillMaxWidth(),
     )
 }

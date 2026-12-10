@@ -20,7 +20,7 @@ internal fun WearAbout() {
     WearList {
         item { Icon(painterResource(R.drawable.ic_meterkat), "Meterkat", Modifier.size(40.dp), tint = androidx.compose.ui.graphics.Color.Unspecified) }
         item { Text("Meterkat", style = MaterialTheme.typography.title1) }
-        item { Text("Version ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})") }
+        item { Text("Version ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.caption1, color = Sub) }
         item { Text("Tracks your AI plan usage.") }
         item { AboutLink("Made by Sahil Saleem", "https://sahilsaleem.com") }
         item { AboutLink("Privacy policy", "https://sahilsaleem.com/apps/meterkat/privacy") }
@@ -29,7 +29,7 @@ internal fun WearAbout() {
         item { Text("Archivo: OFL 1.1\nMeterkat: AGPL-3.0") }
         item { AboutLink("Source code on GitHub ↗", "https://github.com/SahilUX/meterkat") }
         item { AboutLink("Leave a tip ↗", "https://pay.ziina.com/sahil") }
-        item { Text("Your provider sign-ins stay on the computer running the companion. Meterkat's apps only read usage numbers from it.") }
+        item { Text("Your provider sign-ins stay on the computer running the companion. Meterkat's apps only read usage numbers from it.", style = MaterialTheme.typography.caption1, color = Sub) }
     }
 }
 
