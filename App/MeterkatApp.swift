@@ -153,7 +153,9 @@ extension RootView {
 enum DebugLaunch {
     /// dashboard, settings, settings.companion, settings.display,
     /// settings.providers, settings.provider.<id>, settings.alerts, settings.alerts.<id>,
-    /// settings.client, settings.devices, settings.widgets, settings.about,
+    /// settings.client, settings.client.rename (its rename sheet open), settings.client.connection
+    /// (its addresses page), settings.devices, settings.owner (the Get owner access sheet,
+    /// for a viewer client), settings.widgets, settings.about,
     /// onboarding, onboarding.<step>, widgets.
     /// `-MeterkatDebugPairLinkFile PATH` opens the pairing link stored in that file;
     /// `-MeterkatDebugConfirmPairing YES` accepts the "Add client?" question for it.
@@ -167,6 +169,15 @@ enum DebugLaunch {
     /// Runs before the store exists.
     static func prepare() {
         if skipsOnboarding { SharedStore.hasCompletedOnboarding = true }
+        // `-MeterkatDebugSampleClientsURL http://host:port` saves two made-up clients
+        // (Studio Mac, and Home server on the next port) for screenshots of the Clients pages.
+        if let base = UserDefaults.standard.string(forKey: "MeterkatDebugSampleClientsURL"),
+           let url = URL(string: base), let port = url.port, let host = url.host {
+            SharedStore.clients = [
+                PairedClient(name: "Studio Mac", config: CompanionConfig(localURL: base, remoteURL: nil, token: "sample-token")),
+                PairedClient(name: "Home server", config: CompanionConfig(localURL: "http://\(host):\(port + 1)", remoteURL: nil, token: "sample-token")),
+            ]
+        }
     }
 
     static var tab: AppTab? {
@@ -180,7 +191,10 @@ enum DebugLaunch {
         switch screen {
         case "settings.companion", "settings.clients": return [.clients]
         case "settings.addClient": return [.clients, .addClient]
-        case "settings.client": return SharedStore.clients.first.map { [.clients, .client($0.id)] } ?? [.clients]
+        case "settings.client", "settings.client.rename", "settings.owner":
+            return SharedStore.clients.first.map { [.clients, .client($0.id)] } ?? [.clients]
+        case "settings.client.connection":
+            return SharedStore.clients.first.map { [.clients, .client($0.id), .clientConnection($0.id)] } ?? [.clients]
         case "settings.devices": return SharedStore.clients.first.map { [.clients, .client($0.id), .devices($0.id)] } ?? [.clients]
         case "settings.display": return [.display]
         case "settings.widgets": return [.widgets]

@@ -33,7 +33,9 @@ enum Launcher {
         if let path = value(after: "--render-window") {
             PanelPreview.run(path: path, scale: scale, dark: dark, demo: demo, expand: value(after: "--expand"),
                              window: true, section: value(after: "--section"), costs: value(after: "--costs"),
-                             height: value(after: "--height").flatMap(Double.init).map { CGFloat($0) })
+                             height: value(after: "--height").flatMap(Double.init).map { CGFloat($0) },
+                             machine: value(after: "--machine"), device: value(after: "--device"),
+                             sheet: value(after: "--sheet"))
         }
         if let path = value(after: "--render-settings") {
             SettingsPreview.run(path: path, tab: value(after: "--tab"), provider: value(after: "--provider"), size: value(after: "--size"), scale: scale,
@@ -53,7 +55,9 @@ enum Launcher {
                                dark: arguments.contains("--dark"))
         }
         if let path = value(after: "--render-machines") {
-            MachinesPreview.run(path: path, machine: value(after: "--machine"), scale: scale, dark: dark)
+            MachinesPreview.run(path: path, machine: value(after: "--machine"), device: value(after: "--device"),
+                                scale: scale, dark: dark, demo: demo,
+                                height: value(after: "--height").flatMap(Double.init).map { CGFloat($0) } ?? 760)
         }
         AppDelegate.launchedInBackground = arguments.contains("--background")
         MeterkatMacApp.main()

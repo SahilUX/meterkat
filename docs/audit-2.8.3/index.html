@@ -1,0 +1,126 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Meterkat 2.8.3 page audit</title><style>
+:root{--ground:#fff;--ink:#111;--muted:#5c5c5c;--amber:#FFB000}
+@media (prefers-color-scheme:dark){:root{--ground:#111;--ink:#fff;--muted:#a3a3a3}}
+body{margin:0;background:var(--ground);color:var(--ink);font:16px/1.45 -apple-system,system-ui,sans-serif}
+main{max-width:1200px;margin:0 auto;padding:24px 16px 64px}
+h1{font-size:40px;margin:0 0 4px} h2{margin:48px 0 8px;font-size:26px} h3{margin:28px 0 4px;font-size:19px}
+p{margin:4px 0;max-width:70ch} .muted{color:var(--muted)}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
+.pair figure{margin:0} figcaption{color:var(--muted);font-size:14px;margin-bottom:6px}
+img{width:100%;height:auto;border:1px solid color-mix(in srgb,var(--ink) 12%,transparent);border-radius:8px}
+.phone img{max-width:360px}
+.empty{color:var(--muted);font-size:14px;padding:24px 0}
+@media (max-width:640px){.pair{grid-template-columns:1fr}}
+</style></head><body><main>
+<h1>Meterkat 2.8.3 page audit</h1>
+<p class="muted">Every page checked against section 1e "Page rules" (one CTA, hierarchy, one row per item, actions by kind, brand colours only). Before is 2.8.2 (76eef32); after is 2.8.3. Watch and Wear OS screens were audited in code but have no screenshots here (no watch simulator or Wear emulator was available).</p>
+<h2>iPhone (iPhone 18 Pro simulator)</h2>
+<h3>Clients</h3><p>Pair a client is a + at the top right instead of a pinned button. Large title, one roomy row per client, no swipe actions.</p><div class="pair phone">
+<figure><figcaption>Before (2.8.2)</figcaption><img loading="lazy" src="ios/before/settings.clients.png" alt="Clients, before"></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="ios/after/settings.clients.png" alt="Clients, after"></figure></div>
+<h3>Client page</h3><p>The client&#x27;s name is the hero with a rename pen beside it. Status is muted. Neutral actions are plain text. Remove client is a red trash button alone at the bottom and asks first.</p><div class="pair phone">
+<figure><figcaption>Before (2.8.2)</figcaption><img loading="lazy" src="ios/before/settings.client.png" alt="Client page, before"></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="ios/after/settings.client.png" alt="Client page, after"></figure></div>
+<h3>Rename (new)</h3><p>Rename opens from the pen: one field and one filled Save.</p><div class="pair phone">
+<figure><figcaption>Before (2.8.2)</figcaption><div class="empty">No before: new page, or not rendered.</div></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="ios/after/settings.client.rename.png" alt="Rename (new), after"></figure></div>
+<h3>Edit connection (new)</h3><p>The addresses moved one level deeper, with one pinned Save &amp; Test.</p><div class="pair phone">
+<figure><figcaption>Before (2.8.2)</figcaption><div class="empty">No before: new page, or not rendered.</div></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="ios/after/settings.client.connection.png" alt="Edit connection (new), after"></figure></div>
+<h3>Pair a client</h3><p>A flow, so one filled CTA (Scan QR code) with Paste pairing link as plain text under it.</p><div class="pair phone">
+<figure><figcaption>Before (2.8.2)</figcaption><img loading="lazy" src="ios/before/settings.addClient.png" alt="Pair a client, before"></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="ios/after/settings.addClient.png" alt="Pair a client, after"></figure></div>
+<h3>Get owner access</h3><p>Pinned Scan QR code, plain Paste owner link.</p><div class="pair phone">
+<figure><figcaption>Before (2.8.2)</figcaption><div class="empty">No before: new page, or not rendered.</div></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="ios/after/settings.owner.png" alt="Get owner access, after"></figure></div>
+<h3>Settings</h3><p>Exit sample data is plain text, not system red. Otherwise unchanged.</p><div class="pair phone">
+<figure><figcaption>Before (2.8.2)</figcaption><img loading="lazy" src="ios/before/settings.png" alt="Settings, before"></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="ios/after/settings.png" alt="Settings, after"></figure></div>
+<h3>Providers</h3><p>Passed: one row per provider, details on the provider page.</p><div class="pair phone">
+<figure><figcaption>Before (2.8.2)</figcaption><img loading="lazy" src="ios/before/settings.providers.png" alt="Providers, before"></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="ios/after/settings.providers.png" alt="Providers, after"></figure></div>
+<h3>Provider page</h3><p>Passed.</p><div class="pair phone">
+<figure><figcaption>Before (2.8.2)</figcaption><img loading="lazy" src="ios/before/settings.provider.claude.png" alt="Provider page, before"></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="ios/after/settings.provider.claude.png" alt="Provider page, after"></figure></div>
+<h3>Alerts</h3><p>Passed.</p><div class="pair phone">
+<figure><figcaption>Before (2.8.2)</figcaption><img loading="lazy" src="ios/before/settings.alerts.png" alt="Alerts, before"></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="ios/after/settings.alerts.png" alt="Alerts, after"></figure></div>
+<h3>Display</h3><p>Passed.</p><div class="pair phone">
+<figure><figcaption>Before (2.8.2)</figcaption><img loading="lazy" src="ios/before/settings.display.png" alt="Display, before"></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="ios/after/settings.display.png" alt="Display, after"></figure></div>
+<h3>About</h3><p>Passed. No tip link on iOS.</p><div class="pair phone">
+<figure><figcaption>Before (2.8.2)</figcaption><img loading="lazy" src="ios/before/settings.about.png" alt="About, before"></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="ios/after/settings.about.png" alt="About, after"></figure></div>
+<h3>Usage</h3><p>Passed: the next-limit notice and the numbers carry the page.</p><div class="pair phone">
+<figure><figcaption>Before (2.8.2)</figcaption><img loading="lazy" src="ios/before/dashboard.png" alt="Usage, before"></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="ios/after/dashboard.png" alt="Usage, after"></figure></div>
+<h2>Mac (offscreen renders, demo data)</h2>
+<h3>Machines (Clients)</h3><p>+ at the top right of the header (Add a machine, Cmd-N). One row per machine. The Add machine button and the provider line are gone. Before: a grey Add machine… button over three-line rows (not committed: the render read this Mac&#x27;s real machines).</p><div class="pair">
+<figure><figcaption>Before (2.8.2)</figcaption><div class="empty">No before: new page, or not rendered.</div></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="mac/after/machines.png" alt="Machines (Clients), after"></figure></div>
+<h3>Machine page</h3><p>Name as the hero with a rename pen, muted status, devices as rows, facts muted, red Remove from this Mac alone at the bottom. Replaces the Overview/Devices tabs.</p><div class="pair">
+<figure><figcaption>Before (2.8.2)</figcaption><div class="empty">No before: new page, or not rendered.</div></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="mac/after/machine-page.png" alt="Machine page, after"></figure></div>
+<h3>Device page (new)</h3><p>Each paired device has its own page with a red Revoke at the bottom. The per-row Revoke buttons are gone.</p><div class="pair">
+<figure><figcaption>Before (2.8.2)</figcaption><div class="empty">No before: new page, or not rendered.</div></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="mac/after/device-page.png" alt="Device page (new), after"></figure></div>
+<h3>Add a machine</h3><p>Paste, Choose QR image and Cancel are plain text; Add Machine is the one filled button.</p><div class="pair">
+<figure><figcaption>Before (2.8.2)</figcaption><div class="empty">No before: new page, or not rendered.</div></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="mac/after/add-machine.png" alt="Add a machine, after"></figure></div>
+<h3>Rename machine (new)</h3><p>Opened from the pen.</p><div class="pair">
+<figure><figcaption>Before (2.8.2)</figcaption><div class="empty">No before: new page, or not rendered.</div></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="mac/after/rename-machine.png" alt="Rename machine (new), after"></figure></div>
+<h3>Provider settings</h3><p>Provider name as the hero, filled Save Key, red Remove Key alone at the bottom.</p><div class="pair">
+<figure><figcaption>Before (2.8.2)</figcaption><div class="empty">No before: new page, or not rendered.</div></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="mac/after/settings-provider.png" alt="Provider settings, after"></figure></div>
+<h3>Usage</h3><p>The next-limit notice sits above the muted legend.</p><div class="pair">
+<figure><figcaption>Before (2.8.2)</figcaption><img loading="lazy" src="mac/before/usage.png" alt="Usage, before"></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="mac/after/usage.png" alt="Usage, after"></figure></div>
+<h3>Limit detail</h3><p>Done is filled and bottom-trailing.</p><div class="pair">
+<figure><figcaption>Before (2.8.2)</figcaption><img loading="lazy" src="mac/before/window-detail.png" alt="Limit detail, before"></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="mac/after/window-detail.png" alt="Limit detail, after"></figure></div>
+<h3>API costs</h3><p>Done is filled and bottom-trailing.</p><div class="pair">
+<figure><figcaption>Before (2.8.2)</figcaption><img loading="lazy" src="mac/before/api-costs.png" alt="API costs, before"></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="mac/after/api-costs.png" alt="API costs, after"></figure></div>
+<h3>About</h3><p>The Leave a tip link is gone: no support link in the Mac app.</p><div class="pair">
+<figure><figcaption>Before (2.8.2)</figcaption><img loading="lazy" src="mac/before/about.png" alt="About, before"></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="mac/after/about.png" alt="About, after"></figure></div>
+<h2>Android (Pixel 9 emulator)</h2>
+<h3>Clients</h3><p>+ at the top right, no pinned Pair button, one roomy row per client. (Before is demo mode with no client paired.)</p><div class="pair phone">
+<figure><figcaption>Before (2.8.2)</figcaption><img loading="lazy" src="android/before/settings.clients.png" alt="Clients, before"></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="android/after/settings.clients.png" alt="Clients, after"></figure></div>
+<h3>Client page (new layout)</h3><p>Name as the hero with a pen; neutral actions plain; red Remove with trash, confirmed by name.</p><div class="pair phone">
+<figure><figcaption>Before (2.8.2)</figcaption><div class="empty">No before: new page, or not rendered.</div></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="android/after/settings.client.png" alt="Client page (new layout), after"></figure></div>
+<h3>Devices</h3><p>Rows are name, role, last active. No inline Revoke.</p><div class="pair phone">
+<figure><figcaption>Before (2.8.2)</figcaption><div class="empty">No before: new page, or not rendered.</div></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="android/after/devices.png" alt="Devices, after"></figure></div>
+<h3>Device page (new)</h3><p>Times muted; red Revoke at the bottom with a confirm, then the biometric check.</p><div class="pair phone">
+<figure><figcaption>Before (2.8.2)</figcaption><div class="empty">No before: new page, or not rendered.</div></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="android/after/device.png" alt="Device page (new), after"></figure></div>
+<h3>Pairing</h3><p>A sheet with one filled, pinned Pair CTA.</p><div class="pair phone">
+<figure><figcaption>Before (2.8.2)</figcaption><div class="empty">No before: new page, or not rendered.</div></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="android/after/pair.png" alt="Pairing, after"></figure></div>
+<h3>Providers</h3><p>No inline switches; each row opens its provider page.</p><div class="pair phone">
+<figure><figcaption>Before (2.8.2)</figcaption><img loading="lazy" src="android/before/providers.png" alt="Providers, before"></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="android/after/providers.png" alt="Providers, after"></figure></div>
+<h3>Provider page</h3><p>Visibility lives here.</p><div class="pair phone">
+<figure><figcaption>Before (2.8.2)</figcaption><img loading="lazy" src="android/before/provider-claude.png" alt="Provider page, before"></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="android/after/provider-claude.png" alt="Provider page, after"></figure></div>
+<h3>Settings</h3><p>Appearance is its own page.</p><div class="pair phone">
+<figure><figcaption>Before (2.8.2)</figcaption><img loading="lazy" src="android/before/settings.png" alt="Settings, before"></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="android/after/settings.png" alt="Settings, after"></figure></div>
+<h3>Appearance (new page)</h3><p>Used or Remaining; no system-colours option.</p><div class="pair phone">
+<figure><figcaption>Before (2.8.2)</figcaption><div class="empty">No before: new page, or not rendered.</div></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="android/after/display.png" alt="Appearance (new page), after"></figure></div>
+<h3>Onboarding providers</h3><p>Provider controls moved off the rows into a sheet per provider.</p><div class="pair phone">
+<figure><figcaption>Before (2.8.2)</figcaption><div class="empty">No before: new page, or not rendered.</div></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="android/after/onboarding.providers.png" alt="Onboarding providers, after"></figure></div>
+<h3>Usage</h3><p>Passed.</p><div class="pair phone">
+<figure><figcaption>Before (2.8.2)</figcaption><img loading="lazy" src="android/before/usage.png" alt="Usage, before"></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="android/after/usage.png" alt="Usage, after"></figure></div>
+<h3>About</h3><p>Passed; Support my work stays on Android.</p><div class="pair phone">
+<figure><figcaption>Before (2.8.2)</figcaption><div class="empty">No before: new page, or not rendered.</div></figure>
+<figure><figcaption>After (2.8.3)</figcaption><img loading="lazy" src="android/after/about.png" alt="About, after"></figure></div>
+</main></body></html>

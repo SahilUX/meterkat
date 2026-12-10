@@ -119,12 +119,12 @@ class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener {
 }
 
 @Composable
-private fun WatchApp(providers: List<WatchProvider>, updated: String, attached: Boolean, updater: AppUpdater) {
+internal fun WatchApp(providers: List<WatchProvider>, updated: String, attached: Boolean, updater: AppUpdater, startDestination: String = "home") {
     val nav = rememberSwipeDismissableNavController()
     val updates by updater.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var checkNote by remember { mutableStateOf<String?>(null) }
-    SwipeDismissableNavHost(nav, startDestination = "home") {
+    SwipeDismissableNavHost(nav, startDestination = startDestination) {
         composable("home") {
             WatchDashboard(
                 providers,
@@ -153,7 +153,7 @@ private fun WatchApp(providers: List<WatchProvider>, updated: String, attached: 
             if (provider != null) WearList {
                 provider.let { p ->
                     item { Text(p.name, style = MaterialTheme.typography.title1) }
-                    items(p.windows.sortedBy { windowRank(it.id) }) { window -> LimitValue(p, window, true) }
+                    p.windows.sortedBy { windowRank(it.id) }.forEachIndexed { index, window -> item { LimitValue(p, window, index == 0) } }
                     if (p.windows.isEmpty()) item { Text("No limits reported", color = Sub) }
                     item { Text(syncStatus(providers, updated), fontSize = 14.sp, color = Sub) }
                 }

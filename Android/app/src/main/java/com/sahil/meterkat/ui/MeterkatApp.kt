@@ -275,7 +275,12 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                 topBar = {
                     // Usage draws its own header inside the page, so it scrolls with the graphs.
                     if (page == "usage") Spacer(Modifier.statusBarsPadding())
-                    else PageHeader(pageTitle(page) { id -> state.clients.firstOrNull { it.id == id }?.name }, if (topLevel) null else ({ page = previousPage(page) }))
+                    else PageHeader(
+                        // A client page's hero is the client's own name with its rename pen, so the bar shows only Back.
+                        if (page.startsWith("client:")) "" else pageTitle(page),
+                        if (topLevel) null else ({ page = previousPage(page) }),
+                        if (page == "clients") ({ pairLink = ""; replaceId = null; ownerFor = null }) else null,
+                    )
                 },
                 bottomBar = { if (!wide) MainNavigation(page) { page = it } },
             ) { padding ->
@@ -398,11 +403,6 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                                 shown == "clients" ->
                                     ClientsScreen(
                                         if (demo) state.copy(clients = emptyList()) else state,
-                                        add = {
-                                            pairLink = ""
-                                            replaceId = null
-                                            ownerFor = null
-                                        },
                                         open = { id -> page = "client:$id" },
                                         now = now,
                                     )
@@ -469,6 +469,7 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                                             )
                                         }
                                 }
+                                shown == "display" -> AppearanceScreen(state.preferences) { model.savePreferences(it) }
                                 shown == "about" -> AboutScreen()
                                 shown == "providers" ->
                                     ProvidersScreen(state, { page = it }, { prefs -> model.savePreferences(prefs) })
@@ -647,7 +648,7 @@ private fun MainNavigation(page: String, select: (String) -> Unit) {
 
 /** The header of every page but Usage: a back arrow when there is one, then the title. */
 @Composable
-private fun PageHeader(title: String, back: (() -> Unit)?) {
+private fun PageHeader(title: String, back: (() -> Unit)?, add: (() -> Unit)? = null) {
     Row(
         Modifier.fillMaxWidth().background(MaterialTheme.meterkat.ground).statusBarsPadding().padding(horizontal = 8.dp).heightIn(min = 56.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -657,9 +658,10 @@ private fun PageHeader(title: String, back: (() -> Unit)?) {
         Text(
             title,
             Modifier.weight(1f).semantics { heading() },
-            style = if (back == null) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineSmall,
+            style = MaterialTheme.typography.headlineLarge,
             color = MaterialTheme.meterkat.ink,
         )
+        if (add != null) IconButton(onClick = add) { Icon(Icons.Default.Add, "Pair a client", tint = MaterialTheme.meterkat.ink) }
     }
 }
 
@@ -668,7 +670,7 @@ private fun PageHeader(title: String, back: (() -> Unit)?) {
  * provider selector stays pinned under them on a solid ground.
  */
 @Composable
-private fun UsagePage(
+internal fun UsagePage(
     state: MeterkatState,
     demo: Boolean,
     now: Instant,
@@ -741,7 +743,7 @@ fun scanPairingCode(context: android.content.Context, found: (String) -> Unit, f
 
 /** "Pair your computer": what to install, how to get a pairing code, and how to scan it. */
 @Composable
-private fun SetupScreen(scan: () -> Unit, paste: () -> Unit, tryDemo: (() -> Unit)?) {
+internal fun SetupScreen(scan: () -> Unit, paste: () -> Unit, tryDemo: (() -> Unit)?) {
     val colors = MaterialTheme.meterkat
     Column(Modifier.fillMaxSize()) {
         Column(
@@ -798,7 +800,7 @@ private fun SetupScreen(scan: () -> Unit, paste: () -> Unit, tryDemo: (() -> Uni
 }
 
 @Composable
-private fun PairingDialog(
+internal fun PairingDialog(
     initial: String,
     busy: Boolean,
     ownerFor: ClientRecord?,
@@ -810,13 +812,15 @@ private fun PairingDialog(
     val context = LocalContext.current
     val colors = MaterialTheme.meterkat
     val config = runCatching { PairingLinks.parse(draft) }.getOrNull()
-    AlertDialog(
-        onDismissRequest = dismiss,
-        containerColor = colors.ground,
-        titleContentColor = colors.ink,
-        textContentColor = colors.ink,
-        title = { Text(if (ownerFor == null) "Pair a client" else "Get owner access") },
-        text = {
+    MeterkatSheet(onDismiss = dismiss) { close ->
+        SheetFrame(footer = {
+            PrimaryButton(if (busy) "Connecting…" else if (ownerFor == null) "Pair" else "Add owner access", {
+                try { PairingLinks.parse(draft); connect(draft) }
+                catch (e: Exception) { error = e.message }
+            }, enabled = !busy && draft.isNotBlank())
+            PlainAction("Cancel", close, enabled = !busy)
+        }) {
+            Text(if (ownerFor == null) "Pair a client" else "Get owner access", style = MaterialTheme.typography.headlineLarge)
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     if (ownerFor == null) "Paste or scan the Meterkat link from your companion."
@@ -853,21 +857,6 @@ private fun PairingDialog(
                 )
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = colors.ink, trackColor = colors.inkFaint)
             }
-        },
-        confirmButton = {
-            PlainAction(
-                if (busy) "Connecting…" else if (ownerFor == null) "Pair" else "Add owner access",
-                {
-                    try {
-                        PairingLinks.parse(draft)
-                        connect(draft)
-                    } catch (e: Exception) {
-                        error = e.message
-                    }
-                },
-                enabled = !busy,
-            )
-        },
-        dismissButton = { PlainAction("Cancel", dismiss, enabled = !busy) },
-    )
+        }
+    }
 }

@@ -30,6 +30,11 @@ enum Brand {
     static let onAmber = Color(light: 0x111111, dark: 0x111111)
     /// Only for sheets or drawers that need a raised surface.
     static let surface = Color(light: 0xF2F2F2, dark: 0x1E1E1E)
+    /// Fill of the one destructive button on a page (remove, delete, revoke).
+    /// White text on it is 5.4:1. Never a text colour on the ground.
+    static let danger = Color(light: 0xD11F1F, dark: 0xD11F1F)
+    /// Text and icons on `danger`.
+    static let onDanger = Color(light: 0xFFFFFF, dark: 0xFFFFFF)
 
     // MARK: Fonts
 
@@ -249,5 +254,76 @@ private extension Color {
 
     static func channel(_ hex: UInt32, _ shift: UInt32) -> CGFloat {
         CGFloat((hex >> shift) & 0xFF) / 255
+    }
+}
+
+// MARK: - Page actions (docs/design-system.md, "Page rules")
+
+/// The one destructive action on a page (remove, delete, revoke): a red fill
+/// with white text and a trash icon, full width, alone at the bottom of the
+/// page. The caller asks to confirm before acting.
+struct DestructiveButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    var fullWidth = true
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .brandFont(.label)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .foregroundStyle(Brand.onDanger)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: fullWidth ? 48 : 32)
+            .background(Brand.danger.opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.4),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+/// A destructive button that confirms first: "Remove client" with a trash
+/// icon, then a confirmation naming the thing it removes.
+struct DestructiveAction: View {
+    let title: String
+    /// The confirmation's title, e.g. "Remove Studio Mac?".
+    let confirmTitle: String
+    /// One sentence on what happens, shown in the confirmation.
+    var message: String? = nil
+    var fullWidth = true
+    let action: () -> Void
+    @State private var confirming = false
+
+    var body: some View {
+        Button {
+            confirming = true
+        } label: {
+            Label(title, systemImage: "trash")
+                .labelStyle(.titleAndIcon)
+        }
+        .buttonStyle(DestructiveButtonStyle(fullWidth: fullWidth))
+        .confirmationDialog(confirmTitle, isPresented: $confirming, titleVisibility: .visible) {
+            Button(title, role: .destructive, action: action)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            if let message { Text(message) }
+        }
+    }
+}
+
+/// Edit of a thing: a pen icon beside the thing it changes, e.g. a client's name.
+struct EditIconButton: View {
+    /// Spoken label, e.g. "Rename Studio Mac".
+    let accessibilityLabel: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "pencil")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Brand.ink)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabel)
     }
 }

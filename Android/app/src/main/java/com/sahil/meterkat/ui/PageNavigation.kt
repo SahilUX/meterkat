@@ -57,7 +57,7 @@ internal fun pageTitle(page: String, clientName: (String) -> String? = { null })
         page.startsWith("devices:") -> "Devices"
         page == "providers" -> "Providers"
         page == "alerts" -> "Alerts"
-        page == "display" -> "Display"
+        page == "display" -> "Appearance"
         page == "about" -> "About"
         page.startsWith("provider:") -> providerNames[page.substringAfter(':')] ?: "Provider"
         page.startsWith("alerts:") || page.startsWith("provider-alerts:") -> providerNames[page.substringAfter(':')]?.let { "$it alerts" } ?: "Alerts"

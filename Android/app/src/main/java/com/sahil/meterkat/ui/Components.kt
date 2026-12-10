@@ -22,11 +22,13 @@ import kotlin.math.cos
 import kotlin.math.sin
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -350,4 +352,32 @@ fun ProblemDot(ring: Color, modifier: Modifier = Modifier) {
             .padding(2.dp)
             .background(MaterialTheme.meterkat.amber, CircleShape)
     )
+}
+
+/** Pen placed beside the name it edits. */
+@Composable
+fun EditIconButton(label: String, onClick: () -> Unit) {
+    IconButton(onClick) {
+        Icon(androidx.compose.material.icons.Icons.Default.Edit, label, tint = MaterialTheme.meterkat.ink)
+    }
+}
+
+/** A destructive action always names its target and confirms before calling the action. */
+@Composable
+fun DestructiveAction(label: String, target: String, message: String, enabled: Boolean = true, action: () -> Unit) {
+    var asking by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.meterkat
+    Button(
+        onClick = { asking = true }, enabled = enabled,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = colors.danger, contentColor = colors.onDanger),
+    ) {
+        Icon(androidx.compose.material.icons.Icons.Default.Delete, null)
+        Spacer(Modifier.width(8.dp))
+        Text(label, style = MaterialTheme.typography.labelLarge)
+    }
+    if (asking) MeterkatDialog(
+        title = "$label $target?", onDismiss = { asking = false }, confirmLabel = label,
+        onConfirm = { asking = false; action() },
+    ) { Text(message) }
 }

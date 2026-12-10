@@ -1,4 +1,4 @@
-@file:OptIn(androidx.compose.animation.core.ExperimentalTransitionApi::class)
+@file:OptIn(androidx.compose.animation.core.ExperimentalTransitionApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 
 package com.sahil.meterkat.ui
 
@@ -19,6 +19,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -115,10 +116,11 @@ fun OnboardingScreen(
     savePreferences: (UsagePreferences) -> Unit,
     notificationsGranted: () -> Unit,
     finish: () -> Unit,
+    initialStep: OnboardingStep = OnboardingStep.Welcome,
 ) {
     val context = LocalContext.current
     val steps = remember { onboardingSteps(Build.VERSION.SDK_INT) }
-    var stepName by rememberSaveable { mutableStateOf(OnboardingStep.Welcome.name) }
+    var stepName by rememberSaveable { mutableStateOf(initialStep.name) }
     val step = OnboardingStep.valueOf(stepName)
     var didPreset by rememberSaveable { mutableStateOf(false) }
     var notifications by remember {
@@ -520,7 +522,7 @@ private fun ProvidersStep(
 
 /** One provider's switch, limit alert and reset alerts. */
 @Composable
-private fun ProviderAlerts(
+internal fun ProviderAlertOptions(
     id: String,
     state: MeterkatState,
     update: (String, (ProviderPreferences) -> ProviderPreferences) -> Unit,
@@ -648,26 +650,7 @@ private fun NotSignedInList(
     val colors = MaterialTheme.meterkat
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         SectionTitle("Not signed in on your computer")
-        ids.forEach { id ->
-            val prefs = state.preferences.providers[id] ?: ProviderPreferences()
-            val name = providerNames[id] ?: id
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                ProviderMark(id, 36)
-                Column(Modifier.weight(1f)) {
-                    Text(name, style = MaterialTheme.typography.bodyLarge, color = colors.ink)
-                    providerDetail(id, state)?.let { MetaText(it) }
-                }
-                MeterkatSwitch(
-                    prefs.enabled,
-                    { enabled -> update(id) { it.copy(enabled = enabled) } },
-                    Modifier.semantics { contentDescription = "Show $name" },
-                )
-            }
-        }
+        ids.forEach { id -> ProviderAlerts(id, state, update, {}) }
         MetaText("Sign in on your computer and they'll report usage on the next refresh. Turn one on now to have it ready.")
     }
 }
@@ -798,3 +781,22 @@ private fun CommandBox(command: String) {
 }
 
 // endregion
+
+/** Provider choices stay on their own sheet, leaving the onboarding list readable. */
+@Composable
+private fun ProviderAlerts(
+    id: String,
+    state: MeterkatState,
+    update: (String, (ProviderPreferences) -> ProviderPreferences) -> Unit,
+    askForNotifications: () -> Unit,
+) {
+    var opened by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { opened = true }.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(providerNames[id] ?: id, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.meterkat.ink)
+        MetaText(if (state.preferences.providers[id]?.enabled == false) "Off" else "On")
+        MetaText(providerSummary(id, state))
+    }
+    if (opened) ModalBottomSheet(onDismissRequest = { opened = false }, containerColor = MaterialTheme.meterkat.ground) {
+        SheetBody({ opened = false }) { ProviderAlertOptions(id, state, update, askForNotifications) }
+    }
+}

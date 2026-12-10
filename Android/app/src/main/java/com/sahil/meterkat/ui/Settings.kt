@@ -71,28 +71,7 @@ fun SettingsScreen(
 
         // Appearance
         item { Section("Appearance") }
-        item {
-            Column(Modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Show usage as", style = MaterialTheme.typography.labelLarge, color = colors.ink)
-                Segmented(
-                    listOf(false to "Used", true to "Remaining"),
-                    state.preferences.remaining,
-                    { update(state.preferences.copy(remaining = it)) },
-                )
-                MetaText(
-                    if (state.preferences.remaining) "Graphs and numbers show what's left in each limit."
-                    else "Graphs and numbers show how much of each limit you've used."
-                )
-            }
-        }
-        item {
-            Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Widgets", style = MaterialTheme.typography.labelLarge, color = colors.ink)
-                MetaText(
-                    "Touch and hold an empty spot on the home screen, choose Widgets, then Meterkat. Pick a provider and limit as you place one; touch and hold it later to resize or change it."
-                )
-            }
-        }
+        item { NavRow("Appearance", if (state.preferences.remaining) "Remaining · System theme" else "Used · System theme") { navigate("display") } }
 
         // Platform
         item { Section("Platform") }
@@ -248,19 +227,13 @@ private fun ProviderRow(
                 MetaText(status, color = if (problem) MaterialTheme.meterkat.ink else MaterialTheme.meterkat.inkSecondary)
             }
         }
-        MeterkatSwitch(
-            prefs.enabled,
-            { enabled ->
-                update(state.preferences.copy(providers = state.preferences.providers + (id to prefs.copy(enabled = enabled))))
-            },
-            Modifier.semantics { contentDescription = "Show $name" },
-        )
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = MaterialTheme.meterkat.ink)
     }
 }
 
 /** Clients: one row per paired client, each opening its own page, and the button to pair another. */
 @Composable
-fun ClientsScreen(state: MeterkatState, add: () -> Unit, open: (String) -> Unit, now: Instant) {
+fun ClientsScreen(state: MeterkatState, open: (String) -> Unit, now: Instant) {
     val colors = MaterialTheme.meterkat
     Column(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -299,9 +272,7 @@ fun ClientsScreen(state: MeterkatState, add: () -> Unit, open: (String) -> Unit,
                 }
             }
         }
-        Box(Modifier.fillMaxWidth().background(colors.ground).padding(horizontal = 16.dp, vertical = 8.dp)) {
-            PrimaryButton("Pair a client", add)
-        }
+
     }
 }
 
@@ -319,7 +290,6 @@ fun ClientScreen(
     openDevices: (String) -> Unit,
     getOwnerAccess: (String) -> Unit,
 ) {
-    var deleting by rememberSaveable { mutableStateOf(false) }
     var renaming by rememberSaveable { mutableStateOf(false) }
     val colors = MaterialTheme.meterkat
     if (client == null) {
@@ -332,7 +302,11 @@ fun ClientScreen(
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (isDefault) MetaText("Default client", color = colors.ink)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(c.name, Modifier.weight(1f), style = MaterialTheme.typography.displayMedium, color = colors.ink)
+                    EditIconButton("Rename ${c.name}") { renaming = true }
+                }
+                if (isDefault) MetaText("Default client")
                 MachineSummary(c)
                 c.error?.let { Notice(it, true) }
             }
@@ -357,23 +331,13 @@ fun ClientScreen(
         item { Section("Actions") }
         if (c.isOwner) item { NavRow("Devices", "See and revoke the phones that can read this client") { openDevices(c.id) } }
         else if (!c.authRejected) item { SettingsRow("Get owner access", null, { getOwnerAccess(c.id) }, chevron = false) }
-        item { SettingsRow("Rename", null, { renaming = true }, chevron = false) }
         if (!isDefault) item { SettingsRow("Set as default", null, { makeDefault(c.id) }, chevron = false) }
         item { SettingsRow("Replace pairing", null, { replace(c.id) }, chevron = false) }
-        item { SettingsRow("Remove", null, { deleting = true }, chevron = false) }
-    }
-    if (deleting)
-        MeterkatDialog(
-            title = "Remove ${c.name}?",
-            onDismiss = { deleting = false },
-            confirmLabel = "Remove",
-            onConfirm = {
-                deleting = false
-                remove(c.id)
-            },
-        ) {
-            Text("Its pairing and saved usage will be removed from this phone.")
+        item {
+            Spacer(Modifier.height(40.dp))
+            DestructiveAction("Remove", c.name, "Its pairing and saved usage will be removed from this phone.") { remove(c.id) }
         }
+    }
     if (renaming) {
         var name by rememberSaveable(c.id) { mutableStateOf(c.name) }
         MeterkatDialog(
@@ -610,5 +574,19 @@ fun ProviderAlertsScreen(
                 }
             }
         }
+    }
+}
+
+/** Appearance follows the system light/dark setting using the brand palette in both. */
+@Composable
+fun AppearanceScreen(preferences: UsagePreferences, update: (UsagePreferences) -> Unit) {
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        SectionTitle("Show usage as")
+        Segmented(listOf(false to "Used", true to "Remaining"), preferences.remaining, { update(preferences.copy(remaining = it)) })
+        MetaText("Graphs and numbers show " + if (preferences.remaining) "what is left in each limit." else "how much of each limit you have used.")
+        SectionTitle("Theme")
+        MetaText("Follows your phone's light or dark appearance. Both use Meterkat's brand colours.")
+        SectionTitle("Widgets")
+        MetaText("Touch and hold the home screen, choose Widgets, then Meterkat. Choose a provider and limit as you place one. Touch and hold it later to resize or change it.")
     }
 }

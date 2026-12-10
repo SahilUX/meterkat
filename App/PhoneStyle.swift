@@ -318,11 +318,109 @@ extension View {
             }
     }
 
+    /// For a page whose `PageHeader` is its large title: the native title stays for
+    /// Back and navigation semantics, but the bar shows no second, smaller copy of it,
+    /// and the header starts right under the bar.
+    func brandHeaderPage(_ title: String) -> some View {
+        navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+                }
+            }
+            .contentMargins(.top, 0, for: .scrollContent)
+    }
+
     /// Sheets set their own tint so controls also work when presented from onboarding.
     func brandSheet() -> some View {
         tint(Brand.ink)
             .presentationBackground(Brand.ground)
             .presentationDragIndicator(.visible)
+    }
+}
+
+/// A list page's large title, as the first row of its `List`: the one thing the page is
+/// about at `title` size, then an optional muted line. `trailing` sits beside the title,
+/// e.g. the pen that renames it.
+struct PageHeader<Trailing: View>: View {
+    var title: String
+    var subtitle: String?
+    @ViewBuilder var trailing: Trailing
+
+    init(_ title: String, subtitle: String? = nil, @ViewBuilder trailing: () -> Trailing) {
+        self.title = title
+        self.subtitle = subtitle
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: 4) {
+                Text(title)
+                    .brandFont(.title)
+                    .foregroundStyle(Brand.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                trailing
+                Spacer(minLength: 0)
+            }
+            if let subtitle { MetaText(subtitle) }
+        }
+        .padding(.top, 4)
+        .listRowSeparator(.hidden)
+        .brandRows()
+    }
+}
+
+extension PageHeader where Trailing == EmptyView {
+    init(_ title: String, subtitle: String? = nil) {
+        self.init(title, subtitle: subtitle) { EmptyView() }
+    }
+}
+
+/// The last row of a list page: its one destructive action, alone, on the ground,
+/// held to a phone-sized column beside the iPhone Duo's fold.
+struct DestructiveRow: View {
+    let action: DestructiveAction
+
+    var body: some View {
+        Section {
+            action
+                .fittingBesideFold(maxWidth: DuoColumn.width - 2 * DuoColumn.padding)
+                .frame(maxWidth: .infinity)
+                .listRowInsets(EdgeInsets(top: 24, leading: 16, bottom: 16, trailing: 16))
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+        }
+    }
+}
+
+/// A list page's add action: a plus at the top right (in the side bar on the iPhone Duo),
+/// without the shared glass capsule on newer iOS.
+struct PhoneAddToolbar: ToolbarContent {
+    let accessibilityLabel: String
+    let action: () -> Void
+
+    var body: some ToolbarContent {
+        if #available(iOS 26.0, *) {
+            item.sharedBackgroundVisibility(.hidden)
+        } else {
+            item
+        }
+    }
+
+    private var item: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Button(action: action) {
+                Image(systemName: "plus")
+                    .font(.system(size: 18, weight: .semibold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PlainActionStyle())
+            .accessibilityLabel(accessibilityLabel)
+        }
     }
 }
 

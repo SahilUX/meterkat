@@ -28,7 +28,10 @@ import com.sahil.meterkat.ui.meterkat
 import java.time.Instant
 import kotlinx.coroutines.launch
 
-class WidgetConfigurationActivity : ComponentActivity() {
+open class WidgetConfigurationActivity : ComponentActivity() {
+    protected open val previewOnly: Boolean = false
+    internal open val previewKind: WidgetKind? = null
+    protected open fun previewState(): com.sahil.meterkat.model.MeterkatState? = null
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -38,7 +41,7 @@ class WidgetConfigurationActivity : ComponentActivity() {
                 AppWidgetManager.EXTRA_APPWIDGET_ID,
                 AppWidgetManager.INVALID_APPWIDGET_ID,
             )
-        if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+        if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID && !previewOnly) {
             finish()
             return
         }
@@ -48,8 +51,7 @@ class WidgetConfigurationActivity : ComponentActivity() {
                 ?.provider
                 ?.className
                 .orEmpty()
-        val kind =
-            when {
+        val kind = previewKind ?: when {
                 receiver.endsWith("SingleLimitReceiver") -> WidgetKind.SINGLE
                 receiver.endsWith("ProviderLimitsReceiver") -> WidgetKind.PROVIDER
                 receiver.endsWith("UsageOverviewReceiver") -> WidgetKind.OVERVIEW
@@ -60,7 +62,10 @@ class WidgetConfigurationActivity : ComponentActivity() {
         setContent {
             val liveState by repository.state.collectAsStateWithLifecycle()
             var initialized by remember { mutableStateOf(false) }
-            val state = liveState.takeIf { initialized }
+            val state = previewState() ?: liveState.takeIf { initialized }
+            val providers = state?.providers.orEmpty().filter {
+                (state?.preferences?.providers?.get(it.identityKey) ?: state?.preferences?.providers?.get(it.id))?.enabled != false
+            }
             var accountId by rememberSaveable { mutableStateOf(existing.account) }
             var windowId by rememberSaveable { mutableStateOf(existing.window) }
             var saving by remember { mutableStateOf(false) }
@@ -75,18 +80,22 @@ class WidgetConfigurationActivity : ComponentActivity() {
                     failure = "Could not load accounts. Open Meterkat and try again."
                 }
             }
+            val selected = providers.find { it.identityKey == accountId }
+            val requiresAccount = kind == WidgetKind.SINGLE || kind == WidgetKind.PROVIDER
+            val windows = if (kind == WidgetKind.SINGLE) selected?.windows.orEmpty() else emptyList()
+            val valid = providers.isNotEmpty() && (!requiresAccount || selected != null) && (kind != WidgetKind.SINGLE || windows.any { it.id == windowId })
             MeterkatTheme {
                 Surface(Modifier.fillMaxSize()) {
                     Column(
                         Modifier.fillMaxSize()
                             .safeDrawingPadding()
-                            .verticalScroll(rememberScrollState())
                             .padding(24.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         Text(
                             "Configure Meterkat widget",
-                            style = MaterialTheme.typography.headlineSmall,
+                            style = MaterialTheme.typography.headlineLarge,
                         )
                         if (state?.clients?.isEmpty() != true) {
                             Text(
@@ -104,23 +113,7 @@ class WidgetConfigurationActivity : ComponentActivity() {
                         state?.let { data ->
                             if (data.clients.isEmpty()) {
                                 Text("Pair a computer in Meterkat first, then add this widget.")
-                                Button(
-                                    onClick = {
-                                        packageManager.getLaunchIntentForPackage(packageName)?.let { startActivity(it) }
-                                        finish()
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) { Text("Open Meterkat") }
                             } else {
-                                val providers =
-                                    data.providers.filter {
-                                        (data.preferences.providers[it.identityKey]
-                                                ?: data.preferences.providers[it.id])
-                                            ?.enabled != false
-                                    }
-                                val selected = providers.find { it.identityKey == accountId }
-                                val requiresAccount =
-                                    kind == WidgetKind.SINGLE || kind == WidgetKind.PROVIDER
                                 if (providers.isEmpty())
                                     Text("No visible accounts. Check your connection and provider settings in Meterkat.")
                                 if (requiresAccount) {
@@ -141,11 +134,6 @@ class WidgetConfigurationActivity : ComponentActivity() {
                                         }
                                     }
                                 }
-                                val windows =
-                                    when (kind) {
-                                        WidgetKind.SINGLE -> selected?.windows.orEmpty()
-                                        else -> emptyList()
-                                    }
                                 if (kind == WidgetKind.SINGLE) {
                                     Text("Limit", style = MaterialTheme.typography.titleMedium)
                                     Column(Modifier.selectableGroup()) {
@@ -180,13 +168,22 @@ class WidgetConfigurationActivity : ComponentActivity() {
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                 }
-                                val valid =
-                                    providers.isNotEmpty() &&
-                                        (!requiresAccount || selected != null) &&
-                                        (kind != WidgetKind.SINGLE || windows.any { it.id == windowId })
-                                Button(
+
+                            }
+                        }
+                        }
+                        if (state?.clients?.isEmpty() == true) {
+                            com.sahil.meterkat.ui.PrimaryButton("Open Meterkat", {
+                                packageManager.getLaunchIntentForPackage(packageName)?.let { startActivity(it) }
+                                finish()
+                            })
+                        }
+                        if (state?.clients?.isNotEmpty() == true) {
+                                com.sahil.meterkat.ui.PrimaryButton(
+                                    text = if (saving) "Saving…" else "Save widget",
                                     enabled = valid && !saving,
                                     onClick = {
+                                        if (previewOnly) return@PrimaryButton
                                         saving = true
                                         lifecycleScope.launch {
                                             try {
@@ -220,10 +217,7 @@ class WidgetConfigurationActivity : ComponentActivity() {
                                         }
                                     },
                                     modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text(if (saving) "Saving…" else "Save widget")
-                                }
-                            }
+                                )
                         }
                         if (state?.clients?.isEmpty() != true)
                             TextButton(onClick = { finish() }) { Text("Cancel") }
