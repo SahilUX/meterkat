@@ -1,0 +1,63 @@
+package com.sahil.meterkat.domain
+
+import com.sahil.meterkat.model.ProviderPreferences
+import com.sahil.meterkat.model.ProviderUsage
+import com.sahil.meterkat.model.UsagePreferences
+import com.sahil.meterkat.model.providerNames
+import com.sahil.meterkat.model.providerSlots
+import java.util.Locale
+
+/** The subtitles of the Providers and Alerts settings pages. Pure, so it is unit tested. */
+object AlertSummary {
+    fun preferences(prefs: UsagePreferences, id: String): ProviderPreferences =
+        prefs.providers[id] ?: ProviderPreferences()
+
+    /** The providers that are on, in the app's provider order. */
+    fun enabled(prefs: UsagePreferences): List<String> =
+        providerNames.keys.filter { preferences(prefs, it).enabled }
+
+    /** "9 of 14 on". */
+    fun providers(prefs: UsagePreferences): String = "${enabled(prefs).size} of ${providerNames.size} on"
+
+    /** The limits a provider can remind about: its known slots, then any others it reports. */
+    fun windows(id: String, reported: List<ProviderUsage>): List<String> =
+        (providerSlots[id].orEmpty() + reported.filter { it.id == id }.flatMap { it.windows }.map { it.id }).distinct()
+
+    /** How many of [id]'s limits have a reset reminder on. */
+    fun reminders(id: String, prefs: UsagePreferences, reported: List<ProviderUsage>): Int {
+        val on = preferences(prefs, id).resetWindows
+        return windows(id, reported).count { it in on }
+    }
+
+    /** The Alerts row on the Settings root: "Limit warnings on for 3 providers" or "No alerts on". */
+    fun alerts(prefs: UsagePreferences, reported: List<ProviderUsage>): String {
+        val on = enabled(prefs)
+        val warnings = on.count { preferences(prefs, it).limitAlerts }
+        val reminders = on.count { reminders(it, prefs, reported) > 0 }
+        return when {
+            warnings > 0 -> "Limit warnings on for ${count(warnings, "provider")}"
+            reminders > 0 -> "Reset reminders on for ${count(reminders, "provider")}"
+            else -> "No alerts on"
+        }
+    }
+
+    /** One provider's alerts: "Warn at 80% used · 2 reset reminders", or "No alerts". */
+    fun provider(id: String, prefs: UsagePreferences, reported: List<ProviderUsage>): String {
+        val p = preferences(prefs, id)
+        val reminders = reminders(id, prefs, reported)
+        return listOfNotNull(
+                if (p.limitAlerts) "Warn at ${threshold(p.limitThreshold, prefs.remaining)}" else null,
+                if (reminders > 0) count(reminders, "reset reminder") else null,
+            )
+            .joinToString(" · ")
+            .ifEmpty { "No alerts" }
+    }
+
+    /** "80% used", or "20% left" when the app shows what remains. */
+    fun threshold(value: Double, remaining: Boolean): String {
+        val shown = if (remaining) 100 - value else value
+        return String.format(Locale.US, "%.0f%%", shown) + if (remaining) " left" else " used"
+    }
+
+    private fun count(n: Int, noun: String) = if (n == 1) "1 $noun" else "$n ${noun}s"
+}

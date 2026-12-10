@@ -108,7 +108,7 @@ class ChartSummaryTest {
                 "Send feedback",
                 "Open-source licences",
                 "Source code on GitHub ↗",
-                "Leave a tip ↗",
+                "Support my work ↗",
             ),
             rows.map {
                 when (it) {
@@ -120,7 +120,7 @@ class ChartSummaryTest {
             },
         )
         val links = rows.filterIsInstance<AboutEntry.Link>().associate { it.text to it.url }
-        assertEquals("https://pay.ziina.com/sahil", links["Leave a tip ↗"])
+        assertEquals("https://pay.ziina.com/sahil", links["Support my work ↗"])
         assertEquals("https://github.com/SahilUX/meterkat", links["Source code on GitHub ↗"])
         assertEquals("mailto:support@sahilsaleem.com?subject=Meterkat%20feedback", links["Send feedback"])
         assertEquals(listOf("Archivo (OFL 1.1)", "Meterkat (AGPL-3.0)"), rows.filterIsInstance<AboutEntry.Licences>().single().items)

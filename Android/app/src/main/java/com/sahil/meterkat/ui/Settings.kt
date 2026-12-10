@@ -1,6 +1,5 @@
 package com.sahil.meterkat.ui
 
-import android.os.Build
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -24,6 +23,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sahil.meterkat.BuildConfig
 import com.sahil.meterkat.domain.About
+import com.sahil.meterkat.domain.AlertSummary
 import com.sahil.meterkat.domain.Reachability
 import com.sahil.meterkat.domain.UpdateCopy
 import com.sahil.meterkat.domain.reachability
@@ -33,12 +33,11 @@ import com.sahil.meterkat.model.*
 import com.sahil.meterkat.update.UpdateState
 import java.time.Instant
 
-/** Settings in the spec's order: Connection, Providers and alerts, Appearance, Platform, Help and About. */
+/** Settings in the spec's order: Connection, Providers and alerts (two subpages), Appearance, Platform, Help and About. */
 @Composable
 fun SettingsScreen(
     state: MeterkatState,
     navigate: (String) -> Unit,
-    onNotifications: () -> Unit,
     onExport: () -> Unit,
     update: (UsagePreferences) -> Unit,
     updates: UpdateState = UpdateState(),
@@ -46,7 +45,6 @@ fun SettingsScreen(
     openUpdate: () -> Unit = {},
     setAutoCheck: (Boolean) -> Unit = {},
     demo: Boolean = false,
-    addClient: () -> Unit = {},
     startDemo: (() -> Unit)? = null,
     exitDemo: () -> Unit = {},
 ) {
@@ -65,21 +63,11 @@ fun SettingsScreen(
                 else "${state.clients.size} paired · ${state.clients.first().name} is the default",
             ) { navigate("clients") }
         }
-        item { SettingsRow("Pair a computer", "Scan a pairing code or paste its link", addClient) }
-        state.clients.filter { it.isOwner }.forEach { client ->
-            item(key = "devices-${client.id}") {
-                NavRow("Devices on ${client.name}", "See and revoke the phones that can read this client") {
-                    navigate("devices:${client.id}")
-                }
-            }
-        }
 
         // Providers and alerts
         item { Section("Providers and alerts") }
-        item { Note("Turn providers on or off, and open one to choose its alerts.") }
-        providerNames.entries.forEach { (id, name) ->
-            item(key = "provider-$id") { ProviderRow(id, name, state, { navigate("provider:$id") }, update) }
-        }
+        item { NavRow("Providers", AlertSummary.providers(state.preferences)) { navigate("providers") } }
+        item { NavRow("Alerts", AlertSummary.alerts(state.preferences, state.providers)) { navigate("alerts") } }
 
         // Appearance
         item { Section("Appearance") }
@@ -97,15 +85,6 @@ fun SettingsScreen(
                 )
             }
         }
-        // Wallpaper colours need Android 12. Below that the switch would do nothing, so it is hidden.
-        if (Build.VERSION.SDK_INT >= 31 || state.preferences.dynamicColor)
-            item {
-                SwitchRow(
-                    "Use system colours",
-                    "Take the app's colours from your wallpaper (Android 12 and up). Off uses Meterkat's own black, white and amber.",
-                    state.preferences.dynamicColor,
-                ) { update(state.preferences.copy(dynamicColor = it)) }
-            }
         item {
             Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Widgets", style = MaterialTheme.typography.labelLarge, color = colors.ink)
@@ -130,9 +109,6 @@ fun SettingsScreen(
             )
         }
         item { SwitchRow("Check for updates automatically", null, updates.autoCheck, setAutoCheck) }
-        item {
-            SettingsRow("Notifications", "Allow warnings and reset reminders in Android", onNotifications, chevron = false)
-        }
         state.clients.firstOrNull()?.snapshot?.companionVersion?.let {
             item { TextRow("Companion", it) }
         }
@@ -259,17 +235,13 @@ private fun ProviderRow(
     ) {
         ProviderMark(id, 40)
         Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    name,
-                    Modifier.weight(1f, fill = false),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.meterkat.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (provider?.untested == true) UntestedBadge()
-            }
+            Text(
+                name,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.meterkat.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (problem)
                     Icon(Icons.Default.WarningAmber, null, Modifier.padding(top = 2.dp).size(16.dp), tint = MaterialTheme.meterkat.ink)
@@ -286,10 +258,59 @@ private fun ProviderRow(
     }
 }
 
+/** Clients: one row per paired client, each opening its own page, and the button to pair another. */
 @Composable
-fun ClientsScreen(
-    state: MeterkatState,
-    add: () -> Unit,
+fun ClientsScreen(state: MeterkatState, add: () -> Unit, open: (String) -> Unit, now: Instant) {
+    val colors = MaterialTheme.meterkat
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(
+            Modifier.weight(1f),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+        ) {
+            if (state.clients.isEmpty())
+                item { Notice("No clients yet. Pair a computer running the companion.") }
+            state.clients.forEachIndexed { index, c ->
+                item(key = c.id) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .heightIn(min = 64.dp)
+                            .clickable(role = Role.Button) { open(c.id) }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                c.name,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = colors.ink,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (index == 0) MetaText("Default")
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                val status = reachability(c)
+                                ReachabilityMark(status)
+                                MetaText("${status.label} · Updated ${age(c.snapshot?.generatedAt, now)}")
+                            }
+                        }
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = colors.ink)
+                    }
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().background(colors.ground).padding(horizontal = 16.dp, vertical = 8.dp)) {
+            PrimaryButton("Pair a client", add)
+        }
+    }
+}
+
+/** One client: what it is, how it is reached, and what can be done with it. */
+@Composable
+fun ClientScreen(
+    client: ClientRecord?,
+    isDefault: Boolean,
+    now: Instant,
     replace: (String) -> Unit,
     rename: (String, String) -> Unit,
     remove: (String) -> Unit,
@@ -298,81 +319,86 @@ fun ClientsScreen(
     openDevices: (String) -> Unit,
     getOwnerAccess: (String) -> Unit,
 ) {
-    var deleting by rememberSaveable { mutableStateOf<String?>(null) }
-    var renaming by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleting by rememberSaveable { mutableStateOf(false) }
+    var renaming by rememberSaveable { mutableStateOf(false) }
     val colors = MaterialTheme.meterkat
-    Column(Modifier.fillMaxSize()) {
-        LazyColumn(
-            Modifier.weight(1f),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(32.dp),
-        ) {
-            if (state.clients.isEmpty())
-                item { Notice("No clients paired. Run meterkat pair on your computer, then scan or paste its link.") }
-            state.clients.forEachIndexed { index, c ->
-                item(key = c.id) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(c.name, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, color = colors.ink)
-                        if (index == 0) MetaText("Default client", color = colors.ink)
-                        MachineSummary(c)
-                        c.error?.let { Notice(it, true) }
-                        c.routes.forEach { route ->
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        if (route.kind == "local") "Local network" else "Remote",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = colors.ink,
-                                    )
-                                    MetaText(route.baseURL)
-                                }
-                                PlainAction("Test", { probe(c.id, route) })
-                            }
-                        }
-                        MetaText("Updated ${age(c.snapshot?.generatedAt, Instant.now())}")
-                        Column(Modifier.offset(x = (-12).dp)) {
-                            if (c.isOwner) PlainAction("Devices", { openDevices(c.id) })
-                            else if (!c.authRejected) PlainAction("Get owner access", { getOwnerAccess(c.id) })
-                            PlainAction("Rename", { renaming = c.id })
-                            if (index != 0) PlainAction("Set as default", { makeDefault(c.id) })
-                            PlainAction("Replace pairing", { replace(c.id) })
-                            PlainAction("Remove", { deleting = c.id })
-                        }
+    if (client == null) {
+        Box(Modifier.padding(16.dp)) { Notice("This client is no longer paired.") }
+        return
+    }
+    val c = client
+    LazyColumn(
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+    ) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (isDefault) MetaText("Default client", color = colors.ink)
+                MachineSummary(c)
+                c.error?.let { Notice(it, true) }
+            }
+        }
+        item { Section("Connection") }
+        c.routes.forEach { route ->
+            item {
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (route.kind == "local") "Local network" else "Remote",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.ink,
+                        )
+                        MetaText(route.baseURL)
                     }
+                    PlainAction("Test", { probe(c.id, route) })
                 }
             }
         }
-        Box(Modifier.fillMaxWidth().background(colors.ground).padding(horizontal = 16.dp, vertical = 8.dp)) {
-            PrimaryButton("Add client", add)
-        }
+        item { MetaText("Updated ${age(c.snapshot?.generatedAt, now)}", Modifier.padding(top = 4.dp)) }
+        item { Section("Actions") }
+        if (c.isOwner) item { NavRow("Devices", "See and revoke the phones that can read this client") { openDevices(c.id) } }
+        else if (!c.authRejected) item { SettingsRow("Get owner access", null, { getOwnerAccess(c.id) }, chevron = false) }
+        item { SettingsRow("Rename", null, { renaming = true }, chevron = false) }
+        if (!isDefault) item { SettingsRow("Set as default", null, { makeDefault(c.id) }, chevron = false) }
+        item { SettingsRow("Replace pairing", null, { replace(c.id) }, chevron = false) }
+        item { SettingsRow("Remove", null, { deleting = true }, chevron = false) }
     }
-    state.clients.find { it.id == deleting }?.let { c ->
+    if (deleting)
         MeterkatDialog(
             title = "Remove ${c.name}?",
-            onDismiss = { deleting = null },
+            onDismiss = { deleting = false },
             confirmLabel = "Remove",
             onConfirm = {
+                deleting = false
                 remove(c.id)
-                deleting = null
             },
         ) {
             Text("Its pairing and saved usage will be removed from this phone.")
         }
-    }
-    state.clients.find { it.id == renaming }?.let { c ->
+    if (renaming) {
         var name by rememberSaveable(c.id) { mutableStateOf(c.name) }
         MeterkatDialog(
             title = "Rename client",
-            onDismiss = { renaming = null },
+            onDismiss = { renaming = false },
             confirmLabel = "Save",
             confirmEnabled = name.isNotBlank(),
             onConfirm = {
                 rename(c.id, name)
-                renaming = null
+                renaming = false
             },
         ) {
             MeterkatTextField(name, { name = it }, "Name", singleLine = true)
         }
+    }
+}
+
+/** An amber dot when the client answered, a warning icon when it didn't, nothing before a check. */
+@Composable
+private fun ReachabilityMark(status: Reachability) {
+    val colors = MaterialTheme.meterkat
+    when (status) {
+        Reachability.Reachable -> Box(Modifier.size(8.dp).background(colors.amber, CircleShape))
+        Reachability.Checking -> Unit
+        else -> Icon(Icons.Default.WarningAmber, null, Modifier.size(16.dp), tint = colors.ink)
     }
 }
 
@@ -389,54 +415,137 @@ private fun MachineSummary(c: ClientRecord) {
         )
     if (details.isNotEmpty()) MetaText(details.joinToString(" · "))
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        when (status) {
-            Reachability.Reachable -> Box(Modifier.size(8.dp).background(colors.amber, CircleShape))
-            Reachability.Checking -> Unit
-            else -> Icon(Icons.Default.WarningAmber, null, Modifier.size(16.dp), tint = colors.ink)
-        }
+        ReachabilityMark(status)
         Text(status.label, style = MaterialTheme.typography.labelLarge, color = colors.ink)
     }
     if (!c.isOwner && !c.authRejected && c.snapshot != null)
         MetaText("Viewer access: this phone can read usage but can't manage devices.")
 }
 
+
+/** Providers: every provider with the switch that shows or hides it. Each opens its own page. */
+@Composable
+fun ProvidersScreen(state: MeterkatState, navigate: (String) -> Unit, update: (UsagePreferences) -> Unit) {
+    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp)) {
+        item { Note("Turn providers on or off. Turned-off providers are hidden from the app, widgets and alerts.") }
+        providerNames.entries.forEach { (id, name) ->
+            item(key = "provider-$id") { ProviderRow(id, name, state, { navigate("provider:$id") }, update) }
+        }
+    }
+}
+
+/** The provider's mark and name, then its account and any problem, at the top of its pages. */
+@Composable
+private fun ProviderHeader(id: String, state: MeterkatState) {
+    val colors = MaterialTheme.meterkat
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ProviderGlyph(id, 24)
+            Text(providerNames[id] ?: id, style = MaterialTheme.typography.titleLarge, color = colors.ink)
+        }
+        state.providers.filter { it.id == id }.forEach {
+            MetaText(it.account ?: it.name)
+            if (it.status != "ok") MetaText(it.error ?: it.status.replace('_', ' '), color = colors.ink)
+        }
+    }
+}
+
+/** One provider: whether it shows, and while it does, the way to its alerts. */
 @Composable
 fun ProviderSettingsScreen(
+    id: String,
+    state: MeterkatState,
+    navigate: (String) -> Unit,
+    update: (UsagePreferences) -> Unit,
+) {
+    val prefs = AlertSummary.preferences(state.preferences, id)
+    LazyColumn(
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item { ProviderHeader(id, state) }
+        item {
+            SwitchRow(
+                "Show ${providerNames[id] ?: id}",
+                "Visible in the dashboard and widgets. Alerts are disabled when hidden.",
+                prefs.enabled,
+            ) { update(state.preferences.copy(providers = state.preferences.providers + (id to prefs.copy(enabled = it)))) }
+        }
+        if (prefs.enabled)
+            item {
+                NavRow("Alerts", AlertSummary.provider(id, state.preferences, state.providers)) { navigate("alerts:$id") }
+            }
+    }
+}
+
+/** Alerts: Android's notification permission, then the alerts of every provider that is on. */
+@Composable
+fun AlertsScreen(state: MeterkatState, navigate: (String) -> Unit, onNotifications: () -> Unit) {
+    val colors = MaterialTheme.meterkat
+    val on = AlertSummary.enabled(state.preferences)
+    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp)) {
+        item {
+            SettingsRow("Notifications", "Allow warnings and reset reminders in Android", onNotifications, chevron = false)
+        }
+        if (on.isEmpty())
+            item { MetaText("No providers are on, so none send alerts. Turn them on under Providers.", Modifier.padding(top = 8.dp)) }
+        else {
+            on.forEach { id ->
+                item(key = "alerts-$id") {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .heightIn(min = 60.dp)
+                            .clickable(role = Role.Button) { navigate("alerts:$id") }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ProviderMark(id, 40)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                providerNames[id] ?: id,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = colors.ink,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            MetaText(AlertSummary.provider(id, state.preferences, state.providers))
+                        }
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = colors.ink)
+                    }
+                }
+            }
+            item {
+                MetaText("Turned-off providers send no alerts. Turn them on under Providers.", Modifier.padding(top = 8.dp))
+            }
+        }
+    }
+}
+
+/** One provider's alerts: limit warnings with their threshold, and reset reminders per limit. */
+@Composable
+fun ProviderAlertsScreen(
     id: String,
     state: MeterkatState,
     update: (UsagePreferences) -> Unit,
     permission: () -> Unit,
 ) {
     val colors = MaterialTheme.meterkat
-    val prefs = state.preferences.providers[id] ?: ProviderPreferences()
+    val prefs = AlertSummary.preferences(state.preferences, id)
     fun save(value: ProviderPreferences) {
         update(state.preferences.copy(providers = state.preferences.providers + (id to value)))
     }
     val providers = state.providers.filter { it.id == id }
-    val windows = (providerSlots[id].orEmpty() + providers.flatMap { it.windows }.map { it.id }).distinct()
+    val windows = AlertSummary.windows(id, state.providers)
     var threshold by remember(prefs.limitThreshold) { mutableFloatStateOf(prefs.limitThreshold.toFloat()) }
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ProviderGlyph(id, 24)
-                Text(providerNames[id] ?: id, style = MaterialTheme.typography.titleLarge, color = colors.ink)
-            }
-            providers.forEach {
-                MetaText(it.account ?: it.name)
-                if (it.status != "ok") MetaText(it.error ?: it.status.replace('_', ' '), color = colors.ink)
-            }
-        }
-        item {
-            SwitchRow(
-                "Show ${providerNames[id] ?: id}",
-                "Visible in the dashboard and widgets. Alerts are disabled when hidden.",
-                prefs.enabled,
-            ) { save(prefs.copy(enabled = it)) }
-        }
-        if (prefs.enabled) {
+        item { ProviderHeader(id, state) }
+        if (!prefs.enabled)
+            item { MetaText("Alerts are off because ${providerNames[id] ?: id} is hidden. Turn it on under Providers.") }
+        else {
             item {
                 SwitchRow(
                     "Limit warnings",

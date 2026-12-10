@@ -1,33 +1,27 @@
 import SwiftUI
 import UIKit
 
+/// Paired clients, one row each, with "Pair a client" pinned at the bottom.
+/// The client page holds the details: system, version, owner access, routes.
 struct ClientsView: View {
     @EnvironmentObject private var store: UsageStore
+    /// Pushes the pairing page; the path lives in `SettingsView`.
+    var onPair: () -> Void
 
     var body: some View {
         List {
-            if !store.clients.isEmpty {
+            if store.clients.isEmpty {
+                BrandSection {
+                    Text("No clients yet. Pair a computer running the companion.")
+                        .brandFont(.body)
+                        .foregroundStyle(Brand.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
                 BrandSection(footer: "The default client supplies a provider when more than one client reports the same account. Another client takes over if it is unavailable. Accounts with different names appear separately.") {
                     ForEach(Array(store.clients.enumerated()), id: \.element.id) { index, client in
                         NavigationLink(value: SettingsPage.client(client.id)) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(alignment: .firstTextBaseline) {
-                                    Text(client.name).brandFont(.label)
-                                    Spacer(minLength: 8)
-                                    if index == 0 {
-                                        Text("Default")
-                                            .brandFont(.meta)
-                                            .foregroundStyle(Brand.inkSecondary)
-                                    }
-                                }
-                                Text(client.snapshot?.host ?? client.config.routes.first?.baseURL ?? "Waiting for first connection")
-                                    .brandFont(.meta)
-                                    .foregroundStyle(Brand.inkSecondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                machineLine(client)
-                            }
-                            .accessibilityElement(children: .combine)
+                            clientRow(client, isDefault: index == 0)
                         }
                         .swipeActions(edge: .leading) {
                             if index != 0 {
@@ -41,14 +35,10 @@ struct ClientsView: View {
                     }
                 }
             }
-            BrandSection {
-                NavigationLink(value: SettingsPage.addClient) {
-                    Label("Add client", systemImage: "plus")
-                }
-            }
         }
         .brandList()
         .brandNavigationTitle("Clients")
+        .pinnedPrimaryAction("Pair a client", action: onPair)
         .task { await store.refreshMachineInfo() }
         .refreshable {
             await store.refresh()
@@ -56,22 +46,38 @@ struct ClientsView: View {
         }
     }
 
-    /// "Reachable · Linux, headless · Companion 2.5.1 · Owner", with an amber
-    /// dot when the machine answered the last refresh, and an icon when it didn't.
-    private func machineLine(_ client: PairedClient) -> some View {
-        let info = store.machineInfo[client.id]
-        var parts: [String] = []
-        if let system = info?.systemLabel { parts.append(system) }
-        if let version = info?.companionVersion ?? client.snapshot?.companionVersion { parts.append("Companion \(version)") }
-        if client.ownerDeviceID != nil { parts.append("Owner") }
+    /// Name and "Default" over one meta line: "Reachable · Updated 3 min ago".
+    private func clientRow(_ client: PairedClient, isDefault: Bool) -> some View {
         let reachability = Reachability(client: client, error: store.clientErrors[client.id])
-        return HStack(alignment: .firstTextBaseline, spacing: 5) {
-            reachability.mark
-            Text(([reachability.label] + parts).joined(separator: " · "))
-                .brandFont(.meta)
-                .foregroundStyle(Brand.ink)
-                .lineLimit(3)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(client.name)
+                    .brandFont(.label)
+                    .foregroundStyle(Brand.ink)
+                Spacer(minLength: 8)
+                if isDefault {
+                    Text("Default")
+                        .brandFont(.meta)
+                        .foregroundStyle(Brand.inkSecondary)
+                }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                reachability.mark
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    Text(statusLine(client, reachability: reachability, now: context.date))
+                        .brandFont(.meta)
+                        .foregroundStyle(Brand.inkSecondary)
+                }
+            }
         }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func statusLine(_ client: PairedClient, reachability: Reachability, now: Date) -> String {
+        guard let updated = client.snapshot?.generatedAt else { return reachability.label }
+        return "\(reachability.label) · Updated \(Freshness.age(since: updated, now: now))"
     }
 }
 
@@ -162,7 +168,7 @@ struct CompanionSettingsView: View {
             }
         }
         .brandList()
-        .brandNavigationTitle(clientID == nil ? "Add client" : "Client")
+        .brandNavigationTitle(clientID == nil ? "Pair a client" : "Client")
         .sheet(isPresented: $showScanner) {
             QRScannerSheet { config in apply(config) }
         }
@@ -251,6 +257,9 @@ struct CompanionSettingsView: View {
             }
             if let version = machineInfo?.companionVersion ?? client?.snapshot?.companionVersion {
                 SettingsValueRow("Companion version") { Text(version) }
+            }
+            if let client {
+                SettingsValueRow("Access") { Text(client.ownerDeviceID != nil ? "Owner" : "Viewer") }
             }
             if let effectiveClientID, let error = store.clientErrors[effectiveClientID] {
                 Label(error, systemImage: "exclamationmark.triangle")

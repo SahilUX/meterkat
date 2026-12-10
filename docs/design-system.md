@@ -116,7 +116,7 @@ There are no progress bars or segmented meters anywhere. The `UsageStyle` bars/g
 6. "Send feedback", linking to `mailto:support@sahilsaleem.com?subject=Meterkat%20feedback`.
 7. "Open-source licences", listing Archivo (OFL 1.1) and Meterkat itself (AGPL-3.0).
 8. "Source code on GitHub ↗", linking to `https://github.com/SahilUX/meterkat`.
-9. Mac, Android and Wear only: "Leave a tip ↗", linking to `https://pay.ziina.com/sahil`. Never in iOS or watchOS builds.
+9. Mac, Android and Wear only: a tip link to `https://pay.ziina.com/sahil`. Android shows it as "Support my work ↗"; Mac and Wear keep "Leave a tip ↗". Never in iOS or watchOS builds.
 
 Below the list goes one body paragraph: "Your provider sign-ins stay on the computer running the companion. Meterkat's apps only read usage numbers from it."
 
@@ -135,7 +135,7 @@ The Remaining/Used switch lives only here.
 - `barMode` (used or remaining) is kept exactly.
 - `panelStyle`, or Android's equivalent bars/graphs preference: on first launch of the redesign, set it to graphs once and record the key `designMigration2026 = 1`.
 - The selected provider, hidden providers, alert settings, pairing, widget kinds and intents are untouched.
-- Android: `Use system colours` (wallpaper colours) keeps its saved value. New installs default to off, which uses the brand palette.
+- Android: `Use system colours` (wallpaper colours) was removed in 2.8.2. The app and widgets always use the brand palette, and a saved value is discarded.
 
 ## Icon
 

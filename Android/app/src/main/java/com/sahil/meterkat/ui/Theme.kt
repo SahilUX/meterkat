@@ -2,7 +2,6 @@ package com.sahil.meterkat.ui
 
 import android.app.Activity
 import android.content.ContextWrapper
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
@@ -15,7 +14,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
@@ -101,30 +99,12 @@ private val LocalMeterkatColors = staticCompositionLocalOf { LightExtras }
 val MaterialTheme.meterkat: MeterkatColors
     @Composable @ReadOnlyComposable get() = LocalMeterkatColors.current
 
-/**
- * @param dynamic "Use system colours": take the neutral colours from the wallpaper-based scheme
- *   (Android 12+). Amber stays amber. Off by default.
- */
+/** Meterkat's own black, white and amber, light or dark with the system. */
 @Composable
-fun MeterkatTheme(dynamic: Boolean = false, content: @Composable () -> Unit) {
+fun MeterkatTheme(content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
-    val context = LocalContext.current
-    val useDynamic = dynamic && Build.VERSION.SDK_INT >= 31
-    val scheme =
-        if (useDynamic) {
-            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        } else meterkatColorScheme(dark)
-    val brand = if (dark) DarkExtras else LightExtras
-    val extras =
-        if (useDynamic)
-            brand.copy(
-                ground = scheme.background,
-                ink = scheme.onBackground,
-                inkSecondary = scheme.onSurfaceVariant,
-                inkFaint = scheme.onBackground.copy(alpha = if (dark) .14f else .10f),
-                surface = scheme.surfaceContainerHigh,
-            )
-        else brand
+    val scheme = meterkatColorScheme(dark)
+    val extras = if (dark) DarkExtras else LightExtras
     val view = LocalView.current
     SideEffect {
         var owner = view.context

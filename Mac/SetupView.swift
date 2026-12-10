@@ -278,32 +278,139 @@ struct CompanionInstallStep: View {
     }
 }
 
+/// The providers the companion can track, what was found for each, and the
+/// changes made to them (switch, key). Shared by the first-run list and the
+/// Settings Providers pages, so both run the same CompanionCLI calls.
+@MainActor
+final class ProviderSetupModel: ObservableObject {
+    @Published var providers: [DetectedProvider]
+    @Published var isLoading = true
+    @Published var error: String?
+    @Published var keyDrafts: [String: String] = [:]
+    @Published var busy: Set<String> = []
+    /// Set by the view that owns the model, for the usage refresh after a change.
+    weak var app: CompanionModel?
+
+    init(providers: [DetectedProvider] = []) {
+        self.providers = providers
+    }
+
+    func enabled(_ provider: DetectedProvider) -> Binding<Bool> {
+        Binding(
+            get: { provider.enabled },
+            set: { [weak self] on in
+                self?.change(provider) { try await CompanionCLI.setEnabled(on, provider: provider.id) }
+            }
+        )
+    }
+
+    func draft(_ provider: DetectedProvider) -> Binding<String> {
+        Binding(get: { self.keyDrafts[provider.id] ?? "" }, set: { self.keyDrafts[provider.id] = $0 })
+    }
+
+    func save(_ key: String, for provider: DetectedProvider) {
+        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        change(provider) { [weak self] in
+            try await CompanionCLI.saveKey(key, provider: provider.id)
+            self?.keyDrafts[provider.id] = nil
+            // A key is only saved to be used.
+            if !provider.enabled { try await CompanionCLI.setEnabled(true, provider: provider.id) }
+        }
+    }
+
+    func removeKey(for provider: DetectedProvider) {
+        change(provider) { try await CompanionCLI.deleteKey(provider: provider.id) }
+    }
+
+    /// Runs a config change, then re-reads detection and the companion's usage.
+    func change(_ provider: DetectedProvider, _ action: @escaping () async throws -> Void) {
+        busy.insert(provider.id)
+        Task {
+            do {
+                try await action()
+                error = nil
+            } catch {
+                self.error = error.localizedDescription
+            }
+            await load()
+            busy.remove(provider.id)
+            await app?.refresh(includePairing: false, force: true)
+        }
+    }
+
+    /// `preset`: when every provider is still on (nothing chosen yet), turn
+    /// off the ones without credentials.
+    func load(preset: Bool = false) async {
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            var detected = try await CompanionCLI.detect()
+            if preset, detected.allSatisfy(\.enabled) {
+                for provider in detected where !provider.found {
+                    try await CompanionCLI.setEnabled(false, provider: provider.id)
+                }
+                detected = try await CompanionCLI.detect()
+                await app?.refresh(includePairing: false, force: true)
+            }
+            providers = detected
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+/// The key field with Save and Remove, for the providers that take a key.
+struct ProviderKeyField: View {
+    @ObservedObject var setup: ProviderSetupModel
+    let provider: DetectedProvider
+
+    var body: some View {
+        let draft = setup.draft(provider)
+        return HStack {
+            SecureField(provider.savedKey ? "Replace the saved key" : (provider.id == "copilot" ? "GitHub token" : "API key"),
+                        text: draft)
+                .textFieldStyle(.roundedBorder)
+                .tint(Brand.ink)
+                .frame(maxWidth: 260)
+                .onSubmit { setup.save(draft.wrappedValue, for: provider) }
+            Button("Save") { setup.save(draft.wrappedValue, for: provider) }
+                .disabled(draft.wrappedValue.trimmingCharacters(in: .whitespaces).isEmpty)
+            if provider.savedKey {
+                Button("Remove") { setup.removeKey(for: provider) }
+            }
+        }
+        .controlSize(.small)
+    }
+}
+
 /// Each provider with what was found on this Mac, a switch to track it, and
 /// a key field for the providers that take one. Changes apply at once.
 struct ProviderSetupList: View {
     @EnvironmentObject private var model: CompanionModel
     /// First run: providers without credentials start off.
     var presetFromDetection = false
+    @StateObject private var setup: ProviderSetupModel
 
-    @State var providers: [DetectedProvider] = []
-    @State private var isLoading = true
-    @State private var error: String?
-    @State private var keyDrafts: [String: String] = [:]
-    @State private var busy: Set<String> = []
+    init(presetFromDetection: Bool = false, providers: [DetectedProvider] = []) {
+        self.presetFromDetection = presetFromDetection
+        _setup = StateObject(wrappedValue: ProviderSetupModel(providers: providers))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if isLoading && providers.isEmpty {
+            if setup.isLoading && setup.providers.isEmpty {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("Looking for sign-ins…").brandFont(.body).foregroundStyle(Brand.inkSecondary)
                 }
                 .padding(.vertical, 8)
             }
-            ForEach(providers) { provider in
+            ForEach(setup.providers) { provider in
                 row(provider)
             }
-            if let error {
+            if let error = setup.error {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .brandFont(.body)
                     .foregroundStyle(Brand.ink)
@@ -311,15 +418,18 @@ struct ProviderSetupList: View {
                     .padding(.top, 8)
             }
             Button {
-                Task { await load() }
+                Task { await setup.load() }
             } label: {
                 Label("Check Again", systemImage: "arrow.clockwise")
             }
             .buttonStyle(PlainActionStyle())
-            .disabled(isLoading)
+            .disabled(setup.isLoading)
             .padding(.top, 12)
         }
-        .task { await load(preset: presetFromDetection) }
+        .task {
+            setup.app = model
+            await setup.load(preset: presetFromDetection)
+        }
     }
 
     private func row(_ provider: DetectedProvider) -> some View {
@@ -343,92 +453,19 @@ struct ProviderSetupList: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if provider.takesKey && (!provider.found || provider.savedKey) {
-                    keyField(provider)
+                    ProviderKeyField(setup: setup, provider: provider)
                 }
             }
             Spacer(minLength: 12)
-            if busy.contains(provider.id) {
+            if setup.busy.contains(provider.id) {
                 ProgressView().controlSize(.small)
             }
-            Toggle("Track \(provider.name)", isOn: enabled(provider))
+            Toggle("Track \(provider.name)", isOn: setup.enabled(provider))
                 .labelsHidden()
                 .toggleStyle(.brandSwitch)
                 .controlSize(.small)
-                .disabled(busy.contains(provider.id))
+                .disabled(setup.busy.contains(provider.id))
         }
         .padding(.vertical, 10)
-    }
-
-    private func keyField(_ provider: DetectedProvider) -> some View {
-        let draft = Binding(get: { keyDrafts[provider.id] ?? "" }, set: { keyDrafts[provider.id] = $0 })
-        return HStack {
-            SecureField(provider.savedKey ? "Replace the saved key" : (provider.id == "copilot" ? "GitHub token" : "API key"),
-                        text: draft)
-                .textFieldStyle(.roundedBorder)
-                .tint(Brand.ink)
-                .frame(maxWidth: 260)
-                .onSubmit { save(draft.wrappedValue, for: provider) }
-            Button("Save") { save(draft.wrappedValue, for: provider) }
-                .disabled(draft.wrappedValue.trimmingCharacters(in: .whitespaces).isEmpty)
-            if provider.savedKey {
-                Button("Remove") { change(provider) { try await CompanionCLI.deleteKey(provider: provider.id) } }
-            }
-        }
-        .controlSize(.small)
-    }
-
-    private func enabled(_ provider: DetectedProvider) -> Binding<Bool> {
-        Binding(
-            get: { provider.enabled },
-            set: { on in change(provider) { try await CompanionCLI.setEnabled(on, provider: provider.id) } }
-        )
-    }
-
-    private func save(_ key: String, for provider: DetectedProvider) {
-        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { return }
-        change(provider) {
-            try await CompanionCLI.saveKey(key, provider: provider.id)
-            keyDrafts[provider.id] = nil
-            // A key is only saved to be used.
-            if !provider.enabled { try await CompanionCLI.setEnabled(true, provider: provider.id) }
-        }
-    }
-
-    /// Runs a config change, then re-reads detection and the companion's usage.
-    private func change(_ provider: DetectedProvider, _ action: @escaping () async throws -> Void) {
-        busy.insert(provider.id)
-        Task {
-            do {
-                try await action()
-                error = nil
-            } catch {
-                self.error = error.localizedDescription
-            }
-            await load()
-            busy.remove(provider.id)
-            await model.refresh(includePairing: false, force: true)
-        }
-    }
-
-    /// `preset`: when every provider is still on (nothing chosen yet), turn
-    /// off the ones without credentials.
-    private func load(preset: Bool = false) async {
-        isLoading = true
-        defer { isLoading = false }
-        do {
-            var detected = try await CompanionCLI.detect()
-            if preset, detected.allSatisfy(\.enabled) {
-                for provider in detected where !provider.found {
-                    try await CompanionCLI.setEnabled(false, provider: provider.id)
-                }
-                detected = try await CompanionCLI.detect()
-                await model.refresh(includePairing: false, force: true)
-            }
-            providers = detected
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
-        }
     }
 }
