@@ -93,6 +93,9 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var page by rememberSaveable { mutableStateOf("usage") }
+    // The device open on a Devices page; the top bar's back closes it before leaving the page.
+    var deviceSelection by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(page) { if (!page.startsWith("devices:")) deviceSelection = null }
     var selection by rememberSaveable { mutableStateOf("") }
     var detailWindow by rememberSaveable { mutableStateOf<String?>(null) }
     var costsFor by rememberSaveable { mutableStateOf<String?>(null) }
@@ -278,7 +281,7 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                     else PageHeader(
                         // A client page's hero is the client's own name with its rename pen, so the bar shows only Back.
                         if (page.startsWith("client:")) "" else pageTitle(page),
-                        if (topLevel) null else ({ page = previousPage(page) }),
+                        if (topLevel) null else ({ if (page.startsWith("devices:") && deviceSelection != null) deviceSelection = null else page = previousPage(page) }),
                         if (page == "clients") ({ pairLink = ""; replaceId = null; ownerFor = null }) else null,
                     )
                 },
@@ -466,6 +469,8 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                                                     }
                                                 },
                                                 now = now,
+                                                selectedId = deviceSelection,
+                                                onSelect = { deviceSelection = it },
                                             )
                                         }
                                 }

@@ -121,7 +121,7 @@ Every page follows section 1e, "Page rules", of the shared brand system in `Sahi
 5. **Brand colours only.** No "Use system colors" option anywhere. Light, Dark and System appearance are fine, since both themes are the brand palette.
 6. **Brand styling**, not stock SwiftUI or Material. iPhone pages lay out for iPhone Duo (`App/FoldAvoidance.swift`). One Settings entry point per app.
 
-Clients, the reference page: Settings > Clients lists one row per client with + at the top right ("Pair a client"). A client's page has its name as the hero with the rename pen beside it, muted status, neutral actions as plain text (Devices or Get owner access, Edit connection, Test connection, Make default) and "Remove client" alone at the bottom. Mac: Machines works the same way, and each paired device has its own page with "Revoke" at the bottom.
+Clients, the reference page: Settings > Clients lists one row per client with + at the top right ("Pair a client"). A client's page has its name as the hero with the rename pen beside it, muted status, neutral actions as plain text (Devices or Get owner access, Edit connection, Test connection, Make default; Edit connection also holds Replace pairing) and "Remove client" alone at the bottom. Mac: Machines works the same way, and each paired device has its own page with "Revoke" at the bottom.
 
 `docs/audit-2.8.3/index.html` has the before and after screenshots of the 2.8.3 audit.
 

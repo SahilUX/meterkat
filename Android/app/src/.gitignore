@@ -1,2 +1,0 @@
-# Debug source sets contain screenshot harnesses, not build output.
-!debug/

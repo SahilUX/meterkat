@@ -449,6 +449,18 @@ struct CompanionSettingsView: View {
                 }
             }
             connectionSection
+            if !isPairing {
+                // A rotated or revoked token: pair this same client again, keeping its name
+                // and history (saveAndTest updates it in place rather than adding a client).
+                BrandSection("Replace pairing", footer: "Use a new pairing link from the companion when this iPhone's token was revoked or replaced.") {
+                    Button("Scan QR code") { showScanner = true }
+                        .buttonStyle(PlainActionStyle())
+                        .disabled(isTesting)
+                    Button("Paste pairing link", action: pastePairingLink)
+                        .buttonStyle(PlainActionStyle())
+                        .disabled(isTesting)
+                }
+            }
         }
         .brandList()
         .brandHeaderPage(isPairing ? "Pair a client" : "Connection")

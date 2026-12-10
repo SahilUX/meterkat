@@ -35,6 +35,9 @@ fun DevicesScreen(
     onRevokedSelf: () -> Unit,
     now: Instant,
     initialDevice: DeviceEntry? = null,
+    /** The open device's id when the caller owns it (so the top bar's back can close it); null otherwise. */
+    selectedId: String? = null,
+    onSelect: ((String?) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     var list by remember { mutableStateOf<DeviceList?>(null) }
@@ -42,7 +45,9 @@ fun DevicesScreen(
     var problem by remember { mutableStateOf<String?>(null) }
     var warning by remember { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }
-    var selected by remember { mutableStateOf(initialDevice) }
+    var localSelectedId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialDevice?.id) }
+    val currentId = if (onSelect != null) selectedId else localSelectedId
+    fun select(id: String?) { if (onSelect != null) onSelect(id) else localSelectedId = id }
     var showExact by remember { mutableStateOf(setOf<String>()) }
 
     suspend fun reload() {
@@ -87,11 +92,12 @@ fun DevicesScreen(
         }
     }
 
+    val selected = currentId?.let { id -> list?.devices?.firstOrNull { it.id == id } ?: initialDevice?.takeIf { it.id == id } }
     selected?.let { device ->
-        androidx.activity.compose.BackHandler { selected = null }
+        androidx.activity.compose.BackHandler { select(null) }
         Column(Modifier.fillMaxSize().padding(16.dp)) {
             Column(Modifier.weight(1f).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                PlainAction("Back to devices", { selected = null })
+                PlainAction("Back to devices", { select(null) })
                 Text(device.name, style = MaterialTheme.typography.displayMedium, color = MaterialTheme.meterkat.ink)
                 Field("Role", device.role)
                 Field("Authorized", exactTime(device.createdAt))
@@ -103,7 +109,7 @@ fun DevicesScreen(
                 else "This device will stop receiving usage from $client. Confirm with your fingerprint, face or screen lock.", enabled = !working) {
                 confirm("Revoke ${device.name}", client) { outcome ->
                     when (outcome) {
-                        BiometricGate.Outcome.Approved -> { selected = null; doRevoke(device) }
+                        BiometricGate.Outcome.Approved -> { select(null); doRevoke(device) }
                         BiometricGate.Outcome.Cancelled -> Unit
                         is BiometricGate.Outcome.Failed -> { problem = outcome.message; warning = true }
                     }
@@ -137,7 +143,7 @@ fun DevicesScreen(
         problem?.let { item { Notice(it, warning) } }
         list?.let { current ->
             items(current.devices, key = { it.id }) { device ->
-                Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { selected = device }.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { select(device.id) }.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(device.name, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.meterkat.ink)
                     MetaText(device.role + if (device.current) " · This device" else "")
                     MetaText(lastActive(device.lastUsedAt, now))
