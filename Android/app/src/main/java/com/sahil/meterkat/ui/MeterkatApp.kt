@@ -480,7 +480,7 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                                         { page = it },
                                         { prefs -> model.savePreferences(prefs) },
                                     )
-                                shown.startsWith("alerts:") ->
+                                shown.startsWith("alerts:") || shown.startsWith("provider-alerts:") ->
                                     ProviderAlertsScreen(
                                         shown.substringAfter(':'),
                                         state,

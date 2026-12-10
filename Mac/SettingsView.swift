@@ -380,6 +380,12 @@ private struct ProviderPage: View {
                 }
             } else {
                 Text("This provider isn't available.").brandFont(.body).foregroundStyle(Brand.inkSecondary)
+                if let error = setup.error {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .brandFont(.body)
+                        .foregroundStyle(Brand.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }

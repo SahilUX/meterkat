@@ -18,6 +18,9 @@ class PageNavigationTest {
         assertEquals("providers", previousPage("provider:claude"))
         assertEquals("settings", previousPage("alerts"))
         assertEquals("alerts", previousPage("alerts:claude"))
+        assertEquals("provider:claude", previousPage("provider-alerts:claude"))
+        assertEquals(3, pageDepth("provider-alerts:claude"))
+        assertEquals("Claude alerts", pageTitle("provider-alerts:claude"))
         assertEquals("settings", previousPage("about"))
         assertEquals("usage", previousPage("settings"))
     }

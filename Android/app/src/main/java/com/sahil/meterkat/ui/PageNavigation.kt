@@ -18,7 +18,8 @@ import com.sahil.meterkat.model.providerNames
  * The app keeps its position in a single page id: "usage" and "settings" are the two tabs.
  * Settings opens "clients", "providers", "alerts", "display", "about" and "guide". Clients opens
  * "client:<id>", which opens "devices:<id>". Providers opens "provider:<id>", and Alerts opens
- * "alerts:<id>" (a provider page links there too, but Back still goes to Alerts). These helpers turn
+ * "alerts:<id>"; a provider page opens the same alerts as "provider-alerts:<id>", whose Back returns to
+ * that provider page. These helpers turn
  * that into a stack for back navigation and for the page transitions.
  */
 
@@ -29,6 +30,7 @@ internal fun previousPage(page: String): String =
         page.startsWith("client:") -> "clients"
         page.startsWith("provider:") -> "providers"
         page.startsWith("alerts:") -> "alerts"
+        page.startsWith("provider-alerts:") -> "provider:" + page.substringAfter(':')
         page == "settings" -> "usage"
         else -> "settings"
     }
@@ -40,7 +42,7 @@ internal fun previousPage(page: String): String =
 internal fun pageDepth(page: String): Int =
     when {
         page == "usage" || page == "settings" -> 0
-        page.startsWith("devices:") -> 3
+        page.startsWith("devices:") || page.startsWith("provider-alerts:") -> 3
         page.startsWith("client:") || page.startsWith("provider:") || page.startsWith("alerts:") -> 2
         else -> 1
     }
@@ -58,7 +60,7 @@ internal fun pageTitle(page: String, clientName: (String) -> String? = { null })
         page == "display" -> "Display"
         page == "about" -> "About"
         page.startsWith("provider:") -> providerNames[page.substringAfter(':')] ?: "Provider"
-        page.startsWith("alerts:") -> providerNames[page.substringAfter(':')]?.let { "$it alerts" } ?: "Alerts"
+        page.startsWith("alerts:") || page.startsWith("provider-alerts:") -> providerNames[page.substringAfter(':')]?.let { "$it alerts" } ?: "Alerts"
         else -> "Setup"
     }
 

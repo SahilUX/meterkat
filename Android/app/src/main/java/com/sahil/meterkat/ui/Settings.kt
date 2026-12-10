@@ -473,7 +473,7 @@ fun ProviderSettingsScreen(
         }
         if (prefs.enabled)
             item {
-                NavRow("Alerts", AlertSummary.provider(id, state.preferences, state.providers)) { navigate("alerts:$id") }
+                NavRow("Alerts", AlertSummary.provider(id, state.preferences, state.providers)) { navigate("provider-alerts:$id") }
             }
     }
 }
