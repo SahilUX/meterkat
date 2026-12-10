@@ -252,13 +252,14 @@ enum PanelPreview {
     }
 }
 
-/// `--render-settings <path.png> [--tab connection|providers|appearance|platform|help]
+/// `--render-settings <path.png> [--tab connection|providers|appearance|platform|help] [--provider <id>]
 /// [--size min|default|wide|<w>x<h>] [--demo] [--dark]`: writes the main window on its Settings
 /// page (Settings has no window of its own), sidebar and header included, at the window's minimum
 /// size (820×520), its default (1100×760, the default) or wide (1600×1000), then exits.
 enum SettingsPreview {
     @MainActor
-    static func run(path: String, tab: String?, size: String?, scale: CGFloat, dark: Bool, demo: Bool) -> Never {
+    static func run(path: String, tab: String?, provider: String? = nil, size: String?, scale: CGFloat, dark: Bool, demo: Bool) -> Never {
+        if let provider { OffscreenRender.setForThisRun("settingsProvider", to: provider) }
         OffscreenRender.setForThisRun(SettingsTab.storageKey,
                                       to: (SettingsTab(rawValue: tab ?? "") ?? .connection).rawValue)
         OffscreenRender.setForThisRun(Prefs.mainSection, to: MainSection.settings.rawValue)

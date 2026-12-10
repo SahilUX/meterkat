@@ -1,19 +1,48 @@
 import SwiftUI
+import UIKit
+import UserNotifications
 
-/// One provider's settings: whether it's shown, its limit alert and which
-/// resets to announce. Pushed from the Providers section of Settings.
+/// Every provider, each pushing its own page. Pushed from "Providers and
+/// alerts" on the Settings root.
+struct ProvidersSettingsView: View {
+    @EnvironmentObject private var store: UsageStore
+
+    var body: some View {
+        List {
+            BrandSection(footer: "Turn providers on or off. Turned-off providers are hidden from the app, widgets and alerts.") {
+                ForEach(ProviderID.signedInFirst(in: store.snapshot)) { provider in
+                    NavigationLink(value: SettingsPage.provider(provider)) {
+                        providerRow(provider)
+                    }
+                }
+            }
+        }
+        .brandList()
+        .brandNavigationTitle("Providers")
+    }
+
+    private func providerRow(_ provider: ProviderID) -> some View {
+        SettingsRowLabel(
+            title: provider.displayName,
+            subtitle: provider.statusSummary(in: store.snapshot),
+            trailing: store.settings[provider].enabled ? nil : "Off"
+        ) {
+            ProviderLogo(providerID: provider.rawValue)
+        }
+    }
+}
+
+/// One provider's page: whether it's shown, and a way into its alerts.
 struct ProviderSettingsView: View {
     @EnvironmentObject private var store: UsageStore
     let provider: ProviderID
-
-    @ScaledMetric(relativeTo: .title3) private var logoSize: CGFloat = 32
 
     private var settings: ProviderSettings { store.settings[provider] }
 
     var body: some View {
         List {
             BrandSection {
-                header
+                ProviderSettingsHeader(provider: provider)
             }
 
             if let usage = store.snapshot?.provider(provider), usage.isNoPlan || usage.status == "not_signed_in" {
@@ -30,16 +59,27 @@ struct ProviderSettingsView: View {
             }
 
             if settings.enabled {
-                limitSection
-                resetSection
+                BrandSection {
+                    NavigationLink(value: SettingsPage.providerAlerts(provider)) {
+                        SettingsRowLabel(title: "Alerts", subtitle: store.alertSummary(for: provider))
+                    }
+                }
             }
         }
         .brandList()
         .brandNavigationTitle(provider.displayName)
     }
+}
 
-    /// Logo, name and plan, e.g. "Claude · Max plan".
-    private var header: some View {
+/// Logo, name and plan, e.g. "Claude · Max plan". Tops a provider's page and
+/// its alerts page.
+private struct ProviderSettingsHeader: View {
+    @EnvironmentObject private var store: UsageStore
+    let provider: ProviderID
+
+    @ScaledMetric(relativeTo: .title3) private var logoSize: CGFloat = 32
+
+    var body: some View {
         HStack(spacing: 14) {
             ProviderLogo(providerID: provider.rawValue)
                 .frame(width: logoSize, height: logoSize)
@@ -48,7 +88,7 @@ struct ProviderSettingsView: View {
                 Text(provider.displayName)
                     .brandFont(.section)
                     .foregroundStyle(Brand.ink)
-                MetaText(headerMeta)
+                MetaText(provider.statusSummary(in: store.snapshot))
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -56,10 +96,111 @@ struct ProviderSettingsView: View {
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
     }
+}
 
-    private var headerMeta: String {
-        let summary = provider.statusSummary(in: store.snapshot)
-        return store.snapshot?.provider(provider)?.isUntested == true ? "\(summary) · Untested" : summary
+/// Notification permission, then every turned-on provider's alerts. Pushed
+/// from "Providers and alerts" on the Settings root.
+struct AlertsSettingsView: View {
+    @EnvironmentObject private var store: UsageStore
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
+
+    private var enabledProviders: [ProviderID] {
+        ProviderID.signedInFirst(in: store.snapshot).filter { store.settings[$0].enabled }
+    }
+
+    var body: some View {
+        List {
+            permissionSection
+            providersSection
+        }
+        .brandList()
+        .brandNavigationTitle("Alerts")
+        .task { await refreshNotificationStatus() }
+        .onChange(of: scenePhase) { _, phase in
+            // Picks up a change made in iOS Settings.
+            if phase == .active { Task { await refreshNotificationStatus() } }
+        }
+    }
+
+    private var permissionSection: some View {
+        BrandSection(footer: notificationFooter) {
+            switch notificationStatus {
+            case .notDetermined:
+                Button("Allow notifications") {
+                    Task {
+                        await NotificationManager.requestAuthorization()
+                        await refreshNotificationStatus()
+                    }
+                }
+            case .denied:
+                Button("Open notification settings") {
+                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                }
+            default:
+                SettingsValueRow("Notifications") { Text("Allowed") }
+            }
+        }
+    }
+
+    private var notificationFooter: String {
+        switch notificationStatus {
+        case .notDetermined: return "Reset and nearing-limit alerts need permission to notify you."
+        case .denied: return "Notifications are off for Meterkat, so alerts can't reach you. Turn them on in iOS Settings."
+        default: return "Choose which alerts each provider sends below."
+        }
+    }
+
+    @ViewBuilder private var providersSection: some View {
+        let providers = enabledProviders
+        if providers.isEmpty {
+            BrandSection("Providers") {
+                MetaText("Every provider is turned off, so no alerts are sent. Turn providers on under Providers.")
+            }
+        } else {
+            BrandSection("Providers", footer: "Turned-off providers send no alerts. Turn them on under Providers.") {
+                ForEach(providers) { provider in
+                    NavigationLink(value: SettingsPage.providerAlerts(provider)) {
+                        SettingsRowLabel(title: provider.displayName, subtitle: store.alertSummary(for: provider)) {
+                            ProviderLogo(providerID: provider.rawValue)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func refreshNotificationStatus() async {
+        notificationStatus = await NotificationManager.authorizationStatus()
+    }
+}
+
+/// One provider's limit alert and which resets to announce.
+struct ProviderAlertsView: View {
+    @EnvironmentObject private var store: UsageStore
+    let provider: ProviderID
+
+    private var settings: ProviderSettings { store.settings[provider] }
+
+    var body: some View {
+        List {
+            BrandSection {
+                ProviderSettingsHeader(provider: provider)
+            }
+
+            if settings.enabled {
+                limitSection
+                resetSection
+            } else {
+                BrandSection {
+                    MetaText("\(provider.displayName) is turned off, so it sends no alerts. Turn it on under Providers to choose its alerts.")
+                }
+            }
+        }
+        .brandList()
+        .brandNavigationTitle("\(provider.displayName) alerts")
     }
 
     private var limitSection: some View {
@@ -135,6 +276,23 @@ struct ThresholdSlider: View {
 }
 
 extension UsageStore {
+    /// How many of the reset alerts offered for `provider` are on.
+    func announcedResetCount(for provider: ProviderID) -> Int {
+        provider.resetAlertOptions(in: snapshot).filter { settings[provider].announcesReset(of: $0.windowID) }.count
+    }
+
+    /// One line for alert rows: "Alert at 80% used · 2 reset alerts", or "No alerts".
+    func alertSummary(for provider: ProviderID) -> String {
+        let providerSettings = settings[provider]
+        var parts: [String] = []
+        if providerSettings.limitAlerts {
+            parts.append("Alert at \(settings.barMode.percentText(used: providerSettings.limitThreshold))")
+        }
+        let resets = announcedResetCount(for: provider)
+        if resets > 0 { parts.append("\(resets) reset \(resets == 1 ? "alert" : "alerts")") }
+        return parts.isEmpty ? "No alerts" : parts.joined(separator: " · ")
+    }
+
     /// Changes one provider's settings through `updateSettings`, asking for
     /// notification permission when an alert gets turned on.
     func updateSettings(for provider: ProviderID, _ change: (inout ProviderSettings) -> Void) {

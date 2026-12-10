@@ -37,12 +37,11 @@ class DesignMigrationTest {
     }
 
     @Test
-    fun usedOrRemainingSystemColoursAndProvidersArePreserved() {
+    fun usedOrRemainingAndProvidersArePreserved() {
         for (remaining in listOf(true, false)) {
-            val saved = UsagePreferences(remaining = remaining, dynamicColor = true, providers = providers)
+            val saved = UsagePreferences(remaining = remaining, providers = providers)
             val migrated = DesignMigration.apply(saved)
             assertEquals(remaining, migrated.remaining)
-            assertTrue(migrated.dynamicColor)
             assertEquals(providers, migrated.providers)
         }
     }
@@ -58,7 +57,24 @@ class DesignMigrationTest {
     }
 
     @Test
-    fun systemColoursDefaultToOffForNewInstalls() {
-        assertFalse(UsagePreferences().dynamicColor)
+    fun savedSystemColoursStillDecodeAndAreDropped() {
+        // Builds before 2.8.2 saved "Use system colours" as dynamicColor. It still decodes, the
+        // rest is kept, and writing the preferences back leaves the key out.
+        val raw = """{"remaining":true,"graphs":true,"dynamicColor":true,"designMigration2026":1,""" +
+            """"providers":{"claude":{"enabled":false,"limitAlerts":true,"limitThreshold":65.0,"resetWindows":["five_hour"]}}}"""
+        assertTrue(DesignMigration.hasRetiredKeys(raw))
+        val old = usageJson.decodeFromString<UsagePreferences>(raw)
+        assertTrue(old.remaining)
+        assertEquals(providers, old.providers)
+        val rewritten = usageJson.encodeToString(DesignMigration.apply(old))
+        assertFalse(rewritten.contains("dynamicColor"))
+        assertFalse(DesignMigration.hasRetiredKeys(rewritten))
+        assertEquals(old, usageJson.decodeFromString<UsagePreferences>(rewritten))
+    }
+
+    @Test
+    fun currentOrUnreadablePreferencesHaveNoRetiredKeys() {
+        assertFalse(DesignMigration.hasRetiredKeys(usageJson.encodeToString(UsagePreferences())))
+        assertFalse(DesignMigration.hasRetiredKeys("not json"))
     }
 }

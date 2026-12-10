@@ -231,12 +231,221 @@ struct ConnectionSettings: View {
 
 // MARK: - Providers
 
-/// Which providers the companion tracks, and their keys.
+/// Which providers the companion tracks, and their keys: a compact list, and
+/// one provider's page pushed in place of it. The pushed page is plain state,
+/// so switching Settings tab or leaving Settings returns to the list.
 struct ProvidersSettings: View {
+    @EnvironmentObject private var model: CompanionModel
+    @StateObject private var setup = ProviderSetupModel()
+    /// `--render-settings --provider <id>` opens a page for the renderer.
+    @State private var openID: String? = UserDefaults.standard.string(forKey: "settingsProvider")
+
     var body: some View {
-        SettingsGroup(title: "Providers",
-                      intro: "Providers you turn off aren't checked, and they disappear here, in the menu bar and on your iPhone.") {
-            ProviderSetupList()
+        Group {
+            if let openID {
+                ProviderPage(setup: setup, providerID: openID) { self.openID = nil }
+            } else {
+                SettingsGroup(title: "Providers",
+                              intro: "Providers you turn off aren't checked, and they disappear here, in the menu bar and on your iPhone.") {
+                    ProviderCompactList(setup: setup) { openID = $0 }
+                }
+            }
+        }
+        .task {
+            setup.app = model
+            await setup.load()
+        }
+    }
+}
+
+/// One row per provider: the row opens its page, the switch tracks it.
+private struct ProviderCompactList: View {
+    @ObservedObject var setup: ProviderSetupModel
+    let open: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if setup.isLoading && setup.providers.isEmpty {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Looking for sign-ins…").brandFont(.body).foregroundStyle(Brand.inkSecondary)
+                }
+                .padding(.vertical, 8)
+            }
+            ForEach(setup.providers) { provider in
+                row(provider)
+            }
+            if let error = setup.error {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .brandFont(.body)
+                    .foregroundStyle(Brand.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+            }
+        }
+    }
+
+    private func row(_ provider: DetectedProvider) -> some View {
+        let status = ProviderStatus.line(provider)
+        return HStack(spacing: 12) {
+            Button { open(provider.id) } label: {
+                HStack(spacing: 12) {
+                    ProviderLogo(providerID: provider.id)
+                        .frame(width: 18, height: 18)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(provider.name)
+                            .brandFont(.label)
+                            .foregroundStyle(Brand.ink)
+                        Text(verbatim: status)
+                            .brandFont(.meta)
+                            .foregroundStyle(Brand.inkSecondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 12)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(provider.name), \(status)")
+            .accessibilityHint("Opens \(provider.name) settings")
+            if setup.busy.contains(provider.id) {
+                ProgressView().controlSize(.small)
+            }
+            Toggle("Track \(provider.name)", isOn: setup.enabled(provider))
+                .labelsHidden()
+                .toggleStyle(.brandSwitch)
+                .controlSize(.small)
+                .disabled(setup.busy.contains(provider.id))
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Brand.inkSecondary)
+                .accessibilityHidden(true)
+        }
+        .padding(.vertical, 10)
+    }
+}
+
+enum ProviderStatus {
+    /// The one meta line for a provider's row.
+    static func line(_ provider: DetectedProvider) -> String {
+        var parts: [String] = []
+        if provider.found {
+            parts.append(provider.source.map { "Found in \($0)" } ?? "Found")
+        } else if provider.savedKey {
+            parts.append("Key saved")
+        } else if let hint = provider.hint {
+            let plain = hint.replacingOccurrences(of: "`", with: "")
+            // Cut at the first ". " or line break, not at the dot in "Z.ai".
+            let end = plain.range(of: #"\.(\s|$)|\n"#, options: .regularExpression)
+            let first = end.map { String(plain[..<$0.lowerBound]) } ?? plain
+            parts.append(first.trimmingCharacters(in: .whitespacesAndNewlines))
+        } else {
+            parts.append("Not found")
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// One provider's page: back, the logo and name, what was found, the switch,
+/// and the key field.
+private struct ProviderPage: View {
+    @ObservedObject var setup: ProviderSetupModel
+    let providerID: String
+    let back: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            Button(action: back) {
+                Label("Providers", systemImage: "chevron.left")
+            }
+            .buttonStyle(PlainActionStyle())
+            .keyboardShortcut("[", modifiers: .command)
+            .accessibilityLabel("Back to Providers")
+            // Escape goes back too, without taking layout space.
+            .background {
+                Button("Back", action: back)
+                    .keyboardShortcut(.cancelAction)
+                    .opacity(0)
+                    .accessibilityHidden(true)
+            }
+            if let provider = setup.providers.first(where: { $0.id == providerID }) {
+                content(provider)
+            } else if setup.isLoading {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Looking for sign-ins…").brandFont(.body).foregroundStyle(Brand.inkSecondary)
+                }
+            } else {
+                Text("This provider isn't available.").brandFont(.body).foregroundStyle(Brand.inkSecondary)
+                if let error = setup.error {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .brandFont(.body)
+                        .foregroundStyle(Brand.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private func content(_ provider: DetectedProvider) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 10) {
+                ProviderLogo(providerID: provider.id)
+                    .frame(width: 22, height: 22)
+                    .accessibilityHidden(true)
+                Text(provider.name)
+                    .brandFont(.section)
+                    .foregroundStyle(Brand.ink)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                if provider.found {
+                    Label(provider.source.map { "Found in \($0)" } ?? "Found", systemImage: "checkmark.circle")
+                        .brandFont(.body)
+                        .foregroundStyle(Brand.inkSecondary)
+                } else if let hint = provider.hint {
+                    Text(verbatim: hint.replacingOccurrences(of: "`", with: ""))
+                        .brandFont(.body)
+                        .foregroundStyle(Brand.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            SettingsRow(title: "Track \(provider.name)",
+                        detail: "Off stops checking it, and it disappears here, in the menu bar and on your iPhone.") {
+                HStack(spacing: 8) {
+                    if setup.busy.contains(provider.id) {
+                        ProgressView().controlSize(.small)
+                    }
+                    Toggle("Track \(provider.name)", isOn: setup.enabled(provider))
+                        .labelsHidden()
+                        .toggleStyle(.brandSwitch)
+                        .disabled(setup.busy.contains(provider.id))
+                }
+            }
+            if provider.takesKey {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(provider.id == "copilot" ? "GitHub token" : "API key")
+                        .brandFont(.label)
+                        .foregroundStyle(Brand.ink)
+                    ProviderKeyField(setup: setup, provider: provider)
+                }
+            }
+            if let error = setup.error {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .brandFont(.body)
+                    .foregroundStyle(Brand.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button {
+                Task { await setup.load() }
+            } label: {
+                Label("Check Again", systemImage: "arrow.clockwise")
+            }
+            .buttonStyle(PlainActionStyle())
+            .disabled(setup.isLoading)
         }
     }
 }

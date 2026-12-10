@@ -436,20 +436,3 @@ fun OfflineNote(message: String, savedAt: String?, now: Instant) {
         }
     }
 }
-
-/** Small "Untested" label for providers the companion marks `untested`: ink text on amber. */
-@Composable
-internal fun UntestedBadge(modifier: Modifier = Modifier) {
-    val help = "Untested against real accounts. Numbers may be wrong."
-    Text(
-        "Untested",
-        modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.meterkat.amber)
-            .padding(horizontal = 9.dp, vertical = 3.dp)
-            .semantics { contentDescription = help },
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.meterkat.onAmber,
-        maxLines = 1,
-    )
-}

@@ -835,7 +835,7 @@ private struct ReadingStep: View {
                         .foregroundStyle(Brand.inkSecondary)
                 }
             } else {
-                Text("Nothing to read yet. Pair a computer in Settings, under Connection, when you're ready, or try the sample data from the Usage tab.")
+                Text("Nothing to read yet. Pair a computer in Settings, under Clients, when you're ready, or try the sample data from the Usage tab.")
                     .brandFont(.body)
                     .foregroundStyle(Brand.ink)
             }

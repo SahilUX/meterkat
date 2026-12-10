@@ -35,14 +35,14 @@ class MeterkatRepository(private val context: Context) {
     private var ready = false
 
     private suspend fun readPreferences(): UsagePreferences {
-        val stored =
-            context.preferences.data.first()[preferencesKey]?.let {
-                usageJson.decodeFromString<UsagePreferences>(it)
-            } ?: UsagePreferences()
-        if (!DesignMigration.needed(stored)) return stored
+        val raw = context.preferences.data.first()[preferencesKey]
+        val stored = raw?.let { usageJson.decodeFromString<UsagePreferences>(it) } ?: UsagePreferences()
         // The 2026 design drops the bars/graphs choice: move to graphs once and remember that.
         val migrated = DesignMigration.apply(stored)
-        context.preferences.edit { it[preferencesKey] = usageJson.encodeToString(migrated) }
+        // Settings this build no longer has (such as "Use system colours", gone in 2.8.2) are
+        // dropped from storage once, by writing the preferences back without them.
+        if (migrated !== stored || (raw != null && DesignMigration.hasRetiredKeys(raw)))
+            context.preferences.edit { it[preferencesKey] = usageJson.encodeToString(migrated) }
         return migrated
     }
 

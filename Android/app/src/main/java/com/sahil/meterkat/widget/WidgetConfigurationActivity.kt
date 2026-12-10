@@ -75,7 +75,7 @@ class WidgetConfigurationActivity : ComponentActivity() {
                     failure = "Could not load accounts. Open Meterkat and try again."
                 }
             }
-            MeterkatTheme(state?.preferences?.dynamicColor ?: false) {
+            MeterkatTheme {
                 Surface(Modifier.fillMaxSize()) {
                     Column(
                         Modifier.fillMaxSize()

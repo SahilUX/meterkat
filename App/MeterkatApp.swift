@@ -139,7 +139,7 @@ extension View {
 extension RootView {
     private var settings: SettingsView {
         #if DEBUG
-        return SettingsView(initialPath: DebugLaunch.settingsPath, scrollTo: DebugLaunch.settingsAnchor)
+        return SettingsView(initialPath: DebugLaunch.settingsPath)
         #else
         return SettingsView()
         #endif
@@ -152,7 +152,8 @@ extension RootView {
 /// Read once from the argument domain of `UserDefaults.standard`.
 enum DebugLaunch {
     /// dashboard, settings, settings.companion, settings.display,
-    /// settings.providers, settings.provider.<id>, settings.client, settings.devices, settings.widgets, settings.about,
+    /// settings.providers, settings.provider.<id>, settings.alerts, settings.alerts.<id>,
+    /// settings.client, settings.devices, settings.widgets, settings.about,
     /// onboarding, onboarding.<step>, widgets.
     /// `-MeterkatDebugPairLinkFile PATH` opens the pairing link stored in that file;
     /// `-MeterkatDebugConfirmPairing YES` accepts the "Add client?" question for it.
@@ -184,17 +185,19 @@ enum DebugLaunch {
         case "settings.display": return [.display]
         case "settings.widgets": return [.widgets]
         case "settings.about": return [.about]
+        case "settings.providers": return [.providers]
+        case "settings.alerts": return [.alerts]
         default:
-            let prefix = "settings.provider."
-            guard let screen, screen.hasPrefix(prefix),
-                  let provider = ProviderID(rawValue: String(screen.dropFirst(prefix.count)))
-            else { return [] }
-            return [.provider(provider)]
+            if let provider = provider(after: "settings.provider.") { return [.providers, .provider(provider)] }
+            if let provider = provider(after: "settings.alerts.") { return [.alerts, .providerAlerts(provider)] }
+            return []
         }
     }
 
-    static var settingsAnchor: SettingsView.Anchor? {
-        screen == "settings.providers" ? .providers : nil
+    /// The provider named after `prefix` in the screen name, e.g. `claude` in `settings.alerts.claude`.
+    private static func provider(after prefix: String) -> ProviderID? {
+        guard let screen, screen.hasPrefix(prefix) else { return nil }
+        return ProviderID(rawValue: String(screen.dropFirst(prefix.count)))
     }
 
     /// Selects the tab, forces the onboarding cover and applies display

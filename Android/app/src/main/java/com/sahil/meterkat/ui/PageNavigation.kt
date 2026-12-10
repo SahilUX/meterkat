@@ -15,36 +15,52 @@ import androidx.compose.ui.unit.IntOffset
 import com.sahil.meterkat.model.providerNames
 
 /*
- * The app keeps its position in a single page id: "usage" and "settings" are the two tabs,
- * "clients", "display", "about" and "provider:<id>" open from Settings, and "devices:<client>" opens from
- * Clients. These helpers turn that into a stack for back navigation and for the page transitions.
+ * The app keeps its position in a single page id: "usage" and "settings" are the two tabs.
+ * Settings opens "clients", "providers", "alerts", "display", "about" and "guide". Clients opens
+ * "client:<id>", which opens "devices:<id>". Providers opens "provider:<id>", and Alerts opens
+ * "alerts:<id>"; a provider page opens the same alerts as "provider-alerts:<id>", whose Back returns to
+ * that provider page. These helpers turn
+ * that into a stack for back navigation and for the page transitions.
  */
 
 /** The page that Back returns to. */
 internal fun previousPage(page: String): String =
     when {
-        page.startsWith("devices:") -> "clients"
+        page.startsWith("devices:") -> "client:" + page.substringAfter(':')
+        page.startsWith("client:") -> "clients"
+        page.startsWith("provider:") -> "providers"
+        page.startsWith("alerts:") -> "alerts"
+        page.startsWith("provider-alerts:") -> "provider:" + page.substringAfter(':')
         page == "settings" -> "usage"
         else -> "settings"
     }
 
-/** How deep a page sits: the tabs are 0, what they open is 1, and Devices is 2. */
+/**
+ * How deep a page sits: the tabs are 0, what Settings opens is 1, a client, provider or provider's
+ * alerts is 2, and a client's devices are 3.
+ */
 internal fun pageDepth(page: String): Int =
     when {
         page == "usage" || page == "settings" -> 0
-        page.startsWith("devices:") -> 2
+        page.startsWith("devices:") || page.startsWith("provider-alerts:") -> 3
+        page.startsWith("client:") || page.startsWith("provider:") || page.startsWith("alerts:") -> 2
         else -> 1
     }
 
-internal fun pageTitle(page: String): String =
+/** The header title. [clientName] names a paired client by id, for "client:<id>". */
+internal fun pageTitle(page: String, clientName: (String) -> String? = { null }): String =
     when {
         page == "usage" -> "Meterkat"
         page == "settings" -> "Settings"
         page == "clients" -> "Clients"
+        page.startsWith("client:") -> clientName(page.substringAfter(':')) ?: "Client"
         page.startsWith("devices:") -> "Devices"
+        page == "providers" -> "Providers"
+        page == "alerts" -> "Alerts"
         page == "display" -> "Display"
         page == "about" -> "About"
         page.startsWith("provider:") -> providerNames[page.substringAfter(':')] ?: "Provider"
+        page.startsWith("alerts:") || page.startsWith("provider-alerts:") -> providerNames[page.substringAfter(':')]?.let { "$it alerts" } ?: "Alerts"
         else -> "Setup"
     }
 

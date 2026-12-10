@@ -18,7 +18,7 @@ object About {
     const val FOOTNOTE =
         "Your provider sign-ins stay on the computer running the companion. Meterkat's apps only read usage numbers from it."
 
-    /** The rows above the closing paragraph. The tip row is for Android, Mac and Wear builds only. */
+    /** The rows above the closing paragraph. The tip row ("Support my work" on the phone) is for Android, Mac and Wear builds only. */
     fun entries(versionName: String, build: Int, includeTip: Boolean = true): List<AboutEntry> =
         buildList {
             add(AboutEntry.Header("Meterkat"))
@@ -34,6 +34,6 @@ object About {
                 )
             )
             add(AboutEntry.Link("Source code on GitHub ↗", SOURCE))
-            if (includeTip) add(AboutEntry.Link("Leave a tip ↗", TIP))
+            if (includeTip) add(AboutEntry.Link("Support my work ↗", TIP))
         }
 }

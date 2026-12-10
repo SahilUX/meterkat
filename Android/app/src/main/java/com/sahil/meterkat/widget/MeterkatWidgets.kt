@@ -119,18 +119,15 @@ abstract class MeterkatWidget internal constructor(private val kind: WidgetKind)
             val selections =
                 remember(context, widgetId) { WidgetSelections.observe(context, widgetId) }
             val selection by selections.collectAsState(initial = initialSelection)
-            if (state.preferences.dynamicColor)
-                GlanceTheme { WidgetContent(context, state, selection, kind) }
-            else
-                GlanceTheme(
-                    colors =
-                        androidx.glance.material3.ColorProviders(
-                            com.sahil.meterkat.ui.meterkatColorScheme(false),
-                            com.sahil.meterkat.ui.meterkatColorScheme(true),
-                        )
-                ) {
-                    WidgetContent(context, state, selection, kind)
-                }
+            GlanceTheme(
+                colors =
+                    androidx.glance.material3.ColorProviders(
+                        com.sahil.meterkat.ui.meterkatColorScheme(false),
+                        com.sahil.meterkat.ui.meterkatColorScheme(true),
+                    )
+            ) {
+                WidgetContent(context, state, selection, kind)
+            }
         }
     }
 
@@ -271,7 +268,7 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
             val compact = size.height < 100.dp
             val primarySize = if (compact) 28 else if (size.width < 240.dp) 36 else 44
             Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                WidgetProviderLogo(provider.id, state.preferences.dynamicColor, ink)
+                WidgetProviderLogo(provider.id)
                 Text(widgetLimitLabel(provider.name, window.label),
                     GlanceModifier.defaultWeight().clickable(actionStartActivity(destination(context, provider.identityKey, window.id))),
                     style = TextStyle(color = ink, fontSize = 12.sp), maxLines = 1)
@@ -308,9 +305,9 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
 }
 
 @Composable
-private fun WidgetProviderLogo(id: String, tinted: Boolean, ink: androidx.glance.unit.ColorProvider) {
+private fun WidgetProviderLogo(id: String) {
     val resource = com.sahil.meterkat.ui.providerLogoResource(id) ?: return
-    val color = if (tinted) ink else androidx.glance.color.ColorProvider(
+    val color = androidx.glance.color.ColorProvider(
         day = com.sahil.meterkat.ui.providerColor(id, false),
         night = com.sahil.meterkat.ui.providerColor(id, true),
     )

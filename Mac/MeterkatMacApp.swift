@@ -36,7 +36,7 @@ enum Launcher {
                              height: value(after: "--height").flatMap(Double.init).map { CGFloat($0) })
         }
         if let path = value(after: "--render-settings") {
-            SettingsPreview.run(path: path, tab: value(after: "--tab"), size: value(after: "--size"), scale: scale,
+            SettingsPreview.run(path: path, tab: value(after: "--tab"), provider: value(after: "--provider"), size: value(after: "--size"), scale: scale,
                                 dark: dark, demo: demo)
         }
         if let path = value(after: "--render-about") {

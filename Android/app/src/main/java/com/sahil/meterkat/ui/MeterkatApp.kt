@@ -244,7 +244,7 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
     val selected =
         if (selection.isEmpty()) visible.firstOrNull()
         else visible.firstOrNull { it.identityKey == selection }
-    MeterkatTheme(state.preferences.dynamicColor) {
+    MeterkatTheme {
         Crossfade(screen == StartScreen.Onboarding, animationSpec = tween(300), label = "onboarding") { onboarding ->
         if (onboarding)
             OnboardingScreen(
@@ -275,7 +275,7 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                 topBar = {
                     // Usage draws its own header inside the page, so it scrolls with the graphs.
                     if (page == "usage") Spacer(Modifier.statusBarsPadding())
-                    else PageHeader(pageTitle(page), if (topLevel) null else ({ page = previousPage(page) }))
+                    else PageHeader(pageTitle(page) { id -> state.clients.firstOrNull { it.id == id }?.name }, if (topLevel) null else ({ page = previousPage(page) }))
                 },
                 bottomBar = { if (!wide) MainNavigation(page) { page = it } },
             ) { padding ->
@@ -359,18 +359,12 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                                     SettingsScreen(
                                         if (demo) state.copy(clients = emptyList()) else state,
                                         { page = it },
-                                        { permission() },
                                         update = { prefs -> model.savePreferences(prefs) },
                                         updates = updates,
                                         checkForUpdates = { checkForUpdates() },
                                         openUpdate = { updateSheet = true },
                                         setAutoCheck = { updater.setAutoCheck(it) },
                                         demo = demo,
-                                        addClient = {
-                                            pairLink = ""
-                                            replaceId = null
-                                            ownerFor = null
-                                        },
                                         startDemo = if (state.clients.isEmpty() && !demo) enterDemo else null,
                                         exitDemo = {
                                             model.exitDemo()
@@ -404,31 +398,43 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                                 shown == "clients" ->
                                     ClientsScreen(
                                         if (demo) state.copy(clients = emptyList()) else state,
-                                        {
+                                        add = {
                                             pairLink = ""
                                             replaceId = null
                                             ownerFor = null
                                         },
-                                        { id ->
+                                        open = { id -> page = "client:$id" },
+                                        now = now,
+                                    )
+                                shown.startsWith("client:") -> {
+                                    val clients = if (demo) emptyList() else state.clients
+                                    val id = shown.substringAfter(':')
+                                    ClientScreen(
+                                        clients.firstOrNull { it.id == id },
+                                        isDefault = clients.firstOrNull()?.id == id,
+                                        now = now,
+                                        replace = { cid ->
                                             pairLink = ""
-                                            replaceId = id
+                                            replaceId = cid
                                             ownerFor = null
                                         },
-                                        { id, name -> action { repository.rename(id, name) } },
-                                        { id -> action { repository.remove(id) } },
-                                        { id -> action { repository.makeDefault(id) } },
-                                        { id, route ->
-                                            action {
-                                                snackbar.showSnackbar(repository.probe(id, route))
-                                            }
+                                        rename = { cid, name -> action { repository.rename(cid, name) } },
+                                        remove = { cid ->
+                                            page = "clients"
+                                            action { repository.remove(cid) }
                                         },
-                                        { id -> page = "devices:$id" },
-                                        { id ->
+                                        makeDefault = { cid -> action { repository.makeDefault(cid) } },
+                                        probe = { cid, route ->
+                                            action { snackbar.showSnackbar(repository.probe(cid, route)) }
+                                        },
+                                        openDevices = { cid -> page = "devices:$cid" },
+                                        getOwnerAccess = { cid ->
                                             pairLink = ""
                                             replaceId = null
-                                            ownerFor = id
+                                            ownerFor = cid
                                         },
                                     )
+                                }
                                 shown.startsWith("devices:") -> {
                                     val client =
                                         state.clients.firstOrNull { it.id == shown.substringAfter(':') }
@@ -464,8 +470,18 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                                         }
                                 }
                                 shown == "about" -> AboutScreen()
+                                shown == "providers" ->
+                                    ProvidersScreen(state, { page = it }, { prefs -> model.savePreferences(prefs) })
+                                shown == "alerts" -> AlertsScreen(state, { page = it }, { permission() })
                                 shown.startsWith("provider:") ->
                                     ProviderSettingsScreen(
+                                        shown.substringAfter(':'),
+                                        state,
+                                        { page = it },
+                                        { prefs -> model.savePreferences(prefs) },
+                                    )
+                                shown.startsWith("alerts:") || shown.startsWith("provider-alerts:") ->
+                                    ProviderAlertsScreen(
                                         shown.substringAfter(':'),
                                         state,
                                         { prefs -> model.savePreferences(prefs) },
@@ -799,7 +815,7 @@ private fun PairingDialog(
         containerColor = colors.ground,
         titleContentColor = colors.ink,
         textContentColor = colors.ink,
-        title = { Text(if (ownerFor == null) "Add client" else "Get owner access") },
+        title = { Text(if (ownerFor == null) "Pair a client" else "Get owner access") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(

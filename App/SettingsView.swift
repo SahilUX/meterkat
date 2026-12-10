@@ -12,30 +12,27 @@ enum SettingsPage: Hashable {
     case display
     case widgets
     case about
+    case providers
     case provider(ProviderID)
+    case alerts
+    case providerAlerts(ProviderID)
 }
 
 /// Settings root, in the spec's order: Connection, Providers and alerts,
-/// Appearance, Platform, Help and About.
+/// Appearance, Help and About. There is no Platform section: its only row,
+/// notification permission, lives on the Alerts page.
 struct SettingsView: View {
-    /// Parts of the root list that can be scrolled to on appear.
-    enum Anchor: Hashable {
-        case providers
-    }
-
     @EnvironmentObject private var store: UsageStore
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var path: [SettingsPage]
-    @State private var pendingAnchor: Anchor?
     @State private var exportingSkill = false
     @State private var skillExportError: String?
     @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
 
     /// `initialPath` opens sub-pages right away, e.g. for the debug screen router.
-    init(initialPath: [SettingsPage] = [], scrollTo anchor: Anchor? = nil) {
+    init(initialPath: [SettingsPage] = []) {
         _path = State(initialValue: initialPath)
-        _pendingAnchor = State(initialValue: anchor)
     }
 
     /// A pairing or client edit that holds unsaved input or a route check still running.
@@ -45,42 +42,30 @@ struct SettingsView: View {
         path.contains { page in
             switch page {
             case .addClient, .client: return true
-            case .clients, .devices, .display, .widgets, .about, .provider: return false
+            case .clients, .devices, .display, .widgets, .about,
+                 .providers, .provider, .alerts, .providerAlerts: return false
             }
         }
     }
 
     var body: some View {
         NavigationStack(path: $path) {
-            ScrollViewReader { proxy in
-                List {
-                    header
-                    connectionSection
-                    providersSection
-                    appearanceSection
-                    platformSection
-                    helpSection
-                }
-                .brandList()
-                .toolbar(.hidden, for: .navigationBar)
-                .task {
-                    await refreshNotificationStatus()
-                }
-                .task {
-                    // Once, after the first layout pass.
-                    guard let anchor = pendingAnchor else { return }
-                    pendingAnchor = nil
-                    try? await Task.sleep(for: .milliseconds(100))
-                    switch anchor {
-                    case .providers:
-                        let first = ProviderID.signedInFirst(in: store.snapshot).first ?? .claude
-                        proxy.scrollTo(first, anchor: .top)
-                    }
-                }
+            List {
+                header
+                connectionSection
+                providersSection
+                appearanceSection
+                helpSection
+            }
+            .brandList()
+            .toolbar(.hidden, for: .navigationBar)
+            .task {
+                // Runs again when the root reappears, e.g. back from the Alerts page.
+                await refreshNotificationStatus()
             }
             .navigationTitle("Settings")
             // Settings opens on its home page after another tab or the background, and when
-            // its tab is tapped again. Deliberate exception: on the Add client and client
+            // its tab is tapped again. Deliberate exception: on the Pair a client and client
             // pages the typed name, addresses, token, pairing code and route checks live in
             // view-local state, and people leave the app mid-pairing to copy a token or scan
             // a code. Those pages, and anything pushed from them, stay put until the user leaves them, or taps the tab again.
@@ -97,7 +82,7 @@ struct SettingsView: View {
             }
             .navigationDestination(for: SettingsPage.self) { page in
                 switch page {
-                case .clients: ClientsView()
+                case .clients: ClientsView { path.append(.addClient) }
                 case .client(let id): CompanionSettingsView(clientID: id)
                 case .addClient: CompanionSettingsView()
                 case .devices(let id): DevicesView(clientID: id)
@@ -106,7 +91,10 @@ struct SettingsView: View {
                 case .about:
                     AboutView()
                         .brandNavigationTitle("About")
+                case .providers: ProvidersSettingsView()
                 case .provider(let provider): ProviderSettingsView(provider: provider)
+                case .alerts: AlertsSettingsView()
+                case .providerAlerts(let provider): ProviderAlertsView(provider: provider)
                 }
             }
             .fileExporter(isPresented: $exportingSkill, document: SkillDocument(),
@@ -157,9 +145,6 @@ struct SettingsView: View {
             NavigationLink(value: SettingsPage.clients) {
                 SettingsRowLabel(title: "Clients", subtitle: clientsSummary)
             }
-            NavigationLink(value: SettingsPage.addClient) {
-                SettingsRowLabel(title: "Pair a computer", subtitle: "Scan a QR code or paste a pairing link")
-            }
         } footer: {
             Text("Each client is a computer running the companion. The default client supplies a provider that more than one client reports. Devices that can read a computer's usage are under its client.")
         }
@@ -170,29 +155,34 @@ struct SettingsView: View {
         return count == 0 ? "No clients paired" : "\(count) paired · \(store.clients.first?.name ?? "Default") is default"
     }
 
-    // MARK: Providers
+    // MARK: Providers and alerts
 
     private var providersSection: some View {
-        BrandSection("Providers and alerts", footer: "Turn providers on or off and choose their alerts.") {
-            ForEach(ProviderID.signedInFirst(in: store.snapshot)) { provider in
-                NavigationLink(value: SettingsPage.provider(provider)) {
-                    providerRow(provider)
-                }
-                .id(provider)
+        BrandSection("Providers and alerts") {
+            NavigationLink(value: SettingsPage.providers) {
+                SettingsRowLabel(title: "Providers", subtitle: providersSummary)
+            }
+            NavigationLink(value: SettingsPage.alerts) {
+                SettingsRowLabel(title: "Alerts", subtitle: alertsSummary)
             }
         }
     }
 
-    private func providerRow(_ provider: ProviderID) -> some View {
-        let untested = store.snapshot?.provider(provider)?.isUntested == true
-        let summary = provider.statusSummary(in: store.snapshot)
-        return SettingsRowLabel(
-            title: provider.displayName,
-            subtitle: untested ? "\(summary) · Untested" : summary,
-            trailing: store.settings[provider].enabled ? nil : "Off"
-        ) {
-            ProviderLogo(providerID: provider.rawValue)
-        }
+    /// "9 of 14 on".
+    private var providersSummary: String {
+        let on = ProviderID.allCases.filter { store.settings[$0].enabled }.count
+        return "\(on) of \(ProviderID.allCases.count) on"
+    }
+
+    /// "Limit alerts on for 3 providers", "No alerts on", or why none can arrive.
+    private var alertsSummary: String {
+        if notificationStatus == .denied { return "Notifications are off in iOS Settings" }
+        let on = ProviderID.allCases.filter { store.settings[$0].enabled }
+        let limit = on.filter { store.settings[$0].limitAlerts }.count
+        if limit > 0 { return "Limit alerts on for \(limit) \(limit == 1 ? "provider" : "providers")" }
+        let reset = on.filter { store.announcedResetCount(for: $0) > 0 }.count
+        if reset > 0 { return "Reset alerts on for \(reset) \(reset == 1 ? "provider" : "providers")" }
+        return "No alerts on"
     }
 
     // MARK: Appearance
@@ -205,39 +195,6 @@ struct SettingsView: View {
             NavigationLink(value: SettingsPage.widgets) {
                 SettingsRowLabel(title: "Widgets", subtitle: "Add Meterkat to the Home Screen or Lock Screen")
             }
-        }
-    }
-
-    // MARK: Platform
-
-    /// Only what this iPhone supports: whether alerts may notify.
-    private var platformSection: some View {
-        BrandSection("Platform", footer: notificationFooter) {
-            switch notificationStatus {
-            case .notDetermined:
-                Button("Allow notifications") {
-                    Task {
-                        await NotificationManager.requestAuthorization()
-                        await refreshNotificationStatus()
-                    }
-                }
-            case .denied:
-                Button("Open notification settings") {
-                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
-                        UIApplication.shared.open(url)
-                    }
-                }
-            default:
-                SettingsValueRow("Notifications") { Text("Allowed") }
-            }
-        }
-    }
-
-    private var notificationFooter: String {
-        switch notificationStatus {
-        case .notDetermined: return "Reset and nearing-limit alerts need permission to notify you."
-        case .denied: return "Notifications are off for Meterkat, so alerts can't reach you. Turn them on in iOS Settings."
-        default: return "Choose which alerts each provider sends under Providers and alerts."
         }
     }
 
