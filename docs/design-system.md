@@ -94,7 +94,7 @@ There are no progress bars or segmented meters anywhere. The `UsageStyle` bars/g
 - **Primary button:** an ink fill with `ground`-coloured text on one line, full width and pinned at the bottom (bottom-trailing in Mac windows and sheets). There is at most one per screen, and only flows and forms have one.
 - **Secondary action:** plain `label` text in ink, with no outline, fill or box.
 - **Edit icon:** a pen beside the thing it changes, for example the rename pen beside a client's name. 44 pt target, accessible label "Rename <name>".
-- **Destructive button:** a `danger` fill with white text and a trash icon, alone at the very bottom of the page, and a confirmation naming the thing ("Remove Studio Mac?") before it acts. At most one per page; a second destructive action moves one level deeper. Apple: `DestructiveAction` in `Shared/Brand.swift`. Android: `DestructiveAction` in `ui/Components.kt`.
+- **Destructive button:** a `danger` fill with white text and a trash icon, alone at the very bottom of the page, and a confirmation naming the thing ("Remove Studio Mac?") before it acts. At most one per page; a second destructive action moves one level deeper. On an iPhone page inside the tab bar it is pinned above the bar (`pinnedDestructiveAction`), never a last list row that the floating bar covers; in a sheet it is the last row (`DestructiveRow`). Apple: `DestructiveAction` in `Shared/Brand.swift`. Android: `DestructiveAction` in `ui/Components.kt`.
 - **Add:** a + icon at the top right of a list page (the Duo's side bar on iPhone Duo, the window header on the Mac).
 - **Connection status:**
   - Live: an amber dot and "Connected".

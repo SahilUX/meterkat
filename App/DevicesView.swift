@@ -60,18 +60,16 @@ struct DevicesView: View {
             } else if model.isLoading {
                 BrandSection { HStack { Spacer(); ProgressView(); Spacer() } }
             }
-            if token != nil {
-                DestructiveRow(action: DestructiveAction(
-                    title: "Remove owner access",
-                    confirmTitle: "Remove owner access to \(machine)?",
-                    message: "Only forgets it on this iPhone. Usage keeps coming in, and this iPhone stays in \(machine)'s device list until you revoke it."
-                ) {
-                    store.forgetOwnerAccess(clientID)
-                    dismiss()
-                })
-            }
         }
         .brandList()
+        .pinnedDestructiveAction(token == nil ? nil : DestructiveAction(
+            title: "Remove owner access",
+            confirmTitle: "Remove owner access to \(machine)?",
+            message: "Only forgets it on this iPhone. Usage keeps coming in, and this iPhone stays in \(machine)'s device list until you revoke it."
+        ) {
+            store.forgetOwnerAccess(clientID)
+            dismiss()
+        })
         .brandHeaderPage("Devices")
         .refreshable { await load() }
         .task { await load() }
