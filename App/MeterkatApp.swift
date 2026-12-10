@@ -171,10 +171,16 @@ enum DebugLaunch {
         if skipsOnboarding { SharedStore.hasCompletedOnboarding = true }
         // `-MeterkatDebugSampleClientsURL http://host:port` saves two made-up clients
         // (Studio Mac, and Home server on the next port) for screenshots of the Clients pages.
+        // `-MeterkatDebugSampleOwner YES` also makes this iPhone an owner of Studio Mac, for the
+        // Devices page (the companion at that address has to answer /v1/devices).
         if let base = UserDefaults.standard.string(forKey: "MeterkatDebugSampleClientsURL"),
            let url = URL(string: base), let port = url.port, let host = url.host {
+            let owner = UserDefaults.standard.bool(forKey: "MeterkatDebugSampleOwner")
+            let studio = PairedClient(name: "Studio Mac", config: CompanionConfig(localURL: base, remoteURL: nil, token: "sample-token"),
+                                      ownerDeviceID: owner ? "sample-owner" : nil, usageDeviceID: owner ? "d2" : nil)
+            if owner { OwnerKeychain.set("sample-owner-token", for: studio.id) }
             SharedStore.clients = [
-                PairedClient(name: "Studio Mac", config: CompanionConfig(localURL: base, remoteURL: nil, token: "sample-token")),
+                studio,
                 PairedClient(name: "Home server", config: CompanionConfig(localURL: "http://\(host):\(port + 1)", remoteURL: nil, token: "sample-token")),
             ]
         }

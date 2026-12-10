@@ -125,14 +125,6 @@ struct ClientPageView: View {
                     }
                 }
                 detailsSection(client)
-                DestructiveRow(action: DestructiveAction(
-                    title: "Remove client",
-                    confirmTitle: "Remove \(client.name)?",
-                    message: "Removes this client's address and token from this iPhone. Its usage leaves the app, widgets and alerts."
-                ) {
-                    store.removeClient(clientID)
-                    dismiss()
-                })
             } else {
                 BrandSection {
                     MetaText("This client isn't paired any more.")
@@ -140,6 +132,16 @@ struct ClientPageView: View {
             }
         }
         .brandList()
+        .pinnedDestructiveAction(client.map { client in
+            DestructiveAction(
+                title: "Remove client",
+                confirmTitle: "Remove \(client.name)?",
+                message: "Removes this client's address and token from this iPhone. Its usage leaves the app, widgets and alerts."
+            ) {
+                store.removeClient(clientID)
+                dismiss()
+            }
+        })
         // The name is the page header's title; the bar just says what kind of page this is.
         .brandHeaderPage("Client")
         .sheet(isPresented: $renaming) {

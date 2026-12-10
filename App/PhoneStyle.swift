@@ -79,6 +79,23 @@ extension View {
         pinnedPrimaryAction(title, isEnabled: isEnabled, action: action) { EmptyView() }
     }
 
+    /// Pins a page's one destructive action to the bottom, above the tab bar, alone on the
+    /// ground, the way `pinnedPrimaryAction` pins a form's CTA. A last list row would sit
+    /// under the floating tab bar whenever the page doesn't scroll to its end.
+    func pinnedDestructiveAction(_ action: DestructiveAction?) -> some View {
+        safeAreaInset(edge: .bottom, spacing: 0) {
+            if let action {
+                action
+                    .fittingBesideFold(maxWidth: DuoColumn.width - 2 * DuoColumn.padding)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
+                    .padding(.bottom, 8)
+                    .background(Brand.ground)
+            }
+        }
+    }
+
     /// A native list or form on the brand ground: no grouped grey, ink tint,
     /// Archivo for the text the app owns.
     func brandList() -> some View {
@@ -379,8 +396,9 @@ extension PageHeader where Trailing == EmptyView {
     }
 }
 
-/// The last row of a list page: its one destructive action, alone, on the ground,
-/// held to a phone-sized column beside the iPhone Duo's fold.
+/// The last row of a sheet's list (no tab bar under it): its one destructive action, alone,
+/// on the ground, held to a phone-sized column beside the iPhone Duo's fold. Pages inside
+/// the tab bar use `pinnedDestructiveAction` instead.
 struct DestructiveRow: View {
     let action: DestructiveAction
 
