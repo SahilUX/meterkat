@@ -97,7 +97,11 @@ struct MeterkatMacApp: App {
             DashboardView().environmentObject(model).environmentObject(machines).environmentObject(updates)
         }
         .defaultSize(width: 1100, height: 760)
-        .windowStyle(.titleBar)
+        // The brand draws the whole window: the traffic lights float over the
+        // sidebar, and the sidebar and header replace the stock title bar,
+        // toolbar and list. The window's background drags it, as a title bar would.
+        .windowStyle(.hiddenTitleBar)
+        .windowBackgroundDragBehavior(.enabled)
         // Opening the app shows the window (and setup, until it's done); a
         // login launch (`--background`) stays in the menu bar and Dock.
         .defaultLaunchBehavior(AppDelegate.launchedInBackground ? .suppressed : .presented)

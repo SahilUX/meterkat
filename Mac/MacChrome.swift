@@ -1,8 +1,7 @@
 import AppKit
 import SwiftUI
 
-// Brand styles for custom content controls. Navigation uses the native sidebar
-// and toolbar with Meterkat's amber tint.
+// Brand styles for custom content controls. The existing Mac navigation is unchanged.
 
 enum MacChrome {
     /// Hover and control-track fill: ink at a low opacity. Not an outline and
@@ -26,7 +25,7 @@ extension View {
     /// ink tint, brand switches and brand buttons for any button that doesn't
     /// pick its own style.
     func macBrandChrome() -> some View {
-        tint(Brand.amber)
+        tint(Brand.ink)
             .toggleStyle(.brandSwitch)
             .buttonStyle(BrandButtonStyle())
     }

@@ -46,8 +46,11 @@ enum MainSection: String, CaseIterable, Identifiable {
     }
 }
 
-/// Native sidebar and toolbar for Usage, Machines and Settings.
-/// First-run setup takes the window until complete, except when Settings is open.
+/// The main window: the brand sidebar with Usage, Machines and Settings, and
+/// a header row over the section. The title bar is hidden (the traffic
+/// lights float over the sidebar), so nothing in the window is stock chrome.
+/// First-run setup takes the whole window until it's done, except when the
+/// user opens Settings.
 struct DashboardView: View {
     @EnvironmentObject private var model: CompanionModel
     @EnvironmentObject private var machines: MachinesModel
@@ -73,27 +76,18 @@ struct DashboardView: View {
                 SetupView()
                     .padding(.top, MacChrome.titleBarHeight)
             } else {
-                NavigationSplitView(columnVisibility: Binding(
-                    get: { sidebarShown ? .all : .detailOnly },
-                    set: { sidebarShown = $0 != .detailOnly }
-                )) {
-                    List(selection: Binding<MainSection?>(
-                        get: { section }, set: { if let value = $0 { section = value } }
-                    )) {
-                        ForEach(MainSection.allCases) { destination in
-                            Label(destination.title, systemImage: destination.symbol)
-                                .tag(destination)
-                        }
+                HStack(spacing: 0) {
+                    if sidebarShown {
+                        BrandSidebar(section: $section, host: model.host ?? "This Mac")
+                            .transition(.move(edge: .leading))
                     }
-                    .listStyle(.sidebar)
-                    .navigationTitle("Meterkat")
-                } detail: {
                     detailColumn
                 }
-
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: sidebarShown)
             }
         }
         .background(Brand.ground)
+        .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 820, minHeight: 520)
         .brandContext(.macWindow)
         .macBrandChrome()
@@ -111,32 +105,52 @@ struct DashboardView: View {
     }
 
     private var detailColumn: some View {
-        detail
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Brand.ground)
-            .navigationTitle(headerTitle)
-            .toolbar {
-                ToolbarItem(placement: .navigation) {
-                    if section == .machines, machinesRoute != .list {
-                        Button { machinesRoute = machinesRoute.parent } label: {
-                            Label("Back", systemImage: "chevron.left")
-                        }
-                        .keyboardShortcut("[", modifiers: .command)
-                        .help(backTitle)
-                    }
+        VStack(alignment: .leading, spacing: 0) {
+            WindowHeader(title: headerTitle, now: snapshotDate ?? .now, isPreview: snapshotDate != nil) {
+                if !setupDone && snapshotDate == nil {
+                    Button("Back to setup") { section = .usage }
+                        .padding(.trailing, 4)
                 }
-                ToolbarItem(placement: .primaryAction) {
-                    if section == .machines, machinesRoute == .list {
-                        Button { addingMachine = true } label: { Label("Add a machine", systemImage: "plus") }
-                            .keyboardShortcut("n", modifiers: .command)
-                    } else if section == .machines, case .machine(let id) = machinesRoute,
-                              let machine = machines.machine(for: id) {
-                        Button { renamingMachine = machine } label: { Label("Rename", systemImage: "pencil") }
-                    } else if !setupDone && snapshotDate == nil {
-                        Button("Back to setup") { section = .usage }
-                    }
+                if !sidebarShown {
+                    Button { sidebarShown = true } label: { Image(systemName: "sidebar.left") }
+                        .buttonStyle(IconButtonStyle())
+                        .help("Show Sidebar (⌃⌘S)")
+                        .accessibilityLabel("Show Sidebar")
+                        .padding(.trailing, 4)
+                }
+                if section == .machines, machinesRoute != .list {
+                    Button { machinesRoute = machinesRoute.parent } label: { Image(systemName: "chevron.left") }
+                        .buttonStyle(IconButtonStyle())
+                        .keyboardShortcut("[", modifiers: .command)
+                        .help("\(backTitle) (⌘[)")
+                        .accessibilityLabel(backTitle)
+                }
+            } accessory: {
+                if section == .machines, case .machine(let id) = machinesRoute,
+                   let machine = machines.machine(for: id) {
+                    EditIconButton(accessibilityLabel: "Rename \(machine.name)") { renamingMachine = machine }
+                        .help("Rename")
+                }
+            } trailing: {
+                if section == .machines, machinesRoute == .list {
+                    Button { addingMachine = true } label: { Image(systemName: "plus") }
+                        .buttonStyle(IconButtonStyle())
+                        .keyboardShortcut("n", modifiers: .command)
+                        .help("Add a machine (⌘N)")
+                        .accessibilityLabel("Add a machine")
                 }
             }
+            .padding(.horizontal, 32)
+            .padding(.top, MacChrome.titleBarHeight + 12)
+            .padding(.bottom, 8)
+            // minHeight 0: the window's height wins, and a render's unscrolled
+            // page runs off the bottom instead of pushing the header up.
+            detail
+                .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+                .clipped()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Brand.ground)
     }
 
     /// The section's name, or on a machine's or a device's page that thing's name: the page's hero.
