@@ -63,3 +63,7 @@ After these fixes, SharedTests (270 tests), the iOS and Mac scheme builds, and A
 - Android Clients with nothing paired uses the 1f.14 empty state: a 64 computer icon, "No clients yet" at sheet-title size, one sentence, and a pinned "Pair a client" button above the navigation bar. The + stays in the top bar. "Pair a client" opens the pairing sheet.
 
 The affected captures (iOS dashboard, Android usage and clients, light and dark) were retaken and inspected. Android tests, lint and build and the iOS scheme build passed.
+
+## PR review (12 December 2026)
+
+The Claude Opus review of PR #80 approved it. Fixed from its notes: Return no longer confirms a destructive confirmation (Escape still cancels), and the VoiceOver escape gesture cancels the custom dialog. Left as recorded: the amber tint on native navigation (the 11 December decision), the Android field's TalkBack label, and the flat icon tile, which also shows in the Mac sidebar header and menu bar panel. The sidebar layout and navigation are unchanged.

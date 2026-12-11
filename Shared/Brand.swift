@@ -408,9 +408,10 @@ struct ConfirmDialog: View {
                     .padding(.top, 8)
             }
             VStack(spacing: 4) {
+                // Return never confirms a destructive action; Escape cancels.
                 Button(actionTitle) { close(then: onConfirm) }
                 .buttonStyle(DialogActionStyle(isDestructive: isDestructive))
-                .keyboardShortcut(.defaultAction)
+                .keyboardShortcut(isDestructive ? nil : .defaultAction)
                 Button("Cancel") { close(then: onCancel) }
                     .buttonStyle(DialogCancelStyle())
                     .keyboardShortcut(.cancelAction)
@@ -422,6 +423,8 @@ struct ConfirmDialog: View {
         .background(Brand.raised, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
+        // The VoiceOver two-finger scrub cancels, as it does on the system dialog.
+        .accessibilityAction(.escape) { close(then: onCancel) }
     }
 
     private func close(then done: @escaping () -> Void) {
