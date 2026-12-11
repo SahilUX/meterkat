@@ -99,19 +99,27 @@ extension View {
 
     /// A native list or form on the brand ground: no grouped grey, ink tint,
     /// Archivo for the text the app owns.
-    func brandList() -> some View {
+    /// Item lists (clients, devices, providers) pass 72 for the roomy row of 1f.8.
+    func brandList(minRowHeight: CGFloat = 56) -> some View {
         listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .background(Brand.ground)
             .brandFont(.body)
             .foregroundStyle(Brand.ink)
             .tint(Brand.amber)
+            .toggleStyle(BrandToggleStyle())
+            .listSectionSeparator(.hidden)
+            .listRowSeparator(.hidden)
+            // Switch and setting rows are 56 at least (1f.10); item lists ask for 72 (1f.8).
+            .environment(\.defaultMinListRowHeight, minRowHeight)
     }
 
-    /// Rows sit on the ground, not on a grouped box.
+    /// Rows sit on the ground, not on a grouped box, with no divider lines (1f.8).
     func brandRows() -> some View {
         listRowBackground(Brand.ground)
+            .listRowSeparator(.hidden)
     }
+
 }
 
 /// A normal-case `section` header and a `meta` footer for a native list
@@ -325,7 +333,8 @@ extension View {
     /// Sheets set their own tint so controls also work when presented from onboarding.
     func brandSheet() -> some View {
         tint(Brand.amber)
-            .presentationBackground(Brand.ground)
+            .presentationBackground(Brand.raised)
+            .presentationCornerRadius(28)
             .presentationDragIndicator(.visible)
     }
 }
@@ -438,5 +447,92 @@ struct PhoneDismissToolbar: ToolbarContent {
             .buttonStyle(PlainActionStyle())
             .accessibilityLabel("Cancel")
         }
+    }
+}
+
+/// Shared in-page choice control. Navigation remains native.
+struct BrandSegmentedControl<Value: Hashable>: View {
+    let title: String
+    let options: [(Value, String)]
+    @Binding var selection: Value
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var indicator
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(options, id: \.0) { value, label in
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { selection = value }
+                } label: {
+                    Text(label)
+                        .font(.custom(Brand.Face.semiBold.rawValue, size: 16, relativeTo: .body))
+                        .foregroundStyle(selection == value ? Brand.ground : Brand.ink)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background {
+                            if selection == value {
+                                RoundedRectangle(cornerRadius: 10).fill(Brand.ink)
+                                    .matchedGeometryEffect(id: "selection", in: indicator)
+                            }
+                        }
+                        .contentShape(RoundedRectangle(cornerRadius: 10))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(title), \(label)")
+                .accessibilityAddTraits(selection == value ? .isSelected : [])
+            }
+        }
+        .padding(4)
+        .background(Brand.surface, in: RoundedRectangle(cornerRadius: 14))
+        .accessibilityElement(children: .contain)
+    }
+}
+
+// MARK: - Switch (1f.10)
+
+/// The brand switch: a 52 by 32 track, radius 16, with a 24 thumb inset 4. Off: `surface`
+/// track and ink thumb. On: amber track and `onAmber` thumb, sliding 20 in 220 ms. The
+/// whole row toggles; VoiceOver hears a native switch.
+struct BrandToggleStyle: ToggleStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            withAnimation(reduceMotion ? nil : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.22)) {
+                configuration.isOn.toggle()
+            }
+        } label: {
+            HStack(spacing: 12) {
+                configuration.label
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                BrandSwitchTrack(isOn: configuration.isOn)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(isEnabled ? 1 : 0.4)
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+                .toggleStyle(.switch)
+        }
+    }
+}
+
+/// The drawn part of the brand switch.
+struct BrandSwitchTrack: View {
+    let isOn: Bool
+
+    var body: some View {
+        ZStack(alignment: isOn ? .trailing : .leading) {
+            Capsule()
+                .fill(isOn ? Brand.amber : Brand.surface)
+            Circle()
+                .fill(isOn ? Brand.onAmber : Brand.ink)
+                .frame(width: 24, height: 24)
+                .padding(4)
+        }
+        .frame(width: 52, height: 32)
+        .accessibilityHidden(true)
     }
 }

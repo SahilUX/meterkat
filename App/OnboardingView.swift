@@ -719,6 +719,7 @@ private struct NotSignedInList: View {
                 }
             }
         }
+        .toggleStyle(BrandToggleStyle())
         .frame(minHeight: 44)
     }
 
@@ -756,6 +757,7 @@ private struct ProviderAlertBlock: View {
                     }
                 }
             }
+            .toggleStyle(BrandToggleStyle())
             .frame(minHeight: 44)
 
             if settings.enabled {
@@ -765,6 +767,7 @@ private struct ProviderAlertBlock: View {
                         MetaText("Once per reset cycle, for each limit")
                     }
                 }
+                .toggleStyle(BrandToggleStyle())
 
                 ThresholdSlider(value: settings.limitThreshold, mode: store.settings.barMode) { threshold in
                     store.updateSettings(for: provider) { $0.limitThreshold = threshold }
@@ -951,10 +954,8 @@ private struct InputField: View {
     var secure = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .brandFont(.meta)
-                .foregroundStyle(Brand.inkSecondary)
+        VStack(alignment: .leading, spacing: 6) {
+            BrandFieldLabel(title)
             Group {
                 if secure {
                     SecureField(placeholder, text: $text)
@@ -963,14 +964,9 @@ private struct InputField: View {
                         .keyboardType(.URL)
                 }
             }
-            .brandFont(.body)
-            .foregroundStyle(Brand.ink)
+            .textFieldStyle(BrandFieldStyle())
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
-            .padding(12)
-            .frame(minHeight: 44)
-            // Inputs need a visible well; the raised surface token is for that.
-            .background(Brand.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
     }
 }

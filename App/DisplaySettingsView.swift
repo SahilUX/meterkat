@@ -15,12 +15,8 @@ struct DisplaySettingsView: View {
             }
 
             BrandSection(footer: footer) {
-                Picker("Show usage as", selection: barModeBinding) {
-                    ForEach(BarMode.allCases) { mode in
-                        Text(mode.label).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
+                BrandSegmentedControl(title: "Show usage as",
+                    options: BarMode.allCases.map { ($0, $0.label) }, selection: barModeBinding)
             }
         }
         .brandList()

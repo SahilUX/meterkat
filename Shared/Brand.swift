@@ -31,10 +31,19 @@ enum Brand {
     /// Only for sheets or drawers that need a raised surface.
     static let surface = Color(light: 0xF2F2F2, dark: 0x1E1E1E)
     /// Fill of the one destructive button on a page (remove, delete, revoke).
-    /// White text on it is 5.4:1. Never a text colour on the ground.
-    static let danger = Color(light: 0xD11F1F, dark: 0xD11F1F)
-    /// Text and icons on `danger`.
-    static let onDanger = Color(light: 0xFFFFFF, dark: 0xFFFFFF)
+    /// Also error text. Never a fill behind body text on the ground.
+    static let danger = Color(light: 0xC8102E, dark: 0xFF6B7D)
+    /// Text and icons on `danger`: white in light, ink in dark.
+    static let onDanger = Color(light: 0xFFFFFF, dark: 0x111111)
+    /// Error boxes and the fill of a field in error.
+    static let dangerTint = Color(light: 0xFDE2E7, dark: 0x4A1521)
+
+    /// Sheets and dialogs, separate from control fills.
+    static let raised = Color(light: 0xFFFFFF, dark: 0x1E1E1E)
+    /// Keyboard focus ring, and the focused text field's ring.
+    static let focus = Color(light: 0x1F35C9, dark: 0xC6E33A)
+    /// Dims the page behind a dialog.
+    static let scrim = Color(light: 0x000000, lightAlpha: 0.5, dark: 0x000000, darkAlpha: 0.6)
 
     // MARK: Fonts
 
@@ -301,12 +310,219 @@ struct DestructiveAction: View {
                 .labelStyle(.titleAndIcon)
         }
         .buttonStyle(DestructiveButtonStyle(fullWidth: fullWidth))
+        .accessibilityAddTraits(.isButton)
+        #if os(iOS)
+        // A brand dialog over a scrim, not the system action sheet. The cover itself
+        // appears without the system slide; the dialog animates its own entrance.
+        .fullScreenCover(isPresented: $confirming) {
+            ConfirmDialog(title: confirmTitle, message: message, actionTitle: title,
+                          isDestructive: true, onCancel: { dismissConfirm() },
+                          onConfirm: { dismissConfirm(); action() })
+                .presentationBackground(.clear)
+        }
+        .transaction(value: confirming) { $0.disablesAnimations = true }
+        #elseif os(macOS)
+        // macOS shows the same dialog content as a window sheet.
+        .sheet(isPresented: $confirming) {
+            ConfirmDialog(title: confirmTitle, message: message, actionTitle: title,
+                          isDestructive: true, showsScrim: false, onCancel: { confirming = false },
+                          onConfirm: { confirming = false; action() })
+        }
+        #else
         .confirmationDialog(confirmTitle, isPresented: $confirming, titleVisibility: .visible) {
             Button(title, role: .destructive, action: action)
             Button("Cancel", role: .cancel) {}
         } message: {
             if let message { Text(message) }
         }
+        #endif
+    }
+
+    #if os(iOS)
+    private func dismissConfirm() {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { confirming = false }
+    }
+    #endif
+}
+
+#if os(iOS) || os(macOS)
+/// A confirm dialog (1f.11): a question naming the thing, one sentence on what happens,
+/// then the one filled action with Cancel as a text action under it. Cancel answers
+/// Escape. On iOS it sits centred over a scrim; on macOS it is a window sheet's content.
+struct ConfirmDialog: View {
+    let title: String
+    var message: String?
+    let actionTitle: String
+    var isDestructive = true
+    var showsScrim = true
+    let onCancel: () -> Void
+    let onConfirm: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
+
+    var body: some View {
+        if showsScrim {
+            ZStack {
+                Brand.scrim
+                    .ignoresSafeArea()
+                    .opacity(shown ? 1 : 0)
+                    .onTapGesture { close(then: onCancel) }
+                    .accessibilityHidden(true)
+                ViewThatFits(in: .vertical) {
+                    card
+                    ScrollView { card }
+                }
+                    .frame(maxWidth: 340)
+                    .padding(.horizontal, 16)
+                    .scaleEffect(shown || reduceMotion ? 1 : 0.92)
+                    .opacity(shown ? 1 : 0)
+            }
+            .onAppear {
+                withAnimation(reduceMotion ? nil : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.3)) { shown = true }
+            }
+        } else {
+            card.frame(width: 340)
+        }
+    }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(.custom(Brand.Face.display.rawValue, size: 28, relativeTo: .title))
+                .foregroundStyle(Brand.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            if let message {
+                Text(message)
+                    .font(.custom(Brand.Face.regular.rawValue, size: 16, relativeTo: .body))
+                    .foregroundStyle(Brand.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+            }
+            VStack(spacing: 4) {
+                Button(actionTitle) { close(then: onConfirm) }
+                .buttonStyle(DialogActionStyle(isDestructive: isDestructive))
+                .keyboardShortcut(.defaultAction)
+                Button("Cancel") { close(then: onCancel) }
+                    .buttonStyle(DialogCancelStyle())
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding(.top, 20)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Brand.raised, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+    }
+
+    private func close(then done: @escaping () -> Void) {
+        guard showsScrim, !reduceMotion else { done(); return }
+        withAnimation(.easeOut(duration: 0.15)) { shown = false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { done() }
+    }
+}
+
+/// The dialog's one filled action: 52 tall, radius 26, danger or primary.
+private struct DialogActionStyle: ButtonStyle {
+    let isDestructive: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.custom(Brand.Face.semiBold.rawValue, size: 17, relativeTo: .body))
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .foregroundStyle(isDestructive ? Brand.onDanger : Brand.ground)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .background((isDestructive ? Brand.danger : Brand.ink).opacity(configuration.isPressed ? 0.85 : 1),
+                        in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+    }
+}
+
+/// Cancel under the dialog's action: plain ink words, a 44 tall target.
+private struct DialogCancelStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.custom(Brand.Face.semiBold.rawValue, size: 16, relativeTo: .body))
+            .foregroundStyle(Brand.ink)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.6 : 1)
+    }
+}
+#endif
+
+// MARK: - Text field (1f.12)
+
+/// A field's label above it: Label style, ink. Never a placeholder as the label.
+struct BrandFieldLabel: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.custom(Brand.Face.semiBold.rawValue, size: 13, relativeTo: .footnote))
+            .foregroundStyle(Brand.ink)
+    }
+}
+
+/// A filled field: 48 tall at least, radius 12, `surface` fill, no outline, a 3 wide
+/// `focus` ring 2 outside while typing goes there, `dangerTint` fill in error.
+struct BrandFieldStyle: TextFieldStyle {
+    var isError = false
+    /// Room kept clear at the trailing edge for an overlaid control, such as a reveal eye.
+    var trailingInset: CGFloat = 0
+
+    // swiftlint:disable:next identifier_name
+    func _body(configuration: TextField<Self._Label>) -> some View {
+        BrandFieldBox(isError: isError, trailingInset: trailingInset) { configuration }
+    }
+}
+
+extension TextFieldStyle where Self == BrandFieldStyle {
+    static var brandField: BrandFieldStyle { BrandFieldStyle() }
+}
+
+/// The filled box behind a field, for a field with a trailing control (a reveal eye)
+/// or one that isn't a `TextField`. Tracks focus on the content it wraps.
+struct BrandFieldBox<Content: View>: View {
+    var isError = false
+    var multiline = false
+    var trailingInset: CGFloat = 0
+    @ViewBuilder var content: Content
+    @FocusState private var focused: Bool
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        content
+            .focused($focused)
+            .textFieldStyle(.plain)
+            .font(.custom(Brand.Face.regular.rawValue, size: 16, relativeTo: .body))
+            .foregroundStyle(Brand.ink)
+            .padding(.leading, 14)
+            .padding(.trailing, 14 + trailingInset)
+            .padding(.vertical, multiline ? 12 : 0)
+            .frame(maxWidth: .infinity, minHeight: multiline ? 92 : 48, alignment: multiline ? .topLeading : .leading)
+            .background(isError ? Brand.dangerTint : Brand.surface,
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay {
+                if focused && isEnabled {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .inset(by: -3.5)
+                        .stroke(Brand.focus, lineWidth: 3)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .onTapGesture { focused = true }
+            .opacity(isEnabled ? 1 : 0.4)
     }
 }
 

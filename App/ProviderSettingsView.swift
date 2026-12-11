@@ -17,7 +17,7 @@ struct ProvidersSettingsView: View {
                 }
             }
         }
-        .brandList()
+        .brandList(minRowHeight: 72)
         .brandNavigationTitle("Providers")
     }
 

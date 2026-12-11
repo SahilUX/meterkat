@@ -32,7 +32,7 @@ struct ClientsView: View {
                 }
             }
         }
-        .brandList()
+        .brandList(minRowHeight: 72)
         .brandHeaderPage("Clients")
         .toolbar {
             PhoneAddToolbar(accessibilityLabel: "Pair a client", action: onPair)
@@ -289,10 +289,14 @@ struct ClientRenameSheet: View {
             List {
                 PageHeader("Rename client", subtitle: client.map { "Now called \($0.name)" })
                 BrandSection(footer: "Shown on this iPhone, its widgets and the watch.") {
-                    TextField("Client name", text: $name)
-                        .focused($focused)
-                        .submitLabel(.done)
-                        .onSubmit(save)
+                    VStack(alignment: .leading, spacing: 6) {
+                        BrandFieldLabel("Client name")
+                        TextField("Client name", text: $name)
+                            .focused($focused)
+                            .submitLabel(.done)
+                            .onSubmit(save)
+                            .textFieldStyle(BrandFieldStyle())
+                    }
                 }
             }
             .brandList()
@@ -446,8 +450,12 @@ struct CompanionSettingsView: View {
                 resultSection
             }
             if isPairing {
-                BrandSection("Name", footer: "Optional. A pairing link names the client for you.") {
-                    TextField("Client name", text: $nameText)
+                BrandSection(footer: "Optional. A pairing link names the client for you.") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        BrandFieldLabel("Name")
+                        TextField("Client name", text: $nameText)
+                            .textFieldStyle(BrandFieldStyle())
+                    }
                 }
             }
             connectionSection
@@ -521,15 +529,14 @@ struct CompanionSettingsView: View {
     // MARK: Rows
 
     private func urlField(_ title: String, placeholder: String, caption: String, text: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .brandFont(.meta)
-                .foregroundStyle(Brand.inkSecondary)
+        VStack(alignment: .leading, spacing: 6) {
+            BrandFieldLabel(title)
             TextField(placeholder, text: text)
                 .keyboardType(.URL)
                 .textContentType(.URL)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
+                .textFieldStyle(BrandFieldStyle())
             Text(caption)
                 .brandFont(.meta)
                 .foregroundStyle(Brand.inkSecondary)
@@ -539,27 +546,29 @@ struct CompanionSettingsView: View {
     }
 
     private var tokenField: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Token")
-                .brandFont(.meta)
-                .foregroundStyle(Brand.inkSecondary)
-            HStack {
-                Group {
-                    if revealToken {
-                        TextField("Pairing token", text: $tokenText)
-                    } else {
-                        SecureField("Pairing token", text: $tokenText)
-                    }
+        VStack(alignment: .leading, spacing: 6) {
+            BrandFieldLabel("Token")
+            Group {
+                if revealToken {
+                    TextField("Pairing token", text: $tokenText)
+                } else {
+                    SecureField("Pairing token", text: $tokenText)
                 }
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
+            }
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .textFieldStyle(BrandFieldStyle(trailingInset: 36))
+            .overlay(alignment: .trailing) {
                 Button {
                     revealToken.toggle()
                 } label: {
                     Image(systemName: revealToken ? "eye.slash" : "eye")
                         .foregroundStyle(Brand.inkSecondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
+                .padding(.trailing, 2)
                 .accessibilityLabel(revealToken ? "Hide token" : "Show token")
             }
         }
