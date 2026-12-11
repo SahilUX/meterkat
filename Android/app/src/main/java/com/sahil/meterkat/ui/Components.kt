@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import kotlin.math.cos
 import kotlin.math.sin
@@ -175,6 +176,8 @@ fun PlainAction(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     color: Color = MaterialTheme.meterkat.ink,
+    /** Underlined when the action sits inline in body text, so it reads as tappable. */
+    underline: Boolean = false,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val stateModifier = actionStateModifier(enabled, interactionSource, 22.dp, pressedAlpha = .6f, pressedScale = 1f)
@@ -185,7 +188,13 @@ fun PlainAction(
         interactionSource = interactionSource,
         colors = ButtonDefaults.textButtonColors(contentColor = color, disabledContentColor = color),
     ) {
-        Text(text, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold))
+        Text(
+            text,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = FontWeight.SemiBold,
+                textDecoration = if (underline) TextDecoration.Underline else null,
+            ),
+        )
     }
 }
 

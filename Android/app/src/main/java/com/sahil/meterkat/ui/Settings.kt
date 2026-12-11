@@ -4,10 +4,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -18,6 +21,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.sahil.meterkat.BuildConfig
 import com.sahil.meterkat.domain.About
@@ -207,15 +211,17 @@ private fun ProviderRow(
 
 /** Clients: one row per paired client, each opening its own page, and the button to pair another. */
 @Composable
-fun ClientsScreen(state: MeterkatState, open: (String) -> Unit, now: Instant) {
+fun ClientsScreen(state: MeterkatState, open: (String) -> Unit, now: Instant, pair: () -> Unit) {
     val colors = MaterialTheme.meterkat
+    if (state.clients.isEmpty()) {
+        ClientsEmpty(pair)
+        return
+    }
     Column(Modifier.fillMaxSize()) {
         LazyColumn(
             Modifier.weight(1f),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp),
         ) {
-            if (state.clients.isEmpty())
-                item { Notice("No clients yet. Pair a computer running the companion.") }
             state.clients.forEachIndexed { index, c ->
                 item(key = c.id) {
                     val status = reachability(c)
@@ -320,6 +326,38 @@ fun ClientScreen(
             },
         ) {
             MeterkatTextField(name, { name = it }, "Name", singleLine = true)
+        }
+    }
+}
+
+/** The 1f empty state: icon, title, one sentence, and the pinned pair action. The + stays in the top bar. */
+@Composable
+private fun ClientsEmpty(pair: () -> Unit) {
+    val colors = MaterialTheme.meterkat
+    Column(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Icon(Icons.Outlined.Computer, null, Modifier.size(64.dp), tint = colors.inkSecondary)
+            Text(
+                "No clients yet",
+                Modifier.padding(top = 16.dp).semantics { heading() },
+                style = MaterialTheme.typography.headlineMedium,
+                color = colors.ink,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                "Pair a computer running the companion to see its usage here.",
+                Modifier.padding(top = 8.dp),
+                style = MaterialTheme.typography.bodyLarge,
+                color = colors.inkSecondary,
+                textAlign = TextAlign.Center,
+            )
+        }
+        Box(Modifier.fillMaxWidth().background(colors.ground).padding(horizontal = 16.dp, vertical = 8.dp)) {
+            PrimaryButton("Pair a client", pair)
         }
     }
 }

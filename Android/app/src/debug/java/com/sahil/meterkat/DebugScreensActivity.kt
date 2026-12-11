@@ -39,7 +39,7 @@ class DebugScreensActivity : ComponentActivity() {
                 }) { padding ->
                     Column(Modifier.padding(padding).fillMaxSize()) {
                         when {
-                            page == "clients" -> ClientsScreen(state, { page = "client" }, now)
+                            page == "clients" -> ClientsScreen(state, { page = "client" }, now, { page = "pair" })
                             page == "client" -> ClientScreen(client, true, now, { page = "pair" },
                                 { id, name -> clients = clients.map { if (it.id == id) it.copy(name = name) else it } },
                                 { clients = emptyList(); page = "clients" }, {}, { _, _ -> }, { page = "devices" }, { page = "pair" })

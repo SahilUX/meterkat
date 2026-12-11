@@ -408,9 +408,13 @@ struct NotPairedView: View {
                     .frame(width: 128, height: 128)
                     .frame(maxWidth: .infinity)
                 VStack(alignment: .leading, spacing: 12) {
+                    // A clear heading under the hero: the spec's sheet title size, which
+                    // 1f.14 gives empty states.
                     Text("Pair your computer")
-                        .brandFont(.section)
+                        .brandFont(.title)
+                        .brandContext(.phoneSheet)
                         .foregroundStyle(Brand.ink)
+                        .accessibilityAddTraits(.isHeader)
                     Text("Meterkat reads your Claude, OpenAI, Copilot, Gemini, Cursor and other AI plan limits from a small companion running on your Mac or Linux machine.")
                         .brandFont(.body)
                         .foregroundStyle(Brand.ink)

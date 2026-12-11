@@ -407,6 +407,7 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                                         if (demo) state.copy(clients = emptyList()) else state,
                                         open = { id -> page = "client:$id" },
                                         now = now,
+                                        pair = { pairLink = ""; replaceId = null; ownerFor = null },
                                     )
                                 shown.startsWith("client:") -> {
                                     val clients = if (demo) emptyList() else state.clients

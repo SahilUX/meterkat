@@ -201,7 +201,7 @@ fun SampleDataLine(exit: () -> Unit, modifier: Modifier = Modifier) {
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.meterkat.ink,
         )
-        PlainAction("Exit sample data", exit, Modifier.offset(x = (-12).dp))
+        PlainAction("Exit sample data", exit, Modifier.offset(x = (-12).dp), underline = true)
     }
 }
 

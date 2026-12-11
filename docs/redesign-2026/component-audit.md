@@ -54,4 +54,12 @@ A Claude Opus review of the full branch diff found no wire-format, secret or pla
 
 Not changed: the iOS marketing version is 2.8.3 on purpose (TASK-2026-00372). A double focus binding on the rename field was ruled out by the rename capture, which shows the field focused with the keyboard up.
 
-After these fixes, SharedTests (270 tests), the iOS and Mac scheme builds, and Android testDebugUnitTest, lintDebug and assembleDebug passed. None of the fixes change the gallery images, which show empty client lists and default text sizes. They are not yet checked on a device: the simulator runner failed to start. Before merge, check that tapping a field's padding focuses it, and look at a populated Android clients list.
+After these fixes, SharedTests (270 tests), the iOS and Mac scheme builds, and Android testDebugUnitTest, lintDebug and assembleDebug passed. Checked on simulators afterwards: tapping a field's padding on iOS focuses it and opens the keyboard, and a populated Android clients list shows the amber reachability dot beside the client.
+
+## Review fixes from Luna (12 December 2026)
+
+- iOS Usage before pairing: "Pair your computer" is a heading at sheet-title size (28, condensed) under the hero mark again, so the page has one hero and one clear heading.
+- Android Usage: "Exit sample data" is underlined again, as on main and on iOS, so it reads as a link.
+- Android Clients with nothing paired uses the 1f.14 empty state: a 64 computer icon, "No clients yet" at sheet-title size, one sentence, and a pinned "Pair a client" button above the navigation bar. The + stays in the top bar. "Pair a client" opens the pairing sheet.
+
+The affected captures (iOS dashboard, Android usage and clients, light and dark) were retaken and inspected. Android tests, lint and build and the iOS scheme build passed.
