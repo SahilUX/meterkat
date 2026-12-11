@@ -131,9 +131,12 @@ final class DesignSystemTests: XCTestCase {
 
     func testTypeTableSizes() {
         XCTAssertEqual(BrandRole.number.size(in: .phone), 40)
-        XCTAssertEqual(BrandRole.number.size(in: .phone, prominent: true), 64)
+        XCTAssertEqual(BrandRole.number.size(in: .phone, prominent: true), 96)
         XCTAssertEqual(BrandRole.number.size(in: .macPopover), 30)
         XCTAssertEqual(BrandRole.number.size(in: .widget, prominent: true), 44)
+        XCTAssertEqual(BrandRole.title.size(in: .phone), 44)
+        XCTAssertEqual(BrandRole.body.size(in: .phone), 16)
+        XCTAssertEqual(BrandRole.section.size(in: .phone), 15)
         XCTAssertEqual(BrandRole.title.size(in: .macWindow), 32)
         XCTAssertEqual(BrandRole.section.size(in: .watch), 17)
         XCTAssertEqual(BrandRole.body.size(in: .macPopover), 13)

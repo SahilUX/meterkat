@@ -147,7 +147,7 @@ enum BrandRole: CaseIterable {
     /// the detail sheet on phone and Mac, medium and large widgets.
     func size(in context: BrandContext, prominent: Bool = false) -> CGFloat {
         switch (self, context) {
-        case (.number, .phone): return prominent ? 64 : 40
+        case (.number, .phone): return prominent ? 96 : 40
         // Mac has no detail size in the spec's table; its detail sheets use
         // the next step up so the number leads, as on phone.
         case (.number, .macWindow): return prominent ? 48 : 36
@@ -155,19 +155,20 @@ enum BrandRole: CaseIterable {
         case (.number, .watch): return 36
         case (.number, .widget): return prominent ? 44 : 36
 
-        case (.title, .phone): return 34
+        case (.title, .phone): return 44
         case (.title, .macWindow): return 32
         case (.title, .macPopover): return 24
         case (.title, .watch): return 24
         case (.title, .widget): return 20
 
-        case (.section, .phone): return 20
+        case (.section, .phone): return 15
         case (.section, .macWindow): return 17
         case (.section, .macPopover): return 15
         case (.section, .watch): return 17
         case (.section, .widget): return 15
 
-        case (.body, .phone), (.label, .phone): return 17
+        case (.body, .phone): return 16
+        case (.label, .phone): return 17
         case (.body, .macWindow), (.label, .macWindow): return 14
         case (.body, .macPopover), (.label, .macPopover): return 13
         case (.body, .watch), (.label, .watch): return 16
