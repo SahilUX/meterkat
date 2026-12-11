@@ -228,6 +228,7 @@ fun ClientsScreen(state: MeterkatState, open: (String) -> Unit, now: Instant) {
                         c.name,
                         details,
                         onClick = { open(c.id) },
+                        leading = { ReachabilityMark(status) },
                         trailing = {
                             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = colors.inkSecondary)
                         },

@@ -308,7 +308,7 @@ fun BrandListRow(
                 title,
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                 color = colors.ink,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             detail?.let {
@@ -316,7 +316,7 @@ fun BrandListRow(
                     it,
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.inkSecondary,
-                    maxLines = 1,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -778,6 +778,7 @@ fun DestructiveAction(
             "$label $target",
             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
     if (asking) MeterkatDialog(

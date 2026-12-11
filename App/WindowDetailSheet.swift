@@ -113,11 +113,14 @@ struct WindowDetailSheet: View {
                 .brandFont(.number, prominent: true)
                 .foregroundStyle(Brand.ink)
                 .contentTransition(.numericText())
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
             Text(mode == .used ? "used" : "left")
                 .brandFont(.body)
                 .foregroundStyle(Brand.inkSecondary)
+                .fixedSize()
         }
-        .fixedSize()
+        .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .combine)
     }
 

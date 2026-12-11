@@ -365,6 +365,8 @@ struct ConfirmDialog: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown = false
+    /// Set by the first tap on an action, so a double tap can't run it twice.
+    @State private var closing = false
 
     var body: some View {
         if showsScrim {
@@ -423,6 +425,8 @@ struct ConfirmDialog: View {
     }
 
     private func close(then done: @escaping () -> Void) {
+        guard !closing else { return }
+        closing = true
         guard showsScrim, !reduceMotion else { done(); return }
         withAnimation(.easeOut(duration: 0.15)) { shown = false }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { done() }
@@ -512,6 +516,13 @@ struct BrandFieldBox<Content: View>: View {
             .padding(.trailing, 14 + trailingInset)
             .padding(.vertical, multiline ? 12 : 0)
             .frame(maxWidth: .infinity, minHeight: multiline ? 92 : 48, alignment: multiline ? .topLeading : .leading)
+            // Taps on the padding focus the field; taps on the text itself stay with
+            // the field, so cursor placement and selection keep working.
+            .background {
+                Color.clear
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .onTapGesture { focused = true }
+            }
             .background(isError ? Brand.dangerTint : Brand.surface,
                         in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay {
@@ -523,8 +534,6 @@ struct BrandFieldBox<Content: View>: View {
                         .accessibilityHidden(true)
                 }
             }
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .onTapGesture { focused = true }
             .opacity(isEnabled ? 1 : 0.4)
     }
 }

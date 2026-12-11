@@ -48,6 +48,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.semantics.semantics
@@ -633,7 +634,7 @@ private fun MainNavigation(page: String, select: (String) -> Unit) {
 @Composable
 private fun PageHeader(title: String, back: (() -> Unit)?, add: (() -> Unit)? = null) {
     TopAppBar(
-        title = { Text(title, maxLines = 1) },
+        title = { Text(title, Modifier.semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = {
             if (back != null) IconButton(onClick = back) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
