@@ -45,7 +45,7 @@ struct AboutView: View {
 
                 VStack(alignment: .leading, spacing: 16) {
                     AboutLink(title: "Made by Sahil Saleem", url: Self.site)
-                    AboutLink(title: "Privacy policy ↗", url: Self.privacy)
+                    AboutLink(title: "Privacy policy ↗\u{FE0E}", url: Self.privacy)
                     AboutLink(title: "Send feedback", url: Self.feedback, detail: "support@sahilsaleem.com")
                     Button { showingLicences = true } label: {
                         HStack {

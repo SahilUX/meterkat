@@ -15,7 +15,9 @@ The screenshot index is evidence for visual review, not approval to merge. Final
 - iOS primary and shared destructive buttons use capsule geometry and updated press states.
 - iOS display and API cost choices use the shared custom segmented control.
 - iOS sheets use a raised surface and radius 28.
-- Shared About uses a 96-point icon, detail version text, roomier link targets, and updated spacing.
+- Shared About uses a 96-point icon, detail version text, roomier link targets, plain external-link arrows, and a raised licence sheet.
+- Apple custom fields use a 48-point filled box, radius 12, labels above, and a 3-point focus ring. Switches use a 52 by 32 amber track, with row-wide interaction.
+- iOS lists have no row or section dividers. Item rows are at least 72 points and other rows at least 56. Mac custom content uses the shared field, button, switch and segment styles.
 - The shared gauge tile includes the approved signature path unchanged on the 88-unit grid.
 - Android buttons, switch colours, segment track, filled labelled fields, stacked scrollable confirmations, and About spacing were updated.
 
@@ -25,7 +27,7 @@ The screenshot index is evidence for visual review, not approval to merge. Final
 - The existing Mac System / Light / Dark preference is retained to avoid changing behaviour. Section 1e calls for two choices, so that conflict needs a product decision.
 - Error notifications such as skill-save, login-item, and revoke failures still use native alerts. Custom destructive confirmations now use the standard card on iOS and a window sheet on Mac.
 - WatchOS and Wear OS device models are unavailable in the device tools. Their runtime screenshot coverage remains unavailable through that interface.
-- Final screenshot coverage and dialog runtime verification are in progress. Current gallery images may be superseded by the final captures.
+- The gallery contains viewport captures, not stitched full-page images. Scrollable content can continue below the image. Mac captures render real SwiftUI views offscreen; they do not prove native window chrome behaviour.
 
 ## Checks
 
@@ -37,4 +39,4 @@ An independent review found three regressions. The Android field label and scrol
 
 The final Apple source at `c992c3d` passed SharedTests and both Apple scheme builds. Phone custom titles are 44 on pages and 28 in sheets, body text is 16, section headings are 15, and prominent numerals are 96. Mac type sizes remain unchanged.
 
-On the isolated iPhone simulator, Cancel preserved the fake Studio Mac client. Confirm removed Studio Mac while Home server remained. Removing the second fixture returned the list to No clients yet. No real paired client was used. Final image regeneration is in progress after the type changes.
+On the isolated iPhone simulator, Cancel preserved the fake Studio Mac client. Confirm removed Studio Mac while Home server remained. Removing the second fixture returned the list to No clients yet. No real paired client was used. The original 38 final iOS images were inspected in light and dark. The expanded owner/device, sample dashboard, API-cost and remaining setup images still await inspection. The privacy arrow initially rendered as an emoji; it was corrected to text presentation and the affected images were refreshed. SharedTests and the iOS and Mac scheme builds passed again after that fix.
