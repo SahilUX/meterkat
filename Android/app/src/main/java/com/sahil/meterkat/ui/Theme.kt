@@ -49,11 +49,15 @@ data class MeterkatColors(
     val amber: Color,
     /** Text and icons on amber. */
     val onAmber: Color,
-    /** Sheets and drawers only. Never behind graphs or rows. */
+    /** Fields, segmented tracks, pressed rows and other filled controls. */
     val surface: Color,
+    /** The raised fill for sheets and dialogs. */
+    val raised: Color,
+    val focus: Color,
+    val dangerTint: Color,
     val dark: Boolean,
-    val danger: Color = Color(0xFFD11F1F),
-    val onDanger: Color = Color.White,
+    val danger: Color,
+    val onDanger: Color,
 ) {
     /** Text and icons that used to be the coral accent. They are ink now; amber is never text. */
     val accentText: Color get() = ink
@@ -76,24 +80,34 @@ private val LightExtras =
     MeterkatColors(
         ground = Color(0xFFFFFFFF),
         ink = Color(0xFF111111),
-        inkSecondary = Color(0xFF5C5C5C),
+        inkSecondary = Color(0xFF555555),
         inkFaint = Color(0xFF111111).copy(alpha = .10f),
         amber = Amber,
         onAmber = OnAmber,
-        surface = Color(0xFFF2F2F2),
+        surface = Color(0xFFF0F0F0),
+        raised = Color.White,
+        focus = Color(0xFF1F35C9),
+        dangerTint = Color(0xFFFDE2E7),
         dark = false,
+        danger = Color(0xFFC8102E),
+        onDanger = Color.White,
     )
 
 private val DarkExtras =
     MeterkatColors(
         ground = Color(0xFF111111),
         ink = Color(0xFFFFFFFF),
-        inkSecondary = Color(0xFFA3A3A3),
+        inkSecondary = Color(0xFFBDBDBD),
         inkFaint = Color(0xFFFFFFFF).copy(alpha = .14f),
         amber = Amber,
         onAmber = OnAmber,
-        surface = Color(0xFF1E1E1E),
+        surface = Color(0xFF242424),
+        raised = Color(0xFF1E1E1E),
+        focus = Color(0xFFC6E33A),
+        dangerTint = Color(0xFF4A1521),
         dark = true,
+        danger = Color(0xFFFF6B7D),
+        onDanger = Color(0xFF111111),
     )
 
 private val LocalMeterkatColors = staticCompositionLocalOf { LightExtras }
@@ -163,7 +177,7 @@ fun meterkatColorScheme(dark: Boolean): ColorScheme {
             surfaceTint = t.ground,
             surfaceContainerLowest = t.ground,
             surfaceContainerLow = t.surface,
-            surfaceContainer = t.ground,
+            surfaceContainer = t.surface,
             surfaceContainerHigh = t.surface,
             surfaceContainerHighest = t.surface,
             inverseSurface = t.ink,
@@ -174,10 +188,10 @@ fun meterkatColorScheme(dark: Boolean): ColorScheme {
             surfaceDim = t.ground,
             outline = t.inkSecondary,
             outlineVariant = t.inkFaint.compositeOver(t.ground),
-            error = t.ink,
-            onError = t.ground,
-            errorContainer = t.amber,
-            onErrorContainer = t.onAmber,
+            error = t.danger,
+            onError = t.onDanger,
+            errorContainer = t.dangerTint,
+            onErrorContainer = t.danger,
         )
     } else {
         lightColorScheme(
@@ -202,7 +216,7 @@ fun meterkatColorScheme(dark: Boolean): ColorScheme {
             surfaceTint = t.ground,
             surfaceContainerLowest = t.ground,
             surfaceContainerLow = t.surface,
-            surfaceContainer = t.ground,
+            surfaceContainer = t.surface,
             surfaceContainerHigh = t.surface,
             surfaceContainerHighest = t.surface,
             inverseSurface = t.ink,
@@ -213,10 +227,10 @@ fun meterkatColorScheme(dark: Boolean): ColorScheme {
             surfaceDim = t.ground,
             outline = t.inkSecondary,
             outlineVariant = t.inkFaint.compositeOver(t.ground),
-            error = t.ink,
-            onError = t.ground,
-            errorContainer = t.amber,
-            onErrorContainer = t.onAmber,
+            error = t.danger,
+            onError = t.onDanger,
+            errorContainer = t.dangerTint,
+            onErrorContainer = t.danger,
         )
     }
 }

@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -386,7 +387,7 @@ private fun PairStep(
         color = colors.ink,
     )
     state.clients.forEach { PairedClient(it, routeStatus, retry) }
-    PlainAction("Paste pairing link", paste, Modifier.offset(x = (-12).dp), underline = true)
+    PlainAction("Paste pairing link", paste, Modifier.offset(x = (-12).dp))
     MetaText("Local network is used at home. Remote, such as Tailscale, works anywhere else. Both are optional, but at least one is needed.")
 }
 
@@ -490,7 +491,6 @@ private fun NotificationsStep(status: NotificationStatus) {
                         )
                     },
                     Modifier.offset(x = (-12).dp),
-                    underline = true,
                 )
             }
         NotificationStatus.NotDetermined -> Unit
@@ -533,41 +533,23 @@ internal fun ProviderAlertOptions(
     val name = providerNames[id] ?: id
     var threshold by remember(prefs.limitThreshold) { mutableFloatStateOf(prefs.limitThreshold.toFloat()) }
     Column(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            ProviderMark(id, 40)
-            Column(Modifier.weight(1f)) {
-                Text(name, style = MaterialTheme.typography.titleMedium, color = colors.ink)
-                if (hasUsage(state)) MetaText(providerSummary(id, state))
-            }
-            MeterkatSwitch(
-                prefs.enabled,
-                { enabled -> update(id) { it.copy(enabled = enabled) } },
-                Modifier.semantics { contentDescription = "Show $name" },
-            )
-        }
+        BrandSwitchRow(
+            name,
+            if (hasUsage(state)) providerSummary(id, state) else null,
+            prefs.enabled,
+            { enabled -> update(id) { it.copy(enabled = enabled) } },
+            leading = { ProviderMark(id, 40) },
+        )
         if (prefs.enabled) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Nearing-limit alert", style = MaterialTheme.typography.bodyLarge, color = colors.ink)
-                    MetaText("Once per reset cycle, for each limit")
-                }
-                MeterkatSwitch(
-                    prefs.limitAlerts,
-                    { on ->
-                        if (on) askForNotifications()
-                        update(id) { it.copy(limitAlerts = on) }
-                    },
-                    Modifier.semantics { contentDescription = "Nearing-limit alert for $name" },
-                )
-            }
+            BrandSwitchRow(
+                "Nearing-limit alert",
+                "Once per reset cycle, for each limit",
+                prefs.limitAlerts,
+                { on ->
+                    if (on) askForNotifications()
+                    update(id) { it.copy(limitAlerts = on) }
+                },
+            )
             val remaining = state.preferences.remaining
             val shown = if (remaining) 100.0 - threshold else threshold.toDouble()
             Text(
@@ -775,7 +757,6 @@ private fun CommandBox(command: String) {
                 }
             },
             Modifier.offset(x = (-12).dp),
-            underline = true,
         )
     }
 }
@@ -791,12 +772,20 @@ private fun ProviderAlerts(
     askForNotifications: () -> Unit,
 ) {
     var opened by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { opened = true }.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(providerNames[id] ?: id, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.meterkat.ink)
-        MetaText(if (state.preferences.providers[id]?.enabled == false) "Off" else "On")
-        MetaText(providerSummary(id, state))
-    }
-    if (opened) ModalBottomSheet(onDismissRequest = { opened = false }, containerColor = MaterialTheme.meterkat.ground) {
-        SheetBody({ opened = false }) { ProviderAlertOptions(id, state, update, askForNotifications) }
+    BrandListRow(
+        providerNames[id] ?: id,
+        "${if (state.preferences.providers[id]?.enabled == false) "Off" else "On"} · ${providerSummary(id, state)}",
+        onClick = { opened = true },
+        trailing = {
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                null,
+                Modifier.size(20.dp),
+                tint = MaterialTheme.meterkat.inkSecondary,
+            )
+        },
+    )
+    if (opened) BrandSheet(onDismiss = { opened = false }) { close ->
+        SheetBody(close) { ProviderAlertOptions(id, state, update, askForNotifications) }
     }
 }

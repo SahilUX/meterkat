@@ -47,9 +47,10 @@ import java.util.Locale
 internal val Coral = Color(0xFFFFB000)
 internal val AccentText = Color.White
 internal val Ink = Color.White
-internal val Sub = Color(0xFFA3A3A3)
+internal val Sub = Color(0xFFBDBDBD)
 internal val CardColor = Color(0xFF111111)
-internal val Warn = Color.White
+internal val WearSurface = Color(0xFF242424)
+internal val Warn = Color(0xFFFF6B7D)
 internal val Archivo = androidx.compose.ui.text.font.FontFamily(
     androidx.compose.ui.text.font.Font(R.font.archivo_regular),
     androidx.compose.ui.text.font.Font(R.font.archivo_medium, FontWeight.Medium),
@@ -64,7 +65,7 @@ internal fun WearTheme(content: @Composable () -> Unit) {
     val body = androidx.compose.ui.text.TextStyle(fontFamily = Archivo, fontSize = 16.sp, color = Ink)
     MaterialTheme(
         colors = Colors(primary = Ink, onPrimary = CardColor, background = CardColor,
-            surface = CardColor, onSurface = Ink, onBackground = Ink),
+            surface = WearSurface, onSurface = Ink, onBackground = Ink),
         typography = Typography(
             title1 = body.copy(fontFamily = Display, fontSize = 24.sp),
             title2 = body.copy(fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
@@ -200,7 +201,7 @@ internal fun WearList(content: androidx.wear.compose.foundation.lazy.ScalingLazy
 @Composable
 internal fun PlainChip(label: String, onClick: () -> Unit) {
     Chip(onClick = onClick, label = { Text(label) },
-        colors = ChipDefaults.secondaryChipColors(backgroundColor = CardColor, contentColor = Ink),
+        colors = ChipDefaults.secondaryChipColors(backgroundColor = WearSurface, contentColor = Ink),
         modifier = Modifier.fillMaxWidth())
 }
 

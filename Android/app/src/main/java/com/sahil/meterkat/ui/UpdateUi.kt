@@ -24,19 +24,15 @@ import com.sahil.meterkat.update.UpdatePhase
 /** The line at the top of Usage when a newer version is out. A tap opens the update sheet. */
 @Composable
 fun UpdateBanner(@Suppress("UNUSED_PARAMETER") update: AvailableUpdate, phase: UpdatePhase, onClick: () -> Unit) {
-    val colors = MaterialTheme.meterkat
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onClick),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Default.SystemUpdate, null, Modifier.size(20.dp), tint = colors.ink)
-        Column(Modifier.weight(1f)) {
-            Text(UpdateCopy.TITLE, style = MaterialTheme.typography.labelLarge, color = colors.ink)
-            MetaText(phaseLine(phase) ?: "Tap to see what's new")
-        }
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = colors.ink)
-    }
+    BrandListRow(
+        UpdateCopy.TITLE,
+        phaseLine(phase) ?: "Tap to see what's new",
+        onClick = onClick,
+        leading = { Icon(Icons.Default.SystemUpdate, null, Modifier.size(20.dp), tint = MaterialTheme.meterkat.ink) },
+        trailing = {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = MaterialTheme.meterkat.inkSecondary)
+        },
+    )
 }
 
 private fun phaseLine(phase: UpdatePhase): String? =

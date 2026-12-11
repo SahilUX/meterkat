@@ -101,13 +101,13 @@ class ChartSummaryTest {
         assertEquals(
             listOf(
                 "Meterkat",
-                "Version 2.7.0 (build 12)",
+                "Version 2.7.0 (12)",
                 "Tracks your AI plan usage.",
                 "Made by Sahil Saleem",
-                "Privacy policy",
+                "Privacy policy ↗",
                 "Send feedback",
                 "Open-source licences",
-                "Source code on GitHub ↗",
+                "GitHub ↗",
                 "Support my work ↗",
             ),
             rows.map {
@@ -121,9 +121,16 @@ class ChartSummaryTest {
         )
         val links = rows.filterIsInstance<AboutEntry.Link>().associate { it.text to it.url }
         assertEquals("https://pay.ziina.com/sahil", links["Support my work ↗"])
-        assertEquals("https://github.com/SahilUX/meterkat", links["Source code on GitHub ↗"])
+        assertEquals("https://github.com/SahilUX/meterkat", links["GitHub ↗"])
         assertEquals("mailto:support@sahilsaleem.com?subject=Meterkat%20feedback", links["Send feedback"])
-        assertEquals(listOf("Archivo (OFL 1.1)", "Meterkat (AGPL-3.0)"), rows.filterIsInstance<AboutEntry.Licences>().single().items)
+        assertEquals("support@sahilsaleem.com", rows.filterIsInstance<AboutEntry.Link>().single { it.text == "Send feedback" }.detail)
+        assertEquals(
+            listOf(
+                AboutEntry.Licence("Archivo (SIL Open Font License 1.1)", About.ARCHIVO_LICENCE),
+                AboutEntry.Licence("Meterkat (AGPL-3.0)", About.METERKAT_LICENCE),
+            ),
+            rows.filterIsInstance<AboutEntry.Licences>().single().items,
+        )
         assertFalse(About.entries("2.7.0", 12, includeTip = false).any { it is AboutEntry.Link && it.url == About.TIP })
     }
 }

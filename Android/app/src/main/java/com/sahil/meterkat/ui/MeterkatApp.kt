@@ -31,8 +31,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -546,7 +544,7 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
         }
         val offered = updates.available
         if (updateSheet && offered != null)
-            MeterkatSheet(
+            BrandSheet(
                 onDismiss = {
                     updateSheet = false
                     updater.dismissFailure()
@@ -568,36 +566,15 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
             selected.windows
                 .firstOrNull { it.id == detailWindow }
                 ?.let { window ->
-                    MeterkatSheet(onDismiss = { detailWindow = null }) { close ->
+                    BrandSheet(onDismiss = { detailWindow = null }) { close ->
                         WindowDetails(selected, window, state.preferences, state.history, now, demo, close)
                     }
                 }
         visible
             .firstOrNull { it.identityKey == costsFor }
             ?.let { provider ->
-                MeterkatSheet(onDismiss = { costsFor = null }) { close -> ApiCostSheet(provider, close) }
+                BrandSheet(onDismiss = { costsFor = null }) { close -> ApiCostSheet(provider, close) }
             }
-    }
-}
-
-/**
- * A native bottom sheet on the ground colour, opened fully. [content] gets a `close` that slides
- * the sheet away first; clearing the state at once would cut it off.
- */
-@Composable
-private fun MeterkatSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val scope = rememberCoroutineScope()
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.meterkat.ground,
-        contentColor = MaterialTheme.meterkat.ink,
-        scrimColor = Color.Black.copy(alpha = .32f),
-        dragHandle = { BottomSheetDefaults.DragHandle(color = MaterialTheme.meterkat.inkSecondary) },
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-    ) {
-        content { scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() } }
     }
 }
 
@@ -823,7 +800,7 @@ internal fun PairingDialog(
     val context = LocalContext.current
     val colors = MaterialTheme.meterkat
     val config = runCatching { PairingLinks.parse(draft) }.getOrNull()
-    MeterkatSheet(onDismiss = dismiss) { close ->
+    BrandSheet(onDismiss = dismiss) { close ->
         SheetFrame(footer = {
             PrimaryButton(if (busy) "Connecting…" else if (ownerFor == null) "Pair" else "Add owner access", {
                 try { PairingLinks.parse(draft); connect(draft) }
@@ -846,6 +823,7 @@ internal fun PairingDialog(
                     },
                     "Meterkat pairing link",
                     isError = error != null,
+                    errorMessage = error,
                     enabled = !busy,
                 )
                 config?.let {
@@ -853,12 +831,6 @@ internal fun PairingDialog(
                         "${it.name ?: "Client"} · ${it.routes.joinToString { r -> Uri.parse(r.baseURL).host.orEmpty() }}",
                         color = colors.ink,
                     )
-                }
-                error?.let {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.ErrorOutline, null, Modifier.size(20.dp), tint = colors.ink)
-                        Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.ink)
-                    }
                 }
                 PlainAction(
                     "Scan QR code",

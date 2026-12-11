@@ -33,15 +33,15 @@ fun ColumnScope.SheetFrame(footer: @Composable ColumnScope.() -> Unit, content: 
     Column(
         Modifier.weight(1f, fill = false)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = 20.dp)
             .padding(top = 8.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp),
         content = content,
     )
     Column(
         Modifier.fillMaxWidth()
-            .background(MaterialTheme.meterkat.ground)
-            .padding(horizontal = 16.dp)
+            .background(MaterialTheme.meterkat.raised)
+            .padding(horizontal = 20.dp)
             .padding(top = 8.dp, bottom = 8.dp)
             .navigationBarsPadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
