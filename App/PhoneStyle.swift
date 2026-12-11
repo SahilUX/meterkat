@@ -333,6 +333,7 @@ extension View {
     /// Sheets set their own tint so controls also work when presented from onboarding.
     func brandSheet() -> some View {
         tint(Brand.amber)
+            .brandContext(.phoneSheet)
             .presentationBackground(Brand.raised)
             .presentationCornerRadius(28)
             .presentationDragIndicator(.visible)

@@ -91,6 +91,7 @@ private final class BrandBundleToken {}
 /// Where text is drawn, which picks the size from the spec's type table.
 enum BrandContext: Equatable {
     case phone
+    case phoneSheet
     case macWindow
     case macPopover
     case watch
@@ -147,7 +148,7 @@ enum BrandRole: CaseIterable {
     /// the detail sheet on phone and Mac, medium and large widgets.
     func size(in context: BrandContext, prominent: Bool = false) -> CGFloat {
         switch (self, context) {
-        case (.number, .phone): return prominent ? 96 : 40
+        case (.number, .phone), (.number, .phoneSheet): return prominent ? 96 : 40
         // Mac has no detail size in the spec's table; its detail sheets use
         // the next step up so the number leads, as on phone.
         case (.number, .macWindow): return prominent ? 48 : 36
@@ -156,25 +157,26 @@ enum BrandRole: CaseIterable {
         case (.number, .widget): return prominent ? 44 : 36
 
         case (.title, .phone): return 44
+        case (.title, .phoneSheet): return 28
         case (.title, .macWindow): return 32
         case (.title, .macPopover): return 24
         case (.title, .watch): return 24
         case (.title, .widget): return 20
 
-        case (.section, .phone): return 15
+        case (.section, .phone), (.section, .phoneSheet): return 15
         case (.section, .macWindow): return 17
         case (.section, .macPopover): return 15
         case (.section, .watch): return 17
         case (.section, .widget): return 15
 
-        case (.body, .phone): return 16
-        case (.label, .phone): return 17
+        case (.body, .phone), (.body, .phoneSheet): return 16
+        case (.label, .phone), (.label, .phoneSheet): return 17
         case (.body, .macWindow), (.label, .macWindow): return 14
         case (.body, .macPopover), (.label, .macPopover): return 13
         case (.body, .watch), (.label, .watch): return 16
         case (.body, .widget), (.label, .widget): return 14
 
-        case (.meta, .phone): return 14
+        case (.meta, .phone), (.meta, .phoneSheet): return 14
         case (.meta, .macWindow): return 12
         case (.meta, .macPopover): return 11
         case (.meta, .watch): return 14

@@ -135,6 +135,7 @@ final class DesignSystemTests: XCTestCase {
         XCTAssertEqual(BrandRole.number.size(in: .macPopover), 30)
         XCTAssertEqual(BrandRole.number.size(in: .widget, prominent: true), 44)
         XCTAssertEqual(BrandRole.title.size(in: .phone), 44)
+        XCTAssertEqual(BrandRole.title.size(in: .phoneSheet), 28)
         XCTAssertEqual(BrandRole.body.size(in: .phone), 16)
         XCTAssertEqual(BrandRole.section.size(in: .phone), 15)
         XCTAssertEqual(BrandRole.title.size(in: .macWindow), 32)

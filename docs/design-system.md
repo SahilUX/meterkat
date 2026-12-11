@@ -37,7 +37,7 @@ The fonts are static Archivo cuts in `Shared/Fonts/` (Apple) and `res/font/` (An
 | Role | Face | Phone | Mac window / popover | Watch | Widget |
 |---|---|---|---|---|---|
 | `number` (window %) | ArchivoExtraCondensed-Black | 40 on graph list, 96 in detail | 36 / 30 | 36 | 36 small, 44 medium/large |
-| `title` (screen heading) | ArchivoExtraCondensed-Black | 44 | 32 / 24 | 24 | 20 |
+| `title` (screen heading) | ArchivoExtraCondensed-Black | 44 on pages, 28 in sheets | 32 / 24 | 24 | 20 |
 | `section` | Archivo-SemiBold | 15 | 17 / 15 | 17 | 15 |
 | `body` | Archivo-Regular | 16 | 14 / 13 | 16 | 14 |
 | `label` (buttons, row titles) | Archivo-Medium | 17 | 14 / 13 | 16 | 14 |
