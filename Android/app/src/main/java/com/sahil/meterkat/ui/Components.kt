@@ -3,6 +3,9 @@ package com.sahil.meterkat.ui
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithCache
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -273,7 +276,7 @@ fun MeterkatTextField(
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, style = MaterialTheme.typography.labelMedium, color = colors.ink)
         TextField(
-            value, onChange, Modifier.fillMaxWidth().heightIn(min = if (singleLine) 48.dp else 92.dp),
+            value, onChange, Modifier.fillMaxWidth().semantics { contentDescription = label }.heightIn(min = if (singleLine) 48.dp else 92.dp),
             enabled = enabled, isError = isError, singleLine = singleLine, maxLines = maxLines,
             shape = RoundedCornerShape(12.dp),
             colors = TextFieldDefaults.colors(
@@ -313,7 +316,7 @@ fun MeterkatDialog(
             color = if (colors.dark) Color(0xFF1E1E1E) else Color.White,
             contentColor = colors.ink,
         ) {
-            Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text(title, style = MaterialTheme.typography.headlineMedium)
                 CompositionLocalProvider(LocalContentColor provides colors.inkSecondary) { text() }
                 Button(

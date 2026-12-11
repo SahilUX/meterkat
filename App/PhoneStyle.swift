@@ -105,7 +105,7 @@ extension View {
             .background(Brand.ground)
             .brandFont(.body)
             .foregroundStyle(Brand.ink)
-            .tint(Brand.ink)
+            .tint(Brand.amber)
     }
 
     /// Rows sit on the ground, not on a grouped box.
@@ -226,38 +226,10 @@ extension UsageStore {
 enum PhoneChrome {
     static func configure() {
         let ink = UIColor(Brand.ink)
-        let secondary = UIColor(Brand.inkSecondary)
-        let ground = UIColor(Brand.ground)
 
-        let tabs = UITabBarAppearance()
-        tabs.configureWithOpaqueBackground()
-        tabs.backgroundColor = ground
-        tabs.shadowColor = .clear
-        tabs.selectionIndicatorTintColor = .clear
-        // A fixed size, as the system's own tab labels are: at accessibility sizes the Large Content
-        // Viewer shows the item when it's held, so the bar keeps its height.
-        let label = UIFont(name: Brand.Face.medium.rawValue, size: 11) ?? .systemFont(ofSize: 11, weight: .medium)
-        for item in [tabs.stackedLayoutAppearance, tabs.inlineLayoutAppearance, tabs.compactInlineLayoutAppearance] {
-            item.normal.iconColor = secondary
-            item.normal.titleTextAttributes = [.foregroundColor: secondary, .font: label]
-            item.selected.iconColor = ink
-            item.selected.titleTextAttributes = [.foregroundColor: ink, .font: label]
-        }
-        UITabBar.appearance().standardAppearance = tabs
-        UITabBar.appearance().scrollEdgeAppearance = tabs
-        UITabBar.appearance().tintColor = ink
-        UITabBar.appearance().unselectedItemTintColor = secondary
-
-        let navigation = UINavigationBarAppearance()
-        navigation.configureWithOpaqueBackground()
-        navigation.backgroundColor = ground
-        navigation.shadowColor = .clear
-        navigation.titleTextAttributes = [.foregroundColor: ink]
-        UINavigationBar.appearance().standardAppearance = navigation
-        UINavigationBar.appearance().scrollEdgeAppearance = navigation
-        UINavigationBar.appearance().compactAppearance = navigation
-        UINavigationBar.appearance().compactScrollEdgeAppearance = navigation
-        UINavigationBar.appearance().tintColor = ink
+        // Native tab and navigation bars retain platform layout and behavior.
+        UITabBar.appearance().tintColor = UIColor(Brand.amber)
+        UINavigationBar.appearance().tintColor = UIColor(Brand.amber)
 
         UISegmentedControl.appearance().selectedSegmentTintColor = ink
         styleSegments(for: UIApplication.shared.preferredContentSizeCategory)
@@ -352,7 +324,7 @@ extension View {
 
     /// Sheets set their own tint so controls also work when presented from onboarding.
     func brandSheet() -> some View {
-        tint(Brand.ink)
+        tint(Brand.amber)
             .presentationBackground(Brand.ground)
             .presentationDragIndicator(.visible)
     }

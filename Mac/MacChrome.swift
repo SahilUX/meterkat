@@ -1,10 +1,8 @@
 import AppKit
 import SwiftUI
 
-// The Mac app's own chrome, drawn in the brand instead of the stock AppKit
-// look: the window's sidebar and header, the Settings tab bar, switches,
-// segmented choices and buttons. No system blue: selection is an amber fill
-// with ink text, controls are ink.
+// Brand styles for custom content controls. Navigation uses the native sidebar
+// and toolbar with Meterkat's amber tint.
 
 enum MacChrome {
     /// Hover and control-track fill: ink at a low opacity. Not an outline and
@@ -28,7 +26,7 @@ extension View {
     /// ink tint, brand switches and brand buttons for any button that doesn't
     /// pick its own style.
     func macBrandChrome() -> some View {
-        tint(Brand.ink)
+        tint(Brand.amber)
             .toggleStyle(.brandSwitch)
             .buttonStyle(BrandButtonStyle())
     }
@@ -369,14 +367,14 @@ struct InkButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: large ? 9 : 7, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
         configuration.label
             .brandFont(.label)
             .lineLimit(1)
             .foregroundStyle(Brand.ground)
             .padding(.horizontal, large ? 20 : 14)
-            .frame(minWidth: large ? 112 : nil, minHeight: large ? 34 : 28)
-            .background(Brand.ink.opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.3), in: shape)
+            .frame(minWidth: large ? 112 : nil, minHeight: 52)
+            .background(Brand.ink.opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.4), in: shape)
             .contentShape(shape)
     }
 }

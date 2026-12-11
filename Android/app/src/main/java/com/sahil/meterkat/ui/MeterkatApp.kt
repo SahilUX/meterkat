@@ -611,21 +611,21 @@ private tailrec fun android.content.Context.findFragmentActivity(): androidx.fra
 @Composable
 private fun navItemColors() =
     NavigationBarItemDefaults.colors(
-        selectedIconColor = MaterialTheme.meterkat.ground,
+        selectedIconColor = MaterialTheme.meterkat.onAmber,
         selectedTextColor = MaterialTheme.meterkat.ink,
-        unselectedIconColor = MaterialTheme.meterkat.ink,
-        unselectedTextColor = MaterialTheme.meterkat.ink,
-        indicatorColor = MaterialTheme.meterkat.ink,
+        unselectedIconColor = MaterialTheme.meterkat.inkSecondary,
+        unselectedTextColor = MaterialTheme.meterkat.inkSecondary,
+        indicatorColor = MaterialTheme.meterkat.amber,
     )
 
 @Composable
 private fun railItemColors() =
     NavigationRailItemDefaults.colors(
-        selectedIconColor = MaterialTheme.meterkat.ground,
+        selectedIconColor = MaterialTheme.meterkat.onAmber,
         selectedTextColor = MaterialTheme.meterkat.ink,
-        unselectedIconColor = MaterialTheme.meterkat.ink,
-        unselectedTextColor = MaterialTheme.meterkat.ink,
-        indicatorColor = MaterialTheme.meterkat.ink,
+        unselectedIconColor = MaterialTheme.meterkat.inkSecondary,
+        unselectedTextColor = MaterialTheme.meterkat.inkSecondary,
+        indicatorColor = MaterialTheme.meterkat.amber,
     )
 
 @Composable
@@ -651,23 +651,29 @@ private fun MainNavigation(page: String, select: (String) -> Unit) {
     }
 }
 
-/** The header of every page but Usage: a back arrow when there is one, then the title. */
+/** Native Material top app bar keeps platform navigation and accessibility. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PageHeader(title: String, back: (() -> Unit)?, add: (() -> Unit)? = null) {
-    Row(
-        Modifier.fillMaxWidth().background(MaterialTheme.meterkat.ground).statusBarsPadding().padding(horizontal = 8.dp).heightIn(min = 56.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (back != null) IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = MaterialTheme.meterkat.ink) }
-        else Spacer(Modifier.width(8.dp))
-        Text(
-            title,
-            Modifier.weight(1f).semantics { heading() },
-            style = MaterialTheme.typography.headlineLarge,
-            color = MaterialTheme.meterkat.ink,
-        )
-        if (add != null) IconButton(onClick = add) { Icon(Icons.Default.Add, "Pair a client", tint = MaterialTheme.meterkat.ink) }
-    }
+    TopAppBar(
+        title = { Text(title, maxLines = 1) },
+        navigationIcon = {
+            if (back != null) IconButton(onClick = back) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+            }
+        },
+        actions = {
+            if (add != null) IconButton(onClick = add) {
+                Icon(Icons.Default.Add, "Pair a client")
+            }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.meterkat.ground,
+            titleContentColor = MaterialTheme.meterkat.ink,
+            navigationIconContentColor = MaterialTheme.meterkat.amber,
+            actionIconContentColor = MaterialTheme.meterkat.amber,
+        ),
+    )
 }
 
 /**

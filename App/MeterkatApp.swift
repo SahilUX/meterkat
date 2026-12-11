@@ -91,8 +91,8 @@ struct RootView: View {
                 .tabItem { Label("Settings", systemImage: "gearshape") }
                 .tag(AppTab.settings)
         }
-        // Ink, not the accent: the selected tab, back buttons, switches and links all read as ink.
-        .tint(Brand.ink)
+        // Native navigation uses Meterkat's accent.
+        .tint(Brand.amber)
         .brandContext(.phone)
         #if DEBUG
         .modifier(DebugScreenRouter())
