@@ -24,7 +24,7 @@ The screenshot index is evidence for visual review, not approval to merge. Final
 ## Remaining differences and verification
 
 - Mac sidebar and toolbar remain unchanged. The shared `surface` and `inkSecondary` tokens also remain unchanged because the sidebar uses them. Matching their new spec values would change the protected Mac navigation.
-- The existing Mac System / Light / Dark preference is retained to avoid changing behaviour. Section 1e calls for two choices, so that conflict needs a product decision.
+- The Mac System / Light / Dark preference stays. Section 1e calls for two choices, but Sahil decided on 12 December 2026 to keep all three, so this is a settled exception.
 - Error notifications such as skill-save, login-item, and revoke failures still use native alerts. Custom destructive confirmations now use the standard card on iOS and a window sheet on Mac.
 - The setup flow keeps its plain chevron Back, step label and Close header from main, in line with the native iOS Back decision.
 - WatchOS and Wear OS device models are unavailable in the device tools. Their runtime screenshot coverage remains unavailable through that interface.
