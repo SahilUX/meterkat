@@ -44,7 +44,7 @@ fun UpdateChip(update: AvailableUpdate, onClick: () -> Unit) {
         onClick = onClick,
         label = { Text("Update", fontWeight = FontWeight.SemiBold) },
         secondaryLabel = { Text("A new version of Meterkat is ready") },
-        colors = ChipDefaults.secondaryChipColors(backgroundColor = CardColor, contentColor = Ink),
+        colors = ChipDefaults.secondaryChipColors(backgroundColor = WearSurface, contentColor = Ink),
         modifier = Modifier.fillMaxWidth(),
     )
 }
@@ -59,7 +59,7 @@ fun ScalingLazyListScope.aboutItems(updates: UpdateState, note: String?, onCheck
             secondaryLabel = {
                 Text(if (updates.checking) "Checking…" else note ?: "Meterkat ${BuildConfig.VERSION_NAME}")
             },
-            colors = ChipDefaults.secondaryChipColors(backgroundColor = CardColor),
+            colors = ChipDefaults.secondaryChipColors(backgroundColor = WearSurface),
             modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
         )
     }
@@ -253,7 +253,7 @@ private fun OpenOnPhoneChip(primary: Boolean = false) {
         label = { Text("Open on phone") },
         secondaryLabel = { Text(result ?: "README: Wear OS") },
         colors = if (primary) ChipDefaults.primaryChipColors(backgroundColor = Ink, contentColor = CardColor)
-            else ChipDefaults.secondaryChipColors(backgroundColor = CardColor, contentColor = Ink),
+            else ChipDefaults.secondaryChipColors(backgroundColor = WearSurface, contentColor = Ink),
         modifier = Modifier.fillMaxWidth(),
     )
 }
@@ -263,7 +263,7 @@ private fun BackChip(label: String, onClick: () -> Unit) {
     Chip(
         onClick = onClick,
         label = { Text(label) },
-        colors = ChipDefaults.secondaryChipColors(backgroundColor = CardColor),
+        colors = ChipDefaults.secondaryChipColors(backgroundColor = WearSurface),
         modifier = Modifier.fillMaxWidth(),
     )
 }

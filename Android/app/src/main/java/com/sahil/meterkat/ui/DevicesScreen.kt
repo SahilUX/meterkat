@@ -5,6 +5,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.*
@@ -106,7 +109,10 @@ fun DevicesScreen(
             }
             DestructiveAction("Revoke", device.name,
                 if (device.current) "This phone will stop receiving usage. Pair it again to restore access."
-                else "This device will stop receiving usage from $client. Confirm with your fingerprint, face or screen lock.", enabled = !working) {
+                else "This device will stop receiving usage from $client. Confirm with your fingerprint, face or screen lock.",
+                enabled = !working,
+                icon = Icons.Default.LinkOff,
+            ) {
                 confirm("Revoke ${device.name}", client) { outcome ->
                     when (outcome) {
                         BiometricGate.Outcome.Approved -> { select(null); doRevoke(device) }
@@ -143,11 +149,19 @@ fun DevicesScreen(
         problem?.let { item { Notice(it, warning) } }
         list?.let { current ->
             items(current.devices, key = { it.id }) { device ->
-                Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { select(device.id) }.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(device.name, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.meterkat.ink)
-                    MetaText(device.role + if (device.current) " · This device" else "")
-                    MetaText(lastActive(device.lastUsedAt, now))
-                }
+                BrandListRow(
+                    device.name,
+                    "${device.role}${if (device.current) " · This device" else ""} · ${lastActive(device.lastUsedAt, now)}",
+                    onClick = { select(device.id) },
+                    trailing = {
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            null,
+                            Modifier.size(20.dp),
+                            tint = MaterialTheme.meterkat.inkSecondary,
+                        )
+                    },
+                )
             }
             current.sharedToken?.let { shared ->
                 item(key = "shared") {

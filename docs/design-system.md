@@ -14,16 +14,17 @@ The UI has one accent, amber. Provider logo colours are the only exception; they
 | `inkFaint` | `#111111` at 10% | `#FFFFFF` at 14% | Graph gridlines and baselines only. Never an outline around a box. |
 | `amber` | `#FFB000` | `#FFB000` | Selected provider, the selected navigation item on the Mac (sidebar, Settings tab row; ink text), alert and notice fills, the "now" point on graphs, the area under the actual line (28% light, 34% dark), the app icon. |
 | `onAmber` | `#111111` | `#111111` | Text and icons on amber. White on amber is forbidden. |
-| `surface` | `#F2F2F2` | `#1E1E1E` | Only for sheets or drawers where the platform needs a raised surface, and the Mac sidebar panel. Never behind graphs or rows. |
-| `danger` | `#D11F1F` | `#D11F1F` | Fill of a page's one destructive button (remove, delete, revoke). White text and icon on it (5.4:1). Never text on the ground. |
+| `surface` | `#F2F2F2` | `#1E1E1E` | Apple control wells and tracks, and the preserved Mac sidebar panel. |
+| `raised` | `#FFFFFF` | `#1E1E1E` | Apple sheets and dialogs. |
+| `danger` | `#C8102E` | `#FF6B7D` | Destructive controls, with white content in light mode and ink content in dark mode. |
 
 Rules:
 
-- Amber is never used as text colour, on either ground.
+- Body text stays ink. Native iOS and Android navigation uses amber tint under the 11 December decision.
 - Content has no box, so it gets no outline of any weight.
 - No coloured left stripe on anything.
 - Provider tints are no longer used for text, headings or graph lines. Provider logos use their brand colours, with light and dark variants that pass 3:1 against the ground. Monochrome marks stay in ink. A selected logo is ink on its amber square. Provider logos sit only on `ground`, never on `surface` (Claude's coral is 2.79:1 on `#F2F2F2`). Full-colour widgets use the same colours; system-accented and tinted widgets keep system tinting.
-- Links are underlined `ink` text. Focus rings are the platform's own, except Meterkat's custom Mac sidebar, tab and segmented controls, which draw an always-visible 2 pt ink ring when focused.
+- Standard About links are plain ink rows. Custom fields and controls use the standard focus ring. The existing Mac navigation focus treatment stays unchanged.
 - Status:
   - Error: text plus an SF Symbol or Material icon in ink, never colour alone.
   - Warning: an amber fill with ink text.
@@ -35,10 +36,10 @@ The fonts are static Archivo cuts in `Shared/Fonts/` (Apple) and `res/font/` (An
 
 | Role | Face | Phone | Mac window / popover | Watch | Widget |
 |---|---|---|---|---|---|
-| `number` (window %) | ArchivoExtraCondensed-Black | 40 on graph list, 64 in detail | 36 / 30 | 36 | 36 small, 44 medium/large |
-| `title` (screen heading) | ArchivoExtraCondensed-Black | 34 | 32 / 24 | 24 | 20 |
-| `section` | Archivo-SemiBold | 20 | 17 / 15 | 17 | 15 |
-| `body` | Archivo-Regular | 17 | 14 / 13 | 16 | 14 |
+| `number` (window %) | ArchivoExtraCondensed-Black | 40 on graph list, 96 in detail | 36 / 30 | 36 | 36 small, 44 medium/large |
+| `title` (screen heading) | ArchivoExtraCondensed-Black | 44 on pages, 28 in sheets | 32 / 24 | 24 | 20 |
+| `section` | Archivo-SemiBold | 15 | 17 / 15 | 17 | 15 |
+| `body` | Archivo-Regular | 16 | 14 / 13 | 16 | 14 |
 | `label` (buttons, row titles) | Archivo-Medium | 17 | 14 / 13 | 16 | 14 |
 | `meta` | Archivo-Regular | 14 | 12 / 11 | 14 | 12 |
 
@@ -119,7 +120,7 @@ Every page follows section 1e, "Page rules", of the shared brand system in `Sahi
 3. **Lists.** One roomy row per item: name, status, one line of detail. Details and actions live on the item's own page or a sheet, never inline. No swipe-only actions and no stacks of controls in a row.
 4. **Actions by kind.** Edit is a pen beside the thing. Destructive actions are the red trash button alone at the bottom, then a confirmation. Neutral actions are plain text. Never a row of same-looking buttons.
 5. **Brand colours only.** No "Use system colors" option anywhere. Light, Dark and System appearance are fine, since both themes are the brand palette.
-6. **Brand styling**, not stock SwiftUI or Material. iPhone pages lay out for iPhone Duo (`App/FoldAvoidance.swift`). One Settings entry point per app.
+6. **Brand styling for custom content**, with native navigation as specified below. iPhone pages lay out for iPhone Duo (`App/FoldAvoidance.swift`). One Settings entry point per app.
 
 Clients, the reference page: Settings > Clients lists one row per client with + at the top right ("Pair a client"). A client's page has its name as the hero with the rename pen beside it, muted status, neutral actions as plain text (Devices or Get owner access, Edit connection, Test connection, Make default; Edit connection also holds Replace pairing) and "Remove client" alone at the bottom. Mac: Machines works the same way, and each paired device has its own page with "Revoke" at the bottom.
 
@@ -161,3 +162,11 @@ The Remaining/Used switch lives only here.
 - `Icon/meterkat.svg` is the approved master: an amber `#FFB000` tile, an ink arc, one needle and a hub, and a small "S.".
 - Platform exports keep it unchanged, except that the "S." moves inward where a circular mask would clip it.
 - The menu bar uses the gauge only (arc, needle and hub) as a template image.
+
+## Native navigation decision, 11 December 2026
+
+The iPhone and iPad keep native TabView, navigation bars, and Back, with Meterkat accent tint. Android keeps Material NavigationBar and TopAppBar with the accent. The Mac sidebar and toolbar stay unchanged pending visual review. Custom content controls follow the standard component reference. Shared sidebar colours and Mac type sizes are preserved so content work does not change Mac navigation.
+
+Custom field wells are at least 48 high with radius 12 and a visible label above. Switch tracks are 52 by 32. Segmented controls use a radius-14 track, 4 padding, 44-high choices, and radius-10 selection. Confirmations use a raised card up to 340 wide, radius 24, one filled action, and a separate Cancel. About uses a 96-point drawn tile and a licence sheet.
+
+The colour table above records the Apple tokens retained for Mac navigation compatibility. Android custom controls use the updated standard surface and muted values. Native error alerts and the existing Mac System theme choice remain exceptions recorded in the audit.

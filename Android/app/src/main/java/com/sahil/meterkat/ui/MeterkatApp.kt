@@ -31,8 +31,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -50,6 +48,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.semantics.semantics
@@ -408,6 +407,7 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                                         if (demo) state.copy(clients = emptyList()) else state,
                                         open = { id -> page = "client:$id" },
                                         now = now,
+                                        pair = { pairLink = ""; replaceId = null; ownerFor = null },
                                     )
                                 shown.startsWith("client:") -> {
                                     val clients = if (demo) emptyList() else state.clients
@@ -546,7 +546,7 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
         }
         val offered = updates.available
         if (updateSheet && offered != null)
-            MeterkatSheet(
+            BrandSheet(
                 onDismiss = {
                     updateSheet = false
                     updater.dismissFailure()
@@ -568,36 +568,15 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
             selected.windows
                 .firstOrNull { it.id == detailWindow }
                 ?.let { window ->
-                    MeterkatSheet(onDismiss = { detailWindow = null }) { close ->
+                    BrandSheet(onDismiss = { detailWindow = null }) { close ->
                         WindowDetails(selected, window, state.preferences, state.history, now, demo, close)
                     }
                 }
         visible
             .firstOrNull { it.identityKey == costsFor }
             ?.let { provider ->
-                MeterkatSheet(onDismiss = { costsFor = null }) { close -> ApiCostSheet(provider, close) }
+                BrandSheet(onDismiss = { costsFor = null }) { close -> ApiCostSheet(provider, close) }
             }
-    }
-}
-
-/**
- * A native bottom sheet on the ground colour, opened fully. [content] gets a `close` that slides
- * the sheet away first; clearing the state at once would cut it off.
- */
-@Composable
-private fun MeterkatSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val scope = rememberCoroutineScope()
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.meterkat.ground,
-        contentColor = MaterialTheme.meterkat.ink,
-        scrimColor = Color.Black.copy(alpha = .32f),
-        dragHandle = { BottomSheetDefaults.DragHandle(color = MaterialTheme.meterkat.inkSecondary) },
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-    ) {
-        content { scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() } }
     }
 }
 
@@ -611,21 +590,21 @@ private tailrec fun android.content.Context.findFragmentActivity(): androidx.fra
 @Composable
 private fun navItemColors() =
     NavigationBarItemDefaults.colors(
-        selectedIconColor = MaterialTheme.meterkat.ground,
+        selectedIconColor = MaterialTheme.meterkat.onAmber,
         selectedTextColor = MaterialTheme.meterkat.ink,
-        unselectedIconColor = MaterialTheme.meterkat.ink,
-        unselectedTextColor = MaterialTheme.meterkat.ink,
-        indicatorColor = MaterialTheme.meterkat.ink,
+        unselectedIconColor = MaterialTheme.meterkat.inkSecondary,
+        unselectedTextColor = MaterialTheme.meterkat.inkSecondary,
+        indicatorColor = MaterialTheme.meterkat.amber,
     )
 
 @Composable
 private fun railItemColors() =
     NavigationRailItemDefaults.colors(
-        selectedIconColor = MaterialTheme.meterkat.ground,
+        selectedIconColor = MaterialTheme.meterkat.onAmber,
         selectedTextColor = MaterialTheme.meterkat.ink,
-        unselectedIconColor = MaterialTheme.meterkat.ink,
-        unselectedTextColor = MaterialTheme.meterkat.ink,
-        indicatorColor = MaterialTheme.meterkat.ink,
+        unselectedIconColor = MaterialTheme.meterkat.inkSecondary,
+        unselectedTextColor = MaterialTheme.meterkat.inkSecondary,
+        indicatorColor = MaterialTheme.meterkat.amber,
     )
 
 @Composable
@@ -651,23 +630,29 @@ private fun MainNavigation(page: String, select: (String) -> Unit) {
     }
 }
 
-/** The header of every page but Usage: a back arrow when there is one, then the title. */
+/** Native Material top app bar keeps platform navigation and accessibility. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PageHeader(title: String, back: (() -> Unit)?, add: (() -> Unit)? = null) {
-    Row(
-        Modifier.fillMaxWidth().background(MaterialTheme.meterkat.ground).statusBarsPadding().padding(horizontal = 8.dp).heightIn(min = 56.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (back != null) IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = MaterialTheme.meterkat.ink) }
-        else Spacer(Modifier.width(8.dp))
-        Text(
-            title,
-            Modifier.weight(1f).semantics { heading() },
-            style = MaterialTheme.typography.headlineLarge,
-            color = MaterialTheme.meterkat.ink,
-        )
-        if (add != null) IconButton(onClick = add) { Icon(Icons.Default.Add, "Pair a client", tint = MaterialTheme.meterkat.ink) }
-    }
+    TopAppBar(
+        title = { Text(title, Modifier.semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        navigationIcon = {
+            if (back != null) IconButton(onClick = back) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+            }
+        },
+        actions = {
+            if (add != null) IconButton(onClick = add) {
+                Icon(Icons.Default.Add, "Pair a client")
+            }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.meterkat.ground,
+            titleContentColor = MaterialTheme.meterkat.ink,
+            navigationIconContentColor = MaterialTheme.meterkat.amber,
+            actionIconContentColor = MaterialTheme.meterkat.amber,
+        ),
+    )
 }
 
 /**
@@ -817,7 +802,7 @@ internal fun PairingDialog(
     val context = LocalContext.current
     val colors = MaterialTheme.meterkat
     val config = runCatching { PairingLinks.parse(draft) }.getOrNull()
-    MeterkatSheet(onDismiss = dismiss) { close ->
+    BrandSheet(onDismiss = dismiss) { close ->
         SheetFrame(footer = {
             PrimaryButton(if (busy) "Connecting…" else if (ownerFor == null) "Pair" else "Add owner access", {
                 try { PairingLinks.parse(draft); connect(draft) }
@@ -840,6 +825,7 @@ internal fun PairingDialog(
                     },
                     "Meterkat pairing link",
                     isError = error != null,
+                    errorMessage = error,
                     enabled = !busy,
                 )
                 config?.let {
@@ -847,12 +833,6 @@ internal fun PairingDialog(
                         "${it.name ?: "Client"} · ${it.routes.joinToString { r -> Uri.parse(r.baseURL).host.orEmpty() }}",
                         color = colors.ink,
                     )
-                }
-                error?.let {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.ErrorOutline, null, Modifier.size(20.dp), tint = colors.ink)
-                        Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.ink)
-                    }
                 }
                 PlainAction(
                     "Scan QR code",

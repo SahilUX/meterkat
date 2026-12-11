@@ -19,9 +19,10 @@ struct PrimaryButtonStyle: ButtonStyle {
             .foregroundStyle(Brand.ground)
             .padding(.horizontal, 16)
             .frame(maxWidth: .infinity, minHeight: 52)
-            .background(Brand.ink.opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.3),
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(Brand.ink.opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.4),
+                        in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .scaleEffect(isEnabled && configuration.isPressed ? 0.98 : 1)
     }
 }
 
@@ -34,7 +35,7 @@ struct PlainActionStyle: ButtonStyle {
             .brandFont(.label)
             .foregroundStyle(Brand.ink)
             .frame(minHeight: 44, alignment: .leading)
-            .opacity(isEnabled ? (configuration.isPressed ? 0.55 : 1) : 0.35)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
             .contentShape(Rectangle())
     }
 }
@@ -98,19 +99,27 @@ extension View {
 
     /// A native list or form on the brand ground: no grouped grey, ink tint,
     /// Archivo for the text the app owns.
-    func brandList() -> some View {
+    /// Item lists (clients, devices, providers) pass 72 for the roomy row of 1f.8.
+    func brandList(minRowHeight: CGFloat = 56) -> some View {
         listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .background(Brand.ground)
             .brandFont(.body)
             .foregroundStyle(Brand.ink)
-            .tint(Brand.ink)
+            .tint(Brand.amber)
+            .toggleStyle(BrandToggleStyle())
+            .listSectionSeparator(.hidden)
+            .listRowSeparator(.hidden)
+            // Switch and setting rows are 56 at least (1f.10); item lists ask for 72 (1f.8).
+            .environment(\.defaultMinListRowHeight, minRowHeight)
     }
 
-    /// Rows sit on the ground, not on a grouped box.
+    /// Rows sit on the ground, not on a grouped box, with no divider lines (1f.8).
     func brandRows() -> some View {
         listRowBackground(Brand.ground)
+            .listRowSeparator(.hidden)
     }
+
 }
 
 /// A normal-case `section` header and a `meta` footer for a native list
@@ -225,38 +234,10 @@ extension UsageStore {
 enum PhoneChrome {
     static func configure() {
         let ink = UIColor(Brand.ink)
-        let secondary = UIColor(Brand.inkSecondary)
-        let ground = UIColor(Brand.ground)
 
-        let tabs = UITabBarAppearance()
-        tabs.configureWithOpaqueBackground()
-        tabs.backgroundColor = ground
-        tabs.shadowColor = .clear
-        tabs.selectionIndicatorTintColor = .clear
-        // A fixed size, as the system's own tab labels are: at accessibility sizes the Large Content
-        // Viewer shows the item when it's held, so the bar keeps its height.
-        let label = UIFont(name: Brand.Face.medium.rawValue, size: 11) ?? .systemFont(ofSize: 11, weight: .medium)
-        for item in [tabs.stackedLayoutAppearance, tabs.inlineLayoutAppearance, tabs.compactInlineLayoutAppearance] {
-            item.normal.iconColor = secondary
-            item.normal.titleTextAttributes = [.foregroundColor: secondary, .font: label]
-            item.selected.iconColor = ink
-            item.selected.titleTextAttributes = [.foregroundColor: ink, .font: label]
-        }
-        UITabBar.appearance().standardAppearance = tabs
-        UITabBar.appearance().scrollEdgeAppearance = tabs
-        UITabBar.appearance().tintColor = ink
-        UITabBar.appearance().unselectedItemTintColor = secondary
-
-        let navigation = UINavigationBarAppearance()
-        navigation.configureWithOpaqueBackground()
-        navigation.backgroundColor = ground
-        navigation.shadowColor = .clear
-        navigation.titleTextAttributes = [.foregroundColor: ink]
-        UINavigationBar.appearance().standardAppearance = navigation
-        UINavigationBar.appearance().scrollEdgeAppearance = navigation
-        UINavigationBar.appearance().compactAppearance = navigation
-        UINavigationBar.appearance().compactScrollEdgeAppearance = navigation
-        UINavigationBar.appearance().tintColor = ink
+        // Native tab and navigation bars retain platform layout and behavior.
+        UITabBar.appearance().tintColor = UIColor(Brand.amber)
+        UINavigationBar.appearance().tintColor = UIColor(Brand.amber)
 
         UISegmentedControl.appearance().selectedSegmentTintColor = ink
         styleSegments(for: UIApplication.shared.preferredContentSizeCategory)
@@ -351,8 +332,10 @@ extension View {
 
     /// Sheets set their own tint so controls also work when presented from onboarding.
     func brandSheet() -> some View {
-        tint(Brand.ink)
-            .presentationBackground(Brand.ground)
+        tint(Brand.amber)
+            .brandContext(.phoneSheet)
+            .presentationBackground(Brand.raised)
+            .presentationCornerRadius(28)
             .presentationDragIndicator(.visible)
     }
 }
@@ -465,5 +448,92 @@ struct PhoneDismissToolbar: ToolbarContent {
             .buttonStyle(PlainActionStyle())
             .accessibilityLabel("Cancel")
         }
+    }
+}
+
+/// Shared in-page choice control. Navigation remains native.
+struct BrandSegmentedControl<Value: Hashable>: View {
+    let title: String
+    let options: [(Value, String)]
+    @Binding var selection: Value
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var indicator
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(options, id: \.0) { value, label in
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { selection = value }
+                } label: {
+                    Text(label)
+                        .font(.custom(Brand.Face.semiBold.rawValue, size: 16, relativeTo: .body))
+                        .foregroundStyle(selection == value ? Brand.ground : Brand.ink)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background {
+                            if selection == value {
+                                RoundedRectangle(cornerRadius: 10).fill(Brand.ink)
+                                    .matchedGeometryEffect(id: "selection", in: indicator)
+                            }
+                        }
+                        .contentShape(RoundedRectangle(cornerRadius: 10))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(title), \(label)")
+                .accessibilityAddTraits(selection == value ? .isSelected : [])
+            }
+        }
+        .padding(4)
+        .background(Brand.surface, in: RoundedRectangle(cornerRadius: 14))
+        .accessibilityElement(children: .contain)
+    }
+}
+
+// MARK: - Switch (1f.10)
+
+/// The brand switch: a 52 by 32 track, radius 16, with a 24 thumb inset 4. Off: `surface`
+/// track and ink thumb. On: amber track and `onAmber` thumb, sliding 20 in 220 ms. The
+/// whole row toggles; VoiceOver hears a native switch.
+struct BrandToggleStyle: ToggleStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            withAnimation(reduceMotion ? nil : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.22)) {
+                configuration.isOn.toggle()
+            }
+        } label: {
+            HStack(spacing: 12) {
+                configuration.label
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                BrandSwitchTrack(isOn: configuration.isOn)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(isEnabled ? 1 : 0.4)
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+                .toggleStyle(.switch)
+        }
+    }
+}
+
+/// The drawn part of the brand switch.
+struct BrandSwitchTrack: View {
+    let isOn: Bool
+
+    var body: some View {
+        ZStack(alignment: isOn ? .trailing : .leading) {
+            Capsule()
+                .fill(isOn ? Brand.amber : Brand.surface)
+            Circle()
+                .fill(isOn ? Brand.onAmber : Brand.ink)
+                .frame(width: 24, height: 24)
+                .padding(4)
+        }
+        .frame(width: 52, height: 32)
+        .accessibilityHidden(true)
     }
 }

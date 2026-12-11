@@ -16,12 +16,13 @@ struct AboutView: View {
     private static let fontLicence = URL(string: "https://github.com/SahilUX/meterkat/blob/main/Shared/Fonts/OFL.txt")!
     private static let appLicence = URL(string: "https://github.com/SahilUX/meterkat/blob/main/LICENSE")!
     /// Overridable so the visual proofs, which draw this on a Mac, show what the
-    /// watch shows: the drawn gauge tile and a fixed version. No Apple build has
-    /// a tip or support link (docs/design-system.md, "Page rules").
+    /// watch shows: the drawn gauge tile and a fixed version.
     var versionText = AboutView.versionText
-    var usesBundleIcon = true
+    var usesBundleIcon = false
 
-    @ScaledMetric(relativeTo: .largeTitle) private var iconSize: CGFloat = 72
+    @State private var showingLicences = false
+
+    @ScaledMetric(relativeTo: .largeTitle) private var iconSize: CGFloat = 96
 
     var body: some View {
         ScrollView {
@@ -34,7 +35,7 @@ struct AboutView: View {
                         .accessibilityAddTraits(.isHeader)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(versionText)
-                            .brandFont(.body)
+                            .brandFont(.meta)
                             .foregroundStyle(Brand.inkSecondary)
                         Text("Tracks your AI plan usage.")
                             .brandFont(.body)
@@ -44,16 +45,20 @@ struct AboutView: View {
 
                 VStack(alignment: .leading, spacing: 16) {
                     AboutLink(title: "Made by Sahil Saleem", url: Self.site)
-                    AboutLink(title: "Privacy policy", url: Self.privacy)
-                    AboutLink(title: "Send feedback", url: Self.feedback)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Open-source licences")
-                            .brandFont(.label)
-                            .foregroundStyle(Brand.ink)
-                        AboutLink(title: "Archivo, SIL Open Font License 1.1", url: Self.fontLicence, role: .meta)
-                        AboutLink(title: "Meterkat, GNU AGPL 3.0", url: Self.appLicence, role: .meta)
+                    AboutLink(title: "Privacy policy ↗\u{FE0E}", url: Self.privacy)
+                    AboutLink(title: "Send feedback", url: Self.feedback, detail: "support@sahilsaleem.com")
+                    Button { showingLicences = true } label: {
+                        HStack {
+                            Text("Open-source licences").brandFont(.label)
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(Brand.inkSecondary)
+                        }
+                        .foregroundStyle(Brand.ink)
+                        .frame(minHeight: 72)
+                        .contentShape(Rectangle())
                     }
-                    AboutLink(title: "Source code on GitHub ↗\u{FE0E}", url: Self.source)
+                    .buttonStyle(.plain)
+                    AboutLink(title: "GitHub ↗\u{FE0E}", url: Self.source)
                 }
 
                 Text("Your provider sign-ins stay on the computer running the companion. Meterkat's apps only read usage numbers from it.")
@@ -66,7 +71,33 @@ struct AboutView: View {
             // The watch face is narrow; the system supplies the top and bottom margins.
             .padding(.horizontal, 4)
             #else
-            .padding(16)
+            .padding(20)
+            #endif
+        }
+        .sheet(isPresented: $showingLicences) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Open-source licences")
+                        .font(.custom(Brand.Face.display.rawValue, size: 28, relativeTo: .title))
+                        .accessibilityAddTraits(.isHeader)
+                    AboutLink(title: "Archivo, SIL Open Font License 1.1", url: Self.fontLicence)
+                    AboutLink(title: "Meterkat, GNU AGPL 3.0", url: Self.appLicence)
+                    Button("Done") { showingLicences = false }
+                        .font(.custom(Brand.Face.semiBold.rawValue, size: 16, relativeTo: .body))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .buttonStyle(.plain)
+                }
+                .foregroundStyle(Brand.ink)
+                .padding(20)
+            }
+            .background(Brand.raised)
+            #if os(iOS)
+            .presentationDetents([.fraction(0.9)])
+            .presentationCornerRadius(28)
+            .presentationDragIndicator(.visible)
+            .presentationBackground(Brand.raised)
+            #elseif os(macOS)
+            .frame(minWidth: 340, minHeight: 380)
             #endif
         }
         #if os(watchOS)
@@ -81,25 +112,29 @@ struct AboutView: View {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "1.0"
         let build = info?["CFBundleVersion"] as? String ?? "1"
-        return "Version \(version) (build \(build))"
+        return "Version \(version) (\(build))"
     }
 }
 
-/// Underlined ink text that opens a link.
+/// A standard About link row with optional secondary detail.
 private struct AboutLink: View {
     let title: String
     let url: URL
     var role: BrandRole = .label
+    var detail: String? = nil
 
     var body: some View {
         Link(destination: url) {
-            Text(title)
-                .underline()
-                .brandFont(role)
-                .foregroundStyle(Brand.ink)
-                .multilineTextAlignment(.leading)
-                .frame(minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).brandFont(role)
+                if let detail {
+                    Text(detail).brandFont(.meta).foregroundStyle(Brand.inkSecondary)
+                }
+            }
+            .foregroundStyle(Brand.ink)
+            .multilineTextAlignment(.leading)
+            .frame(minHeight: 72, alignment: .leading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

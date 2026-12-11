@@ -550,11 +550,14 @@ struct AddMachineSheet: View {
                 .brandFont(.body)
                 .foregroundStyle(Brand.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            TextField("meterkat://pair?…", text: $link, axis: .vertical)
-                .lineLimit(2...4)
-                .textFieldStyle(.roundedBorder)
-                .tint(Brand.ink)
-                .font(.callout.monospaced())
+            VStack(alignment: .leading, spacing: 6) {
+                BrandFieldLabel("Pairing link")
+                BrandFieldBox(multiline: true) {
+                    TextField("meterkat://pair?…", text: $link, axis: .vertical)
+                        .lineLimit(2...4)
+                        .tint(Brand.ink)
+                }
+            }
             HStack(spacing: 20) {
                 Button("Paste", systemImage: "doc.on.clipboard") {
                     if let text = NSPasteboard.general.string(forType: .string) { link = text }
@@ -638,10 +641,13 @@ struct RenameMachineSheet: View {
                 .brandFont(.body)
                 .foregroundStyle(Brand.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            TextField("Name", text: $name)
-                .textFieldStyle(.roundedBorder)
-                .tint(Brand.ink)
-                .onSubmit(save)
+            VStack(alignment: .leading, spacing: 6) {
+                BrandFieldLabel("Name")
+                TextField("Name", text: $name)
+                    .textFieldStyle(BrandFieldStyle())
+                    .tint(Brand.ink)
+                    .onSubmit(save)
+            }
             HStack(spacing: 20) {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }

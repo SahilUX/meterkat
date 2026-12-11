@@ -53,14 +53,8 @@ struct APICostSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let cost = provider.apiCost {
-                    Picker("Range", selection: $range) {
-                        ForEach(APICostRange.allCases) { range in
-                            Text(Self.label(range)).tag(range)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .tint(Brand.ink)
+                    BrandSegmentedControl(title: "Range",
+                        options: APICostRange.allCases.map { ($0, Self.label($0)) }, selection: $range)
                     if let period = cost.period(range) {
                         costSection(cost, period)
                         tokenSection(cost, period)

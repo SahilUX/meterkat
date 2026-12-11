@@ -1,10 +1,7 @@
 import AppKit
 import SwiftUI
 
-// The Mac app's own chrome, drawn in the brand instead of the stock AppKit
-// look: the window's sidebar and header, the Settings tab bar, switches,
-// segmented choices and buttons. No system blue: selection is an amber fill
-// with ink text, controls are ink.
+// Brand styles for custom content controls. The existing Mac navigation is unchanged.
 
 enum MacChrome {
     /// Hover and control-track fill: ink at a low opacity. Not an outline and
@@ -369,14 +366,14 @@ struct InkButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: large ? 9 : 7, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
         configuration.label
             .brandFont(.label)
             .lineLimit(1)
             .foregroundStyle(Brand.ground)
             .padding(.horizontal, large ? 20 : 14)
-            .frame(minWidth: large ? 112 : nil, minHeight: large ? 34 : 28)
-            .background(Brand.ink.opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.3), in: shape)
+            .frame(minWidth: large ? 112 : nil, minHeight: 52)
+            .background(Brand.ink.opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.4), in: shape)
             .contentShape(shape)
     }
 }
@@ -393,34 +390,34 @@ struct BrandLabelStyle: LabelStyle {
 
 // MARK: - Switch
 
-/// An ink switch: an ink track with a ground-coloured knob when on, a wash
-/// track when off. Native toggle semantics for VoiceOver and the keyboard
-/// (Space toggles it once focused).
+/// The brand switch (1f.10): a 52 by 32 track, radius 16, with a 24 thumb inset 4.
+/// Off: `surface` track and ink thumb. On: amber track and `onAmber` thumb. Native
+/// toggle semantics for VoiceOver and the keyboard (Space toggles it once focused).
 struct BrandSwitchStyle: ToggleStyle {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         Button {
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { configuration.isOn.toggle() }
-        } label: {
-            HStack(spacing: 8) {
-                // Every switch in the app sits in a row that names it, so the
-                // label is only spoken (below), never drawn.
-                ZStack(alignment: configuration.isOn ? .trailing : .leading) {
-                    Capsule()
-                        .fill(configuration.isOn ? Brand.ink : MacChrome.washStrong)
-                        .frame(width: 32, height: 18)
-                    Circle()
-                        .fill(configuration.isOn ? Brand.ground : Brand.ink.opacity(0.55))
-                        .frame(width: 14, height: 14)
-                        .padding(2)
-                }
-                .contentShape(Capsule())
+            withAnimation(reduceMotion ? nil : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.22)) {
+                configuration.isOn.toggle()
             }
+        } label: {
+            // Every switch in the app sits in a row that names it, so the
+            // label is only spoken (below), never drawn.
+            ZStack(alignment: configuration.isOn ? .trailing : .leading) {
+                Capsule()
+                    .fill(configuration.isOn ? Brand.amber : Brand.surface)
+                Circle()
+                    .fill(configuration.isOn ? Brand.onAmber : Brand.ink)
+                    .frame(width: 24, height: 24)
+                    .padding(4)
+            }
+            .frame(width: 52, height: 32)
+            .contentShape(Capsule())
         }
         .buttonStyle(SwitchPressStyle())
-        .opacity(isEnabled ? 1 : 0.35)
+        .opacity(isEnabled ? 1 : 0.4)
         .accessibilityRepresentation {
             Toggle(isOn: configuration.$isOn) { configuration.label }
                 .toggleStyle(.switch)
@@ -440,51 +437,54 @@ extension ToggleStyle where Self == BrandSwitchStyle {
 
 // MARK: - Segmented choice
 
-/// A segmented choice: plain ink labels on a wash track, the chosen one an
-/// ink fill with ground-coloured text. The group is one keyboard stop, and
-/// VoiceOver sees a native segmented picker.
+/// A segmented choice (1f.10): a `surface` track, radius 14, 4 padding; segments 44
+/// tall, radius 10, ink text, the chosen one an ink fill with ground-coloured text.
+/// The group is one keyboard stop with the `focus` ring, and VoiceOver sees a native
+/// segmented picker.
 struct BrandSegmented<Value: Hashable>: View {
     let label: String
     let options: [(value: Value, title: String)]
     @Binding var selection: Value
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focused: Bool
     @State private var hovered: Value?
+    @Namespace private var indicator
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 4) {
             ForEach(options, id: \.value) { option in
                 let selected = option.value == selection
                 Text(option.title)
-                    .brandFont(.label)
+                    .font(.custom(Brand.Face.semiBold.rawValue, size: 16, relativeTo: .body))
                     .lineLimit(1)
                     .fixedSize()
                     .foregroundStyle(selected ? Brand.ground : Brand.ink)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 26)
+                    .opacity(hovered == option.value && !selected && isEnabled ? 0.6 : 1)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
                     .background {
-                        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
                         if selected {
-                            shape.fill(Brand.ink)
-                        } else if hovered == option.value && isEnabled {
-                            shape.fill(MacChrome.wash)
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Brand.ink)
+                                .matchedGeometryEffect(id: "selection", in: indicator)
                         }
                     }
                     .contentShape(Rectangle())
                 .onHover { hovered = $0 ? option.value : (hovered == option.value ? nil : hovered) }
                 .onTapGesture {
                     guard isEnabled else { return }
-                    selection = option.value
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { selection = option.value }
                     focused = true
                 }
             }
         }
-        .padding(2)
-        .background(MacChrome.wash, in: RoundedRectangle(cornerRadius: MacChrome.corner, style: .continuous))
+        .padding(4)
+        .background(Brand.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay {
             if focused && isEnabled {
-                RoundedRectangle(cornerRadius: MacChrome.corner, style: .continuous)
-                    .inset(by: -3).stroke(Brand.ink, lineWidth: 2)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .inset(by: -3.5).stroke(Brand.focus, lineWidth: 3)
                     .accessibilityHidden(true)
             }
         }
@@ -510,7 +510,7 @@ struct BrandSegmented<Value: Hashable>: View {
     private func move(_ step: Int) -> KeyPress.Result {
         guard isEnabled, let index = options.firstIndex(where: { $0.value == selection }) else { return .ignored }
         let next = min(max(index + step, 0), options.count - 1)
-        selection = options[next].value
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { selection = options[next].value }
         return .handled
     }
 }

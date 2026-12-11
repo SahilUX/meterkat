@@ -376,15 +376,18 @@ struct ProviderKeyField: View {
 
     var body: some View {
         let draft = setup.draft(provider)
-        return HStack {
-            SecureField(provider.savedKey ? "Replace the saved key" : (provider.id == "copilot" ? "GitHub token" : "API key"),
-                        text: draft)
-                .textFieldStyle(.roundedBorder)
-                .tint(Brand.ink)
-                .frame(maxWidth: 260)
-                .onSubmit { setup.save(draft.wrappedValue, for: provider) }
-            saveButton(draft)
-                .disabled(draft.wrappedValue.trimmingCharacters(in: .whitespaces).isEmpty)
+        return VStack(alignment: .leading, spacing: 6) {
+            BrandFieldLabel(provider.id == "copilot" ? "GitHub token" : "API key")
+            HStack {
+                SecureField(provider.savedKey ? "Replace the saved key" : (provider.id == "copilot" ? "GitHub token" : "API key"),
+                            text: draft)
+                    .textFieldStyle(BrandFieldStyle())
+                    .tint(Brand.ink)
+                    .frame(maxWidth: 260)
+                    .onSubmit { setup.save(draft.wrappedValue, for: provider) }
+                saveButton(draft)
+                    .disabled(draft.wrappedValue.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
         }
         .controlSize(.small)
     }

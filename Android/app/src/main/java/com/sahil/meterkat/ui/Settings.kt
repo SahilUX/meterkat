@@ -1,25 +1,27 @@
 package com.sahil.meterkat.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.sahil.meterkat.BuildConfig
 import com.sahil.meterkat.domain.About
@@ -129,20 +131,7 @@ private fun Note(text: String) {
 
 @Composable
 private fun SwitchRow(title: String, subtitle: String?, value: Boolean, change: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .toggleable(value, role = Role.Switch, onValueChange = change)
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.meterkat.ink)
-            subtitle?.let { MetaText(it) }
-        }
-        MeterkatSwitch(value, null)
-    }
+    BrandSwitchRow(title, subtitle, value, change)
 }
 
 @Composable
@@ -152,7 +141,12 @@ private fun TextRow(title: String, value: String) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.meterkat.ink)
+        Text(
+            title,
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.meterkat.ink,
+        )
         Text(value, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.meterkat.inkSecondary)
     }
 }
@@ -163,21 +157,15 @@ private fun NavRow(title: String, subtitle: String?, click: () -> Unit) = Settin
 /** A tappable row: a title, an optional line under it and a chevron when it opens another page. */
 @Composable
 private fun SettingsRow(title: String, subtitle: String?, click: (() -> Unit)?, chevron: Boolean = true) {
-    val colors = MaterialTheme.meterkat
-    Row(
-        Modifier.fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .then(if (click != null) Modifier.clickable(role = Role.Button, onClick = click) else Modifier)
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = colors.ink)
-            subtitle?.let { MetaText(it) }
-        }
-        if (chevron) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = colors.ink)
-    }
+    BrandListRow(
+        title,
+        subtitle,
+        onClick = click,
+        trailing =
+            if (chevron) {
+                { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = MaterialTheme.meterkat.inkSecondary) }
+            } else null,
+    )
 }
 
 /** A provider with its status line and a switch that shows or hides it. */
@@ -207,68 +195,50 @@ private fun ProviderRow(
                     .joinToString(" · ")
                     .ifEmpty { "Connected" }
         }
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(role = Role.Button, onClick = open).padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        ProviderMark(id, 40)
-        Column(Modifier.weight(1f)) {
-            Text(
-                name,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.meterkat.ink,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (problem)
-                    Icon(Icons.Default.WarningAmber, null, Modifier.padding(top = 2.dp).size(16.dp), tint = MaterialTheme.meterkat.ink)
-                MetaText(status, color = if (problem) MaterialTheme.meterkat.ink else MaterialTheme.meterkat.inkSecondary)
+    BrandListRow(
+        name,
+        status,
+        onClick = open,
+        leading = { ProviderMark(id, 40) },
+        trailing = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (problem) Icon(Icons.Default.WarningAmber, null, Modifier.size(16.dp), tint = MaterialTheme.meterkat.ink)
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = MaterialTheme.meterkat.inkSecondary)
             }
-        }
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = MaterialTheme.meterkat.ink)
-    }
+        },
+    )
 }
 
 /** Clients: one row per paired client, each opening its own page, and the button to pair another. */
 @Composable
-fun ClientsScreen(state: MeterkatState, open: (String) -> Unit, now: Instant) {
+fun ClientsScreen(state: MeterkatState, open: (String) -> Unit, now: Instant, pair: () -> Unit) {
     val colors = MaterialTheme.meterkat
+    if (state.clients.isEmpty()) {
+        ClientsEmpty(pair)
+        return
+    }
     Column(Modifier.fillMaxSize()) {
         LazyColumn(
             Modifier.weight(1f),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp),
         ) {
-            if (state.clients.isEmpty())
-                item { Notice("No clients yet. Pair a computer running the companion.") }
             state.clients.forEachIndexed { index, c ->
                 item(key = c.id) {
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .heightIn(min = 64.dp)
-                            .clickable(role = Role.Button) { open(c.id) }
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                c.name,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = colors.ink,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (index == 0) MetaText("Default")
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                val status = reachability(c)
-                                ReachabilityMark(status)
-                                MetaText("${status.label} · Updated ${age(c.snapshot?.generatedAt, now)}")
-                            }
-                        }
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = colors.ink)
-                    }
+                    val status = reachability(c)
+                    val details =
+                        listOfNotNull(
+                            if (index == 0) "Default" else null,
+                            "${status.label} · Updated ${age(c.snapshot?.generatedAt, now)}",
+                        ).joinToString(" · ")
+                    BrandListRow(
+                        c.name,
+                        details,
+                        onClick = { open(c.id) },
+                        leading = { ReachabilityMark(status) },
+                        trailing = {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = colors.inkSecondary)
+                        },
+                    )
                 }
             }
         }
@@ -335,7 +305,12 @@ fun ClientScreen(
         item { SettingsRow("Replace pairing", null, { replace(c.id) }, chevron = false) }
         item {
             Spacer(Modifier.height(40.dp))
-            DestructiveAction("Remove", c.name, "Its pairing and saved usage will be removed from this phone.") { remove(c.id) }
+            DestructiveAction(
+                "Remove",
+                c.name,
+                "Its pairing and saved usage will be removed from this phone.",
+                icon = Icons.Default.LinkOff,
+            ) { remove(c.id) }
         }
     }
     if (renaming) {
@@ -351,6 +326,38 @@ fun ClientScreen(
             },
         ) {
             MeterkatTextField(name, { name = it }, "Name", singleLine = true)
+        }
+    }
+}
+
+/** The 1f empty state: icon, title, one sentence, and the pinned pair action. The + stays in the top bar. */
+@Composable
+private fun ClientsEmpty(pair: () -> Unit) {
+    val colors = MaterialTheme.meterkat
+    Column(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Icon(Icons.Outlined.Computer, null, Modifier.size(64.dp), tint = colors.inkSecondary)
+            Text(
+                "No clients yet",
+                Modifier.padding(top = 16.dp).semantics { heading() },
+                style = MaterialTheme.typography.headlineMedium,
+                color = colors.ink,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                "Pair a computer running the companion to see its usage here.",
+                Modifier.padding(top = 8.dp),
+                style = MaterialTheme.typography.bodyLarge,
+                color = colors.inkSecondary,
+                textAlign = TextAlign.Center,
+            )
+        }
+        Box(Modifier.fillMaxWidth().background(colors.ground).padding(horizontal = 16.dp, vertical = 8.dp)) {
+            PrimaryButton("Pair a client", pair)
         }
     }
 }
@@ -445,7 +452,6 @@ fun ProviderSettingsScreen(
 /** Alerts: Android's notification permission, then the alerts of every provider that is on. */
 @Composable
 fun AlertsScreen(state: MeterkatState, navigate: (String) -> Unit, onNotifications: () -> Unit) {
-    val colors = MaterialTheme.meterkat
     val on = AlertSummary.enabled(state.preferences)
     LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp)) {
         item {
@@ -456,27 +462,15 @@ fun AlertsScreen(state: MeterkatState, navigate: (String) -> Unit, onNotificatio
         else {
             on.forEach { id ->
                 item(key = "alerts-$id") {
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .heightIn(min = 60.dp)
-                            .clickable(role = Role.Button) { navigate("alerts:$id") }
-                            .padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        ProviderMark(id, 40)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                providerNames[id] ?: id,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = colors.ink,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            MetaText(AlertSummary.provider(id, state.preferences, state.providers))
-                        }
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = colors.ink)
-                    }
+                    BrandListRow(
+                        providerNames[id] ?: id,
+                        AlertSummary.provider(id, state.preferences, state.providers),
+                        onClick = { navigate("alerts:$id") },
+                        leading = { ProviderMark(id, 40) },
+                        trailing = {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = MaterialTheme.meterkat.inkSecondary)
+                        },
+                    )
                 }
             }
             item {

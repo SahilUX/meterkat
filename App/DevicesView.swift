@@ -61,7 +61,7 @@ struct DevicesView: View {
                 BrandSection { HStack { Spacer(); ProgressView(); Spacer() } }
             }
         }
-        .brandList()
+        .brandList(minRowHeight: 72)
         .pinnedDestructiveAction(token == nil ? nil : DestructiveAction(
             title: "Remove owner access",
             confirmTitle: "Remove owner access to \(machine)?",

@@ -30,7 +30,6 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sahil.meterkat.domain.*
@@ -239,26 +238,18 @@ fun ProviderPage(
         if (provider.windows.isEmpty() && provider.status == "ok")
             MetaText("No limits reported.")
         if (provider.apiCost != null || provider.breakdown != null)
-            Row(
-                Modifier.fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clickable(role = Role.Button, onClick = openCosts),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "API costs and tokens",
-                    Modifier.weight(1f, fill = false),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.meterkat.ink,
-                    textDecoration = TextDecoration.Underline,
-                )
-                Icon(
-                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    null,
-                    Modifier.size(20.dp),
-                    tint = MaterialTheme.meterkat.ink,
-                )
-            }
+            BrandListRow(
+                "API costs and tokens",
+                onClick = openCosts,
+                trailing = {
+                    Icon(
+                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        null,
+                        Modifier.size(20.dp),
+                        tint = MaterialTheme.meterkat.inkSecondary,
+                    )
+                },
+            )
         if (provider.details.isNotEmpty()) ProviderDetails(provider)
     }
 }
