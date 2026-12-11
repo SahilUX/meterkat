@@ -19,9 +19,10 @@ struct PrimaryButtonStyle: ButtonStyle {
             .foregroundStyle(Brand.ground)
             .padding(.horizontal, 16)
             .frame(maxWidth: .infinity, minHeight: 52)
-            .background(Brand.ink.opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.3),
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(Brand.ink.opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.4),
+                        in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .scaleEffect(isEnabled && configuration.isPressed ? 0.98 : 1)
     }
 }
 
@@ -34,7 +35,7 @@ struct PlainActionStyle: ButtonStyle {
             .brandFont(.label)
             .foregroundStyle(Brand.ink)
             .frame(minHeight: 44, alignment: .leading)
-            .opacity(isEnabled ? (configuration.isPressed ? 0.55 : 1) : 0.35)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
             .contentShape(Rectangle())
     }
 }

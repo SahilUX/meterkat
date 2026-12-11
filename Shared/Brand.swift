@@ -273,10 +273,11 @@ struct DestructiveButtonStyle: ButtonStyle {
             .minimumScaleFactor(0.8)
             .foregroundStyle(Brand.onDanger)
             .padding(.horizontal, 16)
-            .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: fullWidth ? 48 : 32)
-            .background(Brand.danger.opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.4),
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: fullWidth ? 52 : 44)
+            .background(Brand.danger.opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.4),
+                        in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .scaleEffect(isEnabled && configuration.isPressed ? 0.98 : 1)
     }
 }
 

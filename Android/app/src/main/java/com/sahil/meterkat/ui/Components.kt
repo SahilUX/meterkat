@@ -132,7 +132,7 @@ fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
     val colors = MaterialTheme.meterkat
     Button(
         onClick,
-        modifier.fillMaxWidth().heightIn(min = 56.dp),
+        modifier.fillMaxWidth().heightIn(min = 52.dp),
         enabled = enabled,
         shape = CircleShape,
         colors =
@@ -200,13 +200,13 @@ fun <T> Segmented(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.meterkat
-    Row(modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.surface).padding(4.dp).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         options.forEach { (value, label) ->
             val chosen = value == selected
             Box(
                 Modifier.weight(1f)
                     .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(if (chosen) colors.ink else Color.Transparent)
                     .selectable(chosen, onClick = { onSelect(value) }, role = Role.RadioButton),
                 contentAlignment = Alignment.Center,
@@ -257,7 +257,7 @@ fun GaugeMark(
     }
 }
 
-/** A text field with only an underline: no box, no grey fill. */
+/** A labelled field on the standard filled surface. */
 @Composable
 fun MeterkatTextField(
     value: String,
@@ -270,36 +270,30 @@ fun MeterkatTextField(
     maxLines: Int = if (singleLine) 1 else 4,
 ) {
     val colors = MaterialTheme.meterkat
-    TextField(
-        value,
-        onChange,
-        modifier.fillMaxWidth(),
-        enabled = enabled,
-        isError = isError,
-        label = { Text(label) },
-        singleLine = singleLine,
-        maxLines = maxLines,
-        colors =
-            TextFieldDefaults.colors(
-                focusedContainerColor = Color.Transparent,
-                unfocusedContainerColor = Color.Transparent,
-                disabledContainerColor = Color.Transparent,
-                errorContainerColor = Color.Transparent,
-                focusedIndicatorColor = colors.ink,
-                unfocusedIndicatorColor = colors.inkSecondary,
-                errorIndicatorColor = colors.ink,
-                focusedTextColor = colors.ink,
-                unfocusedTextColor = colors.ink,
-                focusedLabelColor = colors.inkSecondary,
-                unfocusedLabelColor = colors.inkSecondary,
-                errorLabelColor = colors.inkSecondary,
-                cursorColor = colors.ink,
-                errorCursorColor = colors.ink,
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = colors.ink)
+        TextField(
+            value, onChange, Modifier.fillMaxWidth().heightIn(min = if (singleLine) 48.dp else 92.dp),
+            enabled = enabled, isError = isError, singleLine = singleLine, maxLines = maxLines,
+            shape = RoundedCornerShape(12.dp),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = colors.surface,
+                unfocusedContainerColor = colors.surface,
+                disabledContainerColor = colors.surface.copy(alpha = .4f),
+                errorContainerColor = if (colors.dark) Color(0xFF4A1521) else Color(0xFFFDE2E7),
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+                disabledIndicatorColor = Color.Transparent,
+                errorIndicatorColor = Color.Transparent,
+                focusedTextColor = colors.ink, unfocusedTextColor = colors.ink,
+                cursorColor = colors.ink, errorCursorColor = colors.danger,
             ),
-    )
+        )
+    }
 }
 
-/** A native alert dialog on the ground colour, with plain text actions. */
+/** A standard confirmation with stacked actions and a raised surface. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MeterkatDialog(
     title: String,
@@ -308,19 +302,33 @@ fun MeterkatDialog(
     onConfirm: () -> Unit,
     confirmEnabled: Boolean = true,
     dismissLabel: String = "Cancel",
+    destructive: Boolean = false,
     text: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.meterkat
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = colors.ground,
-        titleContentColor = colors.ink,
-        textContentColor = colors.ink,
-        title = { Text(title) },
-        text = text,
-        confirmButton = { PlainAction(confirmLabel, onConfirm, enabled = confirmEnabled) },
-        dismissButton = { PlainAction(dismissLabel, onDismiss) },
-    )
+    BasicAlertDialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier.widthIn(max = 340.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = if (colors.dark) Color(0xFF1E1E1E) else Color.White,
+            contentColor = colors.ink,
+        ) {
+            Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text(title, style = MaterialTheme.typography.headlineMedium)
+                CompositionLocalProvider(LocalContentColor provides colors.inkSecondary) { text() }
+                Button(
+                    onClick = onConfirm, enabled = confirmEnabled,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                    shape = RoundedCornerShape(26.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (destructive) colors.danger else colors.ink,
+                        contentColor = if (destructive) colors.onDanger else colors.ground,
+                    ),
+                ) { Text(confirmLabel, maxLines = 1) }
+                PlainAction(dismissLabel, onDismiss, modifier = Modifier.align(Alignment.CenterHorizontally))
+            }
+        }
+    }
 }
 
 /** A Material switch: an amber track with an ink thumb when on. */
@@ -335,9 +343,9 @@ fun MeterkatSwitch(checked: Boolean, onChange: ((Boolean) -> Unit)?, modifier: M
                 checkedTrackColor = MaterialTheme.meterkat.amber,
                 checkedBorderColor = MaterialTheme.meterkat.amber,
                 checkedThumbColor = MaterialTheme.meterkat.onAmber,
-                uncheckedTrackColor = MaterialTheme.meterkat.ground,
-                uncheckedBorderColor = MaterialTheme.meterkat.inkSecondary,
-                uncheckedThumbColor = MaterialTheme.meterkat.inkSecondary,
+                uncheckedTrackColor = MaterialTheme.meterkat.surface,
+                uncheckedBorderColor = Color.Transparent,
+                uncheckedThumbColor = MaterialTheme.meterkat.ink,
             ),
     )
 }
@@ -369,7 +377,7 @@ fun DestructiveAction(label: String, target: String, message: String, enabled: B
     val colors = MaterialTheme.meterkat
     Button(
         onClick = { asking = true }, enabled = enabled,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
         colors = ButtonDefaults.buttonColors(containerColor = colors.danger, contentColor = colors.onDanger),
     ) {
         Icon(androidx.compose.material.icons.Icons.Default.Delete, null)
@@ -378,6 +386,6 @@ fun DestructiveAction(label: String, target: String, message: String, enabled: B
     }
     if (asking) MeterkatDialog(
         title = "$label $target?", onDismiss = { asking = false }, confirmLabel = label,
-        onConfirm = { asking = false; action() },
+        onConfirm = { asking = false; action() }, destructive = true,
     ) { Text(message) }
 }

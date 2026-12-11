@@ -21,7 +21,7 @@ struct AboutView: View {
     var versionText = AboutView.versionText
     var usesBundleIcon = true
 
-    @ScaledMetric(relativeTo: .largeTitle) private var iconSize: CGFloat = 72
+    @ScaledMetric(relativeTo: .largeTitle) private var iconSize: CGFloat = 96
 
     var body: some View {
         ScrollView {
@@ -34,7 +34,7 @@ struct AboutView: View {
                         .accessibilityAddTraits(.isHeader)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(versionText)
-                            .brandFont(.body)
+                            .brandFont(.meta)
                             .foregroundStyle(Brand.inkSecondary)
                         Text("Tracks your AI plan usage.")
                             .brandFont(.body)
@@ -66,7 +66,7 @@ struct AboutView: View {
             // The watch face is narrow; the system supplies the top and bottom margins.
             .padding(.horizontal, 4)
             #else
-            .padding(16)
+            .padding(20)
             #endif
         }
         #if os(watchOS)
@@ -81,7 +81,7 @@ struct AboutView: View {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "1.0"
         let build = info?["CFBundleVersion"] as? String ?? "1"
-        return "Version \(version) (build \(build))"
+        return "Version \(version) (\(build))"
     }
 }
 
@@ -94,11 +94,10 @@ private struct AboutLink: View {
     var body: some View {
         Link(destination: url) {
             Text(title)
-                .underline()
                 .brandFont(role)
                 .foregroundStyle(Brand.ink)
                 .multilineTextAlignment(.leading)
-                .frame(minHeight: 44, alignment: .leading)
+                .frame(minHeight: 72, alignment: .leading)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

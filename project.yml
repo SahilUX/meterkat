@@ -16,7 +16,7 @@ settings:
     DEVELOPMENT_TEAM: 627Y9R25T5
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0"
+    MARKETING_VERSION: "2.8.3"
     CURRENT_PROJECT_VERSION: "11"
 targets:
   Meterkat:
