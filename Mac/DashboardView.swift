@@ -64,6 +64,8 @@ struct DashboardView: View {
     @State private var machinesRoute: MachinesRoute
     @State private var addingMachine = false
     @State private var renamingMachine: MachinesModel.Machine?
+    @State private var usageSelection: WindowSelection?
+    @AppStorage(Prefs.barMode) private var barMode = BarMode.used
 
     init(snapshotDate: Date? = nil, machinesRoute: MachinesRoute = .list) {
         self.snapshotDate = snapshotDate
@@ -88,6 +90,29 @@ struct DashboardView: View {
         }
         .background(Brand.ground)
         .ignoresSafeArea(.container, edges: .top)
+        .disabled(usageSelection != nil)
+        .accessibilityHidden(usageSelection != nil)
+        .overlay {
+            if let selection = usageSelection {
+                GeometryReader { geometry in
+                    ZStack {
+                        Button { usageSelection = nil } label: {
+                            Color.black.opacity(0.5).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Close detail")
+
+                        WindowDetailView(selection: selection, mode: barMode) { usageSelection = nil }
+                            .frame(width: min(560, max(0, geometry.size.width - 40)),
+                                   height: min(680, max(0, geometry.size.height - 40)))
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .shadow(radius: 20)
+                            .brandContext(.macWindow)
+                            .macBrandChrome()
+                    }
+                }
+            }
+        }
         .frame(minWidth: 820, minHeight: 520)
         .brandContext(.macWindow)
         .macBrandChrome()
@@ -176,7 +201,7 @@ struct DashboardView: View {
     private var detail: some View {
         switch section {
         case .usage:
-            UsagePage(snapshotDate: snapshotDate)
+            UsagePage(snapshotDate: snapshotDate, selection: $usageSelection)
         case .machines:
             MachinesSettings(route: $machinesRoute)
         case .settings:
@@ -189,9 +214,8 @@ struct DashboardView: View {
 /// in an adaptive grid, then its API costs and tokens button.
 struct UsagePage: View {
     @EnvironmentObject private var model: CompanionModel
-    @AppStorage(Prefs.barMode) private var barMode = BarMode.used
     var snapshotDate: Date?
-    @State private var selection: WindowSelection?
+    @Binding var selection: WindowSelection?
     @State private var costs: CostSelection?
 
     var body: some View {
@@ -201,12 +225,6 @@ struct UsagePage: View {
             } else {
                 ScrollView { content }
             }
-        }
-        .sheet(item: $selection) { selection in
-            WindowDetailView(selection: selection, mode: barMode) { self.selection = nil }
-                .frame(width: 560, height: 680)
-                .brandContext(.macWindow)
-                .macBrandChrome()
         }
         .sheet(item: $costs) { costs in
             APICostSheet(providerKey: costs.providerKey) { self.costs = nil }
