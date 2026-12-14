@@ -16,10 +16,13 @@ enum SideBarColumnLayout {
         min(max(scaled, itemSizeRange.lowerBound), itemSizeRange.upperBound)
     }
 
-    /// The smallest column height reported. A column that has only the More menu is one button
-    /// high, and a button grows to the largest item size at large text sizes, so the floor is that
-    /// size. A lower one reports a column the bar can't hold and the item overflows.
-    static var minimumHeight: CGFloat { itemSizeRange.upperBound }
+    /// The smallest column height reported, at the text-scaled item size. A column that has only the
+    /// More menu is one item high, so the floor is that item's size: a larger one reports a column
+    /// the bar can't hold at the default text size, and a smaller one lets the item overflow at
+    /// large sizes.
+    static func minimumHeight(scaled: CGFloat) -> CGFloat {
+        itemSize(scaled: scaled)
+    }
 
     /// The tab count to measure with. A tab bar that reports no items hasn't been filled in yet, so
     /// zero means the same as no tab bar: unknown, and the fallback count stands in.
@@ -29,9 +32,10 @@ enum SideBarColumnLayout {
     }
 }
 
-/// Remembers that the tabs weren't found for one window at one region, so that search, which walks
-/// the window's views, isn't repeated on every layout. A different window or region is a new search,
-/// and so is `retry`, for a look after the tabs have had time to settle.
+/// Remembers that the tab bar wasn't found for one window at one region, so that search, which walks
+/// the window's views, isn't repeated on every layout. A miss expires after `missLifetime`, so a tab
+/// bar that arrives late is found by a later layout, and a different window or region is a new search,
+/// as is `retry`. The caller passes the time, so a test can set the clock.
 struct TabSearchMemo {
     /// What a miss was recorded for.
     struct Key: Equatable {
@@ -39,15 +43,30 @@ struct TabSearchMemo {
         let region: CGRect
     }
 
-    private var missed: Key?
+    /// How long, in seconds, a miss stands before the search is made again.
+    static let missLifetime: TimeInterval = 1.5
 
-    /// Whether to walk the views looking for the tabs.
-    func shouldSearch(_ key: Key, retry: Bool = false) -> Bool {
-        retry || missed != key
+    private struct Miss {
+        let key: Key
+        let at: TimeInterval
     }
 
-    /// Notes the outcome of a search made for `key`.
-    mutating func record(found: Bool, for key: Key) {
-        missed = found ? nil : key
+    private var miss: Miss?
+
+    /// Whether to walk the views looking for the tab bar. `now` is a monotonic time in seconds.
+    func shouldSearch(_ key: Key, now: TimeInterval, retry: Bool = false) -> Bool {
+        if retry { return true }
+        guard let miss, miss.key == key else { return true }
+        return now - miss.at >= Self.missLifetime
+    }
+
+    /// Notes the outcome of a search made for `key` at `now`.
+    mutating func record(found: Bool, for key: Key, now: TimeInterval) {
+        miss = found ? nil : Miss(key: key, at: now)
+    }
+
+    /// Forgets any miss, such as when the view moves to another window.
+    mutating func reset() {
+        miss = nil
     }
 }
