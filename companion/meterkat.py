@@ -53,7 +53,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.25"
+VERSION = "2.5.26"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -4157,7 +4157,7 @@ def mask_token(token):
 
 
 def pairing_link(code, local=None, remote=None, name=None):
-    """`name` (this machine's hostname) becomes the client's name in the iPhone app."""
+    """`name` (this machine's hostname) becomes the client's name in the app."""
     parts = ["%s=%s" % (key, urllib.parse.quote(value, safe=""))
              for key, value in (("local", local), ("remote", remote), ("name", name)) if value]
     parts.append("code=" + urllib.parse.quote(code, safe=""))
@@ -4264,7 +4264,7 @@ def print_pairing(cfg, port, bind_host="0.0.0.0", every_address=True, pairing_co
     info = info or pairing_info(cfg, port, bind_host, codes)
     role = info.get("role", "viewer")
     print("")
-    print(paint("Pair your iPhone" if role == "viewer" else "Owner pairing link", BOLD))
+    print(paint("Pair your phone" if role == "viewer" else "Owner pairing link", BOLD))
     if role == "owner":
         print(paint("  Whoever redeems this link can see this machine's paired devices and revoke them.", YELLOW))
         print(paint("  It works once, for 5 minutes. Share it only with a device you own.", YELLOW))
@@ -4293,10 +4293,10 @@ def print_pairing(cfg, port, bind_host="0.0.0.0", every_address=True, pairing_co
     if sys.stdout.isatty():
         print(qr.render(info["link"]))
         print("")
-        print("Scan the code with the iPhone Camera, or in the Meterkat app: Settings > Clients >")
-        print("Add client > Scan QR code. It's added as %s." % paint(info["host"], BOLD))
+        print("Scan with the Meterkat app (Settings > Clients > Pair a client > Scan QR code),")
+        print("or the iPhone Camera. It's added as %s." % paint(info["host"], BOLD))
     else:
-        print("Run `meterkat pair` in a terminal to show the QR code, or open the link on the iPhone.")
+        print("Run `meterkat pair` in a terminal to show the QR code, or open the link on the phone.")
     print("")
     sys.stdout.flush()
     return info
@@ -4758,7 +4758,7 @@ def cmd_devices(args, cfg):
         line = "  ".join(cell.ljust(widths[n]) for n, cell in enumerate(row)).rstrip()
         print(paint(line, BOLD) if i == 0 else line)
     print("")
-    print("The shared token is what the iPhone and Mac apps use until they pair again with their own. It can't")
+    print("The shared token is what the iPhone, Android and Mac apps use until they pair again with their own. It can't")
     print("be revoked on its own: `meterkat config rotate-token` replaces it, and every client that still")
     print("holds it must pair again.")
     print("Revoke a device: meterkat devices revoke <id or name>")
@@ -5581,12 +5581,12 @@ def cmd_config(args, cfg):
         cfg[URL_KEYS[args.key]] = url
         save_config(cfg)
         print("%s set to %s" % (args.key, url))
-        print("Re-pair the iPhone to use it: meterkat pair")
+        print("Re-pair the phone to use it: meterkat pair")
         return 0
     if action == "unset":
         cfg.pop(URL_KEYS[args.key], None)
         save_config(cfg)
-        print("%s is auto-detected again. Re-pair the iPhone to use it: meterkat pair" % args.key)
+        print("%s is auto-detected again. Re-pair the phone to use it: meterkat pair" % args.key)
         return 0
     if action == "set-key":
         name = next(n for pid, n, _ in PROVIDERS if pid == args.provider)
@@ -5625,7 +5625,7 @@ def cmd_config(args, cfg):
         print("New token %s saved to %s" % (mask_token(cfg["token"]), CONFIG_PATH))
         if restart_service():
             print("Restarted the background service with the new token.")
-        print("Re-pair the iPhone: meterkat pair (or open the Meterkat Mac app).")
+        print("Re-pair the phone: meterkat pair (or open the Meterkat Mac app).")
         return 0
     info = pairing_info(cfg, args.port or cfg["port"], args.host)
     print("Config:     %s" % CONFIG_PATH)
@@ -5884,7 +5884,7 @@ def _setup(args, cfg, interactive):
     print(paint("✓ The service is running.", GREEN))
     if interactive:
         print()
-        wait_for_enter("Press Enter to pair your iPhone...")
+        wait_for_enter("Press Enter to pair your phone...")
         setup_screen(3, True)
     # The QR code has to fit on the screen; `meterkat pair` lists every address.
     print_current_pairing(cfg, cfg["port"], args.host, every_address=False)
@@ -6247,7 +6247,7 @@ def build_parser():
     s.add_argument("provider", choices=sorted(API_KEY_KEYS))
     s = csub.add_parser("unset-key", help="delete a saved provider API key")
     s.add_argument("provider", choices=sorted(API_KEY_KEYS))
-    csub.add_parser("rotate-token", help="generate a new bearer token (re-pair the iPhone afterwards)")
+    csub.add_parser("rotate-token", help="generate a new bearer token (re-pair the phone afterwards)")
     s = csub.add_parser("announce", help="turn the local-network announcement (_meterkat._tcp) on or off")
     s.add_argument("state", choices=["on", "off"])
     p = sub.add_parser("install", parents=[common],

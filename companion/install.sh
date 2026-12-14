@@ -73,5 +73,5 @@ METERKAT_PYTHON=$(command -v python3) "$BIN_DIR/meterkat" "$command" "$@"
 # setup ends on the pairing screen.
 if [ "$command" = install ]; then
     echo ""
-    echo "Done. To pair your iPhone, run \`meterkat pair\` or open the Meterkat app (macOS)."
+    echo "Done. To pair your phone, run \`meterkat pair\` or open the Meterkat app (macOS)."
 fi
