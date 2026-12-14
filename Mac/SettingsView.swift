@@ -655,10 +655,59 @@ struct HelpSettings: View {
 
 // MARK: - Phone pairing
 
+/// Observes only the window containing this section, including popovers.
+private struct PairingWindowObserver: NSViewRepresentable {
+    var onAttach: () -> Void
+    var onClose: () -> Void
+
+    func makeNSView(context: Context) -> WindowView {
+        let view = WindowView()
+        view.onAttach = onAttach
+        view.onClose = onClose
+        return view
+    }
+
+    func updateNSView(_ view: WindowView, context: Context) {
+        view.onAttach = onAttach
+        view.onClose = onClose
+    }
+
+    final class WindowView: NSView {
+        var onAttach: () -> Void = {}
+        var onClose: () -> Void = {}
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: nil)
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
+            guard let window else { return }
+            NotificationCenter.default.addObserver(self, selector: #selector(windowClosing),
+                                                   name: NSWindow.willCloseNotification, object: window)
+            NotificationCenter.default.addObserver(self, selector: #selector(windowBecameKey),
+                                                   name: NSWindow.didBecomeKeyNotification, object: window)
+            onAttach()
+        }
+
+        @objc private func windowClosing() { onClose() }
+        @objc private func windowBecameKey() { onAttach() }
+        deinit { NotificationCenter.default.removeObserver(self) }
+    }
+}
+
 /// The pairing QR code and addresses for the phone app.
 struct PairingSection: View {
     @EnvironmentObject private var model: CompanionModel
     @State private var copied: String?
+    @State private var pairing: PairingInfo?
+    @State private var qrCode: NSImage?
+    @State private var pairingIssue: String?
+    @State private var isLive = false
+    @State private var renewalTask: Task<Void, Never>?
+    @State private var generation = 0
+    @State private var exhausted = false
+    @State private var updateRequired = false
+    @State private var sectionVisible = false
+    @State private var windowOpen = false
     /// Off where the surrounding view already names it.
     var showsTitle = true
 
@@ -669,17 +718,30 @@ struct PairingSection: View {
                     .brandFont(.section)
                     .foregroundStyle(Brand.ink)
             }
-            if let pairing = model.pairing {
+            if let pairing {
                 HStack(alignment: .top, spacing: 16) {
-                    if let qr = model.qrCode {
-                        // A white quiet zone in both modes, so cameras can read it.
-                        Image(nsImage: qr)
-                            .interpolation(.none)
-                            .resizable()
-                            .frame(width: 148, height: 148)
-                            .padding(8)
-                            .background(Color.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .accessibilityLabel("Pairing code")
+                    if qrCode != nil || (exhausted && !updateRequired) {
+                        ZStack {
+                            // A white quiet zone in both modes, so cameras can read it.
+                            if let qr = qrCode {
+                                Image(nsImage: qr)
+                                .interpolation(.none)
+                                .resizable()
+                                .frame(width: 148, height: 148)
+                                .padding(8)
+                                .background(Color.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .blur(radius: isLive ? 0 : 8)
+                                .accessibilityLabel("Pairing code")
+                                .accessibilityHidden(!isLive)
+                            }
+                            if exhausted && !updateRequired {
+                                Button("Code expired. Generate new code") { restart() }
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(Brand.amber)
+                                    .frame(width: 142)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Scan with the Meterkat app, or the iPhone Camera. The code expires after 5 minutes.")
@@ -691,22 +753,114 @@ struct PairingSection: View {
                                   systemImage: copied == "link" ? "checkmark" : "link")
                         }
                         .buttonStyle(PlainActionStyle())
-                        Button { Task { await model.refresh(includePairing: true, force: true) } } label: {
-                            Label("New code", systemImage: "arrow.clockwise")
+                        .disabled(!isLive)
+                        Button { restart() } label: {
+                            Label(updateRequired ? "Try again" : "New code", systemImage: "arrow.clockwise")
                         }
                         .buttonStyle(PlainActionStyle())
                     }
+                }
+                if let pairingIssue {
+                    Text(pairingIssue)
+                        .brandFont(.meta)
+                        .foregroundStyle(Brand.inkSecondary)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     urlRow("Local", pairing.local)
                     urlRow("Remote", pairing.remote)
                 }
             } else {
-                Text(model.pairingIssue ?? (model.state == .online ? "Loading…" : "Available once the companion is running."))
+                Text(pairingIssue ?? (model.state == .online ? "Loading…" : "Available once the companion is running."))
                     .brandFont(.body)
                     .foregroundStyle(Brand.inkSecondary)
+                if exhausted {
+                    Button(updateRequired ? "Try again" : "Generate new code") { restart() }
+                }
             }
         }
+        .background(PairingWindowObserver(onAttach: windowAttached, onClose: windowClosed))
+        .onAppear {
+            sectionVisible = true
+            start()
+        }
+        .onDisappear {
+            sectionVisible = false
+            stop()
+        }
+        .onChange(of: model.state) { _, state in
+            switch state {
+            case .online: start()
+            case .offline, .notInstalled: stop()
+            case .connecting, .failed:
+                if pairing == nil { stop() }
+            }
+        }
+    }
+
+    @MainActor private func windowAttached() {
+        windowOpen = true
+        start()
+    }
+
+    @MainActor private func windowClosed() {
+        windowOpen = false
+        stop()
+    }
+
+    @MainActor private func restart() {
+        stop()
+        start()
+    }
+
+    @MainActor private func start() {
+        guard sectionVisible, windowOpen, model.state == .online, renewalTask == nil else { return }
+        generation += 1
+        let current = generation
+        let clock = ContinuousClock()
+        exhausted = false
+        updateRequired = false
+        pairingIssue = nil
+        renewalTask = Task { @MainActor in
+            let lifecycle = PairingCodeLifecycle<PairingInfo>(
+                fetch: { await model.freshPairing() },
+                now: { clock.now },
+                sleep: { try await clock.sleep(until: $0) },
+                publish: { event in
+                    guard generation == current else { return }
+                    switch event {
+                    case .received(let info):
+                        pairing = info
+                        qrCode = QRCode.image(for: info.link)
+                        pairingIssue = nil
+                        exhausted = false
+                        isLive = true
+                    case .expired(let stopped):
+                        isLive = false
+                        exhausted = stopped
+                    case .failed(let error, let stopped):
+                        isLive = false
+                        pairingIssue = error.message
+                        updateRequired = error == .updateRequired
+                        exhausted = stopped
+                    }
+                }
+            )
+            await lifecycle.run()
+            // Keep renewalTask non-nil so becoming key cannot restart a stopped session.
+        }
+    }
+
+    @MainActor private func stop() {
+        generation += 1
+        renewalTask?.cancel()
+        renewalTask = nil
+        isLive = false
+        exhausted = false
+        updateRequired = false
+        pairing = nil
+        qrCode = nil
+        pairingIssue = nil
+        copied = nil
     }
 
     private func urlRow(_ title: String, _ url: String?) -> some View {

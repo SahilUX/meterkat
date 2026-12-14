@@ -200,7 +200,7 @@ final class CompanionInstaller: ObservableObject {
     func check(model: CompanionModel) async {
         guard !isPreview else { return }
         phase = .checking
-        await model.refresh(includePairing: false)
+        await model.refresh()
         guard !isCurrent(model) else { return }
         phase = await CompanionCLI.findPython() == nil ? .needsPython : .ready
     }
@@ -212,7 +212,7 @@ final class CompanionInstaller: ObservableObject {
             // The service needs a moment to start listening.
             for _ in 0..<10 {
                 try? await Task.sleep(for: .seconds(1))
-                await model.refresh(includePairing: false)
+                await model.refresh()
                 if isCurrent(model) { break }
             }
             phase = isCurrent(model) ? .ready : .failed("The companion was installed but isn't answering yet. Check the log:\n\(Launchd.log)")
@@ -339,7 +339,7 @@ final class ProviderSetupModel: ObservableObject {
             }
             await load()
             busy.remove(provider.id)
-            await app?.refresh(includePairing: false, force: true)
+            await app?.refresh(force: true)
         }
     }
 
@@ -355,7 +355,7 @@ final class ProviderSetupModel: ObservableObject {
                     try await CompanionCLI.setEnabled(false, provider: provider.id)
                 }
                 detected = try await CompanionCLI.detect()
-                await app?.refresh(includePairing: false, force: true)
+                await app?.refresh(force: true)
             }
             providers = detected
             error = nil

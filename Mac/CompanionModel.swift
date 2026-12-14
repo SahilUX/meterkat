@@ -104,9 +104,6 @@ final class CompanionModel: ObservableObject {
     @Published private(set) var state: LinkState = .connecting
     @Published private(set) var snapshot: UsageSnapshot?
     @Published private(set) var lastUpdated: Date?
-    @Published private(set) var pairing: PairingInfo?
-    @Published private(set) var pairingIssue: String?
-    @Published private(set) var qrCode: NSImage?
     @Published private(set) var isRefreshing = false
     @Published private(set) var startMessage: String?
     /// Samples per window, keyed by `historyKey`; empty when the companion
@@ -135,13 +132,13 @@ final class CompanionModel: ObservableObject {
         poller = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                await self.refresh(includePairing: self.pairing == nil)
+                await self.refresh()
                 try? await Task.sleep(for: .seconds(60))
             }
         }
     }
 
-    var host: String? { pairing?.host ?? snapshot?.host }
+    var host: String? { snapshot?.host }
 
     /// Providers in display order: Claude, OpenAI, OpenCode, OpenRouter,
     /// Copilot, Gemini, Cursor, Z.ai, Kimi, MiniMax, Alibaba, DeepSeek, Token
@@ -190,20 +187,17 @@ final class CompanionModel: ObservableObject {
 
     /// `force` asks the companion for a fresh snapshot (it allows one every
     /// 15 s), e.g. after a provider is turned on.
-    func refresh(includePairing: Bool = true, force: Bool = false) async {
+    func refresh(force: Bool = false) async {
         guard !isRefreshing else { return }
         guard let settings = CompanionSettings.load() else {
             state = .notInstalled
             snapshot = nil
-            pairing = nil
-            qrCode = nil
             return
         }
         isRefreshing = true
         defer { isRefreshing = false }
         await loadUsage(settings, force: force)
         if wantsHistory, state == .online { await loadHistory(settings) }
-        if includePairing, state == .online { await loadPairing(settings) }
     }
 
     func startCompanion() {
@@ -297,25 +291,15 @@ final class CompanionModel: ObservableObject {
         state = .online
     }
 
-    private func loadPairing(_ settings: CompanionSettings) async {
+    /// A section owns its pairing request so background refreshes cannot replace its code.
+    func freshPairing() async -> Result<PairingInfo, PairingCodeFailure> {
+        guard let settings = CompanionSettings.load() else { return .failure(.unavailable) }
         do {
             let (data, code) = try await get("/v1/pairing", settings, timeout: 4)
-            switch code {
-            case 200:
-                let info = try JSONDecoder.usage.decode(PairingInfo.self, from: data)
-                if info.link != pairing?.link { qrCode = QRCode.image(for: info.link) }
-                pairing = info
-                pairingIssue = nil
-            case 404:
-                // v1 companions don't serve /v1/pairing.
-                pairing = nil
-                qrCode = nil
-                pairingIssue = "Update the companion (meterkat install)"
-            default:
-                if pairing == nil { pairingIssue = "Pairing info unavailable (HTTP \(code))" }
-            }
+            guard code == 200 else { return .failure(code == 404 ? .updateRequired : .unavailable) }
+            return .success(try JSONDecoder.usage.decode(PairingInfo.self, from: data))
         } catch {
-            if pairing == nil { pairingIssue = "Pairing info unavailable" }
+            return .failure(.unavailable)
         }
     }
 
