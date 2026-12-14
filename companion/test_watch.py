@@ -244,6 +244,102 @@ def two(generated, claude, openai):
     return {"generatedAt": generated, "providers": provs}
 
 
+class InterruptTests(unittest.TestCase):
+    run_watch = CommandTests.run_watch
+    def run_interrupted(self, exc):
+        calls = []
+
+        def fake_get(port, path, token=None, timeout=3):
+            calls.append(path)
+            if path == "/health":
+                return 200, {"ok": True, "pollSeconds": 120}
+            if len(calls) == 1:
+                return 200, snapshot("t1", [window("five_hour", "session", 40)])
+            raise exc
+
+        args = meterkat.build_parser().parse_args(["watch", "--port", "47301"])
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(meterkat, "local_get", side_effect=fake_get), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = meterkat.cmd_watch(args, {"port": 47300, "token": "t"})
+        return code, out.getvalue(), err.getvalue()
+
+    def test_keyboard_interrupt_exits_130_without_traceback(self):
+        code, out, err = self.run_interrupted(KeyboardInterrupt())
+        self.assertEqual(code, 130)
+        self.assertTrue(out.startswith("OK claude"))
+        self.assertEqual(err, "meterkat watch: stopped\n")
+
+    def test_sigterm_exits_143_without_traceback(self):
+        code, _, err = self.run_interrupted(meterkat.WatchStopped(meterkat.signal.SIGTERM))
+        self.assertEqual(code, 143)
+        self.assertEqual(err, "meterkat watch: stopped\n")
+
+    def test_real_signal_delivered_during_poll(self):
+        def fake_get(port, path, token=None, timeout=3):
+            if path == "/health":
+                return 200, {"ok": True, "pollSeconds": 120}
+            meterkat.os.kill(meterkat.os.getpid(), meterkat.signal.SIGTERM)
+            time.sleep(1)
+            return None, None
+
+        args = meterkat.build_parser().parse_args(["watch", "--port", "47301"])
+        before = meterkat.signal.getsignal(meterkat.signal.SIGTERM)
+        err = io.StringIO()
+        with mock.patch.object(meterkat, "local_get", side_effect=fake_get), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            code = meterkat.cmd_watch(args, {"port": 47300, "token": "t"})
+        self.assertEqual(code, 143)
+        self.assertIs(meterkat.signal.getsignal(meterkat.signal.SIGTERM), before)
+
+    def test_broken_pipe_exits_quietly(self):
+        args = meterkat.build_parser().parse_args(["watch", "--port", "47301"])
+        err = io.StringIO()
+        with mock.patch.object(meterkat, "local_get",
+                               return_value=(200, snapshot("t1", [window("five_hour", "session", 40)]))), \
+                mock.patch.object(meterkat.os, "dup2"), \
+                mock.patch("builtins.print", side_effect=BrokenPipeError), \
+                contextlib.redirect_stderr(err):
+            code = meterkat.cmd_watch(args, {"port": 47300, "token": "t"})
+        self.assertEqual(code, 141)
+        self.assertEqual(err.getvalue(), "")
+
+    def test_transient_failure_prints_one_error_then_keeps_going(self):
+        responses = [
+            (200, snapshot("t1", [window("five_hour", "session", 40)])),
+            (None, None),  # timeout or reset inside local_get
+            (None, None),
+            (200, snapshot("t2", [window("five_hour", "session", 41)])),
+            (200, snapshot("t3", [window("five_hour", "session", 90)])),
+        ]
+        code, lines, _, _ = self.run_watch(responses)
+        self.assertEqual(code, 3)
+        self.assertEqual([l.split(" ")[0] for l in lines], ["OK", "ERROR", "OK", "LIMIT"])
+
+    def test_local_get_turns_timeouts_and_resets_into_none(self):
+        for exc in (socket_timeout(), ConnectionResetError(), http_incomplete()):
+            opener = mock.Mock()
+            opener.open.side_effect = exc
+            with mock.patch.object(meterkat.urllib.request, "build_opener", return_value=opener):
+                self.assertEqual(meterkat.local_get(1, "/v1/usage"), (None, None))
+        resp = mock.MagicMock()
+        resp.__enter__.return_value.read.side_effect = ConnectionResetError()
+        opener = mock.Mock()
+        opener.open.return_value = resp
+        with mock.patch.object(meterkat.urllib.request, "build_opener", return_value=opener):
+            self.assertEqual(meterkat.local_get(1, "/v1/usage"), (None, None))
+
+
+def socket_timeout():
+    import socket
+    return socket.timeout("timed out")
+
+
+def http_incomplete():
+    import http.client
+    return http.client.IncompleteRead(b"x")
+
+
 class MultiProviderTests(unittest.TestCase):
     run_watch = CommandTests.run_watch
 
