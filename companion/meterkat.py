@@ -53,7 +53,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.23"
+VERSION = "2.5.24"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -5003,8 +5003,58 @@ def watch_providers(args):
     return out
 
 
+class WatchStopped(BaseException):
+    """Raised by cmd_watch's signal handlers; BaseException so no `except Exception` swallows it."""
+
+    def __init__(self, signum):
+        BaseException.__init__(self, signum)
+        self.signum = signum
+
+
+WATCH_STOP_SIGNALS = ("SIGINT", "SIGTERM", "SIGHUP")
+
+
 def cmd_watch(args, cfg):
-    """Print when a provider's usage crosses a threshold, riding on the service's own polling."""
+    """Run the watch; on SIGINT/SIGTERM/SIGHUP exit 128+signal with one stderr line, never a traceback.
+
+    A reader that went away (BrokenPipeError on stdout) exits 141 quietly. Exit codes 0 to 4 are unchanged.
+    """
+    def on_signal(signum, frame):
+        raise WatchStopped(signum)
+
+    previous = {}
+    for name in WATCH_STOP_SIGNALS:
+        signum = getattr(signal, name, None)
+        if signum is None:
+            continue
+        try:
+            previous[signum] = signal.signal(signum, on_signal)
+        except (ValueError, OSError):  # not the main thread
+            pass
+    try:
+        return _watch_loop(args, cfg)
+    except (WatchStopped, KeyboardInterrupt) as e:
+        signum = e.signum if isinstance(e, WatchStopped) else signal.SIGINT
+        try:
+            print("meterkat watch: stopped", file=sys.stderr, flush=True)
+        except Exception:
+            pass
+        return 128 + int(signum)
+    except BrokenPipeError:
+        try:  # keep the interpreter's exit flush from failing on the dead pipe
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        except Exception:
+            pass
+        return 128 + int(signal.SIGPIPE) if hasattr(signal, "SIGPIPE") else 141
+    finally:
+        for signum, handler in previous.items():
+            try:
+                signal.signal(signum, handler if handler is not None else signal.SIG_DFL)
+            except (ValueError, OSError):
+                pass
+
+
+def _watch_loop(args, cfg):
     try:
         thresholds = parse_thresholds(args.at)
     except ValueError as e:
