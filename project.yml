@@ -297,6 +297,7 @@ targets:
       - path: Shared/UsageGraphText.swift
       - path: Shared/DesignMigration.swift
       - path: Shared/UpdateFlow.swift
+      - path: Shared/SideBarColumnLayout.swift
       # The widget layouts, the Watch screens and the complications, so a
       # test can draw them for the visual proofs.
       - path: Shared/WidgetLayouts.swift
