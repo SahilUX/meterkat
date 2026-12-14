@@ -65,11 +65,14 @@ struct DashboardView: View {
     @State private var addingMachine = false
     @State private var renamingMachine: MachinesModel.Machine?
     @State private var usageSelection: WindowSelection?
+    @Binding private var usageDetailPresented: Bool
     @AppStorage(Prefs.barMode) private var barMode = BarMode.used
 
-    init(snapshotDate: Date? = nil, machinesRoute: MachinesRoute = .list) {
+    init(snapshotDate: Date? = nil, machinesRoute: MachinesRoute = .list,
+         usageDetailPresented: Binding<Bool> = .constant(false)) {
         self.snapshotDate = snapshotDate
         _machinesRoute = State(initialValue: machinesRoute)
+        _usageDetailPresented = usageDetailPresented
     }
 
     var body: some View {
@@ -96,13 +99,13 @@ struct DashboardView: View {
             if let selection = usageSelection {
                 GeometryReader { geometry in
                     ZStack {
-                        Button { usageSelection = nil } label: {
+                        Button { showUsageDetail(nil) } label: {
                             Color.black.opacity(0.5).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Close detail")
 
-                        WindowDetailView(selection: selection, mode: barMode) { usageSelection = nil }
+                        WindowDetailView(selection: selection, mode: barMode) { showUsageDetail(nil) }
                             .frame(width: min(560, max(0, geometry.size.width - 40)),
                                    height: min(680, max(0, geometry.size.height - 40)))
                             .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -111,6 +114,7 @@ struct DashboardView: View {
                             .macBrandChrome()
                     }
                 }
+                .transition(.opacity)
             }
         }
         .frame(minWidth: 820, minHeight: 520)
@@ -121,11 +125,20 @@ struct DashboardView: View {
         .onAppear { if snapshotDate == nil { Task { await model.refresh() } } }
         // Coming back to Machines starts at its list, as a fresh page would.
         .onChange(of: section) { machinesRoute = .list }
+        .onChange(of: section) { showUsageDetail(nil) }
+        .onDisappear { showUsageDetail(nil) }
         .sheet(isPresented: $addingMachine) {
             AddMachineSheet().brandContext(.macWindow).macBrandChrome()
         }
         .sheet(item: $renamingMachine) { machine in
             RenameMachineSheet(machine: machine).brandContext(.macWindow).macBrandChrome()
+        }
+    }
+
+    private func showUsageDetail(_ selection: WindowSelection?) {
+        usageDetailPresented = selection != nil
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+            usageSelection = selection
         }
     }
 
@@ -201,7 +214,9 @@ struct DashboardView: View {
     private var detail: some View {
         switch section {
         case .usage:
-            UsagePage(snapshotDate: snapshotDate, selection: $usageSelection)
+            UsagePage(snapshotDate: snapshotDate, selection: Binding(
+                get: { usageSelection }, set: { showUsageDetail($0) }
+            ))
         case .machines:
             MachinesSettings(route: $machinesRoute)
         case .settings:

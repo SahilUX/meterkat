@@ -82,6 +82,7 @@ struct MeterkatMacApp: App {
     @AppStorage(Prefs.theme) private var theme = AppTheme.system
     @AppStorage(Prefs.mainSection) private var section = MainSection.usage
     @AppStorage(Prefs.sidebarShown) private var sidebarShown = true
+    @State private var usageDetailPresented = false
 
     init() {
         let model = CompanionModel()
@@ -94,7 +95,8 @@ struct MeterkatMacApp: App {
         // again while it's running (Spotlight, Raycast, Finder, `open -a`).
         let _ = AppDelegate.registerMainWindowOpener { [openWindow] in openWindow(id: MainWindow.id) }
         Window("Meterkat", id: MainWindow.id) {
-            DashboardView().environmentObject(model).environmentObject(machines).environmentObject(updates)
+            DashboardView(usageDetailPresented: $usageDetailPresented)
+                .environmentObject(model).environmentObject(machines).environmentObject(updates)
         }
         .defaultSize(width: 1100, height: 760)
         // The brand draws the whole window: the traffic lights float over the
@@ -146,6 +148,7 @@ struct MeterkatMacApp: App {
                 Divider()
                 Button(sidebarShown ? "Hide Sidebar" : "Show Sidebar") { sidebarShown.toggle() }
                     .keyboardShortcut("s", modifiers: [.control, .command])
+                    .disabled(usageDetailPresented)
                 Divider()
             }
         }
