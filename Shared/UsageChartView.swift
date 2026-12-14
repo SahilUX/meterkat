@@ -43,6 +43,8 @@ struct UsageChartView: View {
 
     @State private var selectedElapsed: Double?
     @State private var haptics = ChartHaptics()
+    @State private var scrubbing = false
+    @State private var feedback = ChartFeedback()
     @Environment(\.brandContext) private var context
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -195,6 +197,21 @@ struct UsageChartView: View {
         return [from, Point(elapsed: length, value: plotted(used: projection.projectedAtReset))]
     }
 
+    /// Ticks only while a horizontal scrub drag is active: not on hover, a tap, or a vertical page scroll.
+    private func tickIfScrubbing(_ plot: Plot) {
+        guard scrubbing else { return }
+        let notable = [plot.nowX] + (plot.evenPace.isEmpty ? [] : [plot.length])
+            + plot.projected.dropFirst().dropLast().map(\.elapsed)
+        let step = selectedElapsed.flatMap {
+            ChartHaptics.step(at: $0, range: 0...plot.length,
+                              samples: plot.actual.map(\.elapsed), notable: notable)
+        }
+        if let tick = haptics.update(step: step, notable: step.map { notable.contains($0) } ?? false,
+                                     time: ProcessInfo.processInfo.systemUptime) {
+            feedback.perform(tick)
+        }
+    }
+
     // MARK: Chart
 
     private func chart(_ plot: Plot) -> some View {
@@ -282,17 +299,14 @@ struct UsageChartView: View {
             }
         }
         .chartLegend(.hidden)
-        .modifier(InspectionModifier(isOn: inspectable, selection: $selectedElapsed))
-        .onChange(of: selectedElapsed) { _, elapsed in
-            let notable = [plot.nowX] + (plot.evenPace.isEmpty ? [] : [plot.length])
-                + plot.projected.dropFirst().dropLast().map(\.elapsed)
-            let step = elapsed.flatMap {
-                ChartHaptics.step(at: $0, range: 0...plot.length,
-                                  samples: plot.actual.map(\.elapsed), notable: notable)
-            }
-            if let tick = haptics.update(step: step, notable: step.map { notable.contains($0) } ?? false,
-                                         time: ProcessInfo.processInfo.systemUptime) {
-                ChartFeedback.perform(tick)
+        .modifier(InspectionModifier(isOn: inspectable, selection: $selectedElapsed, scrubbing: $scrubbing))
+        .onChange(of: selectedElapsed) { _, _ in tickIfScrubbing(plot) }
+        .onChange(of: scrubbing) { _, active in
+            if active {
+                feedback.prepare()
+                tickIfScrubbing(plot)
+            } else {
+                _ = haptics.update(step: nil, time: ProcessInfo.processInfo.systemUptime)
             }
         }
         .overlay(alignment: .topLeading) {
@@ -508,36 +522,43 @@ private struct UsageChartDescriptor: AXChartDescriptorRepresentable {
 }
 
 /// Adds hover and drag reading only when wanted, so a graph that opens its
-/// detail on click has no gesture competing for the click.
+/// detail on click has no gesture competing for the click. Selection is
+/// `chartXSelection` alone, as before haptics. A side gesture only reports
+/// whether a horizontal drag is under way, for the haptic ticks; it never
+/// selects or clears the selection.
 private struct InspectionModifier: ViewModifier {
     let isOn: Bool
     @Binding var selection: Double?
-    @GestureState private var horizontal: Bool?
+    @Binding var scrubbing: Bool
+    @State private var horizontal: Bool?
+    @GestureState private var dragging = false
 
     func body(content: Content) -> some View {
         if isOn {
             content.chartXSelection(value: $selection)
-                .chartGesture { proxy in
+                .simultaneousGesture(
                     DragGesture(minimumDistance: 10)
-                        .updating($horizontal) { value, direction, _ in
-                            if direction == nil {
-                                direction = abs(value.translation.width) > abs(value.translation.height)
-                            }
-                        }
+                        .updating($dragging) { _, state, _ in state = true }
                         .onChanged { value in
-                            guard horizontal == true else { return }
-                            proxy.selectXValue(at: value.location.x)
+                            if horizontal == nil {
+                                horizontal = abs(value.translation.width) > abs(value.translation.height)
+                            }
+                            scrubbing = horizontal == true
                         }
-                        .onEnded { _ in
-                            selection = nil
-                        }
-                }
-                .onChange(of: horizontal) { _, direction in
-                    if direction == nil { selection = nil }
+                        .onEnded { _ in end() }
+                )
+                // A cancelled drag (for example a page scroll taking over) never calls onEnded.
+                .onChange(of: dragging) { _, active in
+                    if !active { end() }
                 }
         } else {
             content
         }
+    }
+
+    private func end() {
+        horizontal = nil
+        scrubbing = false
     }
 }
 
@@ -578,12 +599,25 @@ struct UsageGraphLegend: View {
 }
 
 /// System performers safely do nothing on hardware without haptic support.
-private enum ChartFeedback {
-    static func perform(_ tick: ChartHaptics.Tick) {
+/// iOS generators are kept so `prepare()` can warm the Taptic Engine at drag start.
+private final class ChartFeedback {
+    #if os(iOS)
+    private let selection = UISelectionFeedbackGenerator()
+    private let impact = UIImpactFeedbackGenerator(style: .medium)
+    #endif
+
+    func prepare() {
+        #if os(iOS)
+        selection.prepare()
+        impact.prepare()
+        #endif
+    }
+
+    func perform(_ tick: ChartHaptics.Tick) {
         #if os(iOS)
         switch tick {
-        case .selection: UISelectionFeedbackGenerator().selectionChanged()
-        case .notable: UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        case .selection: selection.selectionChanged()
+        case .notable: impact.impactOccurred()
         }
         #elseif os(macOS)
         NSHapticFeedbackManager.defaultPerformer.perform(
