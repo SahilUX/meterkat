@@ -679,13 +679,17 @@ private struct PairingWindowObserver: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: nil)
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
             guard let window else { return }
             NotificationCenter.default.addObserver(self, selector: #selector(windowClosing),
                                                    name: NSWindow.willCloseNotification, object: window)
+            NotificationCenter.default.addObserver(self, selector: #selector(windowBecameKey),
+                                                   name: NSWindow.didBecomeKeyNotification, object: window)
             onAttach()
         }
 
         @objc private func windowClosing() { onClose() }
+        @objc private func windowBecameKey() { onAttach() }
         deinit { NotificationCenter.default.removeObserver(self) }
     }
 }
@@ -701,6 +705,9 @@ struct PairingSection: View {
     @State private var renewalTask: Task<Void, Never>?
     @State private var generation = 0
     @State private var exhausted = false
+    @State private var updateRequired = false
+    @State private var sectionVisible = false
+    @State private var windowOpen = false
     /// Off where the surrounding view already names it.
     var showsTitle = true
 
@@ -713,10 +720,11 @@ struct PairingSection: View {
             }
             if let pairing {
                 HStack(alignment: .top, spacing: 16) {
-                    if let qr = qrCode {
+                    if qrCode != nil || (exhausted && !updateRequired) {
                         ZStack {
                             // A white quiet zone in both modes, so cameras can read it.
-                            Image(nsImage: qr)
+                            if let qr = qrCode {
+                                Image(nsImage: qr)
                                 .interpolation(.none)
                                 .resizable()
                                 .frame(width: 148, height: 148)
@@ -725,7 +733,8 @@ struct PairingSection: View {
                                 .blur(radius: isLive ? 0 : 8)
                                 .accessibilityLabel("Pairing code")
                                 .accessibilityHidden(!isLive)
-                            if exhausted {
+                            }
+                            if exhausted && !updateRequired {
                                 Button("Code expired. Generate new code") { restart() }
                                     .buttonStyle(.borderedProminent)
                                     .tint(Brand.amber)
@@ -746,7 +755,7 @@ struct PairingSection: View {
                         .buttonStyle(PlainActionStyle())
                         .disabled(!isLive)
                         Button { restart() } label: {
-                            Label("New code", systemImage: "arrow.clockwise")
+                            Label(updateRequired ? "Try again" : "New code", systemImage: "arrow.clockwise")
                         }
                         .buttonStyle(PlainActionStyle())
                     }
@@ -765,13 +774,32 @@ struct PairingSection: View {
                     .brandFont(.body)
                     .foregroundStyle(Brand.inkSecondary)
                 if exhausted {
-                    Button("Generate new code") { restart() }
+                    Button(updateRequired ? "Try again" : "Generate new code") { restart() }
                 }
             }
         }
-        .background(PairingWindowObserver(onAttach: start, onClose: stop))
-        .onAppear(perform: start)
-        .onDisappear(perform: stop)
+        .background(PairingWindowObserver(onAttach: windowAttached, onClose: windowClosed))
+        .onAppear {
+            sectionVisible = true
+            start()
+        }
+        .onDisappear {
+            sectionVisible = false
+            stop()
+        }
+        .onChange(of: model.state) { _, state in
+            if state == .online { start() } else { stop() }
+        }
+    }
+
+    @MainActor private func windowAttached() {
+        windowOpen = true
+        start()
+    }
+
+    @MainActor private func windowClosed() {
+        windowOpen = false
+        stop()
     }
 
     @MainActor private func restart() {
@@ -780,11 +808,12 @@ struct PairingSection: View {
     }
 
     @MainActor private func start() {
-        guard renewalTask == nil else { return }
+        guard sectionVisible, windowOpen, model.state == .online, renewalTask == nil else { return }
         generation += 1
         let current = generation
         let clock = ContinuousClock()
         exhausted = false
+        updateRequired = false
         pairingIssue = nil
         renewalTask = Task { @MainActor in
             let lifecycle = PairingCodeLifecycle<PairingInfo>(
@@ -806,6 +835,7 @@ struct PairingSection: View {
                     case .failed(let error, let stopped):
                         isLive = false
                         pairingIssue = error.message
+                        updateRequired = error == .updateRequired
                         exhausted = stopped
                     }
                 }
@@ -820,6 +850,7 @@ struct PairingSection: View {
         renewalTask = nil
         isLive = false
         exhausted = false
+        updateRequired = false
         pairing = nil
         qrCode = nil
         pairingIssue = nil

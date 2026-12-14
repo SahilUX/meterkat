@@ -29,11 +29,12 @@ struct PairingCodeLifecycle<Code> {
         var expired = 0
         var failures = 0
         while !Task.isCancelled {
+            let requestedAt = now()
             let result = await fetch()
             guard !Task.isCancelled else { return }
             switch result {
             case .success(let code):
-                let deadline = now().advanced(by: .seconds(300))
+                let deadline = requestedAt.advanced(by: .seconds(300))
                 failures = 0
                 publish(.received(code))
                 do { try await sleep(deadline) } catch { return }

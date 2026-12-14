@@ -25,6 +25,20 @@ final class PairingCodeLifecycleTests: XCTestCase {
         XCTAssertEqual(deadlines, Array(repeating: instant.advanced(by: .seconds(300)), count: 3))
     }
 
+    func testDeadlineStartsBeforeFetch() async {
+        let start = ContinuousClock().now
+        var current = start
+        var deadline: ContinuousClock.Instant?
+        let lifecycle = PairingCodeLifecycle<Int>(
+            fetch: { current = start.advanced(by: .seconds(12)); return .success(1) },
+            now: { current },
+            sleep: { deadline = $0; throw CancellationError() },
+            publish: { _ in }
+        )
+        await lifecycle.run()
+        XCTAssertEqual(deadline, start.advanced(by: .seconds(300)))
+    }
+
     func testManualRestartStartsFreshCount() async {
         let instant = ContinuousClock().now
         var fetches = 0
