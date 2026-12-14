@@ -596,3 +596,174 @@ class SnapshotShapeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+NOW = 1_800_000_000
+
+
+def rate_history(provider="claude", wid="five_hour", points=()):
+    return {"series": [{"provider": provider, "window": wid, "points": [list(p) for p in points]}]}
+
+
+def ramp(start, end, minutes=9, n=6):
+    """n points over the last 9 minutes (inside a 10-minute span), rising from start to end, the last one at the real now."""
+    now = time.time()
+    return [[now - minutes * 60 + i * minutes * 60 / (n - 1), start + (end - start) * i / (n - 1)]
+            for i in range(n)]
+
+
+class RateSpecTests(unittest.TestCase):
+    def test_default_is_no_rate(self):
+        self.assertEqual(meterkat.parse_rates(None), {})
+
+    def test_bare_applies_to_every_kind(self):
+        r = meterkat.parse_rates(["10/10m"])
+        for kind in meterkat.WINDOW_KINDS:
+            self.assertEqual(r[kind], (10.0, 10.0))
+
+    def test_per_kind_hours_and_off(self):
+        r = meterkat.parse_rates(["10/10m", "session=15/1h", "model=off"])
+        self.assertEqual(r["session"], (15.0, 60.0))
+        self.assertEqual(r["weekly"], (10.0, 10.0))
+        self.assertIsNone(r["model"])
+
+    def test_rejects_bad_specs(self):
+        for spec in ("10", "0/10m", "10/0m", "-5/10m", "x/10m", "10/10d", "five_hour=10/10m", "session=abc"):
+            with self.assertRaises(ValueError, msg=spec):
+                meterkat.parse_rates([spec])
+
+
+class RiseTests(unittest.TestCase):
+    def test_rise_is_latest_minus_lowest_in_span(self):
+        pts = [[NOW - 900, 5], [NOW - 500, 20], [NOW - 300, 22], [NOW, 31]]
+        self.assertEqual(meterkat.watch_rise(pts, 10, NOW), 11)  # the 5 is outside the 10-minute span
+
+    def test_reset_in_span_ignores_older_points(self):
+        pts = [[NOW - 500, 90], [NOW - 300, 95], [NOW - 200, 2], [NOW, 6]]
+        self.assertEqual(meterkat.watch_rise(pts, 10, NOW), 4)
+
+    def test_too_few_points_is_no_verdict(self):
+        self.assertIsNone(meterkat.watch_rise([[NOW, 40]], 10, NOW))
+        self.assertIsNone(meterkat.watch_rise([[NOW - 900, 5], [NOW, 40]], 10, NOW))
+        self.assertIsNone(meterkat.watch_rise([[NOW - 300, 90], [NOW, 2]], 10, NOW))  # reset leaves one point
+        self.assertIsNone(meterkat.watch_rise([], 10, NOW))
+
+
+class RateCommandTests(unittest.TestCase):
+    def run_watch(self, snaps, histories, *flags):
+        """snaps and histories are lists consumed per poll; a history of None fails the fetch."""
+        args = meterkat.build_parser().parse_args(["watch", "--port", "47301", *flags])
+        calls = []
+
+        def fake_get(port, path, token=None, timeout=3):
+            calls.append(path)
+            if path == "/health":
+                return 200, {"ok": True, "pollSeconds": 120}
+            if path == "/v1/history":
+                h = histories.pop(0)
+                return (None, None) if h is None else (200, h)
+            return snaps.pop(0)
+
+        out = io.StringIO()
+        with mock.patch.object(meterkat, "local_get", side_effect=fake_get), \
+                mock.patch.object(meterkat.time, "sleep"), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = meterkat.cmd_watch(args, {"port": 47300, "token": "t"})
+        return code, out.getvalue().splitlines(), calls
+
+    def snap(self, generated="t1", pct=40):
+        return (200, snapshot(generated, [window("five_hour", "session", pct, label="5-hour")]))
+
+    def test_bad_rate_exits_2(self):
+        for spec in ("10", "0/10m", "bogus=10/10m"):
+            self.assertEqual(self.run_watch([], [], "--rate", spec)[0], 2)
+
+    def test_no_history_fetch_without_rate(self):
+        code, _, calls = self.run_watch([self.snap()], [], "--once")
+        self.assertEqual(code, 0)
+        self.assertNotIn("/v1/history", calls)
+
+    def test_once_rate_exits_5_and_prints_line(self):
+        h = rate_history(points=ramp(30, 45))
+        code, lines, calls = self.run_watch([self.snap(pct=45)], [h], "--once", "--rate", "10/10m")
+        self.assertEqual(code, 5)
+        self.assertEqual(calls.count("/v1/history"), 1)
+        self.assertTrue(lines[0].startswith("OK claude"))
+        self.assertEqual(lines[1], "RATE claude session (5-hour) +15 points in 10 min >= 10/10m, at 45%% (resets %s)"
+                         % meterkat.local_time(FUTURE))
+
+    def test_once_under_rate_exits_0(self):
+        h = rate_history(points=ramp(40, 44))
+        self.assertEqual(self.run_watch([self.snap()], [h], "--once", "--rate", "10/10m")[0], 0)
+
+    def test_once_per_kind_off_and_other_kind(self):
+        h = rate_history(points=ramp(30, 45))
+        self.assertEqual(self.run_watch([self.snap()], [h], "--once", "--rate", "session=off")[0], 0)
+        h = rate_history(points=ramp(30, 45))
+        self.assertEqual(self.run_watch([self.snap()], [h], "--once", "--rate", "weekly=10/10m")[0], 0)
+
+    def test_once_precedence(self):
+        over = lambda: rate_history(points=ramp(30, 45))
+        # 3 beats 5
+        code, _, _ = self.run_watch([self.snap(pct=90)], [over()], "--once", "--rate", "10/10m")
+        self.assertEqual(code, 3)
+        # 5 beats 4: claude is over the rate, openai has no usable reading
+        both = two("t1", 45, (40, "error"))
+        h = {"series": rate_history(points=ramp(30, 45))["series"]}
+        code, _, _ = self.run_watch([(200, both)], [h], "--once", "--rate", "10/10m",
+                                    "--provider", "claude", "--provider", "openai")
+        self.assertEqual(code, 5)
+        # 4 beats 0
+        code, _, _ = self.run_watch([(200, two("t1", 45, (40, "error")))], [rate_history(points=ramp(40, 41))],
+                                    "--once", "--rate", "10/10m", "--provider", "claude", "--provider", "openai")
+        self.assertEqual(code, 4)
+
+    def test_history_failure_is_unknown_under_once_and_warns(self):
+        # a rate guard that couldn't run is unknown (4), not safe (0); a level limit still wins
+        code, lines, _ = self.run_watch([self.snap()], [None], "--once", "--rate", "10/10m")
+        self.assertEqual(code, 4)
+        self.assertEqual([l.split()[0] for l in lines], ["OK", "WARN"])
+        self.assertIn("rate unavailable", lines[1])
+        code, lines, _ = self.run_watch([self.snap(pct=90)], [None], "--once", "--rate", "10/10m")
+        self.assertEqual(code, 3)
+        code, _, _ = self.run_watch([(200, snapshot("t1", [], status="error"))], [None], "--once", "--rate", "10/10m")
+        self.assertEqual(code, 4)
+
+    def test_too_few_points_is_not_a_trip_or_a_warning(self):
+        h = rate_history(points=[[time.time(), 50]])
+        code, lines, _ = self.run_watch([self.snap()], [h], "--once", "--rate", "10/10m")
+        self.assertEqual((code, len(lines)), (0, 1))
+
+    def test_continuous_prints_once_per_episode_and_never_stops(self):
+        hot = lambda: rate_history(points=ramp(30, 45))
+        cool = lambda: rate_history(points=ramp(45, 46))
+        snaps = [self.snap("t1", 45), self.snap("t2", 45), self.snap("t3", 46), self.snap("t4", 60),
+                 self.snap("t5", 90)]
+        hist = [hot(), hot(), cool(), hot(), hot()]
+        code, lines, _ = self.run_watch(snaps, hist, "--rate", "10/10m", "--at", "session=85")
+        self.assertEqual(code, 3)  # only the level limit ends the watch
+        rate = [i for i, l in enumerate(lines) if l.startswith("RATE")]
+        self.assertEqual(len(rate), 2)
+        self.assertTrue(lines[-1].startswith("LIMIT"))
+
+    def test_no_verdict_ends_the_episode(self):
+        # after a reset the window has one point (no verdict); the next trip must print again
+        hot = lambda: rate_history(points=ramp(30, 45))
+        reset = rate_history(points=[[time.time(), 1]])
+        snaps = [self.snap("t1", 45), self.snap("t2", 1), self.snap("t3", 20), self.snap("t4", 90)]
+        code, lines, _ = self.run_watch(snaps, [hot(), reset, hot(), hot()], "--rate", "10/10m",
+                                        "--at", "session=85")
+        self.assertEqual(code, 3)
+        self.assertEqual(len([l for l in lines if l.startswith("RATE")]), 2)
+
+    def test_json_event(self):
+        h = rate_history(points=ramp(30, 45))
+        code, lines, _ = self.run_watch([self.snap(pct=45)], [h], "--once", "--rate", "10/10m", "--json")
+        ev = json.loads(lines[1])
+        self.assertEqual(ev["event"], "RATE")
+        self.assertEqual((ev["provider"], ev["kind"], ev["windowId"], ev["label"]),
+                         ("claude", "session", "five_hour", "5-hour"))
+        self.assertEqual((ev["rise"], ev["minutes"], ev["thresholdPoints"], ev["thresholdMinutes"]),
+                         (15, 10, 10, 10))
+        self.assertEqual((ev["percent"], ev["resetsAt"]), (45, FUTURE))
+        self.assertNotIn("message", ev)

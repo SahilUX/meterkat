@@ -53,7 +53,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.24"
+VERSION = "2.5.25"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -4821,8 +4821,39 @@ def cmd_usage(args, cfg):
     if args.provider:
         snapshot = dict(snapshot, providers=[p for p in snapshot.get("providers", [])
                                              if p["id"] == args.provider])
+    snapshot = usage_with_predictions(snapshot, port, cfg["token"], args.provider)
     print(json.dumps(snapshot, indent=2))
     return 0
+
+
+def usage_with_predictions(snapshot, port, token, provider=None):
+    """CLI output only: add `prediction` (ratePerHour, runsOutAt, projectedAtReset, copied from
+    /v1/history) to each window that has one. Any history failure returns the snapshot unchanged."""
+    path = "/v1/history"
+    if provider:
+        path += "?" + urllib.parse.urlencode([("provider", provider)])
+    try:
+        code, history = local_get(port, path, token, timeout=HTTP_TIMEOUT + 5)
+    except Exception:
+        return snapshot
+    if code != 200 or not isinstance(history, dict) or not isinstance(history.get("series"), list):
+        return snapshot
+    found = {}
+    for s in history["series"]:
+        if isinstance(s, dict) and isinstance(s.get("prediction"), dict):
+            found[(s.get("provider"), s.get("window"))] = s["prediction"]
+    if not found:
+        return snapshot
+    providers = []
+    for p in snapshot.get("providers") or []:
+        windows = []
+        for w in p.get("windows") or []:
+            pred = found.get((p.get("id"), w.get("id"))) if isinstance(w, dict) else None
+            if pred is not None:
+                w = dict(w, prediction={k: pred.get(k) for k in ("ratePerHour", "runsOutAt", "projectedAtReset")})
+            windows.append(w)
+        providers.append(dict(p, windows=windows) if "windows" in p else p)
+    return dict(snapshot, providers=providers)
 
 
 def cmd_history(args, cfg):
@@ -4856,6 +4887,7 @@ WATCH_DEFAULTS = {"session": 85.0}  # every other kind: WATCH_DEFAULT_OTHER
 WATCH_DEFAULT_OTHER = 95.0
 WATCH_LIMIT_EXIT = 3
 WATCH_NO_READING_EXIT = 4
+WATCH_RATE_EXIT = 5
 WATCH_WAIT_SECONDS = 300
 WATCH_MAX_READING_AGE = 15 * 60  # older provider data is no usable reading
 WATCH_FALLBACK_SLEEP = 30  # an old companion without long-poll answers at once
@@ -4889,6 +4921,95 @@ def parse_thresholds(specs):
 
 def threshold_for(thresholds, kind):
     return thresholds.get(kind, thresholds.get("*"))
+
+
+def parse_rates(specs):
+    """`--rate 10/10m` sets every kind; `--rate session=10/10m --rate model=off` sets one.
+    Minutes as `10m` or `1h` (a bare number is minutes). Returns {kind or "*": (points, minutes) or
+    None (off)}; empty when no spec is given, so no rate check runs."""
+    out = {}
+    for spec in specs or []:
+        kind, sep, value = spec.rpartition("=")
+        kind = kind.strip().lower() if sep else "*"
+        if kind != "*" and kind not in WINDOW_KINDS:
+            raise ValueError("unknown window kind %r (use one of: %s)" % (kind, ", ".join(WINDOW_KINDS)))
+        value = value.strip().lower()
+        if value in ("off", "none"):
+            rate = None
+        else:
+            m = re.match(r"^([0-9]+(?:\.[0-9]+)?)\s*/\s*([0-9]+(?:\.[0-9]+)?)\s*(m|min|h)?$", value)
+            if not m:
+                raise ValueError("bad rate %r: give POINTS/MINUTES such as 10/10m or 15/1h, or off" % spec)
+            points, minutes = float(m.group(1)), float(m.group(2))
+            if m.group(3) == "h":
+                minutes *= 60
+            if points <= 0:
+                raise ValueError("bad rate %r: points must be above 0" % spec)
+            if minutes <= 0:
+                raise ValueError("bad rate %r: minutes must be above 0" % spec)
+            rate = (points, minutes)
+        if kind == "*":
+            out = {k: rate for k in WINDOW_KINDS}
+            out["*"] = rate
+        else:
+            out[kind] = rate
+    return out
+
+
+def watch_rise(points, minutes, now):
+    """Percent points gained in the last `minutes` of one window's history: the latest percent minus
+    the lowest within the span, counting only points after the most recent reset (a drop in percent).
+    None when fewer than two points qualify."""
+    pts = []
+    for p in points or []:
+        try:
+            pts.append((float(p[0]), float(p[1])))
+        except (TypeError, ValueError, IndexError):
+            continue
+    pts.sort()
+    start = 0
+    for i in range(1, len(pts)):
+        if pts[i][1] < pts[i - 1][1]:
+            start = i
+    span = [p for p in pts[start:] if now - minutes * 60 <= p[0] <= now + 60]
+    if len(span) < 2:
+        return None
+    return span[-1][1] - min(y for _, y in span)
+
+
+def watch_rate_check(snapshot, history, provider_id, rates, now=None):
+    """One poll -> (verdicts, trips). verdicts: {window id: bool} for windows that have a rate verdict
+    (a threshold, a live window and two or more points); trips: RATE events for the windows over."""
+    now = now if now is not None else time.time()
+    p = next((x for x in snapshot.get("providers") or [] if x.get("id") == provider_id), None)
+    if p is None or p.get("status") != "ok":
+        return {}, []
+    series = {s.get("window"): s for s in history.get("series") or []
+              if isinstance(s, dict) and s.get("provider") == provider_id}
+    base = {"provider": provider_id, "generatedAt": snapshot.get("generatedAt")}
+    verdicts, trips = {}, []
+    for w in p.get("windows") or []:
+        kind, wid = w.get("kind"), w.get("id")
+        rate = rates.get(kind, rates.get("*"))
+        reset_epoch = epoch_seconds(w.get("resetsAt"))
+        if rate is None or (reset_epoch is not None and reset_epoch <= now) or wid not in series:
+            continue
+        points, minutes = rate
+        rise = watch_rise(series[wid].get("points"), minutes, now)
+        if rise is None:
+            continue
+        over = rise >= points
+        verdicts[wid] = over
+        if over:
+            label, pct, resets = w.get("label") or wid, to_float(w.get("percent")) or 0.0, w.get("resetsAt")
+            rise = round(rise, 1)
+            trips.append(dict(base, event="RATE", kind=kind, windowId=wid, label=label, rise=rise,
+                              minutes=minutes, thresholdPoints=points, thresholdMinutes=minutes,
+                              percent=pct, resetsAt=resets,
+                              message="RATE %s %s (%s) +%g points in %g min >= %g/%gm, at %.0f%% (resets %s)"
+                                      % (provider_id, kind, label, rise, minutes, points, minutes, pct,
+                                         local_time(resets))))
+    return verdicts, trips
 
 
 def local_time(iso):
@@ -5017,7 +5138,7 @@ WATCH_STOP_SIGNALS = ("SIGINT", "SIGTERM", "SIGHUP")
 def cmd_watch(args, cfg):
     """Run the watch; on SIGINT/SIGTERM/SIGHUP exit 128+signal with one stderr line, never a traceback.
 
-    A reader that went away (BrokenPipeError on stdout) exits 141 quietly. Exit codes 0 to 4 are unchanged.
+    A reader that went away (BrokenPipeError on stdout) exits 141 quietly. Exit codes 0 to 4 are unchanged; 5 is new (`--once` over a `--rate` threshold).
     """
     def on_signal(signum, frame):
         raise WatchStopped(signum)
@@ -5060,6 +5181,14 @@ def _watch_loop(args, cfg):
     except ValueError as e:
         print("meterkat watch: %s" % e, file=sys.stderr)
         return 2
+    try:
+        rates = parse_rates(args.rate)
+    except ValueError as e:
+        print("meterkat watch: %s" % e, file=sys.stderr)
+        return 2
+    rate_on = any(v is not None for v in rates.values())
+    rate_over = set()     # (provider, window id) currently over a rate threshold: RATE printed once per episode
+    rate_failed = False
     providers = watch_providers(args)
     label = ",".join(providers)
     port = args.port or cfg["port"]
@@ -5117,9 +5246,37 @@ def _watch_loop(args, cfg):
                 tripped.add(pid)
             elif no_reading:
                 any_no_reading = True
+        any_rate = False
+        if rate_on:
+            history = None
+            code, body = local_get(port, "/v1/history", cfg["token"], timeout=HTTP_TIMEOUT + 5)
+            if code == 200 and isinstance(body, dict):
+                history, rate_failed = body, False
+            elif not rate_failed or args.once:
+                rate_failed = True
+                if args.once:  # a rate guard that couldn't run is unknown, not safe
+                    any_no_reading = True
+                emit([{"event": "WARN", "provider": label,
+                       "message": "WARN rate unavailable: could not read /v1/history on 127.0.0.1:%d" % port}])
+            if history is not None:
+                for pid in providers:
+                    if pid in tripped:
+                        continue
+                    verdicts, trips = watch_rate_check(snapshot, history, pid, rates)
+                    fresh = []
+                    for ev in trips:
+                        if (pid, ev["windowId"]) not in rate_over:
+                            fresh.append(ev)
+                    # a window with no verdict this poll (reset, too few points) ends its episode
+                    rate_over = {k for k in rate_over if k[0] != pid} | {
+                        (pid, wid) for wid, over in verdicts.items() if over}
+                    any_rate = any_rate or any(verdicts.values())
+                    emit(fresh)
         if args.once:
             if any_limit:
                 return WATCH_LIMIT_EXIT
+            if any_rate:
+                return WATCH_RATE_EXIT
             return WATCH_NO_READING_EXIT if any_no_reading else 0
         if len(tripped) == len(providers) or (any_limit and args.exit_on_any):
             return WATCH_LIMIT_EXIT
@@ -6048,8 +6205,13 @@ def build_parser():
     p.add_argument("--at", action="append", metavar="[KIND=]PCT",
                    help="threshold in percent used: 85 for every kind, or session=85, weekly=95, "
                         "model=off; repeatable (default session=85, others 95)")
+    p.add_argument("--rate", action="append", metavar="[KIND=]POINTS/MINUTES",
+                   help="burn-rate threshold: 10/10m trips on a rise of 10 points in 10 minutes for every "
+                        "kind, or session=10/10m, model=off; repeatable (default: no rate check). Prints "
+                        "RATE once per episode and never ends a continuous watch")
     p.add_argument("--once", action="store_true", help="check once, one line per provider: exit 3 if any is at a "
-                                                         "threshold, else 4 if any has no usable reading, else 0")
+                                                         "threshold, else 5 if any is over a --rate threshold, "
+                                                         "else 4 if any has no usable reading, else 0")
     p.add_argument("--exit-on-any", action="store_true",
                    help="with several providers, exit 3 on the first LIMIT (default: keep watching the others "
                         "and exit 3 when every provider has tripped)")
