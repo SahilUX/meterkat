@@ -31,6 +31,48 @@ class UsageTests(unittest.TestCase):
                 result = meterkat.cmd_usage(args, {"port": 47300, "token": "test-token"})
         return result, output.getvalue(), error.getvalue(), get
 
+    def usage_with_history(self, history, *flags):
+        args = meterkat.build_parser().parse_args(["usage", "--port", "47301", *flags])
+        paths = []
+
+        def fake_get(port, path, token=None, timeout=3):
+            paths.append(path)
+            return history if path.startswith("/v1/history") else (200, self.snapshot)
+
+        output = io.StringIO()
+        with mock.patch.object(meterkat, "local_get", side_effect=fake_get), \
+                contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
+            result = meterkat.cmd_usage(args, {"port": 47300, "token": "test-token"})
+        return result, json.loads(output.getvalue()), paths
+
+    def predicted_snapshot(self):
+        self.snapshot["providers"][0]["windows"] = [{"id": "five_hour", "kind": "session", "percent": 42},
+                                                    {"id": "weekly", "kind": "weekly", "percent": 10}]
+
+    def test_usage_merges_prediction_from_history(self):
+        self.predicted_snapshot()
+        pred = {"current": 42.0, "ratePerHour": 12.0, "runsOutAt": "2026-10-13T03:00:00Z",
+                "projectedAtReset": 98.0, "basis": "recent_trend", "trendMinutes": 15}
+        history = (200, {"series": [{"provider": "claude", "window": "five_hour", "prediction": pred},
+                                    {"provider": "claude", "window": "weekly", "prediction": None}]})
+        original = json.loads(json.dumps(self.snapshot))
+        result, out, paths = self.usage_with_history(history, "--provider", "claude")
+        self.assertEqual(result, 0)
+        w = out["providers"][0]["windows"]
+        self.assertEqual(w[0]["prediction"], {"ratePerHour": 12.0, "runsOutAt": "2026-10-13T03:00:00Z",
+                                              "projectedAtReset": 98.0})
+        self.assertNotIn("prediction", w[1])
+        self.assertEqual(w[0]["percent"], 42)
+        self.assertEqual(self.snapshot, original)
+        self.assertEqual(paths, ["/v1/usage", "/v1/history?provider=claude"])
+
+    def test_usage_falls_back_when_history_fails(self):
+        self.predicted_snapshot()
+        for history in ((None, None), (500, None), (200, {"unexpected": 1})):
+            result, out, _ = self.usage_with_history(history)
+            self.assertEqual(result, 0)
+            self.assertEqual(out, self.snapshot)
+
     def test_unfiltered_usage_keeps_the_full_snapshot(self):
         result, output, error, _ = self.usage()
         self.assertEqual(result, 0)
@@ -59,8 +101,9 @@ class UsageTests(unittest.TestCase):
         result, output, _, get = self.usage("--provider", "claude", "--refresh")
         self.assertEqual(result, 0)
         self.assertEqual(len(json.loads(output)["providers"]), 1)
-        get.assert_called_once_with(47301, "/v1/usage?refresh=1", "test-token",
-                                    timeout=meterkat.HTTP_TIMEOUT + 5)
+        get.assert_any_call(47301, "/v1/usage?refresh=1", "test-token",
+                            timeout=meterkat.HTTP_TIMEOUT + 5)
+        self.assertEqual(get.call_args_list[0].args[1], "/v1/usage?refresh=1")  # refresh only on the snapshot
 
     def test_history_returns_rate_projections(self):
         history = {"generatedAt": "2026-10-13T00:00:00Z",
