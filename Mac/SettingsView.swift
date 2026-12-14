@@ -212,8 +212,8 @@ struct ConnectionSettings: View {
                     Button("Open Log") { NSWorkspace.shared.open(URL(fileURLWithPath: Launchd.log)) }
                 }
             }
-            SettingsGroup(title: "iPhone",
-                          intro: "Scan the code with the Meterkat app on your iPhone. It then reads usage from this Mac at home and away.") {
+            SettingsGroup(title: "Phone",
+                          intro: "Scan the code with the Meterkat app on your phone. It then reads usage from this Mac at home and away.") {
                 PairingSection(showsTitle: false)
             }
             SettingsGroup(title: "Other machines",
@@ -246,7 +246,7 @@ struct ProvidersSettings: View {
                 ProviderPage(setup: setup, providerID: openID) { self.openID = nil }
             } else {
                 SettingsGroup(title: "Providers",
-                              intro: "Providers you turn off aren't checked, and they disappear here, in the menu bar and on your iPhone.") {
+                              intro: "Providers you turn off aren't checked, and they disappear here, in the menu bar and on your phone.") {
                     ProviderCompactList(setup: setup) { openID = $0 }
                 }
             }
@@ -420,7 +420,7 @@ private struct ProviderPage: View {
                 }
             }
             SettingsRow(title: "Track \(provider.name)",
-                        detail: "Off stops checking it, and it disappears here, in the menu bar and on your iPhone.") {
+                        detail: "Off stops checking it, and it disappears here, in the menu bar and on your phone.") {
                 HStack(spacing: 8) {
                     if setup.busy.contains(provider.id) {
                         ProgressView().controlSize(.small)
@@ -653,9 +653,9 @@ struct HelpSettings: View {
     }
 }
 
-// MARK: - iPhone pairing
+// MARK: - Phone pairing
 
-/// The pairing QR code and addresses for the iPhone app.
+/// The pairing QR code and addresses for the phone app.
 struct PairingSection: View {
     @EnvironmentObject private var model: CompanionModel
     @State private var copied: String?
@@ -665,7 +665,7 @@ struct PairingSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if showsTitle {
-                Text("Pair iPhone")
+                Text("Pair a phone")
                     .brandFont(.section)
                     .foregroundStyle(Brand.ink)
             }
@@ -682,7 +682,7 @@ struct PairingSection: View {
                             .accessibilityLabel("Pairing code")
                     }
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Scan with the Meterkat app or the iPhone Camera. The code expires after 5 minutes.")
+                        Text("Scan with the Meterkat app, or the iPhone Camera. The code expires after 5 minutes.")
                             .brandFont(.meta)
                             .foregroundStyle(Brand.inkSecondary)
                             .fixedSize(horizontal: false, vertical: true)

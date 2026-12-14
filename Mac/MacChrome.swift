@@ -229,7 +229,7 @@ struct BrandSidebar: View {
 
 /// The header row at the top of the window's content: back (when a page is
 /// one level deep), the page's title in the display face with its edit pen
-/// beside it; then the connection status, Refresh, Pair iPhone and the
+/// beside it; then the connection status, Refresh, Pair a phone and the
 /// page's own add button on the right.
 struct WindowHeader<Leading: View, Accessory: View, Trailing: View>: View {
     @EnvironmentObject private var model: CompanionModel
@@ -279,8 +279,8 @@ struct WindowHeader<Leading: View, Accessory: View, Trailing: View>: View {
                 Image(systemName: "qrcode")
             }
             .buttonStyle(IconButtonStyle(isOn: showsPairing))
-            .help("Pair iPhone")
-            .accessibilityLabel("Pair iPhone")
+            .help("Pair a phone")
+            .accessibilityLabel("Pair a phone")
             .popover(isPresented: $showsPairing, arrowEdge: .bottom) {
                 PairingSection()
                     .padding(16)

@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// First-run setup in the main window: install the companion, choose the
-/// providers to track, and optionally pair an iPhone. Back sits top left,
+/// providers to track, and optionally pair a phone. Back sits top left,
 /// the one primary action is pinned bottom-trailing (the Mac's place for it),
 /// and Set Up Later or Skip is plain text beside it.
 struct SetupView: View {
@@ -70,7 +70,7 @@ struct SetupView: View {
         switch step {
         case .welcome:
             title("Welcome to Meterkat",
-                  "See how much of your Claude, ChatGPT Codex, Copilot and other plan limits you've used: here, in the menu bar and on your iPhone.")
+                  "See how much of your Claude, ChatGPT Codex, Copilot and other plan limits you've used: here, in the menu bar and on your phone.")
             Text("A small background service, the companion, uses the sign-ins already on this Mac to check each provider's usage. Your sign-ins never leave this Mac; Meterkat only reads the usage numbers.")
                 .brandFont(.body)
                 .foregroundStyle(Brand.inkSecondary)
@@ -80,10 +80,10 @@ struct SetupView: View {
             CompanionInstallStep(installer: installer)
         case .providers:
             title("Choose providers",
-                  "Turn off the ones you don't use. The companion stops checking them, and they disappear everywhere, your iPhone included.")
+                  "Turn off the ones you don't use. The companion stops checking them, and they disappear everywhere, your phone included.")
             ProviderSetupList(presetFromDetection: true, providers: previewProviders ?? [])
         case .iPhone:
-            title("Pair your iPhone", "Optional. You can do this later in Settings > Connection.")
+            title("Pair your phone", "Optional. You can do this later in Settings > Connection.")
             PairingSection(showsTitle: false)
         }
     }
