@@ -1,6 +1,11 @@
 import Accessibility
 import Charts
 import SwiftUI
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 /// The usage graph (`docs/design-system.md`, "The usage graph"): a solid ink
 /// line for use so far over an amber area, a dashed ink forecast, a dotted
@@ -37,6 +42,7 @@ struct UsageChartView: View {
     var showsOutlook = true
 
     @State private var selectedElapsed: Double?
+    @State private var haptics = ChartHaptics()
     @Environment(\.brandContext) private var context
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -192,8 +198,8 @@ struct UsageChartView: View {
     // MARK: Chart
 
     private func chart(_ plot: Plot) -> some View {
-        let inspectedX = selectedElapsed.map { min(max($0, 0), plot.nowX) }
-        let inspectedValue = inspectedX.map { value(at: $0, points: plot.actual, fallback: plot.nowValue) }
+        let inspectedX = selectedElapsed.map { min(max($0, 0), plot.length) }
+        let inspectedValue = inspectedX.map { value(at: $0, points: plot.actual + plot.projected.filter { $0.elapsed > plot.nowX }, fallback: plot.nowValue) }
         let baseline = plot.yDomain.lowerBound
 
         return Chart {
@@ -277,6 +283,18 @@ struct UsageChartView: View {
         }
         .chartLegend(.hidden)
         .modifier(InspectionModifier(isOn: inspectable, selection: $selectedElapsed))
+        .onChange(of: selectedElapsed) { _, elapsed in
+            let notable = [plot.nowX] + (plot.evenPace.isEmpty ? [] : [plot.length])
+                + plot.projected.dropFirst().dropLast().map(\.elapsed)
+            let step = elapsed.flatMap {
+                ChartHaptics.step(at: $0, range: 0...plot.length,
+                                  samples: plot.actual.map(\.elapsed), notable: notable)
+            }
+            if let tick = haptics.update(step: step, notable: step.map { notable.contains($0) } ?? false,
+                                         time: ProcessInfo.processInfo.systemUptime) {
+                ChartFeedback.perform(tick)
+            }
+        }
         .overlay(alignment: .topLeading) {
             if let inspectedX, let inspectedValue {
                 inspectionLabel(time: plot.start.addingTimeInterval(inspectedX), value: inspectedValue)
@@ -494,10 +512,29 @@ private struct UsageChartDescriptor: AXChartDescriptorRepresentable {
 private struct InspectionModifier: ViewModifier {
     let isOn: Bool
     @Binding var selection: Double?
+    @GestureState private var horizontal: Bool?
 
     func body(content: Content) -> some View {
         if isOn {
             content.chartXSelection(value: $selection)
+                .chartGesture { proxy in
+                    DragGesture(minimumDistance: 10)
+                        .updating($horizontal) { value, direction, _ in
+                            if direction == nil {
+                                direction = abs(value.translation.width) > abs(value.translation.height)
+                            }
+                        }
+                        .onChanged { value in
+                            guard horizontal == true else { return }
+                            proxy.selectXValue(at: value.location.x)
+                        }
+                        .onEnded { _ in
+                            selection = nil
+                        }
+                }
+                .onChange(of: horizontal) { _, direction in
+                    if direction == nil { selection = nil }
+                }
         } else {
             content
         }
@@ -538,4 +575,19 @@ struct UsageGraphLegend: View {
     }
     .padding()
     .background(Brand.ground)
+}
+
+/// System performers safely do nothing on hardware without haptic support.
+private enum ChartFeedback {
+    static func perform(_ tick: ChartHaptics.Tick) {
+        #if os(iOS)
+        switch tick {
+        case .selection: UISelectionFeedbackGenerator().selectionChanged()
+        case .notable: UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        }
+        #elseif os(macOS)
+        NSHapticFeedbackManager.defaultPerformer.perform(
+            tick == .notable ? .levelChange : .alignment, performanceTime: .now)
+        #endif
+    }
 }

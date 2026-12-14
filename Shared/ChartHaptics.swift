@@ -1,0 +1,34 @@
+import Foundation
+
+/// Pure selection policy. A step is a sample, landmark, or 1% of the plot width.
+/// Suppressed steps are consumed too: holding still never produces a delayed tick.
+struct ChartHaptics {
+    enum Tick: Equatable { case selection, notable }
+    private var previous: Double?
+    private var lastTick: TimeInterval?
+
+    static func step(at position: Double, range: ClosedRange<Double>, samples: [Double], notable: [Double]) -> Double? {
+        guard position.isFinite, range.lowerBound.isFinite, range.upperBound.isFinite,
+              range.upperBound > range.lowerBound else { return nil }
+        let clamped = min(max(position, range.lowerBound), range.upperBound)
+        let span = range.upperBound - range.lowerBound
+        let grid = range.lowerBound + ((clamped - range.lowerBound) / span * 100).rounded() / 100 * span
+        return (notable + samples + [grid])
+            .filter { $0.isFinite && range.contains($0) }
+            .min { abs($0 - clamped) < abs($1 - clamped) }
+    }
+
+    mutating func update(step: Double?, notable: Bool = false, time: TimeInterval) -> Tick? {
+        guard let step, step.isFinite else {
+            previous = nil
+            return nil
+        }
+        let first = previous == nil
+        guard previous != step else { return nil }
+        previous = step
+        guard !first || notable else { return nil }
+        guard time.isFinite, lastTick.map({ time - $0 >= 1.0 / 30 }) ?? true else { return nil }
+        lastTick = time
+        return notable ? .notable : .selection
+    }
+}
