@@ -115,6 +115,9 @@ private final class SideBarSpaceView: UIView {
     /// went to zero after a fold while the guide stayed right, so the region is read from the guide.
     private let tracker = RegionTracker()
     private var trackerConstraints: [NSLayoutConstraint] = []
+    /// The region the tracker's constraints were last re-activated for, so a tracker that stays the
+    /// wrong size is retried once per region and not on every layout.
+    private var repinnedRegion: CGRect = .null
     /// The window's bar region guide, asked for once per window and edge rather than on every layout.
     private weak var guide: UILayoutGuide?
     private weak var tabBar: UITabBar?
@@ -125,13 +128,13 @@ private final class SideBarSpaceView: UIView {
     private var measuredRegion: CGRect = .null
     private var measuredTabCount = -1
     private var reported: CGFloat?
+    /// Where the tabs were last not found, so a miss isn't searched for again on every layout.
+    private var tabSearch = TabSearchMemo()
 
     /// What the system adds around the provider group in the bar: the group's own padding and the
     /// space between it and the tabs. Measured on the iPhone Duo simulator: a column more than about
     /// 24 pt shorter than the room above the tabs moves into the bar's overflow menu.
     private static let overhead: CGFloat = 32
-    /// The smallest column reported: one 44 pt button, the More menu on its own.
-    private static let minimumHeight: CGFloat = 44
     /// Height of one tab in the side bar, from one tab's top to the next one's. Measured on the
     /// iPhone Duo simulator (iOS 27.2, 2026-12-05): 50 pt closed (tabs at y 544 and 594, region
     /// 174–644) and open (535 and 585, region 124–635). The tabs hang 8 pt below the region's foot.
@@ -139,8 +142,6 @@ private final class SideBarSpaceView: UIView {
     /// Extra room the fallback leaves, so a column sized without finding the tabs errs short: with
     /// it, the fallback bottom lands 16 pt above the first tab, closed and open.
     private static let tabsMargin: CGFloat = 16
-    /// The app's tabs (Usage, Settings in `RootView`), for the fallback when no tab bar is found.
-    private static let fallbackTabCount = 2
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -163,6 +164,7 @@ private final class SideBarSpaceView: UIView {
         trackerConstraints = []
         guide = nil
         measuredRegion = .null
+        repinnedRegion = .null
         guard let window else { return }
         let guide = window.layoutGuide(for: .bar(onEdge: edge, extent: 84))
         self.guide = guide
@@ -173,6 +175,19 @@ private final class SideBarSpaceView: UIView {
             tracker.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
         ]
         NSLayoutConstraint.activate(trackerConstraints)
+    }
+
+    /// After a fold the tracker can be left zero-sized while the guide is right, and a tracker that
+    /// doesn't lay out again never signals a status bar change (a call or a recording). Activating
+    /// its constraints afresh gives it its size back. Once per region, so a tracker that can't
+    /// match the region doesn't set off a layout on every pass.
+    private func repinTrackerIfSizeDiffers(from region: CGRect) {
+        guard !trackerConstraints.isEmpty, tracker.frame.size != region.size,
+              repinnedRegion != region else { return }
+        repinnedRegion = region
+        NSLayoutConstraint.deactivate(trackerConstraints)
+        NSLayoutConstraint.activate(trackerConstraints)
+        setNeedsLayout()
     }
 
     override func layoutSubviews() {
@@ -189,7 +204,17 @@ private final class SideBarSpaceView: UIView {
         // No region (the status bar hidden, or not laid out yet): keep the last height, or the
         // estimate the switcher starts with.
         guard region.height > 0 else { return }
-        let tabCount = currentTabBar(in: window)?.items?.count ?? Self.fallbackTabCount
+        repinTrackerIfSizeDiffers(from: region)
+        let key = TabSearchMemo.Key(window: ObjectIdentifier(window), region: region)
+        let tabCount: Int
+        if tabSearch.shouldSearch(key) {
+            // A tab bar that reports no items is as unknown as none, so zero reads as the fallback too.
+            tabCount = SideBarColumnLayout.tabCount(reported: currentTabBar(in: window)?.items?.count)
+        } else {
+            // The tabs weren't found at this window and region, and looking again walks the views
+            // for nothing: keep the count already in use.
+            tabCount = SideBarColumnLayout.tabCount(reported: measuredTabCount)
+        }
         guard region != measuredRegion || tabCount != measuredTabCount else { return }
         measuredRegion = region
         measuredTabCount = tabCount
@@ -200,16 +225,22 @@ private final class SideBarSpaceView: UIView {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 guard let self, let window = self.window, self.measuredRegion == region,
                       self.measuredTabCount == tabCount else { return }
-                self.report(region: region, tabCount: tabCount, in: window)
+                self.report(region: region, tabCount: tabCount, in: window, retrySearch: true)
             }
         }
     }
 
-    private func report(region: CGRect, tabCount: Int, in window: UIWindow) {
+    private func report(region: CGRect, tabCount: Int, in window: UIWindow, retrySearch: Bool = false) {
         // The tabs' height times their number, and a margin, keeps the column clear of them even
         // when the tabs can't be found. Finding them only refines that.
         let fallbackBottom = region.maxY - CGFloat(tabCount) * Self.tabPitch - Self.tabsMargin
-        let found = Self.tabsTop(in: window, tabBar: tabBar, within: region)
+        let key = TabSearchMemo.Key(window: ObjectIdentifier(window), region: region)
+        var found: CGFloat?
+        if tabSearch.shouldSearch(key, retry: retrySearch) {
+            if retrySearch { tabBar = nil }
+            found = Self.tabsTop(in: window, tabBar: currentTabBar(in: window), within: region)
+            tabSearch.record(found: found != nil, for: key)
+        }
         #if DEBUG
         if found == nil {
             NSLog("Meterkat side bar: no tabs found in %@; using the fallback bottom %.1f",
@@ -217,7 +248,7 @@ private final class SideBarSpaceView: UIView {
         }
         #endif
         let bottom = found ?? fallbackBottom
-        let free = max((bottom - region.minY - Self.overhead).rounded(.down), Self.minimumHeight)
+        let free = max((bottom - region.minY - Self.overhead).rounded(.down), SideBarColumnLayout.minimumHeight)
         guard free != reported else { return }
         reported = free
         let onChange = onChange
@@ -275,7 +306,7 @@ private struct ProviderColumn: View {
     let maxHeight: CGFloat
     let onSelect: (String) -> Void
     @ScaledMetric(relativeTo: .body) private var scaledSize: CGFloat = 44
-    private var itemSize: CGFloat { min(max(scaledSize, 44), 64) }
+    private var itemSize: CGFloat { SideBarColumnLayout.itemSize(scaled: scaledSize) }
     private let spacing: CGFloat = 4
 
     var body: some View {
