@@ -200,10 +200,11 @@ struct UsageChartView: View {
     /// Ticks only while a horizontal scrub drag is active: not on hover, a tap, or a vertical page scroll.
     private func tickIfScrubbing(_ plot: Plot) {
         guard scrubbing else { return }
-        let notable = [plot.nowX] + (plot.evenPace.isEmpty ? [] : [plot.length])
+        let limit = ChartInspection.limit(nowX: plot.nowX, length: plot.length, hasForecast: !plot.projected.isEmpty)
+        let notable = [plot.nowX] + (plot.evenPace.isEmpty || limit < plot.length ? [] : [plot.length])
             + plot.projected.dropFirst().dropLast().map(\.elapsed)
         let step = selectedElapsed.flatMap {
-            ChartHaptics.step(at: $0, range: 0...plot.length,
+            ChartHaptics.step(at: $0, range: 0...limit,
                               samples: plot.actual.map(\.elapsed), notable: notable)
         }
         if let tick = haptics.update(step: step, notable: step.map { notable.contains($0) } ?? false,
@@ -215,7 +216,8 @@ struct UsageChartView: View {
     // MARK: Chart
 
     private func chart(_ plot: Plot) -> some View {
-        let inspectedX = selectedElapsed.map { min(max($0, 0), plot.length) }
+        let limit = ChartInspection.limit(nowX: plot.nowX, length: plot.length, hasForecast: !plot.projected.isEmpty)
+        let inspectedX = selectedElapsed.map { min(max($0, 0), limit) }
         let inspectedValue = inspectedX.map { value(at: $0, points: plot.actual + plot.projected.filter { $0.elapsed > plot.nowX }, fallback: plot.nowValue) }
         let baseline = plot.yDomain.lowerBound
 

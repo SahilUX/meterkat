@@ -53,4 +53,10 @@ final class ChartHapticsTests: XCTestCase {
         }
         XCTAssertLessThanOrEqual(ticks, 30)
     }
+
+    func testInspectionStopsAtNowWithoutForecast() {
+        XCTAssertEqual(ChartInspection.limit(nowX: 40, length: 100, hasForecast: false), 40)
+        XCTAssertEqual(ChartInspection.limit(nowX: 40, length: 100, hasForecast: true), 100)
+        XCTAssertEqual(ChartInspection.limit(nowX: 140, length: 100, hasForecast: false), 100)
+    }
 }

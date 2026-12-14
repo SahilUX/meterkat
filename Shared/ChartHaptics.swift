@@ -32,3 +32,12 @@ struct ChartHaptics {
         return notable ? .notable : .selection
     }
 }
+
+/// How far along the plot a scrub or hover may read. Past Now there is only a
+/// forecast to read, so without one the readout stops at Now instead of
+/// repeating the last value at a time that hasn't happened.
+enum ChartInspection {
+    static func limit(nowX: Double, length: Double, hasForecast: Bool) -> Double {
+        hasForecast ? length : min(nowX, length)
+    }
+}
