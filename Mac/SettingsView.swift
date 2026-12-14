@@ -788,7 +788,12 @@ struct PairingSection: View {
             stop()
         }
         .onChange(of: model.state) { _, state in
-            if state == .online { start() } else { stop() }
+            switch state {
+            case .online: start()
+            case .offline, .notInstalled: stop()
+            case .connecting, .failed:
+                if pairing == nil { stop() }
+            }
         }
     }
 
@@ -841,6 +846,7 @@ struct PairingSection: View {
                 }
             )
             await lifecycle.run()
+            // Keep renewalTask non-nil so becoming key cannot restart a stopped session.
         }
     }
 
