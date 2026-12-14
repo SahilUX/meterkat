@@ -214,6 +214,7 @@ struct DashboardView: View {
 /// in an adaptive grid, then its API costs and tokens button.
 struct UsagePage: View {
     @EnvironmentObject private var model: CompanionModel
+    @AppStorage(Prefs.barMode) private var barMode = BarMode.used
     var snapshotDate: Date?
     @Binding var selection: WindowSelection?
     @State private var costs: CostSelection?
