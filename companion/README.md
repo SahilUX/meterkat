@@ -39,7 +39,7 @@ Installs from before 1.9.0 don't record their checkout: run `./companion/install
 
 ### Upgrading from AI Usage (`aiusage`)
 
-Before 2.0 the project was called AI Usage and the CLI was `aiusage`. Install Meterkat with `./companion/install.sh` (or the Meterkat Mac app's setup). `meterkat install` stops and deletes the old `aiusage` service, CLI, and AI Usage Mac app, and copies `~/.config/ai-usage-companion` to `~/.config/meterkat`, so your token and saved keys carry over. Pairing links now start with `meterkat://`, so pair the Meterkat iPhone app again.
+Before 2.0 the project was called AI Usage and the CLI was `aiusage`. Install Meterkat with `./companion/install.sh` (or the Meterkat Mac app's setup). `meterkat install` stops and deletes the old `aiusage` service, CLI, and AI Usage Mac app, and copies `~/.config/ai-usage-companion` to `~/.config/meterkat`, so your token and saved keys carry over. Pairing links now start with `meterkat://`, so pair the Meterkat app on your phone again.
 
 ## Commands
 
@@ -622,7 +622,7 @@ cd tests/ha_meterkat && ../../.venv/bin/pytest
 - `./companion/install.sh` in a terminal walks through `meterkat setup`, the terminal version of the Mac app's first-run setup. It runs full screen in three steps:
   1. **Providers**: lists what it found on the machine and offers to turn on everything it detected. Say no to pick from a checklist instead (arrow keys or j/k move, Space turns one on or off, `a` toggles all, Enter confirms). It asks for an OpenRouter, Z.ai, DeepSeek, or Copilot key when you track one it can't find.
   2. **Service**: installs and starts the background service.
-  3. **Pair**: shows the QR code. Scan it with the iPhone Camera or in the app; the client is named after this machine's hostname.
+  3. **Pair**: shows the QR code. Scan it with the Meterkat app, or the iPhone Camera; the client is named after this machine's hostname.
 
   Providers you turn off aren't checked and don't show up in the apps. Run `meterkat setup` again any time to change the choice; it starts from your current settings.
 
