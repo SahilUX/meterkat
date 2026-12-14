@@ -85,6 +85,8 @@ struct BrandNav<Value: Hashable>: View {
 
     @FocusState private var focused: Bool
     @State private var hovered: Value?
+    @State private var keyboardFocus = false
+    @State private var inputMonitor: Any?
 
     var body: some View {
         switch axis {
@@ -111,6 +113,24 @@ struct BrandNav<Value: Hashable>: View {
         .focusable(interactions: .edit)
         .focused($focused)
         .focusEffectDisabled()
+        .onAppear {
+            guard inputMonitor == nil else { return }
+            inputMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
+                if event.type == .keyDown {
+                    if focused || event.keyCode == 48 { keyboardFocus = true } // Tab can move focus here.
+                } else {
+                    keyboardFocus = false
+                }
+                return event
+            }
+        }
+        .onDisappear {
+            if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
+            inputMonitor = nil
+        }
+        .onChange(of: focused) { _, hasFocus in
+            if !hasFocus { keyboardFocus = false }
+        }
         .onKeyPress(axis == .vertical ? .upArrow : .leftArrow) { move(-1) }
         .onKeyPress(axis == .vertical ? .downArrow : .rightArrow) { move(1) }
         .onKeyPress(.home) { select(items.first?.value) }
@@ -152,10 +172,12 @@ struct BrandNav<Value: Hashable>: View {
                 shape.fill(MacChrome.wash)
             }
         }
-        // Keyboard focus: a 2 pt ink ring just outside the selected item.
-        .overlay {
-            if selected && focused {
-                shape.inset(by: -3).stroke(Brand.ink, lineWidth: 2)
+        // A short mark inside the fill distinguishes keyboard focus from selection.
+        .overlay(alignment: .bottom) {
+            if selected && focused && keyboardFocus {
+                Capsule().fill(Brand.onAmber)
+                    .frame(width: 20, height: 3)
+                    .padding(.bottom, 2)
                     .accessibilityHidden(true)
             }
         }
