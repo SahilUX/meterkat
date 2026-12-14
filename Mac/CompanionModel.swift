@@ -297,6 +297,29 @@ final class CompanionModel: ObservableObject {
         state = .online
     }
 
+    /// A section owns its pairing request so background refreshes cannot replace its code.
+    func freshPairing() async -> Result<PairingInfo, PairingFetchError> {
+        guard let settings = CompanionSettings.load() else { return .failure(.unavailable) }
+        do {
+            let (data, code) = try await get("/v1/pairing", settings, timeout: 4)
+            guard code == 200 else { return .failure(code == 404 ? .updateRequired : .unavailable) }
+            return .success(try JSONDecoder.usage.decode(PairingInfo.self, from: data))
+        } catch {
+            return .failure(.unavailable)
+        }
+    }
+
+    enum PairingFetchError: Error {
+        case unavailable, updateRequired
+
+        var message: String {
+            switch self {
+            case .unavailable: return "Pairing info unavailable"
+            case .updateRequired: return "Update the companion (meterkat install)"
+            }
+        }
+    }
+
     private func loadPairing(_ settings: CompanionSettings) async {
         do {
             let (data, code) = try await get("/v1/pairing", settings, timeout: 4)

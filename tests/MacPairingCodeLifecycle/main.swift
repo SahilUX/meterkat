@@ -1,0 +1,10 @@
+// Run with: swiftc Mac/PairingCodeLifecycle.swift tests/MacPairingCodeLifecycle/main.swift -o /tmp/mk-pair-test && /tmp/mk-pair-test
+var session = PairingCodeLifecycle()
+precondition(session.codeExpired(), "The first expired code should renew")
+precondition(session.codeExpired(), "The second expired code should renew")
+precondition(!session.codeExpired(), "The third expired code should stop renewal")
+precondition(session.expiredCodes == 3)
+session = PairingCodeLifecycle()
+precondition(session.expiredCodes == 0, "A new session should reset the count")
+precondition(session.codeExpired(), "A restarted session should renew")
+print("Pairing lifecycle: 6 checks passed")
