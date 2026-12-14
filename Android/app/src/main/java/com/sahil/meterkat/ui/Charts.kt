@@ -8,9 +8,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import com.sahil.meterkat.domain.ChartHaptics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -190,6 +193,25 @@ fun UsageChart(
     val labelHeightPx = gutterText.first().size.height
     val density = LocalDensity.current.density
     var inspectedAt by remember(window.id) { mutableStateOf<Double?>(null) }
+    val view = LocalView.current
+    val haptics = remember(window.id) { ChartHaptics() }
+    // Landmarks that get the stronger tick: Now, the end of the even-pace line, the forecast run-out.
+    val runsOutEpoch = projection?.runsOutAt?.epochSecond?.toDouble()
+    val notable = remember(nowEpoch, start, begin, end, runsOutEpoch) {
+        buildList {
+            add(nowEpoch)
+            if (start != null) add(end)
+            runsOutEpoch?.takeIf { it > begin && it < end }?.let(::add)
+        }
+    }
+    val sampleTimes = remember(points, now, window) { cyclePoints.map { it[0] } }
+    fun tick(time: Double?) {
+        val step = time?.let {
+            ChartHaptics.step(it, begin..end, sampleTimes, notable)
+        }
+        val result = haptics.update(step, notable = step != null && step in notable, time = System.nanoTime() / 1e9)
+        if (result != null) ChartFeedback.perform(view, result)
+    }
     fun valueAt(time: Double): Double {
         val first = cyclePoints.first()
         if (time <= first[0]) return first[1]
@@ -220,22 +242,26 @@ fun UsageChart(
         val time = begin + (end - begin) * fraction
         inspectedAt = time
         onInspectionChange(inspectionLabel(time))
+        tick(time)
     }
+    fun endInspection() {
+        inspectedAt = null
+        onInspectionChange(null)
+        tick(null)
+    }
+    // The gesture block outlives recompositions (a refresh moves Now and the data), so it
+    // reads the newest callbacks through these instead of the ones it started with.
+    val currentInspect by rememberUpdatedState<(Float, Float) -> Unit>({ x, w -> inspect(x, w) })
+    val currentEnd by rememberUpdatedState<() -> Unit>({ endInspection() })
     Box(
         modifier.pointerInput(begin, end, gutterPx) {
             detectHorizontalDragGestures(
-                onDragStart = { inspect(it.x, size.width.toFloat()) },
-                onDragEnd = {
-                    inspectedAt = null
-                    onInspectionChange(null)
-                },
-                onDragCancel = {
-                    inspectedAt = null
-                    onInspectionChange(null)
-                },
+                onDragStart = { currentInspect(it.x, size.width.toFloat()) },
+                onDragEnd = { currentEnd() },
+                onDragCancel = { currentEnd() },
                 onHorizontalDrag = { change, _ ->
                     change.consume()
-                    inspect(change.position.x, size.width.toFloat())
+                    currentInspect(change.position.x, size.width.toFloat())
                 },
             )
         }.clearAndSetSemantics { contentDescription = summary }
