@@ -11,6 +11,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import com.sahil.meterkat.domain.ChartHaptics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -190,6 +192,21 @@ fun UsageChart(
     val labelHeightPx = gutterText.first().size.height
     val density = LocalDensity.current.density
     var inspectedAt by remember(window.id) { mutableStateOf<Double?>(null) }
+    val view = LocalView.current
+    val haptics = remember(window.id) { ChartHaptics() }
+    // Landmarks that get the stronger tick: Now, the end of the even-pace line, the forecast run-out.
+    val notable = buildList {
+        add(nowEpoch)
+        if (start != null) add(end)
+        projection?.runsOutAt?.epochSecond?.toDouble()?.takeIf { it > begin && it < end }?.let(::add)
+    }
+    fun tick(time: Double?) {
+        val step = time?.let {
+            ChartHaptics.step(it, begin..end, cyclePoints.map { p -> p[0] }, notable)
+        }
+        val result = haptics.update(step, notable = step != null && step in notable, time = System.nanoTime() / 1e9)
+        if (result != null) ChartFeedback.perform(view, result)
+    }
     fun valueAt(time: Double): Double {
         val first = cyclePoints.first()
         if (time <= first[0]) return first[1]
@@ -220,19 +237,19 @@ fun UsageChart(
         val time = begin + (end - begin) * fraction
         inspectedAt = time
         onInspectionChange(inspectionLabel(time))
+        tick(time)
+    }
+    fun endInspection() {
+        inspectedAt = null
+        onInspectionChange(null)
+        tick(null)
     }
     Box(
         modifier.pointerInput(begin, end, gutterPx) {
             detectHorizontalDragGestures(
                 onDragStart = { inspect(it.x, size.width.toFloat()) },
-                onDragEnd = {
-                    inspectedAt = null
-                    onInspectionChange(null)
-                },
-                onDragCancel = {
-                    inspectedAt = null
-                    onInspectionChange(null)
-                },
+                onDragEnd = { endInspection() },
+                onDragCancel = { endInspection() },
                 onHorizontalDrag = { change, _ ->
                     change.consume()
                     inspect(change.position.x, size.width.toFloat())
