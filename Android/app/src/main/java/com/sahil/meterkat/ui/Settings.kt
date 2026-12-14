@@ -574,7 +574,11 @@ fun ProviderAlertsScreen(
 /** Appearance follows the system light/dark setting using the brand palette in both. */
 @Composable
 fun AppearanceScreen(preferences: UsagePreferences, update: (UsagePreferences) -> Unit) {
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+    val now = remember { Instant.now() }
+    val sample = remember(now) { displaySample(now) }
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        SectionTitle("Preview")
+        WindowGraph(sample.first, sample.second, preferences, sample.third, null, now, select = null)
         SectionTitle("Show usage as")
         Segmented(listOf(false to "Used", true to "Remaining"), preferences.remaining, { update(preferences.copy(remaining = it)) })
         MetaText("Graphs and numbers show " + if (preferences.remaining) "what is left in each limit." else "how much of each limit you have used.")
@@ -583,4 +587,18 @@ fun AppearanceScreen(preferences: UsagePreferences, update: (UsagePreferences) -
         SectionTitle("Widgets")
         MetaText("Touch and hold the home screen, choose Widgets, then Meterkat. Choose a provider and limit as you place one. Touch and hold it later to resize or change it.")
     }
+}
+
+/** The same five-hour sample used by the Apple display settings preview. */
+internal fun displaySample(now: Instant): Triple<ProviderUsage, UsageWindow, UsageHistory> {
+    val length = 5 * 3_600L
+    val elapsed = 8_100L
+    val window = UsageWindow("five_hour", "session", "5-hour", 32.0, now.plusSeconds(length - elapsed).toString(), length)
+    val provider = ProviderUsage(id = "sample", name = "Sample", status = "ok")
+    val shape = listOf(0.0, 0.05, 0.18, 0.3, 0.34, 0.5, 0.66, 0.72, 0.85, 1.0)
+    val points = shape.mapIndexed { index, value ->
+        listOf(now.epochSecond.toDouble() - elapsed + elapsed.toDouble() * index / (shape.size - 1), 32.0 * value)
+    }
+    val history = UsageHistory(now.toString(), listOf(UsageSeries(provider.identityKey, window.id, points = points)))
+    return Triple(provider, window, history)
 }
