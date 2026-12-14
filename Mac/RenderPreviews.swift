@@ -12,7 +12,7 @@ enum IconPreview {
     static func run(path: String, scale: CGFloat, allProviders: Bool = false) -> Never {
         Task { @MainActor in
             let model = CompanionModel(polling: false)
-            await model.refresh(includePairing: false)
+            await model.refresh()
             let defaults = UserDefaults.standard
             var stacks = model.iconStacks(mode: BarMode(rawValue: defaults.string(forKey: Prefs.barMode) ?? "") ?? .used,
                                           hidden: Prefs.ids(defaults.string(forKey: Prefs.hiddenProviders) ?? ""))
