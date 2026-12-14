@@ -35,7 +35,7 @@ struct WindowDetailSheet: View {
         }
         .background(Brand.ground)
         .pinnedPrimaryAction("Done") { dismiss() }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
         .brandSheet()
         .brandContext(.phone)
     }
