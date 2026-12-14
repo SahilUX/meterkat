@@ -718,9 +718,10 @@ class RateCommandTests(unittest.TestCase):
                                     "--once", "--rate", "10/10m", "--provider", "claude", "--provider", "openai")
         self.assertEqual(code, 4)
 
-    def test_history_failure_does_not_change_exit_and_warns_once(self):
+    def test_history_failure_is_unknown_under_once_and_warns(self):
+        # a rate guard that couldn't run is unknown (4), not safe (0); a level limit still wins
         code, lines, _ = self.run_watch([self.snap()], [None], "--once", "--rate", "10/10m")
-        self.assertEqual(code, 0)
+        self.assertEqual(code, 4)
         self.assertEqual([l.split()[0] for l in lines], ["OK", "WARN"])
         self.assertIn("rate unavailable", lines[1])
         code, lines, _ = self.run_watch([self.snap(pct=90)], [None], "--once", "--rate", "10/10m")
@@ -744,6 +745,16 @@ class RateCommandTests(unittest.TestCase):
         rate = [i for i, l in enumerate(lines) if l.startswith("RATE")]
         self.assertEqual(len(rate), 2)
         self.assertTrue(lines[-1].startswith("LIMIT"))
+
+    def test_no_verdict_ends_the_episode(self):
+        # after a reset the window has one point (no verdict); the next trip must print again
+        hot = lambda: rate_history(points=ramp(30, 45))
+        reset = rate_history(points=[[time.time(), 1]])
+        snaps = [self.snap("t1", 45), self.snap("t2", 1), self.snap("t3", 20), self.snap("t4", 90)]
+        code, lines, _ = self.run_watch(snaps, [hot(), reset, hot(), hot()], "--rate", "10/10m",
+                                        "--at", "session=85")
+        self.assertEqual(code, 3)
+        self.assertEqual(len([l for l in lines if l.startswith("RATE")]), 2)
 
     def test_json_event(self):
         h = rate_history(points=ramp(30, 45))

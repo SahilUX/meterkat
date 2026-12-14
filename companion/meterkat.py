@@ -5254,6 +5254,8 @@ def _watch_loop(args, cfg):
                 history, rate_failed = body, False
             elif not rate_failed or args.once:
                 rate_failed = True
+                if args.once:  # a rate guard that couldn't run is unknown, not safe
+                    any_no_reading = True
                 emit([{"event": "WARN", "provider": label,
                        "message": "WARN rate unavailable: could not read /v1/history on 127.0.0.1:%d" % port}])
             if history is not None:
@@ -5265,8 +5267,9 @@ def _watch_loop(args, cfg):
                     for ev in trips:
                         if (pid, ev["windowId"]) not in rate_over:
                             fresh.append(ev)
-                    for wid, over in verdicts.items():
-                        (rate_over.add if over else rate_over.discard)((pid, wid))
+                    # a window with no verdict this poll (reset, too few points) ends its episode
+                    rate_over = {k for k in rate_over if k[0] != pid} | {
+                        (pid, wid) for wid, over in verdicts.items() if over}
                     any_rate = any_rate or any(verdicts.values())
                     emit(fresh)
         if args.once:
