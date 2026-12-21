@@ -177,7 +177,12 @@ The companion reads Kimi Code CLI's OAuth token from `~/.kimi/credentials/kimi-c
 
 ### MiniMax
 
-The companion reads `~/.mmx/config.json` and requests the MiniMax Token Plan quota endpoint in the configured region. It reports each model's 5-hour and weekly quota. A standard MiniMax API key reports the account's available balance instead. `MMX_CONFIG_DIR` changes the configuration directory.
+The companion reads `~/.mmx/config.json` and requests the MiniMax quota in the configured region. It reports the 5-hour and weekly quota, and per-model rows when MiniMax sends more than one. A standard MiniMax API key reports the account's available balance instead.
+
+- **Token Plan** (existing accounts): read from `/v1/token_plan/remains`, which reports counts. Unchanged.
+- **M Plan** (MiniMax's replacement for new purchases): MiniMax documents a percent-only endpoint, `/backend/account/token_plan/remains_percent`. The companion tries it only when the Token Plan request is rejected, is missing or has no readable windows, and only on MiniMax's own hosts. A timeout, a rate limit or a server error is reported as usual. The plan shows as "M Plan". A window MiniMax marks "no limit" (the Scale plan has a weekly window only) is left out, and a plan with no limits at all reports `no_plan`. Boost allowances are ignored: the percentages are the share of the limit used.
+
+The M Plan reading follows MiniMax's documentation (platform.minimax.io/docs/m-plan/usage-rules.md) and hasn't been tested with a real M Plan account. `MMX_CONFIG_DIR` changes the configuration directory.
 
 ### Alibaba Coding Plan
 
