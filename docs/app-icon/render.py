@@ -18,6 +18,9 @@ from PIL import Image, ImageChops, ImageFilter
 ROOT = Path(__file__).resolve().parents[2]
 SIZE = 1024
 ANDROID = '{http://schemas.android.com/apk/res/android}'
+# The signature's outline is never redrawn: every shipped copy must equal the canonical one.
+SIGNATURE = next(p.get('d') for p in ET.parse(ROOT/'Icon/meterkat.svg').getroot().iter()
+                 if (p.get('d') or '').startswith('M73.04'))
 
 
 def raster(svg):
@@ -65,7 +68,7 @@ def android(path, only_mark=False):
             return (f'<g transform="translate({a.get("translateX",0)} {a.get("translateY",0)}) '
                     f'scale({a.get("scaleX",1)} {a.get("scaleY",1)})">'
                     + ''.join(convert(c) for c in node) + '</g>')
-        if node.tag != 'path' or (only_mark and not a['pathData'].startswith('M73.04')):
+        if node.tag != 'path' or (only_mark and a['pathData'] != SIGNATURE):
             return ''
         fill = a.get('fillColor', 'none')
         if fill.startswith('@'): fill = 'none'
@@ -73,7 +76,7 @@ def android(path, only_mark=False):
                 f'stroke="{a.get("strokeColor","none")}" stroke-width="{a.get("strokeWidth",0)}" stroke-linecap="round"/>')
     result = raster(svg(''.join(convert(c) for c in root), 108))
     if only_mark and not result.getbbox():
-        raise ValueError(f'Missing canonical signature in {path}')
+        raise ValueError(f'Canonical signature missing or altered in {path}')
     return result
 
 
@@ -98,6 +101,8 @@ def main():
                 if specialization.get('platform') == platform:
                     image_name = specialization['value']
             content = ET.parse(bundle/'Assets'/image_name).getroot()
+            if layer['name'] == 'mark' and [c.get('d') for c in content] != [SIGNATURE]:
+                raise ValueError(f'Signature in {bundle.name}/{image_name} for {platform} is not canonical')
             body = ''.join(ET.tostring(c, encoding='unicode') for c in content)
             body = f'<g transform="translate({44+x*88/1024} {44+y*88/1024}) scale({position["scale"]}) translate(-44 -44)">{body}</g>'
             art += body
