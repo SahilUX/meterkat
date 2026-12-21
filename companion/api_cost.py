@@ -1,7 +1,7 @@
 """Estimate standard API cost from local Claude Code and Codex token logs.
 
 Prices are USD per million tokens, checked 2026-11-23 against
-https://platform.claude.com/docs/en/about-claude/pricing (OpenAI: 2026-11-30,
+https://platform.claude.com/docs/en/about-claude/pricing (OpenAI: 2026-12-21,
 https://developers.openai.com/api/docs/pricing ).
 """
 
@@ -37,30 +37,39 @@ CLAUDE_LONG_RATES = {
 }
 # OpenAI: input, cached input, cache write, output.
 OPENAI_RATES = {
-    # No cache-write price is listed for these three; writes are billed as input.
-    "gpt-6.2-astra": (8, .4, 8, 40),
-    "gpt-6.2-sol": (2, .1, 2, 10),
-    "gpt-6.1-terra": (1, .05, 1, 5),
+    "gpt-6.3-astra": (8, .4, 10, 40),
+    "gpt-6.2-astra": (8, .4, 10, 40),
+    "gpt-6.2-sol": (2, .1, 2.5, 10),
+    "gpt-6.1-terra": (1, .05, 1.25, 5),
     "gpt-6.1-sol": (2, .1, 2.5, 10),
     "gpt-6-astra": (10, 1, 12.5, 50),
     "gpt-6-sol": (2, .2, 2.5, 10),
     "gpt-6-luna": (.1, .01, .125, .5),
-    "gpt-5.6-sol": (4, .4, 5, 20),
+    "gpt-5.6-sol": (5, .5, 6.25, 30),
     "gpt-5.6-terra": (2, .2, 2.5, 12),
     "gpt-5.6-luna": (.2, .02, .25, 1.2),
-    "gpt-5.5": (5, .5, 6.25, 30),
-    # No cache-write price is listed; writes are billed as input.
+    # No cache-write price is listed for these two; writes are billed as input.
+    "gpt-5.5": (5, .5, 5, 30),
     "gpt-5.3-codex": (1.75, .175, 1.75, 14),
 }
 
-# The gpt-6.2 and gpt-6.1-terra models price each request by its input length
+# Every listed model except gpt-5.3-codex prices each request by its input length
 # (input, cached input and cache writes). A request over the threshold uses these
 # rates for all of its tokens. Standard tier only; the logs record no service tier.
 OPENAI_LONG_PROMPT = 272_000
 OPENAI_LONG_RATES = {
-    "gpt-6.2-astra": (16, .8, 16, 60),
-    "gpt-6.2-sol": (4, .2, 4, 15),
-    "gpt-6.1-terra": (2, .1, 2, 7.5),
+    "gpt-6.3-astra": (16, .8, 20, 60),
+    "gpt-6.2-astra": (16, .8, 20, 60),
+    "gpt-6.2-sol": (4, .2, 5, 15),
+    "gpt-6.1-terra": (2, .1, 2.5, 7.5),
+    "gpt-6.1-sol": (4, .2, 5, 15),
+    "gpt-6-astra": (20, 2, 25, 75),
+    "gpt-6-sol": (4, .4, 5, 15),
+    "gpt-6-luna": (.2, .02, .25, .75),
+    "gpt-5.6-sol": (10, 1, 12.5, 45),
+    "gpt-5.6-terra": (4, .4, 5, 18),
+    "gpt-5.6-luna": (.4, .04, .5, 1.8),
+    "gpt-5.5": (10, 1, 10, 45),
 }
 
 DATE_SUFFIX = re.compile(r"-(\d{8}|\d{4}-\d{2}-\d{2})")
