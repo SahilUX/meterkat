@@ -432,6 +432,49 @@ class OpenAIWindowTests(unittest.TestCase):
                 self.assertGreater(prediction["ratePerHour"], 0)
 
 
+class IdleHistoryTests(unittest.TestCase):
+    NOW = 1_800_000_000
+
+    def served(self, stored, percent, window=None, now=None):
+        """Points served for one window whose stored points are [minutes before now, percent]."""
+        now = now or self.NOW
+        pts = [[now - m * 60, y] for m, y in stored]
+        win = {"id": "five_hour", "kind": "session", "percent": percent, "windowSeconds": 18000}
+        win.update(window or {})
+        snapshot = {"providers": [{"id": "claude", "status": "ok", "stale": False, "windows": [win]}]}
+        history = mock.Mock()
+        history.points.side_effect = lambda p, w, since: [p_ for p_ in pts if p_[0] >= since]
+        with mock.patch.object(meterkat.time, "time", return_value=now):
+            series = meterkat.history_payload(history, snapshot)["series"][0]
+        return [y for _, y in series["points"]]
+
+    def test_idle_window_serves_only_the_latest_cycle(self):
+        stored = [(600, 20), (590, 60), (580, 90), (500, 0), (490, 50), (400, 0), (300, 0), (100, 0)]
+        self.assertEqual(self.served(stored, 0.0), [0, 0, 0, 0])
+
+    def test_current_reading_can_be_the_reset(self):
+        self.assertEqual(self.served([(20, 5), (10, 21)], 0.0), [0.0])
+
+    def test_small_correction_is_not_a_reset(self):
+        self.assertEqual(self.served([(30, 10), (20, 8), (10, 9)], 9.0), [10, 8, 9, 9.0])
+        self.assertEqual(self.served([(30, 5), (20, 1), (10, 1)], 1.0), [5, 1, 1, 1.0])
+
+    def test_small_peak_back_to_zero_is_a_reset(self):
+        self.assertEqual(self.served([(30, 1), (20, 2), (10, 0)], 0.0), [0, 0.0])
+
+    def test_no_drop_keeps_everything(self):
+        self.assertEqual(self.served([(30, 1), (20, 2), (10, 3)], 4.0), [1, 2, 3, 4.0])
+
+    def test_window_without_length_keeps_the_day(self):
+        stored = [(30, 50), (20, 0), (10, 10)]
+        self.assertEqual(self.served(stored, 10.0, {"windowSeconds": None}), [50, 0, 10, 10.0])
+
+    def test_window_with_reset_time_is_not_cut(self):
+        resets = meterkat.normalize_time(self.NOW + 3600)
+        stored = [(30, 50), (20, 0), (10, 10)]
+        self.assertEqual(self.served(stored, 10.0, {"resetsAt": resets}), [50, 0, 10, 10.0])
+
+
 class CopilotTests(unittest.TestCase):
     """Fake values only. Shapes follow the live endpoint (2026-11); `max` and metered seats are unproven live."""
 

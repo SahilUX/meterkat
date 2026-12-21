@@ -53,7 +53,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.27"
+VERSION = "2.5.28"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -3450,6 +3450,21 @@ class History:
             return [list(p) for p in self.series.get("%s|%s" % (provider, window), []) if p[0] >= since]
 
 
+HISTORY_RESET_DROP = 5.0  # percent points: a fall this big between two readings is a reset
+
+
+def last_reset_index(points):
+    """Index of the first point of the latest cycle in time-ordered [epoch, percent] points.
+    A reset is a fall to 0 from above 0, or a fall of HISTORY_RESET_DROP points or more; a smaller
+    fall (a provider's one- or two-point correction) is not. 0 when there is none."""
+    start = 0
+    for i in range(1, len(points)):
+        before, after = points[i - 1][1], points[i][1]
+        if before > after and (after <= 0 or before - after >= HISTORY_RESET_DROP):
+            start = i
+    return start
+
+
 def history_payload(history, snapshot, provider=None, window=None):
     """GET /v1/history: the current cycle of every window in the snapshot, ending at now."""
     now = int(time.time())
@@ -3470,6 +3485,10 @@ def history_payload(history, snapshot, provider=None, window=None):
                     points[-1] = [now, pct]
                 else:
                     points.append([now, pct])
+            if end is None and secs and secs > 0:
+                # No reset time (an idle window): the 24 hours may hold several finished windows;
+                # serve only the latest one.
+                points = points[last_reset_index(points):]
             prediction = usage_prediction(w, points, now) if p.get("status") == "ok" and not p.get("stale") and pct is not None else None
             series.append({
                 "provider": p.get("id"),
