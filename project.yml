@@ -26,7 +26,7 @@ targets:
     sources:
       - App
       - Shared
-      - Icon/AppIcon.icon
+      - Icon/iOS/AppIcon.icon
       - path: companion/meterkat/SKILL.md
         buildPhase: resources
     info:
@@ -79,7 +79,7 @@ targets:
       - path: Shared/AboutView.swift
       - path: Shared/GaugeMark.swift
       - path: Shared/Fonts
-      - Icon/AppIcon.icon
+      - Icon/watchOS/AppIcon.icon
     info:
       path: Watch/AppInfo.plist
       properties:

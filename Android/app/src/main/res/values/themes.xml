@@ -3,7 +3,7 @@
     <!-- The launch theme of MainActivity: the splash screen, held until saved data has loaded. -->
     <style name="Theme.Meterkat.Starting" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/splash_background</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_meterkat</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_meterkat_splash</item>
         <item name="postSplashScreenTheme">@style/Theme.Meterkat</item>
     </style>
 </resources>
