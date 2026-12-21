@@ -328,7 +328,7 @@ Scan the QR code in the app, or open the link on the phone. The app exchanges th
 ## Endpoints
 
 - `GET /v1/usage`: usage snapshot. Requires `Authorization: Bearer <token>`. Results are cached for 60 s, or 30 s for the first 5 minutes after any window's reset time, until the provider reports the new cycle. Add `?refresh=1` to bypass the cache (at most once every 15 s). `?since=<generatedAt>&wait=<seconds>` (wait up to 300) holds the request until a snapshot newer than `since` is built, then returns it, or returns the current one when the wait runs out. It never starts a provider fetch.
-- `GET /v1/history`: usage over the current cycle of every window in the latest snapshot. Same auth as `/v1/usage`. It never forces a provider fetch. Optional filters: `?provider=claude&window=five_hour`.
+- `GET /v1/history`: usage over the current cycle of every window in the latest snapshot. Same auth as `/v1/usage`. It never forces a provider fetch. Optional filters: `?provider=claude&window=five_hour`. A window with a length but no reset time (Claude's 5-hour window while idle) serves only the points since its latest reset, a fall to 0 or of 5 points or more, within the last 24 hours.
 
   ```json
   {"generatedAt": "2026-09-25T18:38:05Z",
