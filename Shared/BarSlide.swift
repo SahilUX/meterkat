@@ -18,5 +18,11 @@ enum BarSlide {
         return x < margin ? -1 : (x > width - margin ? 1 : 0)
     }
 
+    static func nextItem(current: Int, count: Int, physicalEdge: Int, rightToLeft: Bool) -> Int {
+        guard count > 0 else { return 0 }
+        let step = rightToLeft ? -physicalEdge : physicalEdge
+        return min(max(current + step, 0), count - 1)
+    }
+
     static func cancelled(y: Double, height: Double) -> Bool { y < -24 || y > height + 24 }
 }

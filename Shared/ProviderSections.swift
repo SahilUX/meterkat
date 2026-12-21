@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 // MARK: - Provider bar
 
@@ -32,7 +35,11 @@ struct ProviderBar: View {
     @Environment(\.layoutDirection) private var direction
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var viewport: CGFloat = 0
-    private let clock = Timer.publish(every: 0.12, on: .main, in: .common).autoconnect()
+    @GestureState private var touching = false
+    @State private var gestureStarted = false
+    @State private var overflowTouching = false
+    @Environment(\.scenePhase) private var scenePhase
+    private var isSliding: Bool { (touching || overflowTouching) && dragX != nil && !cancelled && scenePhase == .active }
 
     #if os(iOS)
     @ScaledMetric(relativeTo: .body) private var scaledSize: CGFloat = 44
@@ -59,6 +66,7 @@ struct ProviderBar: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     row(scrubs: false)
                 }
+
             }
             .coordinateSpace(name: "providerSlide")
             .background(GeometryReader { geometry in
@@ -66,15 +74,28 @@ struct ProviderBar: View {
                     .onChange(of: geometry.size.width) { _, width in viewport = width }
             })
             .onPreferenceChange(ProviderFrames.self) { frames = $0; if dragX != nil { tick() } }
-            .onReceive(clock) { _ in
-                guard let x = dragX, !cancelled else { return }
-                let edge = BarSlide.edge(at: x, width: viewport, active: true)
-                guard edge != 0, let current = index(at: x) ?? frames.min(by: { abs($0.value.midX - x) < abs($1.value.midX - x) })?.key else { return }
-                let step = direction == .rightToLeft ? -edge : edge
-                let next = min(max(current + step, 0), providers.count - 1)
-                proxy.scrollTo(next, anchor: edge < 0 ? .leading : .trailing)
-                tick()
+            .task(id: isSliding) {
+                guard isSliding else { return }
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .milliseconds(120)) }
+                    catch { return }
+                    guard isSliding, let x = dragX else { return }
+                    let edge = BarSlide.edge(at: x, width: viewport, active: true)
+                    guard edge != 0 else { continue }
+                    guard let current = index(at: x) ?? frames.min(by: {
+                        abs($0.value.midX - x) < abs($1.value.midX - x)
+                    })?.key else { continue }
+                    let next = BarSlide.nextItem(current: current, count: providers.count,
+                                                 physicalEdge: edge, rightToLeft: direction == .rightToLeft)
+                    // UnitPoint leading/trailing mirror in RTL; these edge coordinates do not.
+                    // With no anchor SwiftUI moves only enough to reveal the adjacent item.
+                    // This keeps it at the finger's physical edge in either layout direction.
+                    proxy.scrollTo(next)
+                }
             }
+            .onChange(of: touching) { _, active in if !active { reset() } }
+            .onChange(of: scenePhase) { _, phase in if phase != .active { reset() } }
+            .onDisappear { reset() }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
@@ -82,9 +103,10 @@ struct ProviderBar: View {
         .background(Brand.ground)
     }
 
+    @ViewBuilder
     private func row(scrubs: Bool) -> some View {
         let width = CGFloat(providers.count) * itemSize + CGFloat(max(providers.count - 1, 0)) * spacing
-        return HStack(spacing: spacing) {
+        let content = HStack(spacing: spacing) {
             ForEach(Array(providers.enumerated()), id: \.element.identityKey) { index, provider in
                 ProviderBarItem(provider: provider, number: accountNumber(at: index),
                                 isSelected: index == focusedIndex, size: itemSize)
@@ -99,7 +121,26 @@ struct ProviderBar: View {
         .frame(width: width, height: itemSize)
         .background(alignment: .leading) { square }
         .contentShape(Rectangle())
-        .highPriorityGesture(scrubs ? AnyGesture(scrub) : AnyGesture(heldScrub))
+        if scrubs {
+            content.highPriorityGesture(scrub)
+        } else {
+            #if os(iOS)
+            content.background {
+                ProviderHold(onMove: { start, point in
+                    if !overflowTouching {
+                        reset()
+                        overflowTouching = true
+                        gestureStarted = true
+                    }
+                    update(start: start, point: point)
+                }, onEnd: { point in
+                    if let point { finish(at: point) } else { reset() }
+                })
+            }
+            #else
+            content
+            #endif
+        }
     }
 
     /// The amber rounded square behind the focused logo.
@@ -116,33 +157,29 @@ struct ProviderBar: View {
 
     private var scrub: some Gesture<Void> {
         DragGesture(minimumDistance: 8, coordinateSpace: .named("providerSlide"))
+            .updating($touching) { _, active, _ in active = true }
             .onChanged { update($0) }
             .onEnded { finish($0) }
             .map { _ in () }
     }
 
-    private var heldScrub: some Gesture<Void> {
-        LongPressGesture(minimumDuration: 0.35, maximumDistance: 8)
-            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("providerSlide")))
-            .onChanged { value in
-                if case .second(true, let drag?) = value { update(drag) }
-            }
-            .onEnded { value in
-                if case .second(true, let drag?) = value { finish(drag) }
-                else { reset() }
-            }
-            .map { _ in () }
+    private func update(_ value: DragGesture.Value) {
+        update(start: value.startLocation, point: value.location)
     }
 
-    private func update(_ value: DragGesture.Value) {
-        if BarSlide.cancelled(y: value.location.y, height: itemSize) { cancelled = true }
+    private func update(start: CGPoint, point: CGPoint) {
+        if !gestureStarted {
+            reset()
+            gestureStarted = true
+        }
+        if BarSlide.cancelled(y: point.y, height: itemSize) { cancelled = true }
         guard !cancelled else { dragX = nil; return }
         if dragX == nil {
-            guard BarSlide.activates(overflow: false, held: 0, dx: value.translation.width, dy: value.translation.height) else { return }
+            guard BarSlide.activates(overflow: false, held: 0, dx: point.x - start.x, dy: point.y - start.y) else { return }
             feedback.prepare()
-            _ = haptics.update(step: index(at: value.startLocation.x).map(Double.init), time: ProcessInfo.processInfo.systemUptime)
+            _ = haptics.update(step: index(at: start.x).map(Double.init), time: ProcessInfo.processInfo.systemUptime)
         }
-        dragX = value.location.x
+        dragX = point.x
         tick()
     }
 
@@ -153,14 +190,18 @@ struct ProviderBar: View {
         }
     }
 
-    private func finish(_ value: DragGesture.Value) {
-        if dragX != nil, !cancelled, !BarSlide.cancelled(y: value.location.y, height: itemSize),
-           let index = index(at: value.location.x) { select(index) }
+    private func finish(_ value: DragGesture.Value) { finish(at: value.location) }
+
+    private func finish(at point: CGPoint) {
+        if dragX != nil, !cancelled, !BarSlide.cancelled(y: point.y, height: itemSize),
+           let index = index(at: point.x) { select(index) }
         reset()
     }
 
     private func reset() {
         dragX = nil
+        gestureStarted = false
+        overflowTouching = false
         cancelled = false
         haptics = ChartHaptics()
     }
@@ -180,6 +221,117 @@ struct ProviderBar: View {
         providers.accountNumber(at: index)
     }
 }
+
+#if os(iOS)
+/// Attach to the real horizontal scroll view, so its pan recognizer wins quick swipes.
+/// A successful hold cancels pending taps and temporarily stops native scrolling.
+private struct ProviderHold: UIViewRepresentable {
+    let onMove: (CGPoint, CGPoint) -> Void
+    let onEnd: (CGPoint?) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onMove: onMove, onEnd: onEnd) }
+    func makeUIView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.isUserInteractionEnabled = false
+        probe.attach = { [weak coordinator = context.coordinator] view in coordinator?.attach(from: view) }
+        return probe
+    }
+    func updateUIView(_ view: Probe, context: Context) {
+        context.coordinator.onMove = onMove
+        context.coordinator.onEnd = onEnd
+        context.coordinator.attach(from: view)
+    }
+    static func dismantleUIView(_ view: Probe, coordinator: Coordinator) { coordinator.detach() }
+
+    final class Probe: UIView {
+        var attach: ((UIView) -> Void)?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil { attach?(self) }
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var onMove: (CGPoint, CGPoint) -> Void
+        var onEnd: (CGPoint?) -> Void
+        private weak var scroll: UIScrollView?
+        private var start: CGPoint?
+        private var previousScrollEnabled: Bool?
+        private var cancellationObserver: NSObjectProtocol?
+        private lazy var hold: UILongPressGestureRecognizer = {
+            let recognizer = UILongPressGestureRecognizer(target: self, action: #selector(changed))
+            recognizer.minimumPressDuration = 0.35
+            recognizer.allowableMovement = 8
+            recognizer.delegate = self
+            return recognizer
+        }()
+        init(onMove: @escaping (CGPoint, CGPoint) -> Void, onEnd: @escaping (CGPoint?) -> Void) {
+            self.onMove = onMove
+            self.onEnd = onEnd
+            super.init()
+            cancellationObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.willResignActiveNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                guard let self else { return }
+                self.hold.isEnabled = false
+                self.restoreScrolling()
+                self.onEnd(nil)
+                self.hold.isEnabled = true
+            }
+        }
+        deinit {
+            if let cancellationObserver { NotificationCenter.default.removeObserver(cancellationObserver) }
+        }
+        func attach(from view: UIView) {
+            var ancestor = view.superview
+            while let current = ancestor {
+                if let candidate = current as? UIScrollView {
+                    guard candidate !== scroll else { return }
+                    detach()
+                    scroll = candidate
+                    candidate.addGestureRecognizer(hold)
+                    return
+                }
+                ancestor = current.superview
+            }
+        }
+        func detach() {
+            restoreScrolling()
+            scroll?.removeGestureRecognizer(hold)
+            scroll = nil
+        }
+        private func restoreScrolling() {
+            if let enabled = previousScrollEnabled { scroll?.isScrollEnabled = enabled }
+            previousScrollEnabled = nil
+            start = nil
+        }
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            !UIAccessibility.isVoiceOverRunning
+        }
+        @objc private func changed(_ gesture: UILongPressGestureRecognizer) {
+            guard let scroll else { return }
+            let location = gesture.location(in: scroll)
+            let point = CGPoint(x: location.x - scroll.bounds.minX, y: location.y - scroll.bounds.minY)
+            switch gesture.state {
+            case .began:
+                start = point
+                previousScrollEnabled = scroll.isScrollEnabled
+                scroll.isScrollEnabled = false
+                onMove(point, point)
+            case .changed:
+                if let start { onMove(start, point) }
+            case .ended:
+                onEnd(point)
+                restoreScrolling()
+            case .cancelled, .failed:
+                onEnd(nil)
+                restoreScrolling()
+            default: break
+            }
+        }
+    }
+}
+#endif
 
 private struct ProviderFrames: PreferenceKey {
     static let defaultValue: [Int: CGRect] = [:]
