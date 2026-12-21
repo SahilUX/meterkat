@@ -25,6 +25,14 @@ struct ProviderBar: View {
 
     /// Where the finger is along the bar while it's pressed.
     @State private var dragX: CGFloat?
+    @State private var frames: [Int: CGRect] = [:]
+    @State private var cancelled = false
+    @State private var haptics = ChartHaptics()
+    @State private var feedback = ChartFeedback()
+    @Environment(\.layoutDirection) private var direction
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var viewport: CGFloat = 0
+    private let clock = Timer.publish(every: 0.12, on: .main, in: .common).autoconnect()
 
     #if os(iOS)
     @ScaledMetric(relativeTo: .body) private var scaledSize: CGFloat = 44
@@ -41,22 +49,37 @@ struct ProviderBar: View {
 
     /// The logo under the finger while pressed, else the selected one.
     private var focusedIndex: Int? {
-        dragX.map(index(at:)) ?? selectedIndex
+        dragX.flatMap(index(at:)) ?? selectedIndex
     }
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            row(scrubs: true)
-            // Too many accounts for the width: scroll, and tap to pick.
-            ScrollView(.horizontal, showsIndicators: false) { row(scrubs: false) }
+        ScrollViewReader { proxy in
+            ViewThatFits(in: .horizontal) {
+                row(scrubs: true)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    row(scrubs: false)
+                }
+            }
+            .coordinateSpace(name: "providerSlide")
+            .background(GeometryReader { geometry in
+                Color.clear.onAppear { viewport = geometry.size.width }
+                    .onChange(of: geometry.size.width) { _, width in viewport = width }
+            })
+            .onPreferenceChange(ProviderFrames.self) { frames = $0; if dragX != nil { tick() } }
+            .onReceive(clock) { _ in
+                guard let x = dragX, !cancelled else { return }
+                let edge = BarSlide.edge(at: x, width: viewport, active: true)
+                guard edge != 0, let current = index(at: x) ?? frames.min(by: { abs($0.value.midX - x) < abs($1.value.midX - x) })?.key else { return }
+                let step = direction == .rightToLeft ? -edge : edge
+                let next = min(max(current + step, 0), providers.count - 1)
+                proxy.scrollTo(next, anchor: edge < 0 ? .leading : .trailing)
+                tick()
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity)
         .background(Brand.ground)
-        #if os(iOS)
-        .sensoryFeedback(.selection, trigger: focusedIndex)
-        #endif
     }
 
     private func row(scrubs: Bool) -> some View {
@@ -65,6 +88,10 @@ struct ProviderBar: View {
             ForEach(Array(providers.enumerated()), id: \.element.identityKey) { index, provider in
                 ProviderBarItem(provider: provider, number: accountNumber(at: index),
                                 isSelected: index == focusedIndex, size: itemSize)
+                    .id(index)
+                    .background(GeometryReader { geometry in
+                        Color.clear.preference(key: ProviderFrames.self, value: [index: geometry.frame(in: .named("providerSlide"))])
+                    })
                     .onTapGesture { select(index) }
                     .accessibilityAction { select(index) }
             }
@@ -72,7 +99,7 @@ struct ProviderBar: View {
         .frame(width: width, height: itemSize)
         .background(alignment: .leading) { square }
         .contentShape(Rectangle())
-        .gesture(scrubs ? scrub : nil)
+        .highPriorityGesture(scrubs ? AnyGesture(scrub) : AnyGesture(heldScrub))
     }
 
     /// The amber rounded square behind the focused logo.
@@ -82,23 +109,66 @@ struct ProviderBar: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(Brand.amber)
                 .frame(width: itemSize, height: itemSize)
-                .offset(x: CGFloat(index) * (itemSize + spacing))
-                .animation(.spring(response: 0.3, dampingFraction: 0.8), value: index)
+                .offset(x: CGFloat(index) * (itemSize + spacing) * (direction == .rightToLeft ? -1 : 1))
+                .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: index)
         }
     }
 
-    private var scrub: some Gesture {
-        DragGesture(minimumDistance: 0)
-            .onChanged { dragX = $0.location.x }
-            .onEnded { value in
-                select(index(at: value.location.x))
-                dragX = nil
-            }
+    private var scrub: some Gesture<Void> {
+        DragGesture(minimumDistance: 8, coordinateSpace: .named("providerSlide"))
+            .onChanged { update($0) }
+            .onEnded { finish($0) }
+            .map { _ in () }
     }
 
-    private func index(at x: CGFloat) -> Int {
-        let position = x / (itemSize + spacing)
-        return min(max(Int(position.rounded(.down)), 0), providers.count - 1)
+    private var heldScrub: some Gesture<Void> {
+        LongPressGesture(minimumDuration: 0.35, maximumDistance: 8)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("providerSlide")))
+            .onChanged { value in
+                if case .second(true, let drag?) = value { update(drag) }
+            }
+            .onEnded { value in
+                if case .second(true, let drag?) = value { finish(drag) }
+                else { reset() }
+            }
+            .map { _ in () }
+    }
+
+    private func update(_ value: DragGesture.Value) {
+        if BarSlide.cancelled(y: value.location.y, height: itemSize) { cancelled = true }
+        guard !cancelled else { dragX = nil; return }
+        if dragX == nil {
+            guard BarSlide.activates(overflow: false, held: 0, dx: value.translation.width, dy: value.translation.height) else { return }
+            feedback.prepare()
+            _ = haptics.update(step: index(at: value.startLocation.x).map(Double.init), time: ProcessInfo.processInfo.systemUptime)
+        }
+        dragX = value.location.x
+        tick()
+    }
+
+    private func tick() {
+        guard let index = dragX.flatMap(index(at:)) else { return }
+        if let tick = haptics.update(step: Double(index), time: ProcessInfo.processInfo.systemUptime) {
+            feedback.perform(tick)
+        }
+    }
+
+    private func finish(_ value: DragGesture.Value) {
+        if dragX != nil, !cancelled, !BarSlide.cancelled(y: value.location.y, height: itemSize),
+           let index = index(at: value.location.x) { select(index) }
+        reset()
+    }
+
+    private func reset() {
+        dragX = nil
+        cancelled = false
+        haptics = ChartHaptics()
+    }
+
+    private func index(at x: CGFloat) -> Int? {
+        let ordered = frames.sorted { $0.key < $1.key }
+        return BarSlide.item(at: x, frames: ordered.map { Double($0.value.minX)...Double($0.value.maxX) })
+            .map { ordered[$0].key }
     }
 
     private func select(_ index: Int) {
@@ -108,6 +178,13 @@ struct ProviderBar: View {
 
     private func accountNumber(at index: Int) -> Int? {
         providers.accountNumber(at: index)
+    }
+}
+
+private struct ProviderFrames: PreferenceKey {
+    static let defaultValue: [Int: CGRect] = [:]
+    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
     }
 }
 

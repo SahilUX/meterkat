@@ -285,6 +285,7 @@ targets:
       - path: tests/SharedTests
       - path: Mac/PairingCodeLifecycle.swift
       - path: Shared/ChartHaptics.swift
+      - path: Shared/BarSlide.swift
       - path: Shared/UsageModels.swift
       - path: Shared/UsageProjection.swift
       - path: Shared/Formatting.swift
