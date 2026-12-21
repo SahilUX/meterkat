@@ -53,7 +53,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.28"
+VERSION = "2.5.29"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -3123,31 +3123,60 @@ def read_minimax_config():
     return config if isinstance(config, dict) else {}
 
 
-def parse_minimax_quota(payload):
-    """Convert MiniMax Token Plan model rows to usage windows.
+MINIMAX_STATUS_NO_LIMIT = 3  # documented window status: 1 active, 2 exhausted, 3 no limit
+MINIMAX_NO_LIMITS = "This MiniMax plan has no usage limits to track."
 
-    MiniMax's count fields have changed meaning across response versions. The
-    explicit remaining percentage disambiguates them when present; without it
-    the API's legacy meaning is remaining count.
+
+def minimax_percent(value):
+    """A used percentage from a number or a string such as "8%" or "8", capped at 100 (a boosted or
+    over-limit account can report more); None for anything else."""
+    if isinstance(value, str):
+        value = value.strip()
+        if value.endswith("%"):
+            value = value[:-1].strip()
+    pct = to_float(value)
+    if pct is None or not math.isfinite(pct) or pct < 0:
+        return None
+    return min(pct, 100.0)
+
+
+def minimax_windows(payload):
+    """Returns (windows, saw_no_limit), or None when the response isn't a MiniMax quota response.
+
+    Two shapes, per window of each model row:
+    - Token Plan counts (`current_*_total_count` / `current_*_usage_count`). Their meaning has changed
+      across response versions; the explicit remaining percentage disambiguates them when present, and
+      without it the API's legacy meaning is remaining count.
+    - M Plan percentages (`current_*_used_percent`, documented at
+      platform.minimax.io/docs/m-plan/usage-rules.md). Used when the row has no usable counts. A window
+      with status 3 ("no limit") is left out.
     """
     if not isinstance(payload, dict) or not isinstance(payload.get("model_remains"), list):
         return None
     by_period = {"five_hour": [], "weekly": []}
+    saw_no_limit = False
     for model in payload["model_remains"]:
         if not isinstance(model, dict):
             continue
         label = str(model.get("model_name") or "MiniMax")
         for period, total_key, used_key, reset_key, kind, prefix in (
             ("five_hour", "current_interval_total_count", "current_interval_usage_count",
-             "end_time", "session", "five_hour"),
+             "end_time", "session", "current_interval"),
             ("weekly", "current_weekly_total_count", "current_weekly_usage_count",
-             "weekly_end_time", "weekly", "weekly"),
+             "weekly_end_time", "weekly", "current_weekly"),
         ):
             total = to_float(model.get(total_key))
             reported = to_float(model.get(used_key))
-            remaining_pct = to_float(model.get("current_interval_remaining_percent" if period == "five_hour"
-                                               else "current_weekly_remaining_percent"))
+            remaining_pct = to_float(model.get(prefix + "_remaining_percent"))
+            resets = normalize_time(model.get(reset_key))
+            seconds = FIVE_HOURS if period == "five_hour" else ONE_WEEK
             if total is None or total <= 0 or reported is None or reported < 0 or reported > total:
+                if to_float(model.get(prefix + "_status")) == MINIMAX_STATUS_NO_LIMIT:
+                    saw_no_limit = True
+                    continue
+                used_percent = minimax_percent(model.get(prefix + "_used_percent"))
+                if used_percent is not None:
+                    by_period[period].append((label, used_percent, resets, kind, seconds))
                 continue
             remaining_count = reported
             if remaining_pct is not None:
@@ -3158,9 +3187,7 @@ def parse_minimax_quota(payload):
                 if abs(reported_as_used - remaining_pct) < abs(reported_as_remaining - remaining_pct):
                     remaining_count = total - reported
             used_percent = max(0.0, min(100.0, (total - remaining_count) / total * 100.0))
-            resets = normalize_time(model.get(reset_key))
-            by_period[period].append((label, used_percent, resets, kind,
-                                      FIVE_HOURS if period == "five_hour" else ONE_WEEK))
+            by_period[period].append((label, used_percent, resets, kind, seconds))
     windows = []
     for period, entries in by_period.items():
         if not entries:
@@ -3174,7 +3201,44 @@ def parse_minimax_quota(payload):
                 windows.append(make_window(period + "_" + slug(label), kind,
                                            label if period == "five_hour" else label + " weekly",
                                            percent, resets, seconds))
-    return windows or None
+    return windows, saw_no_limit
+
+
+def parse_minimax_quota(payload):
+    """Convert MiniMax model rows (Token Plan counts or M Plan percentages) to usage windows.
+
+    Returns None when nothing is readable. Returns [] when the response is understood but every window
+    is "no limit" (status 3)."""
+    parsed = minimax_windows(payload)
+    if parsed is None:
+        return None
+    windows, saw_no_limit = parsed
+    if windows:
+        return windows
+    return [] if saw_no_limit else None
+
+
+def minimax_fetch_windows(url, headers, auth_message, label):
+    """One MiniMax quota request. Returns parse_minimax_quota's result; raises ProviderError."""
+    payload = http_get_json(url, headers, auth_message)
+    if isinstance(payload, dict) and isinstance(payload.get("base_resp"), dict):
+        if to_float(payload["base_resp"].get("status_code")) not in (None, 0):
+            raise ProviderError("MiniMax rejected the credentials: " +
+                                str(payload["base_resp"].get("status_msg") or "request failed"))
+    windows = parse_minimax_quota(payload)
+    if windows is None:
+        log_shape_once("minimax", label + " quota response", payload, once_key="minimax " + label)
+    return windows
+
+
+def minimax_fallback_applies(error):
+    """Whether a failed Token Plan request could be fixed by the M Plan endpoint. A timeout, a network
+    error, a 5xx or a 429 says nothing about the route, and must surface so backoff and the last good
+    reading keep working. A rejection or a missing route (4xx other than 429, or a base_resp refusal)
+    does."""
+    if error.transient or error.rate_limited:
+        return False
+    return error.http_code is None or (400 <= error.http_code < 500 and error.http_code != 429)
 
 
 def fetch_minimax():
@@ -3200,17 +3264,35 @@ def fetch_minimax():
         balance = payload.get("available_amount")
         return provider_result("minimax", name, status="no_plan", plan="API",
                                details=[("Available balance", str(balance))] if balance is not None else [])
-    payload = http_get_json(base_url + "/v1/token_plan/remains", headers,
-                            "MiniMax token rejected — run `mmx auth login` to refresh it.")
-    if isinstance(payload, dict) and isinstance(payload.get("base_resp"), dict):
-        if to_float(payload["base_resp"].get("status_code")) not in (None, 0):
-            raise ProviderError("MiniMax rejected the credentials: " +
-                                str(payload["base_resp"].get("status_msg") or "request failed"))
-    windows = parse_minimax_quota(payload)
+    auth_message = "MiniMax token rejected — run `mmx auth login` to refresh it."
+    first_error = None
+    try:
+        windows = minimax_fetch_windows(base_url + "/v1/token_plan/remains", headers, auth_message, "Token Plan")
+    except ProviderError as e:
+        if not minimax_fallback_applies(e):
+            raise
+        first_error, windows = e, None
+    plan = "Token Plan"
+    if windows is None and base_url in MINIMAX_USAGE_BASES.values():
+        # M Plan accounts report percentages on a different route (not tested against a real account).
+        try:
+            windows = minimax_fetch_windows(base_url + "/backend/account/token_plan/remains_percent",
+                                            headers, auth_message, "M Plan")
+        except ProviderError as e:
+            # The first error is the main one. The second wins when it says to retry later (so backoff and
+            # the last good reading apply), or when the first only said the route doesn't exist.
+            if first_error is None or e.transient or e.rate_limited or \
+                    (first_error.http_code in (404, 405, 410) and e.http_code not in (404, 405, 410)):
+                raise
+            raise first_error
+        plan = "M Plan"
     if windows is None:
-        log_shape_once("minimax", "Token Plan quota response", payload)
+        if first_error is not None:
+            raise first_error
         return provider_result("minimax", name, status="error", error="Unrecognised MiniMax quota response")
-    return provider_result("minimax", name, plan="Token Plan", windows=windows)
+    if not windows:
+        return provider_result("minimax", name, status="no_plan", plan=plan, error=MINIMAX_NO_LIMITS)
+    return provider_result("minimax", name, plan=plan, windows=windows)
 
 
 # Alibaba Cloud Model Studio Coding Plan (Qwen, GLM, Kimi, MiniMax, and others)
