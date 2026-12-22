@@ -34,7 +34,7 @@ enum ProviderID: String, CaseIterable, Codable, Identifiable {
     var displayName: String {
         switch self {
         case .claude: return "Claude"
-        case .openai: return "OpenAI"
+        case .openai: return "ChatGPT"
         case .opencode: return "OpenCode"
         case .openrouter: return "OpenRouter"
         case .copilot: return "Copilot"
@@ -74,7 +74,7 @@ enum ProviderID: String, CaseIterable, Codable, Identifiable {
 
 struct ProviderUsage: Codable, Equatable, Identifiable {
     var id: String            // "claude" | "openai" | "opencode"
-    var name: String          // "Claude" | "ChatGPT Codex" | "OpenCode Go"
+    var name: String          // "Claude" | "ChatGPT" | "OpenCode Go"
     var plan: String?         // "max", "pro", "plus", "go", ...
     /// The plan's display name ("Ultra", "Pro Max"). Companion 2.5.18+, Claude and Codex only.
     var planName: String? = nil

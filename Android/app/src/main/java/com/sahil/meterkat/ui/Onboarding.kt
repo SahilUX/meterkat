@@ -330,7 +330,7 @@ private fun WelcomeStep() {
         )
     }
     Text(
-        "Meterkat tracks Claude, ChatGPT Codex, Copilot, Gemini, Cursor and more, and forecasts when each limit will run out.",
+        "Meterkat tracks Claude, ChatGPT, Copilot, Gemini, Cursor and more, and forecasts when each limit will run out.",
         style = MaterialTheme.typography.bodyLarge,
         color = colors.ink,
     )

@@ -444,7 +444,7 @@ private struct WelcomeStep: View {
             }
             .frame(maxWidth: .infinity)
 
-            Text("Meterkat tracks Claude, ChatGPT Codex, Copilot, Gemini, Cursor and more, and forecasts when each limit will run out.")
+            Text("Meterkat tracks Claude, ChatGPT, Copilot, Gemini, Cursor and more, and forecasts when each limit will run out.")
                 .brandFont(.body)
                 .foregroundStyle(Brand.ink)
 

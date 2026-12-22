@@ -175,12 +175,9 @@ final class CompanionModel: ObservableObject {
                                 data: prediction(provider: provider, window: window.id), now: now)
     }
 
-    /// Every window is a graph since the 2026 redesign, so history is always wanted.
-    var wantsHistory: Bool { true }
-
     /// Fetches history when a graph appears, unless the last fetch is recent.
     func loadHistoryIfStale() async {
-        guard wantsHistory, state == .online, let settings = CompanionSettings.load() else { return }
+        guard state == .online, let settings = CompanionSettings.load() else { return }
         if let fetched = historyFetchedAt, Date.now.timeIntervalSince(fetched) < 30 { return }
         await loadHistory(settings)
     }
@@ -197,7 +194,7 @@ final class CompanionModel: ObservableObject {
         isRefreshing = true
         defer { isRefreshing = false }
         await loadUsage(settings, force: force)
-        if wantsHistory, state == .online { await loadHistory(settings) }
+        if state == .online { await loadHistory(settings) }
     }
 
     func startCompanion() {

@@ -84,7 +84,7 @@ To let an AI tool read the limits, save `SKILL.md` from Settings in the iPhone o
 
 `meterkat history` reads the companion's current-cycle history without forcing a provider refresh. A series' `prediction.ratePerHour` is the estimated percentage-point usage rate, based on recent samples when available or the average since the window started. It also includes the projected usage at reset and an estimated `runsOutAt`; a missing prediction means there is not enough data to estimate a rate. `meterkat usage` adds the same figures to each window it prints: a `prediction` object with `ratePerHour`, `runsOutAt` and `projectedAtReset`, copied from the history. It is left out of a window with no prediction, and when the history can't be read the snapshot prints unchanged. This is CLI output only; `/v1/usage` doesn't change.
 
-`usage --provider ID` filters the output's `providers` array and keeps the snapshot metadata. Use `openai` for ChatGPT Codex. A disabled provider returns an empty array. Combine it with `--refresh` to request a fresh snapshot; the service still refreshes all enabled providers.
+`usage --provider ID` filters the output's `providers` array and keeps the snapshot metadata. Use `openai` for ChatGPT. A disabled provider returns an empty array. Combine it with `--refresh` to request a fresh snapshot; the service still refreshes all enabled providers.
 
 ### `meterkat watch`
 
@@ -157,7 +157,7 @@ Not every plan has a 5-hour window. Claude Ultra reports only `weekly` and its `
 | id | Name | Credentials | Windows |
 | --- | --- | --- | --- |
 | `claude` | Claude | Keychain item `Claude Code-credentials` or `~/.claude/.credentials.json` | `five_hour`, `weekly`, `weekly_<model>`, `weekly_surface__<surface>` (a weekly limit scoped to a surface, `kind` `model`) |
-| `openai` | ChatGPT Codex | `~/.codex/auth.json` | `five_hour`, `daily`, `weekly`, `monthly` by the window's length, `window_<seconds>` for any other length, per-model windows |
+| `openai` | ChatGPT | `~/.codex/auth.json` | `five_hour`, `daily`, `weekly`, `monthly` by the window's length, `window_<seconds>` for any other length, per-model windows |
 | `opencode` | OpenCode Go (plan `go`, `go plus` or `go teams`) | `$OPENCODE_API_KEY`, or the `opencode-go` / `opencode` API key in `~/.local/share/opencode/auth.json` (the old shape, or the OpenCode 2.1 one with the key under `metadata`) | `five_hour`, `weekly`, `monthly`, plus per-model `five_hour_<model>`, `weekly_<model>`, `monthly_<model>` (kind `model`) |
 | `openrouter` | OpenRouter | `$OPENROUTER_API_KEY`, the key saved with `meterkat config set-key openrouter`, or the `openrouter` API key in `~/.local/share/opencode/auth.json` | `daily`, `key_limit` |
 | `copilot` | GitHub Copilot | `$GH_TOKEN` / `$GITHUB_TOKEN`, the token saved with `meterkat config set-key copilot`, `gh auth token`, or `oauth_token` in `~/.config/github-copilot/apps.json` / `hosts.json` | `monthly`, `monthly_chat`, `monthly_completions` |
@@ -288,7 +288,7 @@ A provider can carry optional `details`, `breakdown`, and `apiCost` keys. They a
 ```
 
 - Claude: `Extra usage` (on or off, why it is off, and this month's spend against the monthly limit; read from `spend`, else `extra_usage`), `<name> allowance` (for example "Up to 50% of weekly", when a scoped limit has a share of the weekly limit), and `Team insights` when claude.ai has a member dashboard. `breakdown` splits the weekly usage by product (Claude Code, chats, Cowork, other) when any of it is used.
-- ChatGPT Codex: `Credits` (a balance or `Unlimited`), `Limit resets available` (the count usable now), `Code review` (its own limit), `Limit reached`, `Limit reason` (why, such as workspace credits used up), `Spend limit` (admin cap reached) and one row per model that is unavailable. A Business or Enterprise admin-set per-user spend cap shows as a `Monthly spend limit` window.
+- ChatGPT: `Credits` (a balance or `Unlimited`), `Limit resets available` (the count usable now), `Code review` (its own limit), `Limit reached`, `Limit reason` (why, such as workspace credits used up), `Spend limit` (admin cap reached) and one row per model that is unavailable. A Business or Enterprise admin-set per-user spend cap shows as a `Monthly spend limit` window.
 - OpenCode: local usage on this machine, read from OpenCode's database. For each provider OpenCode used in the last 30 days, there is a row per period, for example `Zen on MacBookPro · 7 days: $0.00 · 136.9k tokens`, plus `Last used`. These rows appear even when the status is `no_plan`.
 - OpenRouter: `Spend` (today, this week, this month), `Credits` (left of the total bought), and `Free requests`.
 - GitHub Copilot: `AI Credits` (`155 of 200 used ($1.55 of $2.00)`, at $0.01 per credit) or, on legacy billing, `Premium requests` (`0 of 200 used`), plus an overage row when there is overage.
@@ -299,7 +299,7 @@ Labels are unique within a provider. `percent` in a breakdown row is the product
 
 ### API cost estimate
 
-Claude and ChatGPT Codex may include `apiCost` in the snapshot:
+Claude and ChatGPT may include `apiCost` in the snapshot:
 
 ```json
 "apiCost": {"weekUSD": 1.25, "monthUSD": 4.90, "weekTokens": 812400, "monthTokens": 3051200,
@@ -311,6 +311,8 @@ Claude and ChatGPT Codex may include `apiCost` in the snapshot:
 The companion reads assistant token counts from `~/.claude/projects/**/*.jsonl` and cumulative token counts from `~/.codex/sessions/**/*.jsonl`. It counts each Claude message and each Codex token increase once. The 7-day and 30-day periods roll back from the current time.
 
 The calculation uses standard API rates for input, cached input, cache writes, and output. The rates come from [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing), checked November 23, 2026, and [OpenAI pricing](https://developers.openai.com/api/docs/pricing), checked December 21, 2026. Claude Haiku 5.5 is priced per request: a request whose prompt (input, cache reads and cache writes) is over 100,000 tokens uses the higher long-prompt rates. Every listed OpenAI model except gpt-5.3-codex works the same way above 272,000 input tokens per request. The Codex estimate uses Standard rates; the session logs don't record a service tier, so Fast and Ultrafast are not priced separately. Unknown models are excluded and counted in `unpriced`.
+
+For `openai`, only Codex logs are counted. On Plus, Pro and Business, ChatGPT and Codex [share one allowance](https://help.openai.com/en/articles/20001625-understanding-chatgpt-and-codex-usage-limits), so the limit can move more than these totals explain.
 
 The totals estimate what the recorded CLI tokens would cost at standard API rates. They are not plan charges or an invoice. Sessions missing from local logs and charges that token logs cannot identify, such as tool calls or other models' long-context pricing, are excluded. Days that only Claude Code's `/stats` cache still holds have no per-request sizes, so their Haiku 5.5 tokens are priced at the lower rates.
 
@@ -354,7 +356,7 @@ Scan the QR code in the app, or open the link on the phone. The app exchanges th
                               "cycleStartedAt": null}}]}
   ```
 
-  `points` are `[epoch seconds, percent]`, oldest first, from `resetsAt - windowSeconds` on (the last 24 hours if either is null). A series has at most 300 points: downsampling keeps the first, the last, and the peak of each bucket. The last point is always the current value at the current time. Add `?recent=<minutes>` to also get `recent` in each series: every recorded point of that span plus the one before it, without downsampling.
+  `points` are `[epoch seconds, percent]`, oldest first, from `resetsAt - windowSeconds` on (the last 24 hours if either is null). A series has at most 300 points: downsampling keeps the first, the last, and the peak of each bucket. The last point is always the current value at the current time. Add `?recent=<minutes>` to also get `recent` in each series: every recorded point of that span plus the one before it, without downsampling. Falls that one later step takes back (a switch to another account and back) are left out of it, except falls to 0.
   `prediction` is computed by the companion from the latest 5% of the window (15 minutes for a 5-hour window); when that history is too sparse, it uses the average since the window started. It is null when the window timing or usage is unavailable. When the provider refilled the allowance before `resetsAt` (a fall to 0 or of 5 points or more), both rates count from the refill: `cycleStartedAt` is its time, and `trendMinutes` is the span really used. `cycleStartedAt` is null in a normal cycle. `points` still show the whole window.
 - `GET /v1/pairing`: pairing link and address candidates for the Mac app. Loopback clients only (others get 403), and requires the bearer token.
 - `POST /v1/pair`: exchanges `{"code":"…","name":"…"}` for a new token of that device (see [Paired devices](#paired-devices)). Without a `name` it returns the shared token, as before. Each code expires after five minutes and is consumed by its first successful redemption.

@@ -749,7 +749,7 @@ internal fun SetupScreen(scan: () -> Unit, paste: () -> Unit, tryDemo: (() -> Un
                     color = colors.ink,
                 )
                 Text(
-                    "Meterkat reads your Claude, OpenAI, Copilot, Gemini, Cursor and other plan limits from a small companion on your Mac or Linux machine.",
+                    "Meterkat reads your Claude, ChatGPT, Copilot, Gemini, Cursor and other plan limits from a small companion on your Mac or Linux machine.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = colors.ink,
                 )
