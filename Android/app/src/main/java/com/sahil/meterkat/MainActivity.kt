@@ -26,7 +26,8 @@ class MainActivity : FragmentActivity() {
         }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        incoming.value = intent.data?.toString()
+        // A rotation hands over the same intent again, with a link that was already opened.
+        if (savedInstanceState?.getBoolean(LINK_HANDLED) != true) incoming.value = intent.data?.toString()
         setContent {
             MeterkatApp(repository, (application as MeterkatApplication).updater, incoming.value) {
                 incoming.value = null
@@ -39,6 +40,11 @@ class MainActivity : FragmentActivity() {
         RefreshRate.requestHighest(this)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(LINK_HANDLED, incoming.value == null)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -47,5 +53,6 @@ class MainActivity : FragmentActivity() {
 
     private companion object {
         const val SPLASH_LIMIT_MS = 3_000L
+        const val LINK_HANDLED = "linkHandled"
     }
 }
