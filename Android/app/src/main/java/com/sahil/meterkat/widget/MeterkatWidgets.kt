@@ -251,7 +251,7 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
         androidx.glance.color.ColorProvider(day = Color.White, night = Color(0xFF111111)))
     val requiresAccount = kind == WidgetKind.SINGLE || kind == WidgetKind.PROVIDER
     val providers = if (requiresAccount) listOfNotNull(account) else visible
-    val limits = providers.flatMap { provider ->
+    val reported = providers.flatMap { provider ->
         val windows = when (kind) {
             WidgetKind.SINGLE -> listOfNotNull(provider.widgetWindow(selection.window))
             WidgetKind.OVERVIEW -> listOfNotNull(widgetHeadline(provider))
@@ -262,7 +262,7 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
         }
         windows.map { provider to it }
     }
-    if (state.clients.isEmpty() || (requiresAccount && account == null) || limits.isEmpty()) {
+    if (state.clients.isEmpty() || (requiresAccount && account == null) || reported.isEmpty()) {
         val turnedOff = if (requiresAccount && account == null) state.providers.find { it.identityKey == selection.account } else null
         Box(ground) {
             Column(GlanceModifier.fillMaxSize().padding(horizontal = padX.dp, vertical = padY.dp)) {
@@ -285,8 +285,7 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
         }
         return
     }
-    val (provider, window) = limits.first()
-    val others = if (kind == WidgetKind.SINGLE) emptyList() else limits.drop(1)
+    val (provider, window) = reported.first()
     val stale = providers.any { !providerFresh(state, it, now) }
     fun textWidth(text: String, sp: Int, bold: Boolean) = android.graphics.Paint().apply {
         textSize = dp(sp.toFloat()) * metrics.density
@@ -294,20 +293,24 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
         typeface = if (bold) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
     }.measureText(text) / metrics.density
     val mode = if (state.preferences.remaining) "left" else "used"
-    val rows = (listOf(limits.first()) + others).map { (rowProvider, rowWindow) ->
+    fun rowsOf(limits: List<Pair<ProviderUsage, UsageWindow>>) = limits.map { (rowProvider, rowWindow) ->
         val label = widgetShortLabel(rowWindow)
         WidgetRowText(if (requiresAccount) label else widgetLimitLabel(rowProvider.name, label),
             widgetCountdown(rowWindow, now), displayPercent(rowWindow, state.preferences.remaining, now))
     }
-    val percent = rows.first().percent
+    val percent = displayPercent(window, state.preferences.remaining, now)
     val cache = if (stale) widgetCacheAge(providers.mapNotNull { providerTimestamp(state, it) }.minOrNull(), now) else null
     val room = size.width.value - 2 * padX
     val corner = if (showRefresh) 24f else 0f
     val headerWidth = room - corner - 16 - if (stale) 16 else 0
-    val plan = widgetPlan(room, size.height.value - 2 * padY, rows, resetLabel(window, now), widgetMetaLines(window, now),
+    fun planOf(rows: List<WidgetRowText>) = widgetPlan(room, size.height.value - 2 * padY, rows, resetLabel(window, now), widgetMetaLines(window, now),
         mode, cache, allowList = requiresAccount, name = provider.name, limitName = widgetShortLabel(window), dp = ::dp,
         headerWidth = headerWidth,
         textWidth = ::textWidth)
+    val urgent = reported.indices.filter { kind == WidgetKind.PROVIDER && reported[it].second.effectivePercent(now) >= 90 }.toSet()
+    val limits = widgetOrder(reported.size, planOf(rowsOf(reported)).shown, urgent).map { reported[it] }
+    val rows = rowsOf(limits)
+    val plan = planOf(rows)
     val headerLine = widgetLine(plan.label, ::dp)
     val hidden = if (kind == WidgetKind.PROVIDER) rows.size - plan.shown else 0
     val wordBesideName = plan.mode == WidgetModePlace.HEADER && plan.header != WidgetHeader.MODE

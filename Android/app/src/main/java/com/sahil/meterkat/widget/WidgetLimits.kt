@@ -123,6 +123,21 @@ internal data class WidgetPlan(
     val gap: Float,
 )
 
+/**
+ * The order to draw [count] limits in when only [shown] fit: one in [urgent] that would be hidden takes the
+ * place of the last shown one that isn't. The leading limit stays, and the shown ones keep their order.
+ */
+internal fun widgetOrder(count: Int, shown: Int, urgent: Set<Int>): List<Int> {
+    val visible = (0 until minOf(shown, count)).toMutableList()
+    for (index in (shown until count).filter { it in urgent }) {
+        val out = visible.drop(1).lastOrNull { it !in urgent } ?: break
+        visible -= out
+        visible += index
+    }
+    visible.sort()
+    return visible + ((0 until count) - visible.toSet())
+}
+
 /** A text line's height in dp; the font's own padding is part of it. [dp] converts a text size. */
 internal fun widgetLine(sp: Int, dp: (Float) -> Float): Float = dp(sp.toFloat()) * 1.38f
 
@@ -238,7 +253,10 @@ internal fun widgetPlan(
         val lead = if (plan.value != null && plan.meta != null && (metas.size == 1 || plan.meta != metas.last())) 1 else 0
         return lead + plan.resets.count { it }
     }
-    return plans.maxWithOrNull(compareBy<WidgetPlan>(
+    // From four limits on, a large number and room between the rows beat showing every limit: "+2" says the rest.
+    val roomy = plans.filter { it.shown >= 3 && it.mode != WidgetModePlace.NONE && if (it.value == null) it.gap >= 2f else it.value >= 28 }
+        .let { fits -> fits.filter { it.value != null }.ifEmpty { fits } }
+    return (if (allowList && limits.size > 3 && roomy.isNotEmpty()) roomy else plans).maxWithOrNull(compareBy<WidgetPlan>(
         { it.shown },
         { it.mode != WidgetModePlace.NONE },
         { it.header == WidgetHeader.NAME || it.header == WidgetHeader.NAME_AND_LIMIT },

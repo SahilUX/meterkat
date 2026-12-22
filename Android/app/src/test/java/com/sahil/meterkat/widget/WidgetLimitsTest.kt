@@ -78,8 +78,24 @@ class WidgetLimitsTest {
         }
         for (count in 1..3) assertEquals("the iPhone's layout", WidgetStyle.FULL, plan(160, 180, claude.take(count)).style)
         assertEquals("the iPhone's number size", 36, plan(160, 180, claude).value)
-        assertEquals(5, plan(160, 180, five).shown)
-        assertEquals("shorter than any iPhone widget", 5, plan(160, 130, five).shown)
+    }
+
+    @Test fun manyLimitsKeepTheLargeNumberAndRoomBetweenRows() {
+        for (count in 4..5) for ((width, height) in listOf(160 to 130, 160 to 180)) {
+            val plan = plan(width, height, five.take(count))
+            assertEquals("$count at ${width}x$height", 3, plan.shown)
+            assertEquals(plan(width, height, claude).copy(resets = plan.resets), plan)
+        }
+        assertEquals("a wide widget has room for all", 5, plan(300, 220, five).shown)
+    }
+
+    @Test fun aNearlyUsedUpLimitIsNeverTheHiddenOne() {
+        assertEquals(listOf(0, 1, 2, 3, 4), widgetOrder(5, 3, emptySet()))
+        assertEquals(listOf(0, 1, 2, 3, 4), widgetOrder(5, 3, setOf(1)))
+        assertEquals(listOf(0, 1, 4, 2, 3), widgetOrder(5, 3, setOf(4)))
+        assertEquals(listOf(0, 3, 4, 1, 2), widgetOrder(5, 3, setOf(3, 4)))
+        assertEquals("the lead stays", listOf(0, 1, 2, 3, 4), widgetOrder(5, 1, setOf(4)))
+        assertEquals(listOf(0, 1, 2), widgetOrder(3, 5, setOf(2)))
     }
 
     @Test fun aShortWidgetListsItsLimitsInsteadOfHidingThem() {
