@@ -107,7 +107,7 @@ class WidgetHostTest {
             show(provider, 130, 130, "provider-narrow", *every)
             show(provider, 130, 102, "provider-narrow-short", *every)
             val smallest = show(provider, 110, 72, "provider-smallest", "25%")
-            assertTrue("A limit that can't fit is counted: $smallest", smallest.any { it.startsWith("+") })
+            assertTrue("A limit that can't fit is counted: $smallest", smallest.any { "+1" in it })
             val more = listOf(
                 window("five_hour", "session", "5-hour", 25.0, 13100),
                 window("weekly", "weekly", "Weekly", 40.0, 238000),
@@ -118,7 +118,8 @@ class WidgetHostTest {
                 claudeWindows.set(more.take(count))
                 runBlocking { repository.refresh() }
                 for ((width, height) in listOf(160 to 130, 160 to 180, 110 to 72, 300 to 220)) {
-                    val last = if (large || height == 72) "25%" else listOf("25%", "40%", "", "", "31%")[count - 1]
+                    // With five limits the used-up one shows even where others are only counted.
+                    val last = if (large || height == 72) "25%" else listOf("25%", "40%", "", "", "100%")[count - 1]
                     show(provider, width, height, "provider-$count-limits-${width}x$height", "25%", last)
                 }
             }
@@ -132,7 +133,7 @@ class WidgetHostTest {
                 repository.refresh()
                 repository.updatePreferences(repository.state.value.preferences.copy(remaining = true))
             }
-            val stale = show(provider, 160, 180, "provider-small-stale", "75%", " left")
+            val stale = show(provider, 160, 180, "provider-small-stale", "75%", "left")
             assertTrue("A cached reading says so: $stale", stale.any { "Cached" in it } || hasDescription(provider, "Cached reading"))
             for ((width, height) in listOf(110 to 72, 130 to 102, 160 to 130, 276 to 102)) {
                 val texts = show(provider, width, height, "provider-stale-${width}x$height", "75%")
