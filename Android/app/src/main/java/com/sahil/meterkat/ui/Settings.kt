@@ -194,7 +194,7 @@ private fun ProviderRow(id: String, state: MeterkatState, modifier: Modifier = M
             provider.status != "ok" -> "Couldn't fetch usage"
             else ->
                 listOfNotNull(
-                        provider.planLabel,
+                        provider.planLabel?.let { if (id == "openrouter") "$it tier" else "$it plan" },
                         if (prefs.limitAlerts) "alert at ${prefs.limitThreshold.toInt()}%" else null,
                     )
                     .joinToString(" · ")
