@@ -60,9 +60,9 @@ enum ProviderID: String, CaseIterable, Codable, Identifiable {
         case .openrouter: return [.daily]
         case .copilot: return [.monthly]
         case .gemini: return [.daily]
-        case .cursor: return [.monthly]
-        case .zai: return [.fiveHour, .monthly]
-        case .kimi: return [.fiveHour, .weekly]
+        case .cursor: return [.weekly, .monthly]
+        case .zai: return [.fiveHour, .weekly, .monthly]
+        case .kimi: return [.fiveHour, .weekly, .monthly]
         case .minimax: return [.fiveHour, .weekly]
         case .bailian: return [.fiveHour, .weekly, .monthly]
         case .deepseek: return []
@@ -140,12 +140,16 @@ struct ProviderUsage: Codable, Equatable, Identifiable {
     /// the window closest in length stands in (a Daily widget moves to the
     /// 5-hour window rather than going blank). Claude Ultra has no 5-hour
     /// window, so a Claude 5-hour widget shows the weekly limit when no session
-    /// window is reported. Other providers don't fall back.
+    /// window is reported. A Cursor plan has a weekly or a monthly allowance,
+    /// so each stands in for the other. Other providers don't fall back.
     func widgetWindow(for slot: WindowSlot) -> UsageWindow? {
         if let exact = window(slot) { return exact }
         if providerID == .claude {
             guard slot == .fiveHour, !windows.contains(where: { $0.kind == "session" }) else { return nil }
             return window(.weekly)
+        }
+        if providerID == .cursor {
+            return slot == .weekly ? window(.monthly) : slot == .monthly ? window(.weekly) : nil
         }
         guard providerID == .openai, let target = slot.nominalSeconds else { return nil }
         let candidates = windows.filter { $0.kind != "model" && ($0.windowSeconds ?? 0) > 0 }
