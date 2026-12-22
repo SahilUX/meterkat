@@ -55,7 +55,9 @@ struct APICostSheet: View {
                         .brandFont(.body)
                         .foregroundStyle(Brand.ink)
                         .fixedSize(horizontal: false, vertical: true)
-                    note("This Mac only. For the total across all your computers, open Meterkat on your phone with each computer paired.")
+                    if provider.apiCost != nil {
+                        note("Costs and tokens cover this Mac only. For the total across all your computers, open Meterkat on your phone with each computer paired.")
+                    }
                 }
                 if let cost = provider.apiCost {
                     BrandSegmented(label: "Range", options: APICostRange.allCases.map { ($0, Self.label($0)) },
