@@ -14,6 +14,7 @@ final class BarSlideTests: XCTestCase {
         let scrolled: [ClosedRange<Double>] = [-52...(-8), -4...40, 44...88, 92...136]
         XCTAssertEqual(BarSlide.item(at: -12, width: 90, frames: scrolled), 1)
         XCTAssertEqual(BarSlide.item(at: 102, width: 90, frames: scrolled), 2)
+        XCTAssertEqual(BarSlide.item(at: 95, width: 90, frames: [43...87, 91...135]), 0)
     }
     func testScrollVersusSlide() {
         XCTAssertTrue(BarSlide.activates(dx: -10, dy: 1))

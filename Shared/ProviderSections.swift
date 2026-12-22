@@ -246,7 +246,12 @@ private struct ProviderHold: UIViewRepresentable {
         context.coordinator.onEnd = onEnd
         context.coordinator.attach(from: view)
     }
-    static func dismantleUIView(_ view: Probe, coordinator: Coordinator) { coordinator.detach() }
+    static func dismantleUIView(_ view: Probe, coordinator: Coordinator) {
+        let interrupted = coordinator.isHolding
+        coordinator.detach()
+        // SwiftUI state can't change while the view is being removed.
+        if interrupted { DispatchQueue.main.async { coordinator.onEnd(nil) } }
+    }
 
     final class Probe: UIView {
         var attach: ((UIView) -> Void)?
@@ -261,6 +266,7 @@ private struct ProviderHold: UIViewRepresentable {
         var onEnd: (CGPoint?) -> Void
         private weak var scroll: UIScrollView?
         private var start: CGPoint?
+        var isHolding: Bool { start != nil }
         private var previousScrollEnabled: Bool?
         private var cancellationObserver: NSObjectProtocol?
         private lazy var hold: UILongPressGestureRecognizer = {

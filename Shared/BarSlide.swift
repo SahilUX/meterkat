@@ -9,7 +9,8 @@ enum BarSlide {
         guard x.isFinite, width > 0 else { return nil }
         let x = min(max(x, 0), width)
         func distance(_ frame: ClosedRange<Double>) -> Double { max(frame.lowerBound - x, x - frame.upperBound, 0) }
-        return frames.indices.min { distance(frames[$0]) < distance(frames[$1]) }
+        return frames.indices.filter { frames[$0].upperBound > 0 && frames[$0].lowerBound < width }
+            .min { distance(frames[$0]) < distance(frames[$1]) }
     }
 
     static func activates(dx: Double, dy: Double) -> Bool {
