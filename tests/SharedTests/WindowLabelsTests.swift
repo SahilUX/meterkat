@@ -200,6 +200,13 @@ final class WindowLabelsTests: XCTestCase {
         XCTAssertNil(gemini.widgetWindow(for: .monthly))
         XCTAssertNil(provider(id: "zai", windows: [monthly]).widgetWindow(for: .fiveHour))
         XCTAssertNil(provider(id: "kimi", windows: [weekly]).widgetWindow(for: .fiveHour))
+        XCTAssertEqual(provider(id: "zai", windows: [weekly]).widgetWindow(for: .weekly)?.id, "weekly")
+        XCTAssertTrue(ProviderID.zai.widgetSlots.contains(.weekly))
+        XCTAssertTrue(ProviderID.kimi.widgetSlots.contains(.monthly))
+        // A Cursor plan has one of the two, and the widget may be set to the other.
+        XCTAssertEqual(provider(id: "cursor", windows: [weekly]).widgetWindow(for: .monthly)?.id, "weekly")
+        XCTAssertEqual(provider(id: "cursor", windows: [monthly]).widgetWindow(for: .weekly)?.id, "monthly")
+        XCTAssertNil(provider(id: "cursor", windows: [monthly]).widgetWindow(for: .fiveHour))
     }
 
     /// Claude Ultra has no 5-hour window: a Claude 5-hour widget shows the weekly.

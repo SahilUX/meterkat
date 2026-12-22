@@ -95,9 +95,8 @@ struct UsageLimitIntent: WidgetConfigurationIntent {
     var window: WindowChoice
 
     /// The chosen limit, or the provider's first one if it has no such limit
-    /// (OpenRouter and Gemini have only a daily one, Copilot and Cursor only a
-    /// monthly one), so switching providers never
-    /// leaves the widget on "Not on this plan".
+    /// (OpenRouter and Gemini have only a daily one, Copilot only a monthly one),
+    /// so switching providers doesn't leave the widget on a limit it can't have.
     var slot: WindowSlot {
         let slots = provider.providerID.widgetSlots
         return slots.contains(window.slot) ? window.slot : slots.first ?? window.slot
