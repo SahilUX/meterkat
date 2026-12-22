@@ -576,6 +576,9 @@ struct UsagePredictionData: Codable, Equatable {
     var runsOutAt: Date?
     var basis: String
     var trendMinutes: Double
+    /// Set when the provider refilled the allowance before the reset time
+    /// (companion 2.5.31 and later): the rate counts from here.
+    var cycleStartedAt: Date? = nil
 }
 
 struct UsageSample: Equatable, Identifiable {

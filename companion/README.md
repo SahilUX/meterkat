@@ -340,11 +340,12 @@ Scan the QR code in the app, or open the link on the phone. The app exchanges th
    "series": [{"provider": "claude", "window": "five_hour", "resetsAt": "2026-09-25T23:10:00Z",
                "windowSeconds": 18000, "points": [[1790361448, 18.0], [1790361484, 20.0]],
                "prediction": {"current": 20.0, "ratePerHour": 8.0, "projectedAtReset": 24.0,
-                              "runsOutAt": null, "basis": "recent_trend", "trendMinutes": 15.0}}]}
+                              "runsOutAt": null, "basis": "recent_trend", "trendMinutes": 15.0,
+                              "cycleStartedAt": null}}]}
   ```
 
   `points` are `[epoch seconds, percent]`, oldest first, from `resetsAt - windowSeconds` on (the last 24 hours if either is null). A series has at most 300 points: downsampling keeps the first, the last, and the peak of each bucket. The last point is always the current value at the current time. Add `?recent=<minutes>` to also get `recent` in each series: every recorded point of that span plus the one before it, without downsampling.
-  `prediction` is computed by the companion from the latest 5% of the window (15 minutes for a 5-hour window); when that history is too sparse, it uses the average since the window started. It is null when the window timing or usage is unavailable.
+  `prediction` is computed by the companion from the latest 5% of the window (15 minutes for a 5-hour window); when that history is too sparse, it uses the average since the window started. It is null when the window timing or usage is unavailable. When the provider refilled the allowance before `resetsAt` (a fall to 0 or of 5 points or more), both rates count from the refill: `cycleStartedAt` is its time, and `trendMinutes` is the span really used. `cycleStartedAt` is null in a normal cycle. `points` still show the whole window.
 - `GET /v1/pairing`: pairing link and address candidates for the Mac app. Loopback clients only (others get 403), and requires the bearer token.
 - `POST /v1/pair`: exchanges `{"code":"…","name":"…"}` for a new token of that device (see [Paired devices](#paired-devices)). Without a `name` it returns the shared token, as before. Each code expires after five minutes and is consumed by its first successful redemption.
 - `GET /v1/me`, `GET /v1/devices`, `DELETE /v1/devices/<id>`, `POST /v1/devices/pairing-codes`: see [Device API](#device-api).

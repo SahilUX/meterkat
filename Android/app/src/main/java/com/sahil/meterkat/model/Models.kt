@@ -176,6 +176,11 @@ data class UsagePredictionData(
     val runsOutAt: String? = null,
     val basis: String,
     val trendMinutes: Double,
+    /**
+     * Set when the provider refilled the allowance before the reset time (companion 2.5.31 and
+     * later): the rate counts from here.
+     */
+    val cycleStartedAt: String? = null,
 )
 
 @Serializable data class CompanionRoute(val kind: String, val baseURL: String)
