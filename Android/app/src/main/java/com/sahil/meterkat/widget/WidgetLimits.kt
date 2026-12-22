@@ -256,7 +256,8 @@ internal fun widgetPlan(
     // From four limits on, a large number and room between the rows beat showing every limit: "+2" says the rest.
     // The iPhone's layout comes first, whichever shows more rows.
     val roomy = listOf(WidgetStyle.FULL, WidgetStyle.COMPACT, WidgetStyle.LIST).map { style ->
-        plans.filter { it.style == style && it.shown >= 3 && it.mode != WidgetModePlace.NONE && it.gap >= 2f && (it.value ?: 28) >= 28 }
+        plans.filter { it.style == style && it.shown >= 3 && it.mode != WidgetModePlace.NONE && it.gap >= 2f &&
+                (it.value == null || it.value >= 28 && it.meta != null) }
     }.firstOrNull { it.isNotEmpty() }.orEmpty()
     return (if (allowList && limits.size > 3 && roomy.isNotEmpty()) roomy else plans).maxWithOrNull(compareBy<WidgetPlan>(
         { it.shown },
