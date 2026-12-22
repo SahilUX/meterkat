@@ -3631,14 +3631,16 @@ def _is_reset(before, after):
     return before > after and (after <= 0 or before - after >= HISTORY_RESET_DROP)
 
 
-def without_dips(points):
+def without_dips(points, zero_is_refill=False):
     """Time-ordered [epoch, percent] points without the falls that one later step takes back: the CLI
     switched to another account and back, or one bad reading. A refilled allowance is used up again in
     smaller steps, so only a step of at least half the fall, back to within HISTORY_RESET_DROP points
-    above the percent before it, counts. Swift's and Kotlin's `withoutDips` have the same rule."""
+    above the percent before it, counts. Swift's and Kotlin's `withoutDips` have the same rule.
+    `zero_is_refill` keeps every fall to 0: the rate guard would rather trip on one bad 0 than miss
+    heavy use after a real refill."""
     out, i = [], 0
     while i < len(points):
-        if out and _is_reset(out[-1][1], points[i][1]):
+        if out and _is_reset(out[-1][1], points[i][1]) and not (zero_is_refill and points[i][1] <= 0):
             level, fall = out[-1][1], out[-1][1] - points[i][1]
             i = next((j for j in range(i + 1, len(points))
                       if level <= points[j][1] < level + HISTORY_RESET_DROP
@@ -3667,7 +3669,7 @@ def recent_points(points, minutes, now):
 
 def history_payload(history, snapshot, provider=None, window=None, recent_minutes=None):
     """GET /v1/history: the current cycle of every window in the snapshot, ending at now.
-    `recent_minutes` adds `recent` to each series: that span without downsampling."""
+    `recent_minutes` adds `recent` to each series: that span without downsampling or dips."""
     now = int(time.time())
     series = []
     for p in snapshot.get("providers") or []:
@@ -3689,7 +3691,9 @@ def history_payload(history, snapshot, provider=None, window=None, recent_minute
             if end is None and secs and secs > 0:
                 # No reset time (an idle window): the 24 hours may hold several finished windows;
                 # serve only the latest one.
-                points = points[last_reset_index(points):]
+                cycle = without_dips(points)
+                since = cycle[last_reset_index(cycle)][0] if cycle else now
+                points = [p for p in points if p[0] >= since]
             prediction = usage_prediction(w, points, now) if p.get("status") == "ok" and not p.get("stale") and pct is not None else None
             entry = {
                 "provider": p.get("id"),
@@ -3700,7 +3704,8 @@ def history_payload(history, snapshot, provider=None, window=None, recent_minute
                 "prediction": prediction,
             }
             if recent_minutes is not None:
-                entry["recent"] = recent_points(points, recent_minutes, now)
+                # Dips go first: one that began before the span would hide the level it came from.
+                entry["recent"] = recent_points(without_dips(points, zero_is_refill=True), recent_minutes, now)
             series.append(entry)
     return {"generatedAt": now_iso(), "series": series}
 
@@ -5207,7 +5212,7 @@ def watch_rise(points, minutes, now):
             pts.append((float(p[0]), float(p[1])))
         except (TypeError, ValueError, IndexError):
             continue
-    pts = without_dips(sorted(pts))
+    pts = without_dips(sorted(pts), zero_is_refill=True)
     cycle = [p for p in pts[last_reset_index(pts):] if p[0] <= now + 60]
     start = now - minutes * 60
     span = [p for p in cycle if p[0] >= start]
