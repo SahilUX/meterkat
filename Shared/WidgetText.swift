@@ -184,10 +184,10 @@ enum WidgetText {
         return "Cached · \(hours / 24) d ago"
     }
 
-    /// The line under a leading value: "Resets in 2h 10m", or "Reset" once it has, and the
-    /// cache age instead when the reading is cached and has no reset to name.
-    static func resetOrCache(_ window: UsageWindow, generatedAt: Date?, isStale: Bool, now: Date) -> String {
-        if window.resetsAt != nil { return UsageFormat.resetText(window, now: now) }
+    /// The one line under a Lock Screen value: "Resets in 2h 10m", with " · cached" for a cached
+    /// reading, or the cache age when there is no reset to name.
+    static func resetAndCache(_ window: UsageWindow, generatedAt: Date?, isStale: Bool, now: Date) -> String {
+        if window.resetsAt != nil { return UsageFormat.resetText(window, now: now) + (isStale ? " · cached" : "") }
         if isStale, let generatedAt { return cacheAge(since: generatedAt, now: now) }
         return "No reset time"
     }

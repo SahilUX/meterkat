@@ -513,12 +513,11 @@ private struct AccessoryLimitRectangular: View {
                         .foregroundStyle(.secondary)
                 }
                 .lineLimit(1)
-                Text(isStale && window.resetsAt == nil
-                     ? generatedAt.map { WidgetText.cacheAge(since: $0, now: date) } ?? ""
-                     : UsageFormat.resetText(window, now: date))
+                Text(WidgetText.resetAndCache(window, generatedAt: generatedAt, isStale: isStale, now: date))
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 if !others.isEmpty {
                     Text(others.map { "\(WidgetText.tinyLabel($0)) \(WidgetText.value($0, mode: mode, at: date))" }
                         .joined(separator: " · "))
@@ -643,8 +642,7 @@ struct ProviderLimitsWidgetLayout: View {
     private func content(_ headline: UsageWindow, rows: [UsageWindow], hidden: Int) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             WidgetLeadBlock(id: provider, usage: usage, window: headline, mode: mode, date: date,
-                            generatedAt: snapshot?.generatedAt, isStale: isStale, showsCache: rows.count < 2,
-                            hidden: hidden)
+                            generatedAt: snapshot?.generatedAt, isStale: isStale, hidden: hidden)
             if !rows.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(rows) { window in

@@ -33,10 +33,19 @@ jobs:
       - uses: actions/checkout@v4
       - run: command -v xcodegen || brew install --quiet xcodegen
       - run: xcodegen generate
-      - run: |
+      # The widgets, complications and Watch screens as pictures, to review from the run's page.
+      - env:
+          TEST_RUNNER_METERKAT_PROOF_DIR: ${{ runner.temp }}/proofs
+        run: |
           set -o pipefail
           xcodebuild test -scheme SharedTests -destination 'platform=macOS' -resultBundlePath SharedTests.xcresult \
             | grep -E "error:|failed|Executed|\*\* TEST"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-proofs
+          path: ${{ runner.temp }}/proofs
+          retention-days: 14
       - if: failure()
         uses: actions/upload-artifact@v4
         with:

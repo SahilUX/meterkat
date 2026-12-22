@@ -250,6 +250,7 @@ final class VisualProofs: XCTestCase {
         try draw("rectangular-usage-limit-remaining", .accessoryRectangular, single(.accessoryRectangular, mode: .remaining))
         try draw("rectangular-provider-limits-claude", .accessoryRectangular, limits(.accessoryRectangular))
         try draw("rectangular-provider-limits-gemini", .accessoryRectangular, limits(.accessoryRectangular, .gemini))
+        try draw("rectangular-provider-limits-cached", .accessoryRectangular, limits(.accessoryRectangular, snapshot: cached, stale: true))
         try draw("rectangular-provider-limits-copilot", .accessoryRectangular, limits(.accessoryRectangular, .copilot))
         try draw("circular-claude-5h", .accessoryCircular, single(.accessoryCircular))
         try draw("circular-openai-weekly", .accessoryCircular, single(.accessoryCircular, .openai, slot: .weekly))

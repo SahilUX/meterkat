@@ -219,6 +219,17 @@ final class AbsurdValueTests: XCTestCase {
         XCTAssertEqual(WidgetText.cacheAge(since: in_(-5 * 3600), now: now), "Cached · 5 hr ago")
         XCTAssertEqual(WidgetText.cacheAge(since: in_(-3 * 86_400), now: now), "Cached · 3 d ago")
         XCTAssertEqual(WidgetText.cacheAge(since: in_(60), now: now), "Cached · just now")
+    }
+
+    func testLockScreenLineNamesACachedReading() {
+        func line(_ resetsAt: Date?, stale: Bool) -> String {
+            WidgetText.resetAndCache(window(percent: 40, resetsAt: resetsAt), generatedAt: in_(-12 * 60),
+                                     isStale: stale, now: now)
+        }
+        XCTAssertEqual(line(in_(8_040), stale: false), "Resets in 2h 14m")
+        XCTAssertEqual(line(in_(8_040), stale: true), "Resets in 2h 14m · cached")
+        XCTAssertEqual(line(nil, stale: true), "Cached · 12 min ago")
+        XCTAssertEqual(line(nil, stale: false), "No reset time")
 
         func lead(_ seconds: TimeInterval) -> String? {
             projection(runsOutAt: now, resetsAt: in_(seconds)).leadBeforeResetText
