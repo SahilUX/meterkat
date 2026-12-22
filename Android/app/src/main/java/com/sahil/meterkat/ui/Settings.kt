@@ -571,11 +571,11 @@ fun ProviderSettingsScreen(
                     PlainAction("Turn off $name", {
                         update(ProviderList.set(id, false, state.preferences))
                         navigate("providers")
-                    })
+                    }, modifier = Modifier.offset(x = (-12).dp))
                     MetaText("Takes $name out of the app, widgets and alerts. Nothing is deleted, and you can add it again with the plus.")
                 }
             }
-        } else item { PlainAction("Add $name", { update(ProviderList.set(id, true, state.preferences)) }) }
+        } else item { PlainAction("Add $name", { update(ProviderList.set(id, true, state.preferences)) }, modifier = Modifier.offset(x = (-12).dp)) }
     }
 }
 
