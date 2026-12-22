@@ -70,7 +70,7 @@ struct SetupView: View {
         switch step {
         case .welcome:
             title("Welcome to Meterkat",
-                  "See how much of your Claude, ChatGPT Codex, Copilot and other plan limits you've used: here, in the menu bar and on your phone.")
+                  "See how much of your Claude, ChatGPT, Copilot and other plan limits you've used: here, in the menu bar and on your phone.")
             Text("A small background service, the companion, uses the sign-ins already on this Mac to check each provider's usage. Your sign-ins never leave this Mac; Meterkat only reads the usage numbers.")
                 .brandFont(.body)
                 .foregroundStyle(Brand.inkSecondary)

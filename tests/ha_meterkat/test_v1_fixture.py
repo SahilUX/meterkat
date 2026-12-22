@@ -40,7 +40,7 @@ async def test_golden_snapshot_loads(hass: HomeAssistant, config_entry, aioclien
 
     assert hass.states.get("sensor.claude_5_hour_used").state == "38.0"
     assert hass.states.get("sensor.claude_weekly_used").state == "38.5"
-    assert hass.states.get("sensor.chatgpt_codex_weekly_used").state == "61.5"
+    assert hass.states.get("sensor.chatgpt_weekly_used").state == "61.5"
     assert hass.states.get("sensor.claude_status").state == "ok"
     # Never signed in, no readings: no device and no entities (see entity.py).
     assert coordinator.provider("copilot")["status"] == "not_signed_in"

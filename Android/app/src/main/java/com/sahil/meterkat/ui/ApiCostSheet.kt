@@ -95,6 +95,13 @@ fun ColumnScope.ApiCostSheet(provider: ProviderUsage, done: () -> Unit) {
             else {
                 CostSection(cost, period, range)
                 TokenSection(cost, period, range)
+                if (provider.id == "openai") {
+                    Text(
+                        "ChatGPT and Codex share one allowance on Plus, Pro and Business. These estimates see only Codex on your computers.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.inkSecondary,
+                    )
+                }
             }
         }
         provider.breakdown?.let { ProductSection(it, provider) }

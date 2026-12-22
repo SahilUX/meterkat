@@ -58,6 +58,9 @@ struct APICostSheet: View {
                     if let period = cost.period(range) {
                         costSection(cost, period)
                         tokenSection(cost, period)
+                        if provider.id == ProviderID.openai.rawValue {
+                            note("ChatGPT and Codex share one allowance on Plus, Pro and Business. These estimates see only Codex on your computers.")
+                        }
                     } else {
                         Label("Update the companion on your computers to 2.2 or later to see the \(range.longLabel).",
                               systemImage: "arrow.down.circle")
