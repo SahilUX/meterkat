@@ -5132,7 +5132,9 @@ def cmd_history(args, cfg):
 
 RESET_ATTEMPTS_PATH = os.path.join(CONFIG_DIR, "reset-attempts.json")
 RESET_TIMEOUT = 25
-AGENT_ENV = ("CLAUDECODE", "CODEX_SANDBOX", "CODEX_THREAD_ID")
+# What coding agents set in the shells they start. An agent can clear it, so this only stops accidents.
+AGENT_ENV = ("AI_AGENT", "AGENT", "CLAUDECODE", "CODEX_SANDBOX", "CODEX_THREAD_ID", "COPILOT_CLI", "CURSOR_AGENT",
+             "GEMINI_CLI", "OPENCODE")
 
 
 def internal_build():
@@ -5140,8 +5142,18 @@ def internal_build():
 
 
 def load_reset_attempts():
-    attempts = read_json_file(RESET_ATTEMPTS_PATH)
-    return attempts if isinstance(attempts, dict) else {}
+    """The attempts still without an answer. Raises OSError or ValueError when the file is there but can't
+    be read: taking that for "none" would send a second request for a reset that may be used already."""
+    try:
+        with open(RESET_ATTEMPTS_PATH, "r", encoding="utf-8") as f:
+            attempts = json.load(f)
+    except FileNotFoundError:
+        return {}
+    if not isinstance(attempts, dict) or not all(
+            isinstance(a, dict) and all(isinstance(a.get(k), str) and a[k] for k in ("credit", "request"))
+            for a in attempts.values()):
+        raise ValueError("not a list of attempts")
+    return attempts
 
 
 def save_reset_attempt(account, attempt):
@@ -5184,6 +5196,23 @@ def cmd_reset(args, cfg):
     if not (sys.stdin.isatty() and sys.stdout.isatty()) or any(os.environ.get(k) for k in AGENT_ENV):
         print("meterkat: a person has to run this in their own terminal.", file=sys.stderr)
         return 2
+    import fcntl  # not on Windows, where the rest of the CLI still loads
+    try:
+        os.makedirs(CONFIG_DIR, mode=0o700, exist_ok=True)
+        lock = open(os.path.join(CONFIG_DIR, "reset.lock"), "a")
+    except OSError:
+        print("meterkat: can't write to %s, so nothing was sent." % CONFIG_DIR, file=sys.stderr)
+        return 1
+    with lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            print("meterkat: `meterkat reset` is already open in another terminal.", file=sys.stderr)
+            return 1
+        return _reset_one()
+
+
+def _reset_one():
     auth = read_json_file(os.path.join(codex_home(), "auth.json"))
     tokens = auth.get("tokens") if isinstance(auth, dict) else None
     if not isinstance(tokens, dict) or not tokens.get("access_token"):
@@ -5204,24 +5233,38 @@ def cmd_reset(args, cfg):
         return 1
     usage = usage if isinstance(usage, dict) else {}
     rows = listing.get("credits") if isinstance(listing, dict) else None
-    rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
-    email = _printable(usage.get("email") or claims.get("email")) or "unknown"
-    account = hashlib.sha256(("%s %s" % (account_id, email)).encode("utf-8")).hexdigest()[:16]
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        print("meterkat: couldn't read your saved resets. Nothing was sent.", file=sys.stderr)
+        return 1
+    email = _printable(usage.get("email") or claims.get("email"))
+    if not email:
+        print("meterkat: ChatGPT didn't say which account this is. Nothing was sent.", file=sys.stderr)
+        return 1
+    auth_claims = auth_claims if isinstance(auth_claims, dict) else {}
+    user = auth_claims.get("chatgpt_user_id") or auth_claims.get("user_id") or claims.get("sub") or email
+    account = hashlib.sha256(("%s %s" % (account_id, user)).encode("utf-8")).hexdigest()[:16]
 
-    attempt = load_reset_attempts().get(account)
-    if isinstance(attempt, dict) and attempt.get("credit") and attempt.get("request"):
+    try:
+        attempt = load_reset_attempts().get(account)
+    except (OSError, ValueError):
+        print("meterkat: couldn't read %s, which may hold an attempt that got no answer. Nothing was sent.\n"
+              "Check your usage before you fix or delete that file." % RESET_ATTEMPTS_PATH, file=sys.stderr)
+        return 1
+    if attempt is not None:
         credit = next((row for row in rows if row.get("id") == attempt["credit"]), None)
         if credit is not None and credit.get("status") == "redeeming":
             print("Your last reset is still being applied. Check your usage in a few minutes.")
             return 1
         if credit is None or credit.get("status") != "available":
-            save_reset_attempt(account, None)
+            try:
+                save_reset_attempt(account, None)
+            except OSError:
+                pass  # the next run checks it again
             print("The reset from your last attempt is no longer available, so it was used or it expired. "
                   "Nothing was used now.")
             return 0
         print("Your last attempt got no answer. This repeats the same request, so it can't use a second reset.\n")
     else:
-        attempt = None
         credit = next_reset_credit(rows)
         if credit is None:
             print("There's no saved reset on %s." % email)
@@ -5234,6 +5277,7 @@ def cmd_reset(args, cfg):
     expires = normalize_time(credit.get("expires_at"))
     left = _time_left(expires) if expires else None
     print("Account:  %s" % email)
+    print("Plan:     %s" % (_printable(usage.get("plan_type")).replace("_", " ") or "not stated by ChatGPT"))
     print("Resets:   %s" % (_printable(credit.get("title")) or _printable(credit.get("reset_type")).replace("_", " ")
                             or "not stated by ChatGPT"))
     if _printable(credit.get("description")):
@@ -5247,7 +5291,7 @@ def cmd_reset(args, cfg):
     except (EOFError, KeyboardInterrupt):
         answer = ""
     if answer.strip() != "RESET":
-        print("Stopped. Nothing was used.")
+        print("Stopped. Nothing was sent now.")
         return 0
 
     if attempt is None:
