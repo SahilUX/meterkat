@@ -141,6 +141,8 @@ final class SharedStoreModelsTests: XCTestCase {
         XCTAssertEqual(PairedClient.pairingToken(link: "link", saved: "saved", typed: ""), "link")
         XCTAssertEqual(PairedClient.pairingToken(link: nil, saved: "saved", typed: ""), "saved")
         XCTAssertEqual(PairedClient.pairingToken(link: nil, saved: nil, typed: "typed"), "typed")
+        XCTAssertEqual(PairedClient.pairingToken(link: nil, saved: "wrong", typed: "typed"), "typed")
+        XCTAssertEqual(PairedClient.pairingToken(link: "link", saved: "wrong", typed: "typed"), "link")
 
         XCTAssertFalse(client.keepsOwnerAccess(replacedBy: config(moved, "saved"), fromLink: true),
                        "A link can carry the token this machine already uses")

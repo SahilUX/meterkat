@@ -200,9 +200,9 @@ struct PairedClient: Codable, Equatable, Identifiable {
     }
 
     /// The token to use with the addresses being saved. A link's addresses only ever get the link's own
-    /// token: the saved one may be another machine's.
+    /// token: the saved one may be another machine's. A typed token replaces a saved one that was rejected.
     static func pairingToken(link: String?, saved: String?, typed: String) -> String {
-        link ?? saved ?? typed
+        link ?? (typed.isEmpty ? saved ?? "" : typed)
     }
 
     /// How to remove a device a link left behind. Real ids are hex. Anything else came from a server

@@ -128,6 +128,8 @@ struct SettingsView: View {
         HStack(alignment: .center, spacing: 12) {
             Text("Settings")
                 .brandFont(.title)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
                 .foregroundStyle(Brand.ink)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
