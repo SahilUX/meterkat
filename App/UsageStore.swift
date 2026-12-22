@@ -496,7 +496,8 @@ final class UsageStore: ObservableObject {
         publishMerged()
         if !isDemo, let snapshot {
             if let adopted = settings.addingNewProviders(from: snapshot) { updateSettings(adopted) }
-            if result.didFetch { await processAlerts(snapshot).value }
+            // Not awaited: iOS may not answer before notifications are allowed, and pairing waits on this fetch.
+            if result.didFetch { processAlerts(snapshot) }
         }
         lastError = result.didFetch ? nil : result.errors.values.first
         if result.didFetch { await refreshMachineInfo(missingOnly: true) }
