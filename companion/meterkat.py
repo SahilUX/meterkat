@@ -5173,7 +5173,7 @@ def next_reset_credit(rows):
     return min(usable, key=lambda u: u[:2])[2] if usable else None
 
 
-def _one_line(value, limit=120):
+def _printable(value, limit=120):
     return "".join(c for c in value if c.isprintable()).strip()[:limit] if isinstance(value, str) else ""
 
 
@@ -5205,7 +5205,7 @@ def cmd_reset(args, cfg):
     usage = usage if isinstance(usage, dict) else {}
     rows = listing.get("credits") if isinstance(listing, dict) else None
     rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
-    email = _one_line(usage.get("email") or claims.get("email")) or "unknown"
+    email = _printable(usage.get("email") or claims.get("email")) or "unknown"
     account = hashlib.sha256(("%s %s" % (account_id, email)).encode("utf-8")).hexdigest()[:16]
 
     attempt = load_reset_attempts().get(account)
@@ -5234,10 +5234,10 @@ def cmd_reset(args, cfg):
     expires = normalize_time(credit.get("expires_at"))
     left = _time_left(expires) if expires else None
     print("Account:  %s" % email)
-    print("Resets:   %s" % (_one_line(credit.get("title")) or _one_line(credit.get("reset_type")).replace("_", " ")
+    print("Resets:   %s" % (_printable(credit.get("title")) or _printable(credit.get("reset_type")).replace("_", " ")
                             or "not stated by ChatGPT"))
-    if _one_line(credit.get("description")):
-        print("          %s" % _one_line(credit["description"], 300))
+    if _printable(credit.get("description")):
+        print("          %s" % _printable(credit["description"], 300))
     for window in parse_openai_windows(usage):
         print("          %s: %g%% used now" % (window["label"], window["percent"]))
     print("Expires:  %s" % ("%s (in %s)" % (local_time(expires), left) if left else "no date given"))
