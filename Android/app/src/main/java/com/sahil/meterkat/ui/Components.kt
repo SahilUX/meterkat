@@ -120,7 +120,7 @@ internal fun ProviderMark(id: String, size: Int = 36) {
 
 /**
  * A message. A warning is an amber block with ink text (12dp corner, no stripe); a plain note is
- * ink text with an icon and no box. [onCard] is kept for old call sites and does nothing.
+ * ink text with an icon and no box. [onCard] does nothing.
  */
 @Composable
 @Suppress("UNUSED_PARAMETER")
