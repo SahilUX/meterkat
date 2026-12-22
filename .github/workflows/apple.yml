@@ -1,0 +1,63 @@
+name: Apple
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'App/**'
+      - 'Shared/**'
+      - 'Watch/**'
+      - 'WatchWidgets/**'
+      - 'Widgets/**'
+      - 'Mac/**'
+      - 'MacWidgets/**'
+      - 'Icon/**'
+      - 'companion/**'
+      - 'tests/SharedTests/**'
+      - 'tests/fixtures/**'
+      - 'project.yml'
+      - '.github/workflows/apple.yml'
+  pull_request:
+    paths: *paths
+permissions:
+  contents: read
+concurrency:
+  group: apple-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  shared-tests:
+    name: SharedTests
+    # GitHub's own runner, never a self-hosted one: pull requests here can come from anyone.
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: command -v xcodegen || brew install --quiet xcodegen
+      - run: xcodegen generate
+      - run: |
+          set -o pipefail
+          xcodebuild test -scheme SharedTests -destination 'platform=macOS' -resultBundlePath SharedTests.xcresult \
+            | grep -E "error:|failed|Executed|\*\* TEST"
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SharedTests-xcresult
+          path: SharedTests.xcresult
+  build:
+    name: Build ${{ matrix.name }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The iPhone scheme embeds the Watch app and both widget extensions.
+          - { name: iPhone and Watch, scheme: Meterkat, destination: 'generic/platform=iOS Simulator' }
+          - { name: Mac, scheme: MeterkatMac, destination: 'generic/platform=macOS' }
+    steps:
+      - uses: actions/checkout@v4
+      - run: command -v xcodegen || brew install --quiet xcodegen
+      - run: xcodegen generate
+      - run: |
+          set -o pipefail
+          xcodebuild build -scheme '${{ matrix.scheme }}' -destination '${{ matrix.destination }}' CODE_SIGNING_ALLOWED=NO \
+            | grep -E "error:|warning: .*(unused|deprecated)|\*\* BUILD"
