@@ -196,15 +196,6 @@ struct UsageProjection: Equatable {
         return ResetSummary(text: mode == .used ? "About \(value) at reset" : "About \(value) left at reset", warns: false)
     }
 
-    /// Where the bar's fill would end at the reset, in the bar's own scale
-    /// (`.used` fills toward 100, `.remaining` drains toward 0). Nil unless the
-    /// window is projected to exceed 100%, so the bar draws the stretch
-    /// between its fill and this value only when it will run out.
-    func barProjectedFill(mode: BarMode) -> Double? {
-        guard runsOutBeforeReset else { return nil }
-        return mode.value(used: 100)
-    }
-
     /// The span from the projected run-out to the reset, or from now when the
     /// limit is already reached: the stretch the chart marks as blocked.
     var blockedRange: ClosedRange<Date>? {
