@@ -52,7 +52,11 @@ struct ProvidersSettingsView: View {
                 }
             } else {
                 if providers.count > 1 {
-                    ToolbarItem(placement: .topBarTrailing) { sortMenu }
+                    if #available(iOS 26.0, *) {
+                        ToolbarItem(placement: .topBarTrailing) { sortMenu }.sharedBackgroundVisibility(.hidden)
+                    } else {
+                        ToolbarItem(placement: .topBarTrailing) { sortMenu }
+                    }
                 }
                 PhoneAddToolbar(accessibilityLabel: "Add a provider") { isAdding = true }
             }
@@ -81,6 +85,7 @@ struct ProvidersSettingsView: View {
                 .font(.system(size: 16, weight: .semibold))
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
+                .foregroundStyle(Brand.ink)
         }
         .accessibilityLabel("Sort providers")
         .accessibilityValue(store.settings.providerSort.key.label)
