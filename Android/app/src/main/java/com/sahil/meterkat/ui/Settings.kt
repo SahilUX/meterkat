@@ -185,20 +185,20 @@ private fun SettingsRow(title: String, subtitle: String?, click: (() -> Unit)?, 
 private fun ProviderRow(id: String, state: MeterkatState, modifier: Modifier = Modifier, open: () -> Unit) {
     val prefs = state.preferences.providers[id] ?: ProviderPreferences()
     val provider = state.providers.firstOrNull { it.id == id }
-    val problem = provider != null && provider.status != "ok" && provider.status != "no_plan"
+    // The same words as `ProviderID.statusSummary` on the iPhone.
     val status =
         when {
-            provider == null -> "No usage reported"
-            provider.status == "not_signed_in" -> "Not signed in on the companion machine"
-            provider.status != "ok" && provider.status != "no_plan" ->
-                provider.error ?: provider.status.replace('_', ' ').replaceFirstChar(Char::uppercase)
+            provider == null -> "Not reported by companion"
+            provider.status == "not_signed_in" -> if (id in keyUsesApiKey) "No API key on companion" else "Not signed in on companion"
+            provider.status == "no_plan" -> if (id == "opencode") "No Go plan" else "No plan with limits"
+            provider.status != "ok" -> "Couldn't fetch usage"
             else ->
                 listOfNotNull(
                         provider.planLabel,
                         if (prefs.limitAlerts) "alert at ${prefs.limitThreshold.toInt()}%" else null,
                     )
                     .joinToString(" · ")
-                    .ifEmpty { "Connected" }
+                    .ifEmpty { "Signed in" }
         }
     BrandListRow(
         providerNames[id] ?: id,
@@ -207,10 +207,7 @@ private fun ProviderRow(id: String, state: MeterkatState, modifier: Modifier = M
         onClick = open,
         leading = { ProviderMark(id, 40) },
         trailing = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (problem) Icon(Icons.Default.WarningAmber, null, Modifier.size(16.dp), tint = MaterialTheme.meterkat.ink)
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = MaterialTheme.meterkat.inkSecondary)
-            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = MaterialTheme.meterkat.inkSecondary)
         },
     )
 }
