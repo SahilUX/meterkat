@@ -339,10 +339,16 @@ fun BrandListRow(
 @Composable
 fun BrandSheet(
     onDismiss: () -> Unit,
+    dismissible: Boolean = true,
     content: @Composable ColumnScope.(close: () -> Unit) -> Unit,
 ) {
     val colors = MaterialTheme.meterkat
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val canDismiss by rememberUpdatedState(dismissible)
+    val sheetState =
+        rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+            confirmValueChange = remember { { it != SheetValue.Hidden || canDismiss } },
+        )
     val scope = rememberCoroutineScope()
     ModalBottomSheet(
         onDismissRequest = onDismiss,

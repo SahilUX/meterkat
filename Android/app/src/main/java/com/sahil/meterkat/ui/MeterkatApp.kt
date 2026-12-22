@@ -228,6 +228,13 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
         incoming?.let { raw ->
             val uri = Uri.parse(raw)
             when {
+                uri.scheme == "meterkat" && uri.host == "pair" && pairing.busy ->
+                    android.widget.Toast.makeText(
+                            context,
+                            "Still pairing. Open the link again when it's done.",
+                            android.widget.Toast.LENGTH_LONG,
+                        )
+                        .show()
                 uri.scheme == "meterkat" && uri.host == "pair" -> {
                     pairLink = raw
                     replaceId = null
@@ -799,10 +806,14 @@ internal fun PairingDialog(
     val context = LocalContext.current
     val colors = MaterialTheme.meterkat
     val config = runCatching { PairingLinks.parse(draft) }.getOrNull()
-    BrandSheet(onDismiss = dismiss) { close ->
+    BrandSheet(onDismiss = dismiss, dismissible = !busy) { close ->
         SheetFrame(footer = {
             PrimaryButton(if (busy) "Connecting…" else if (ownerFor == null) "Pair" else "Add owner access", {
-                try { PairingLinks.parse(draft); connect(draft) }
+                try {
+                    PairingLinks.parse(draft)
+                    invalid = null
+                    connect(draft)
+                }
                 catch (e: Exception) { invalid = e.message }
             }, enabled = !busy && draft.isNotBlank())
             PlainAction("Cancel", close, enabled = !busy)
