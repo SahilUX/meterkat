@@ -663,6 +663,11 @@ class RiseTests(unittest.TestCase):
     def test_the_percent_before_a_reset_is_not_a_baseline(self):
         self.assertEqual(meterkat.watch_rise([[NOW - 700, 1], [NOW - 650, 90], [NOW - 300, 2], [NOW, 6]], 10, NOW), 4)
 
+    def test_switching_account_and_back_is_not_a_rise(self):
+        self.assertEqual(meterkat.watch_rise([[NOW - 700, 59], [NOW - 480, 60], [NOW - 360, 12], [NOW - 240, 13],
+                                              [NOW - 120, 60], [NOW, 61]], 10, NOW),
+                         round(61 - (59 + 100 / 220), 9))
+
     def test_a_small_correction_is_not_a_reset(self):
         self.assertEqual(meterkat.watch_rise([[NOW - 480, 40], [NOW - 360, 48], [NOW - 240, 47], [NOW, 55]], 10, NOW), 15)
 

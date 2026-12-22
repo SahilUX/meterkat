@@ -53,7 +53,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.32"
+VERSION = "2.5.33"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -3627,14 +3627,34 @@ class History:
 HISTORY_RESET_DROP = 5.0  # percent points: a fall this big between two readings is a reset
 
 
+def _is_reset(before, after):
+    return before > after and (after <= 0 or before - after >= HISTORY_RESET_DROP)
+
+
+def without_dips(points):
+    """Time-ordered [epoch, percent] points without the falls that one later step takes back: the CLI
+    switched to another account and back, or one bad reading. A refilled allowance is used up again in
+    smaller steps, so only a step of at least half the fall, back to within HISTORY_RESET_DROP points
+    above the percent before it, counts. Swift's and Kotlin's `withoutDips` have the same rule."""
+    out, i = [], 0
+    while i < len(points):
+        if out and _is_reset(out[-1][1], points[i][1]):
+            level, fall = out[-1][1], out[-1][1] - points[i][1]
+            i = next((j for j in range(i + 1, len(points))
+                      if level <= points[j][1] < level + HISTORY_RESET_DROP
+                      and (points[j][1] - points[j - 1][1]) * 2 >= fall), i)
+        out.append(points[i])
+        i += 1
+    return out
+
+
 def last_reset_index(points):
     """Index of the first point of the latest cycle in time-ordered [epoch, percent] points.
     A reset is a fall to 0 from above 0, or a fall of HISTORY_RESET_DROP points or more; a smaller
     fall (a provider's one- or two-point correction) is not. 0 when there is none."""
     start = 0
     for i in range(1, len(points)):
-        before, after = points[i - 1][1], points[i][1]
-        if before > after and (after <= 0 or before - after >= HISTORY_RESET_DROP):
+        if _is_reset(points[i - 1][1], points[i][1]):
             start = i
     return start
 
@@ -3696,7 +3716,7 @@ def usage_prediction(window, points, now):
         return None
     start = resets - seconds
     span = seconds * 0.05
-    cycle = sorted((float(x), float(y)) for x, y in points if start <= x <= now)
+    cycle = without_dips(sorted((float(x), float(y)) for x, y in points if start <= x <= now))
     trend_start, refilled, base = max(start, now - span), None, 0.0
     first = last_reset_index(cycle)
     if first:
@@ -5187,7 +5207,7 @@ def watch_rise(points, minutes, now):
             pts.append((float(p[0]), float(p[1])))
         except (TypeError, ValueError, IndexError):
             continue
-    pts.sort()
+    pts = without_dips(sorted(pts))
     cycle = [p for p in pts[last_reset_index(pts):] if p[0] <= now + 60]
     start = now - minutes * 60
     span = [p for p in cycle if p[0] >= start]

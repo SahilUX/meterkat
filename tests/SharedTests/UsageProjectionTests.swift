@@ -577,6 +577,27 @@ final class UsageProjectionTests: XCTestCase {
         XCTAssertEqual(p.outlookText, "Too early after the refill to forecast")
     }
 
+    func testAnotherAccountForAnHourIsNotARefill() throws {
+        let a = (0..<60).map { sample(minutesAgo: 480 - Double($0) * 6, 56 + Double($0) * 0.05) }
+        let b = (0..<10).map { sample(minutesAgo: 120 - Double($0) * 6, 12 + Double($0) * 0.1) }
+        let back = (0...10).map { sample(minutesAgo: 60 - Double($0) * 6, 59 + Double($0) * 0.1) }
+        let w = weekly(percent: 60, daysLeft: 45.4 / 24)
+        let p = try XCTUnwrap(UsageProjection.make(window: w, samples: a + b + back, now: referenceNow))
+        XCTAssertNil(p.refilledAt)
+        XCTAssertEqual(p.ratePerHour, 0.5, accuracy: 0.05)
+        XCTAssertNil(p.runsOutAt)
+    }
+
+    func testOneBadReadingIsNotARefill() throws {
+        for level in [60.0, 3] {
+            let samples = (0...80).map { sample(minutesAgo: 480 - Double($0) * 6, $0 == 79 ? 0 : level) }
+            let w = weekly(percent: level, daysLeft: 45.4 / 24)
+            let p = try XCTUnwrap(UsageProjection.make(window: w, samples: samples, now: referenceNow))
+            XCTAssertNil(p.refilledAt)
+            XCTAssertEqual(p.ratePerHour, 0, accuracy: 1e-9)
+        }
+    }
+
     func testAverageCountsFromTheRefillWhileTheTrendIsShort() throws {
         let w = weekly(percent: 13, daysLeft: 45.4 / 24)
         let p = try XCTUnwrap(UsageProjection.make(window: w, samples: refilled(hours: 1, percent: 13), now: referenceNow))
