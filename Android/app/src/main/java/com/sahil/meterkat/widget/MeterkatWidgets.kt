@@ -296,16 +296,16 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
     val mode = if (state.preferences.remaining) "left" else "used"
     val rows = (listOf(limits.first()) + others).map { (rowProvider, rowWindow) ->
         val label = widgetShortLabel(rowWindow)
-        WidgetRowText(if (kind == WidgetKind.PROVIDER) label else widgetLimitLabel(rowProvider.name, label),
+        WidgetRowText(if (requiresAccount) label else widgetLimitLabel(rowProvider.name, label),
             widgetCountdown(rowWindow, now), displayPercent(rowWindow, state.preferences.remaining, now))
     }
     val percent = rows.first().percent
     val cache = if (stale) widgetCacheAge(providers.mapNotNull { providerTimestamp(state, it) }.minOrNull(), now) else null
     val room = size.width.value - 2 * padX
     val corner = if (showRefresh) 24f else 0f
-    val headerWidth = room - corner - 24 - if (stale) 20 else 0
+    val headerWidth = room - corner - 16 - if (stale) 16 else 0
     val plan = widgetPlan(room, size.height.value - 2 * padY, rows, resetLabel(window, now), widgetMetaLines(window, now),
-        mode, cache, allowList = kind == WidgetKind.PROVIDER, name = provider.name, limitName = widgetShortLabel(window), dp = ::dp,
+        mode, cache, allowList = requiresAccount, name = provider.name, limitName = widgetShortLabel(window), dp = ::dp,
         headerWidth = headerWidth,
         textWidth = ::textWidth)
     val headerLine = widgetLine(plan.label, ::dp)
@@ -371,12 +371,14 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
                 Text(cache, GlanceModifier.fillMaxWidth(), style = TextStyle(color = sub, fontSize = body), maxLines = 1)
             val from = if (plan.value == null) 0 else 1
             val logo = if (plan.header == WidgetHeader.NONE) provider.id else null
+            val onlyLine = listOfNotNull(widgetLimitLabel(provider.name, widgetShortLabel(window)),
+                if (stale) "cached reading" else null, if (hidden > 0) hiddenSpoken else null).joinToString()
             // Glance draws at most ten children per container.
             limits.zip(rows).subList(from, plan.shown).zip(plan.resets).chunked(10).take(5).forEach { chunk ->
                 Column(GlanceModifier.fillMaxWidth().padding(top = if (plan.style == WidgetStyle.FULL) 4.dp else 0.dp)) {
                     chunk.forEach { (item, showReset) ->
                         val (limit, row) = item
-                        WidgetLimitRow(row, showReset, plan, mode, logo, ink, sub, GlanceModifier.fillMaxWidth()
+                        WidgetLimitRow(row, showReset, plan, mode, logo, onlyLine, ink, sub, GlanceModifier.fillMaxWidth()
                             .padding(top = plan.gap.dp, end = if (logo != null) corner.dp else 0.dp)
                             .clickable(actionStartActivity(destination(context, limit.first.identityKey, limit.second.id))))
                     }
@@ -395,6 +397,7 @@ private fun WidgetLimitRow(
     plan: WidgetPlan,
     mode: String,
     logo: String?,
+    spokenWithLogo: String,
     ink: androidx.glance.unit.ColorProvider,
     sub: androidx.glance.unit.ColorProvider,
     modifier: GlanceModifier,
@@ -402,7 +405,8 @@ private fun WidgetLimitRow(
     val quiet = TextStyle(color = sub, fontSize = plan.body.sp)
     Row(modifier, verticalAlignment = Alignment.Bottom) {
         logo?.let { WidgetProviderLogo(it) }
-        Text(row.label, GlanceModifier.defaultWeight(), style = quiet, maxLines = 1)
+        Text(row.label, GlanceModifier.defaultWeight().semantics { contentDescription = if (logo != null) spokenWithLogo else row.label },
+            style = quiet, maxLines = 1)
         if (showReset && row.countdown != null)
             Text(row.countdown, GlanceModifier.padding(start = 4.dp), style = quiet, maxLines = 1)
         Text(row.percent, GlanceModifier.padding(start = 8.dp).semantics { contentDescription = spokenPercent(row.percent, mode, plan) },

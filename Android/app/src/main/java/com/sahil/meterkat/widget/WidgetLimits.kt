@@ -222,7 +222,8 @@ internal fun widgetPlan(
                 }
             }
         }
-        if (allowList && limits.size > 1) for (count in 1..limits.size) {
+        // A single limit is a list only where a large number leaves no room to say "used" or "left".
+        if (if (limits.size > 1) allowList else plans.none { it.mode != WidgetModePlace.NONE }) for (count in 1..limits.size) {
             val rows = limits.take(count)
             fun list(words: Boolean) {
                 val (top, where) = header(plain, if (words) WidgetModePlace.ROWS else WidgetModePlace.NONE, body, count) ?: return

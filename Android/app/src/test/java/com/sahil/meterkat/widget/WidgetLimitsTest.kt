@@ -56,7 +56,7 @@ class WidgetLimitsTest {
             "Resets in 3h 38m", listOf("5-hour · resets in 3h 38m", "5-hour · 3h 38m", "5-hour"), "used",
             if (stale) "Cached · 20 min ago" else null, true, "Claude", "5h", { it * scale },
             // The logo, and the refresh icon where the widget is large enough for it.
-            room - if (width >= 150 && height >= 96) 48 else 24, measure)
+            room - 16 - (if (width >= 150 && height >= 96) 24 else 0) - (if (stale) 16 else 0), measure)
     }
 
     /** The height the widget draws [plan] at, in dp, without its padding. */
@@ -106,8 +106,8 @@ class WidgetLimitsTest {
 
     @Test fun largeTextKeepsAValueAndNeverOverflows() {
         val sizes = listOf(110 to 72, 110 to 102, 130 to 102, 160 to 130, 160 to 180, 276 to 102, 300 to 220)
-        for (scale in listOf(1f, 1.3f, 1.5f, 1.8f, 2f)) for ((width, height) in sizes) for (count in 1..5) {
-            val plan = plan(width, height, five.take(count), scale = scale)
+        for (scale in listOf(1f, 1.3f, 1.5f, 1.8f, 2f)) for ((width, height) in sizes) for (count in 1..5) for (stale in listOf(false, true)) {
+            val plan = plan(width, height, five.take(count), stale, scale)
             val room = height - if (height < 150) 16f else 24f
             assertTrue("$count, $scale at ${width}x$height: $plan", plan.shown >= 1 && plan.gap >= 0f && drawn(plan, scale) <= room)
             if (plan.header != WidgetHeader.NONE)
