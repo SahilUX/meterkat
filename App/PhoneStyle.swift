@@ -249,17 +249,6 @@ private struct ClearsWindowControls: ViewModifier {
 
 // MARK: - Freshness
 
-enum Freshness {
-    /// "just now", "4 min ago", "3 hr ago", "2 days ago".
-    static func age(since date: Date, now: Date) -> String {
-        let seconds = max(0, SafeNumber.limited(now.timeIntervalSince(date)))
-        if seconds < 60 { return "just now" }
-        if seconds < 3_600 { return "\(SafeNumber.int(seconds / 60)) min ago" }
-        if seconds < 2 * 86_400 { return "\(SafeNumber.int(seconds / 3_600)) hr ago" }
-        return "\(SafeNumber.int(seconds / 86_400)) days ago"
-    }
-}
-
 /// How fresh one provider's numbers are.
 struct ProviderFreshness {
     /// "Updated 2 min ago" or "Cached · 12 min ago"; nil in the sample.

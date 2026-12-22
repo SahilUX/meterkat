@@ -303,16 +303,6 @@ final class UsageProjectionTests: XCTestCase {
                        .init(text: "Limit reached", warns: true))
     }
 
-    func testBarProjectedFillOnlyWhenRunningOut() {
-        let over = projection(rate: 20, current: 60, hoursLeft: 10)
-        XCTAssertEqual(over.barProjectedFill(mode: .used), 100)
-        XCTAssertEqual(over.barProjectedFill(mode: .remaining), 0)
-        let fine = projection(rate: 1, current: 60, hoursLeft: 10)
-        XCTAssertNil(fine.barProjectedFill(mode: .used))
-        XCTAssertNil(fine.barProjectedFill(mode: .remaining))
-        XCTAssertNil(projection(rate: 5, current: 100, hoursLeft: 10).barProjectedFill(mode: .used))
-    }
-
     func testBlockedRangeRunsFromTheLimitToTheReset() throws {
         let over = projection(rate: 20, current: 60, hoursLeft: 10)
         let range = try XCTUnwrap(over.blockedRange)
@@ -423,7 +413,6 @@ final class UsageProjectionTests: XCTestCase {
         XCTAssertFalse(p.runsOutBeforeReset)
         XCTAssertNil(p.resetSummary(mode: .used))
         XCTAssertNil(p.resetSummary(mode: .remaining))
-        XCTAssertNil(p.barProjectedFill(mode: .used))
         XCTAssertNil(p.blockedRange)
         XCTAssertNil(p.bannerLines(title: "Current session", windowSeconds: 18_000))
         XCTAssertNil(p.detailOutlook(windowSeconds: 18_000))
