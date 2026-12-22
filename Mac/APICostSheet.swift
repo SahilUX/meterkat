@@ -51,10 +51,11 @@ struct APICostSheet: View {
                         .brandFont(.title)
                         .foregroundStyle(Brand.ink)
                         .accessibilityAddTraits(.isHeader)
-                    Text("Estimates at standard API rates, worked out from the CLI logs on your computers. They aren't what you were billed.")
+                    Text("Estimates at standard API rates, worked out from CLI logs. They aren't what you were billed.")
                         .brandFont(.body)
                         .foregroundStyle(Brand.ink)
                         .fixedSize(horizontal: false, vertical: true)
+                    note("This Mac only. For the total across all your computers, open Meterkat on your phone with each computer paired.")
                 }
                 if let cost = provider.apiCost {
                     BrandSegmented(label: "Range", options: APICostRange.allCases.map { ($0, Self.label($0)) },
@@ -63,7 +64,7 @@ struct APICostSheet: View {
                         costSection(cost, period)
                         tokenSection(cost, period)
                     } else {
-                        Label("Update the companion on your computers to 2.2 or later to see the \(range.longLabel).",
+                        Label("Update the companion on this Mac to 2.2 or later to see the \(range.longLabel).",
                               systemImage: "arrow.down.circle")
                             .brandFont(.body)
                             .foregroundStyle(Brand.ink)
