@@ -37,7 +37,7 @@ Comma-separated, no spaces after the commas. No provider or product names: Apple
 AI usage,rate limit,quota,tokens,coding,developer,limits,tracker,monitor,widget,LLM,CLI,reset,pace
 ```
 
-### Description (2401/4000)
+### Description (2375/4000)
 
 ```text
 Know how much of your AI coding plans you have left, and when each limit resets, without opening a terminal.
@@ -67,7 +67,7 @@ PRIVATE BY DESIGN
 - No account, no sign-up, no ads.
 - No analytics, no tracking, no crash reporting. The developer collects nothing.
 - Your provider sign-ins never leave your computer. The app only receives usage numbers.
-- Each paired device gets its own token. With owner access, you can see the paired devices and revoke any of them, with Face ID to confirm.
+- With owner access, you can see the named devices on a computer and revoke any of them, with Face ID to confirm.
 
 Meterkat is open source (AGPL-3.0). Source code and issues: github.com/SahilUX/meterkat
 

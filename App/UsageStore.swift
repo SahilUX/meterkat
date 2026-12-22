@@ -89,8 +89,16 @@ final class UsageStore: ObservableObject {
     /// Fetches from the companion unless a fetch is already running.
     func refresh() async {
         if isDemo {
-            // The sample is rebuilt so its reset times stay ahead of now.
-            loadDemoData()
+            let saved = SharedStore.clients
+            if DemoMode.isAvailable(clients: saved) {
+                // The sample is rebuilt so its reset times stay ahead of now.
+                loadDemoData()
+            } else {
+                // A widget or background refresh reached a client while the app was suspended.
+                clients = saved
+                endDemo(returningToSetup: false)
+                publishMerged()
+            }
             // A saved client that never answered is still tried: its first real numbers end the demo.
         }
         guard isPaired, !isLoading else { return }

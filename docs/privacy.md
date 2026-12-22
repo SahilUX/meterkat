@@ -49,7 +49,9 @@ Traffic between an app and a companion on your local network is plain HTTP. Anyo
 
 ## Paired devices and tokens
 
-Each device you pair gets its own token for your companion. The companion stores only a hash of that token, never the token itself. You can see the devices paired with a computer and revoke any of them, and a revoked device stops working at once.
+The companion has one shared token, kept in its settings file on your computer. An ordinary pairing link or QR code gives the iPhone that token. To cut off every device that uses it, run `meterkat config rotate-token` on the computer.
+
+An owner pairing gives the device tokens of its own. The companion stores only a hash of those, never the tokens themselves. You can see these devices and revoke any of them, and a revoked device stops working at once.
 
 ## iPhone permissions
 
