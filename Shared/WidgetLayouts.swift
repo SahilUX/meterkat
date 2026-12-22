@@ -1095,7 +1095,7 @@ enum WidgetSampleData {
                                   window("weekly", "weekly", "Weekly", 18, in: 3 * 86_400 + 4 * 3600, length: 604_800),
                                   window("weekly_fable", "model", "Fable", 7, in: 3 * 86_400 + 4 * 3600, length: 604_800)
                               ]),
-                ProviderUsage(id: "openai", name: "ChatGPT Codex", plan: "plus", account: nil, status: "ok",
+                ProviderUsage(id: "openai", name: "ChatGPT", plan: "plus", account: nil, status: "ok",
                               error: nil, fetchedAt: now, windows: [
                                   window("five_hour", "session", "5-hour", 12, in: 3600 + 1500, length: 18_000),
                                   window("weekly", "weekly", "Weekly", 45, in: 5 * 86_400, length: 604_800)

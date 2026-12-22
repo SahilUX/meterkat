@@ -56,7 +56,7 @@ struct WatchLimit: Equatable {
     var provider: ProviderUsage
     var window: UsageWindow
 
-    /// "Claude", "OpenAI": the short name for tight spaces, falling back to the
+    /// "Claude", "ChatGPT": the short name for tight spaces, falling back to the
     /// name the iPhone sent for a provider this build doesn't know.
     var shortName: String {
         provider.providerID?.displayName ?? provider.name

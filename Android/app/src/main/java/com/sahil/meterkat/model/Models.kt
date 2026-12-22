@@ -327,7 +327,7 @@ object PairingLinks {
 val providerNames =
     linkedMapOf(
         "claude" to "Claude",
-        "openai" to "OpenAI",
+        "openai" to "ChatGPT",
         "opencode" to "OpenCode",
         "openrouter" to "OpenRouter",
         "copilot" to "Copilot",

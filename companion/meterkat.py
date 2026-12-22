@@ -51,7 +51,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.33"
+VERSION = "2.5.34"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -1154,7 +1154,7 @@ def openai_plan_name(plan_type):
 
 
 def fetch_openai():
-    name = "ChatGPT Codex"
+    name = "ChatGPT"
     auth = read_json_file(os.path.join(codex_home(), "auth.json"))
     tokens = auth.get("tokens") if isinstance(auth, dict) else None
     if not isinstance(tokens, dict) or not tokens.get("access_token"):
@@ -3763,7 +3763,7 @@ def usage_prediction(window, points, now):
 
 PROVIDERS = [
     ("claude", "Claude", fetch_claude),
-    ("openai", "ChatGPT Codex", fetch_openai),
+    ("openai", "ChatGPT", fetch_openai),
     ("opencode", "OpenCode Go", fetch_opencode),
     ("openrouter", "OpenRouter", fetch_openrouter),
     ("copilot", "GitHub Copilot", fetch_copilot),
@@ -6419,7 +6419,7 @@ def build_parser():
 
     parser = argparse.ArgumentParser(
         prog="meterkat", parents=[common],
-        description="Serve Claude, ChatGPT Codex, OpenCode Go, OpenRouter, GitHub Copilot, Gemini CLI, "
+        description="Serve Claude, ChatGPT, OpenCode Go, OpenRouter, GitHub Copilot, Gemini CLI, "
                     "Cursor, Z.ai and DeepSeek usage to the Meterkat apps.")
     parser.add_argument("--version", action="version", version="meterkat " + VERSION)
     parser.add_argument("--print-pairing", action="store_true", help=argparse.SUPPRESS)  # 1.0 flag

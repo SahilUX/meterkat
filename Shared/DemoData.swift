@@ -92,7 +92,7 @@ enum DemoData {
             ]),
             apiCost: claudeCost(now: now))
         let codex = ProviderUsage(
-            id: "openai", name: "ChatGPT Codex", plan: "pro", account: codexAccount, status: "ok", error: nil,
+            id: "openai", name: "ChatGPT", plan: "pro", account: codexAccount, status: "ok", error: nil,
             fetchedAt: now, windows: windows(codexPlans, now: now),
             details: nil, breakdown: nil, apiCost: codexCost(now: now))
         let copilot = ProviderUsage(

@@ -21,7 +21,7 @@ enum ProviderChoice: String, AppEnum {
     static var typeDisplayRepresentation: TypeDisplayRepresentation = "Provider"
     static var caseDisplayRepresentations: [ProviderChoice: DisplayRepresentation] = [
         .claude: "Claude",
-        .openai: "OpenAI",
+        .openai: "ChatGPT",
         .opencode: "OpenCode",
         .openrouter: "OpenRouter",
         .copilot: "Copilot",
