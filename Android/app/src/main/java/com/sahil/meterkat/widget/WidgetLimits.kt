@@ -254,8 +254,10 @@ internal fun widgetPlan(
         return lead + plan.resets.count { it }
     }
     // From four limits on, a large number and room between the rows beat showing every limit: "+2" says the rest.
-    val roomy = plans.filter { it.shown >= 3 && it.mode != WidgetModePlace.NONE && if (it.value == null) it.gap >= 2f else it.value >= 28 }
-        .let { fits -> fits.filter { it.value != null }.ifEmpty { fits } }
+    // The iPhone's layout comes first, whichever shows more rows.
+    val roomy = listOf(WidgetStyle.FULL, WidgetStyle.COMPACT, WidgetStyle.LIST).map { style ->
+        plans.filter { it.style == style && it.shown >= 3 && it.mode != WidgetModePlace.NONE && it.gap >= 2f && (it.value ?: 28) >= 28 }
+    }.firstOrNull { it.isNotEmpty() }.orEmpty()
     return (if (allowList && limits.size > 3 && roomy.isNotEmpty()) roomy else plans).maxWithOrNull(compareBy<WidgetPlan>(
         { it.shown },
         { it.mode != WidgetModePlace.NONE },
