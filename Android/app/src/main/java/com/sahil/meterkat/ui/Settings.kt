@@ -201,7 +201,7 @@ private fun ProviderRow(id: String, state: MeterkatState, open: () -> Unit) {
                     .ifEmpty { "Connected" }
         }
     BrandListRow(
-        name,
+        providerNames[id] ?: id,
         status,
         onClick = open,
         leading = { ProviderMark(id, 40) },
