@@ -38,6 +38,7 @@ struct ProviderBar: View {
     @GestureState private var touching = false
     @State private var gestureStarted = false
     @State private var overflowTouching = false
+    @State private var holdStart: CGPoint?
     @Environment(\.scenePhase) private var scenePhase
     private var isSliding: Bool { (touching || overflowTouching) && dragX != nil && !cancelled && scenePhase == .active }
 
@@ -131,6 +132,7 @@ struct ProviderBar: View {
                         reset()
                         overflowTouching = true
                         gestureStarted = true
+                        holdStart = start
                     }
                     update(start: start, point: point)
                 }, onEnd: { point in
@@ -193,7 +195,9 @@ struct ProviderBar: View {
     private func finish(_ value: DragGesture.Value) { finish(at: value.location) }
 
     private func finish(at point: CGPoint) {
-        if dragX != nil, !cancelled, !BarSlide.cancelled(y: point.y, height: itemSize),
+        // The hold recognizer cancels the logo's own tap, so a slow press that never moved selects here.
+        let slowTap = holdStart.map { hypot(point.x - $0.x, point.y - $0.y) < 8 } ?? false
+        if dragX != nil || slowTap, !cancelled, !BarSlide.cancelled(y: point.y, height: itemSize),
            let index = index(at: point.x) { select(index) }
         reset()
     }
@@ -202,6 +206,7 @@ struct ProviderBar: View {
         dragX = nil
         gestureStarted = false
         overflowTouching = false
+        holdStart = nil
         cancelled = false
         haptics = ChartHaptics()
     }
