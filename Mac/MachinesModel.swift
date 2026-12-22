@@ -390,7 +390,7 @@ final class MachinesModel: ObservableObject {
             // The code is used up either way, and a viewer can't revoke itself.
             guard let id = result.deviceID else { throw MachineError.notOwner }
             throw MachineError.http(0, "\(MachineError.notOwner.localizedDescription) That machine now lists "
-                + "\(Self.thisMacName) as a viewer. To remove it, run `meterkat devices revoke \(id)` there.")
+                + "\(Self.thisMacName) as a viewer. To remove it, \(PairedClient.removalHint(deviceID: id)).")
         }
         let machine = Machine(
             id: UUID(), name: config.name ?? URL(string: routes.first?.baseURL ?? "")?.host ?? "Machine",
@@ -402,7 +402,7 @@ final class MachinesModel: ObservableObject {
                 try await MachineAPI.revoke(id, on: MachineEndpoint(routes: routes, token: result.token))
             } catch {
                 throw MachineError.http(0, "\(reason) That machine still lists \(Self.thisMacName) as an owner. "
-                    + "To remove it, run `meterkat devices revoke \(id)` there.")
+                    + "To remove it, \(PairedClient.removalHint(deviceID: id)).")
             }
             throw MachineError.http(0, reason)
         }

@@ -186,6 +186,21 @@ struct PairedClient: Codable, Equatable, Identifiable {
         return (before.isEmpty && after.isEmpty) || overlap(before, after)
     }
 
+    /// Owner requests go to the client's addresses, so its owner token may stay only when a new
+    /// pairing adds none. A matching companion id isn't enough: it's announced on the network, and
+    /// another machine can claim it.
+    func keepsOwnerAccess(movingTo routes: [CompanionRoute]) -> Bool {
+        Set(routes).isSubset(of: config.routes)
+    }
+
+    /// How to remove a device a link left behind. Real ids are hex. Anything else came from a server
+    /// that isn't a companion, and mustn't end up in a command.
+    static func removalHint(deviceID: String) -> String {
+        let isHex = !deviceID.isEmpty && deviceID.count <= 32 && deviceID.allSatisfy { "0123456789abcdef".contains($0) }
+        return isHex ? "run `meterkat devices revoke \(deviceID)` on that machine"
+            : "run `meterkat devices` on that machine and revoke the newest one"
+    }
+
     /// The name used when a client is added without one.
     static let defaultName = "Default companion"
 
