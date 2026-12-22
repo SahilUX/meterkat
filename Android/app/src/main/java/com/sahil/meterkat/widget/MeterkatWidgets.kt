@@ -244,8 +244,11 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
         val limits = providers.flatMap { provider ->
             val windows = when (kind) {
                 WidgetKind.SINGLE -> listOfNotNull(provider.widgetWindow(selection.window))
-                WidgetKind.OVERVIEW -> provider.windows.take(1)
-                else -> provider.windows
+                WidgetKind.OVERVIEW -> listOfNotNull(widgetHeadline(provider))
+                else -> widgetWindows(provider).let { ordered ->
+                    val headline = widgetHeadline(provider)
+                    listOfNotNull(headline) + (ordered - setOfNotNull(headline))
+                }
             }
             windows.map { provider to it }
         }
@@ -267,40 +270,83 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
             val (provider, window) = limits.first()
             val compact = size.height < 100.dp
             val primarySize = if (compact) 28 else if (size.width < 240.dp) 36 else 44
+            val others = if (kind == WidgetKind.SINGLE) emptyList() else limits.drop(1)
+            val stale = providers.any { !providerFresh(state, it, now) }
+            // Text grows with the system font size, so its share of the height does too.
+            val scale = context.resources.configuration.fontScale.coerceAtLeast(1f)
+            // Too narrow for a 48 dp refresh button beside the name; a tap opens the app instead.
+            val showRefresh = size.width >= 150.dp
+            val padding = if (size.height < 120.dp) 16 else 24
+            // The shortest widgets name the limit on the provider's line, to leave room for the value.
+            val twoLineTitle = size.height >= 96.dp
+            val title = (if (twoLineTitle) 34 else 17) * scale
+            val header = if (showRefresh && twoLineTitle) maxOf(48f, title) else title
+            val value = (if (compact) 38 else if (primarySize == 36) 51 else 60) * scale
+            val fit = widgetFit(size.height.value - padding - header - value, others.size, stale, 18 * scale)
+            val hidden = if (kind == WidgetKind.PROVIDER) others.size - fit.rows else 0
+            val open = actionStartActivity(destination(context, provider.identityKey, window.id))
             Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                WidgetProviderLogo(provider.id)
-                Text(widgetLimitLabel(provider.name, window.label),
-                    GlanceModifier.defaultWeight().clickable(actionStartActivity(destination(context, provider.identityKey, window.id))),
-                    style = TextStyle(color = ink, fontSize = 12.sp), maxLines = 1)
-                RefreshButton(ink)
+                Column(GlanceModifier.defaultWeight().clickable(open)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        WidgetProviderLogo(provider.id)
+                        Text(if (twoLineTitle) provider.name else widgetLimitLabel(provider.name, widgetShortLabel(window)),
+                            GlanceModifier.defaultWeight(),
+                            style = TextStyle(color = ink, fontSize = 12.sp, fontWeight = FontWeight.Medium), maxLines = 1)
+                        if (hidden > 0)
+                            Text("+$hidden", GlanceModifier.padding(start = 4.dp)
+                                .semantics { contentDescription = "$hidden more limits" },
+                                style = TextStyle(color = sub, fontSize = 12.sp), maxLines = 1)
+                    }
+                    if (twoLineTitle) Text(widgetLeadLabel(window), style = TextStyle(color = sub, fontSize = 12.sp), maxLines = 1)
+                }
+                if (showRefresh && twoLineTitle) RefreshButton(ink)
             }
-            Row(GlanceModifier.fillMaxWidth().clickable(actionStartActivity(destination(context, provider.identityKey, window.id))),
-                verticalAlignment = Alignment.Bottom) {
+            Row(GlanceModifier.fillMaxWidth().clickable(open), verticalAlignment = Alignment.Bottom) {
                 Text(displayPercent(window, state.preferences.remaining, now),
                     style = TextStyle(color = ink, fontSize = primarySize.sp, fontWeight = FontWeight.Bold), maxLines = 1)
                 Text(if (state.preferences.remaining) " left" else " used",
                     style = TextStyle(color = sub, fontSize = 12.sp), maxLines = 1)
             }
-            // Reserve space for the primary value, reset, and compact rows.
-            val padding = if (size.height < 120.dp) 16 else 24
-            val primaryHeight = if (compact) 86 else if (primarySize == 36) 99 else 108
-            val available = (size.height.value - padding - primaryHeight).coerceAtLeast(0f)
-            val hasOtherLimits = kind != WidgetKind.SINGLE && limits.size > 1
-            val showReset = available >= if (hasOtherLimits) 34 else 16
-            if (showReset)
-                Text(resetLabel(window, now), style = TextStyle(color = sub, fontSize = 12.sp), maxLines = 1)
-            val rows = if (kind == WidgetKind.SINGLE) 0 else
-                ((available - if (showReset) 16 else 0) / 18).toInt().coerceAtLeast(0)
-            limits.drop(1).take(rows).forEach { (otherProvider, otherWindow) ->
-                val label = if (kind == WidgetKind.PROVIDER) otherWindow.label
-                    else widgetLimitLabel(otherProvider.name, otherWindow.label)
-                Text(widgetCompactRow(label, displayPercent(otherWindow, state.preferences.remaining, now), resetLabel(otherWindow, now)),
-                    GlanceModifier.fillMaxWidth().clickable(actionStartActivity(destination(context, otherProvider.identityKey, otherWindow.id))),
+            if (fit.showReset)
+                Text(resetLabel(window, now) + if (stale && !fit.showFreshness) " · cached" else "",
                     style = TextStyle(color = sub, fontSize = 12.sp), maxLines = 1)
+            // Glance draws at most ten children per container.
+            others.take(fit.rows).chunked(10).take(5).forEach { chunk ->
+                Column(GlanceModifier.fillMaxWidth()) {
+                    chunk.forEach { (otherProvider, otherWindow) ->
+                        val label = widgetShortLabel(otherWindow)
+                        WidgetLimitRow(
+                            if (kind == WidgetKind.PROVIDER) label else widgetLimitLabel(otherProvider.name, label),
+                            widgetCountdown(otherWindow, now).takeIf { size.width >= 130.dp },
+                            displayPercent(otherWindow, state.preferences.remaining, now),
+                            ink, sub,
+                            GlanceModifier.fillMaxWidth().clickable(
+                                actionStartActivity(destination(context, otherProvider.identityKey, otherWindow.id))),
+                        )
+                    }
+                }
             }
-            if (available - (if (showReset) 16 else 0) - rows.coerceAtMost(limits.size - 1) * 18 >= 18)
+            if (fit.showFreshness)
                 Text(freshness(state, providers, now), style = TextStyle(color = sub, fontSize = 12.sp), maxLines = 1)
         }
+    }
+}
+
+/** "Week    2d 18h   17%": the label gives way first, so the value is never cut off. */
+@Composable
+private fun WidgetLimitRow(
+    label: String,
+    countdown: String?,
+    percent: String,
+    ink: androidx.glance.unit.ColorProvider,
+    sub: androidx.glance.unit.ColorProvider,
+    modifier: GlanceModifier,
+) {
+    Row(modifier) {
+        Text(label, GlanceModifier.defaultWeight(), style = TextStyle(color = sub, fontSize = 12.sp), maxLines = 1)
+        if (countdown != null)
+            Text(countdown, GlanceModifier.padding(start = 4.dp), style = TextStyle(color = sub, fontSize = 12.sp), maxLines = 1)
+        Text(percent, GlanceModifier.padding(start = 8.dp), style = TextStyle(color = ink, fontSize = 12.sp), maxLines = 1)
     }
 }
 
@@ -327,9 +373,6 @@ private fun RefreshButton(ink: androidx.glance.unit.ColorProvider) {
 }
 
 internal fun widgetLimitLabel(provider: String, window: String) = "$provider · $window"
-
-internal fun widgetCompactRow(label: String, percent: String, reset: String) =
-    "$label  $percent  · ${reset.replaceFirstChar { it.lowercase() }}"
 
 private fun displayPercent(window: UsageWindow, remaining: Boolean, now: Instant) =
     com.sahil.meterkat.ui.percent(
