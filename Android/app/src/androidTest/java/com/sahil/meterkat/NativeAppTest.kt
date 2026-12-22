@@ -142,7 +142,7 @@ class NativeAppTest {
         settings()
         compose.onNodeWithText("Providers").assertIsDisplayed()
         compose.onNodeWithText("Claude").assertIsDisplayed()
-        compose.onNodeWithText("OpenAI").assertIsDisplayed()
+        compose.onNodeWithText("ChatGPT").assertIsDisplayed()
         compose.onNodeWithText("Claude").performClick()
         compose.onNodeWithText("Show Claude").assertIsDisplayed()
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }

@@ -34,7 +34,7 @@ enum ProviderID: String, CaseIterable, Codable, Identifiable {
     var displayName: String {
         switch self {
         case .claude: return "Claude"
-        case .openai: return "OpenAI"
+        case .openai: return "ChatGPT"
         case .opencode: return "OpenCode"
         case .openrouter: return "OpenRouter"
         case .copilot: return "Copilot"

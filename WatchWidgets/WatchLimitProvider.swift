@@ -26,7 +26,7 @@ struct WatchLimitProvider: AppIntentTimelineProvider {
     /// What the watch face gallery offers: the default, and the two most common providers.
     func recommendations() -> [AppIntentRecommendation<WatchLimitIntent>] {
         var items = [AppIntentRecommendation(intent: WatchLimitIntent(), description: "Most used limit")]
-        for (provider, name) in [(WatchProviderChoice.claude, "Claude"), (.openai, "OpenAI")] {
+        for (provider, name) in [(WatchProviderChoice.claude, "Claude"), (.openai, "ChatGPT")] {
             let intent = WatchLimitIntent()
             intent.provider = provider
             items.append(AppIntentRecommendation(intent: intent, description: name))
