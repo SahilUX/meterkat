@@ -145,6 +145,12 @@ class ResetTests(unittest.TestCase):
         self.assertEqual(len(self.server.used), 1)
         with open(meterkat.RESET_ATTEMPTS_PATH, "w") as f:
             f.write(saved)
+        with mock.patch.object(meterkat, "jwt_claims", return_value=None):
+            self.assertEqual(self.run_reset()[0], 1)
+        self.server.credits[1]["status"] = "pending"
+        self.assertEqual([self.run_reset()[0], self.run_reset()[0]], [1, 1])
+        self.server.credits[1]["status"] = "available"
+        self.assertEqual(len(self.server.used), 1)
         self.server.usage["email"] = "renamed@example.com"
         self.assertEqual(self.run_reset()[0], 0)
         self.assertEqual(len({b["redeem_request_id"] for _, b in self.server.used}), 1)
@@ -167,7 +173,7 @@ class ResetTests(unittest.TestCase):
 
     def test_an_unnamed_account_sends_nothing(self):
         del self.server.usage["email"]
-        with mock.patch.object(meterkat, "jwt_claims", return_value={}):
+        with mock.patch.object(meterkat, "jwt_claims", return_value={"sub": "user-1"}):
             self.assertEqual(self.run_reset()[0], 1)
         self.assertEqual((self.server.used, self.asked), ([], 0))
 

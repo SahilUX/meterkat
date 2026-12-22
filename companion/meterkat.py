@@ -5228,7 +5228,7 @@ def _reset_one():
         usage = http_get_json(OPENAI_USAGE_URL, headers, OPENAI_EXPIRED)
         listing = http_get_json(OPENAI_RESETS_URL, headers, OPENAI_EXPIRED)
     except ProviderError as e:
-        print("meterkat: couldn't read your saved resets (%s). Nothing was used." % (
+        print("meterkat: couldn't read your saved resets (%s). Nothing was sent now." % (
             "HTTP %d" % e.http_code if e.http_code else "no answer"), file=sys.stderr)
         return 1
     usage = usage if isinstance(usage, dict) else {}
@@ -5241,7 +5241,12 @@ def _reset_one():
         print("meterkat: ChatGPT didn't say which account this is. Nothing was sent.", file=sys.stderr)
         return 1
     auth_claims = auth_claims if isinstance(auth_claims, dict) else {}
-    user = auth_claims.get("chatgpt_user_id") or auth_claims.get("user_id") or claims.get("sub") or email
+    # Never the email instead: another key would hide an attempt that got no answer.
+    user = auth_claims.get("chatgpt_user_id") or auth_claims.get("user_id") or claims.get("sub")
+    if not user:
+        print("meterkat: couldn't read the Codex sign-in on this computer. Nothing was sent. Run `codex login`.",
+              file=sys.stderr)
+        return 1
     account = hashlib.sha256(("%s %s" % (account_id, user)).encode("utf-8")).hexdigest()[:16]
 
     try:
@@ -5254,6 +5259,10 @@ def _reset_one():
         credit = next((row for row in rows if row.get("id") == attempt["credit"]), None)
         if credit is not None and credit.get("status") == "redeeming":
             print("Your last reset is still being applied. Check your usage in a few minutes.")
+            return 1
+        if credit is not None and credit.get("status") not in ("available", "redeemed", "expired"):
+            print("ChatGPT doesn't say yet what became of your last reset. Nothing was sent now. "
+                  "Check your usage, then run this again later.")
             return 1
         if credit is None or credit.get("status") != "available":
             try:
