@@ -250,6 +250,32 @@ class DevicesTest {
     }
 
     @Test
+    fun aComputerListedTwiceCanStillBeReplaced() {
+        val first = record("c1", routes("192.168.1.10"), companion = "aaa")
+        val second = record("c2", routes(null, "100.64.0.1"), companion = "aaa")
+        assertEquals(PairingPlan.Update("c2", second),
+            planPairing(listOf(first, second), second.routes, "aaa", "viewer", replaceId = "c2"))
+    }
+
+    @Test
+    fun anExactIdBeatsAnEarlierSharedAddress() {
+        val byAddress = record("a", routes("192.168.1.10"))
+        val byId = record("b", routes("192.168.1.77"), companion = "aaa")
+        assertEquals(PairingPlan.Update("b", byId), planPairing(listOf(byAddress, byId), byAddress.routes, "aaa", "viewer"))
+        val withRemote = record("c", routes("192.168.1.10", "100.64.0.1"))
+        assertEquals("only one side has a remote address", PairingPlan.Add,
+            planPairing(listOf(withRemote), routes("192.168.1.10"), "bbb", "viewer"))
+    }
+
+    @Test
+    fun ownerAccessIsRefusedForAnotherComputerAtTheSameAddress() {
+        val home = record("c", routes("192.168.1.10", "100.64.0.1"), companion = "aaa")
+        val plan = planPairing(listOf(home), routes("192.168.1.10"), "bbb", "owner", ownerFor = "c")
+        assertEquals("That link is for a different client.", (plan as PairingPlan.Refuse).message)
+        assertEquals(PairingPlan.Update("c", home), planPairing(listOf(home), home.routes, "aaa", "owner", ownerFor = "c"))
+    }
+
+    @Test
     fun ownerAccessNeedsAnOwnerLink() {
         val box = record("c", routes("192.168.1.40"))
         assertTrue(planPairing(listOf(box), box.routes, null, "viewer", ownerFor = "c") is PairingPlan.Refuse)

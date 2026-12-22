@@ -9,6 +9,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import androidx.room.Room
 import com.sahil.meterkat.domain.ClientMerge
 import com.sahil.meterkat.domain.PairingPlan
+import com.sahil.meterkat.domain.hasId
 import com.sahil.meterkat.domain.isSameComputer
 import com.sahil.meterkat.domain.planPairing
 import com.sahil.meterkat.domain.updatedRoutes
@@ -160,6 +161,8 @@ class MeterkatRepository(private val context: Context) {
         val role = redeemed?.takeIf { it.deviceId != null }?.role
         val companionId = if (role == null) null else transport.companionId(candidate.routes, token)
         var refused: PairingPlan.Refuse? = null
+        // The owner token goes only to addresses this phone already had for that computer: the
+        // link's server could be another one, and every viewer can read a companion's id and claim it.
         var knownToken: String? = null
         var replaced: ClientRecord? = null
         mutex.withLock {
@@ -168,9 +171,8 @@ class MeterkatRepository(private val context: Context) {
                 planPairing(clientRows().map { it.first }, candidate.routes, companionId, role, replaceId, ownerFor)
             if (plan is PairingPlan.Refuse) {
                 refused = plan
-                // An address alone can belong to another computer, which mustn't get this one's token.
                 knownToken =
-                    plan.known?.takeIf { it.isOwner && companionId != null && it.snapshot?.companionId == companionId }
+                    plan.known?.takeIf { it.isOwner && hasId(it, companionId) }
                         ?.let { known -> rows.first { it.id == known.id } }
                         ?.let { vault.decrypt(it.encryptedToken) }
                 return@withLock
@@ -225,7 +227,7 @@ class MeterkatRepository(private val context: Context) {
         refused?.let { plan ->
             val spare = redeemed?.deviceId
             val owner = knownToken
-            if (spare != null && owner != null) revokeQuietly(link, owner, spare)
+            if (spare != null && owner != null) revokeQuietly(plan.known!!, owner, spare)
             throw IllegalArgumentException(plan.message)
         }
         // This phone's earlier device on the same computer has no use any more. Only an owner can revoke.

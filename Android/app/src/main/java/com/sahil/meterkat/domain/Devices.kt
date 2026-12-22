@@ -85,8 +85,8 @@ sealed interface PairingPlan {
 
 /**
  * Whether [existing] is the companion behind a link. Its id decides when both are known. Otherwise a
- * shared address does, unless both also have remote addresses that differ: two networks can each
- * have a computer at the same local address.
+ * shared address does, and a shared remote one if either has any: two networks can each have a
+ * computer at the same local address, and a wrong match would send one computer's token to the other.
  */
 fun isSameCompanion(existing: ClientRecord, routes: List<CompanionRoute>, companionId: String?): Boolean {
     val known = existing.snapshot?.companionId
@@ -94,8 +94,12 @@ fun isSameCompanion(existing: ClientRecord, routes: List<CompanionRoute>, compan
     if (!routesOverlap(existing.routes, routes)) return false
     val before = existing.routes.filter { it.kind == "remote" }
     val after = routes.filter { it.kind == "remote" }
-    return before.isEmpty() || after.isEmpty() || routesOverlap(before, after)
+    return before.isEmpty() && after.isEmpty() || routesOverlap(before, after)
 }
+
+/** Whether [client]'s last answer came from the companion with this id. */
+fun hasId(client: ClientRecord, companionId: String?): Boolean =
+    companionId != null && client.snapshot?.companionId == companionId
 
 /**
  * Pairing a listed computer updates its entry, and a viewer link never takes a working owner token
@@ -110,10 +114,19 @@ fun planPairing(
     replaceId: String? = null,
     ownerFor: String? = null,
 ): PairingPlan {
-    val known = if (role == null) null else clients.firstOrNull { isSameCompanion(it, routes, companionId) }
+    // An exact id beats an address, and the entry being replaced wins when a computer is listed twice.
+    val known =
+        if (role == null) null
+        else
+            clients.filter { isSameCompanion(it, routes, companionId) }
+                .sortedByDescending { it.id == replaceId }
+                .maxByOrNull { hasId(it, companionId) }
+    val chosen = clients.firstOrNull { it.id == ownerFor }
     return when {
+        chosen?.snapshot?.companionId != null && companionId != null && !hasId(chosen, companionId) ->
+            PairingPlan.Refuse("That link is for a different client.", known)
         ownerFor != null ->
-            if (role == "owner") PairingPlan.Update(ownerFor, clients.firstOrNull { it.id == ownerFor })
+            if (role == "owner") PairingPlan.Update(ownerFor, chosen)
             else
                 PairingPlan.Refuse(
                     "That is a viewer link. Run meterkat pair --owner on the client to make an owner link.",
