@@ -246,15 +246,4 @@ final class AbsurdValueTests: XCTestCase {
         XCTAssertEqual(basis(120), "Projection from the last 2 hr")
         XCTAssertEqual(basis(504), "Projection from the last 8 hr")
     }
-
-    func testLockScreenLineNamesACachedReading() {
-        func line(_ resetsAt: Date?, stale: Bool) -> String {
-            WidgetText.resetAndCache(window(percent: 40, resetsAt: resetsAt), generatedAt: in_(-12 * 60),
-                                     isStale: stale, now: now)
-        }
-        XCTAssertEqual(line(in_(8_040), stale: false), "Resets in 2h 14m")
-        XCTAssertEqual(line(in_(8_040), stale: true), "Resets in 2h 14m · cached")
-        XCTAssertEqual(line(nil, stale: true), "Cached · 12 min ago")
-        XCTAssertEqual(line(nil, stale: false), "No reset time")
-    }
 }

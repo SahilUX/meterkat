@@ -47,12 +47,13 @@ final class WidgetRedesignTests: XCTestCase {
         XCTAssertEqual(WidgetText.cacheAge(since: in_(60), now: now), "Cached · just now")
     }
 
-    func testResetOrCache() {
+    func testResetAndCache() {
         let resets = window(percent: 1, resetsAt: in_(2 * 3600 + 600))
         let none = window(percent: 1, resetsAt: nil)
-        XCTAssertEqual(WidgetText.resetOrCache(resets, generatedAt: in_(-600), isStale: true, now: now), "Resets in 2h 10m")
-        XCTAssertEqual(WidgetText.resetOrCache(none, generatedAt: in_(-600), isStale: true, now: now), "Cached · 10 min ago")
-        XCTAssertEqual(WidgetText.resetOrCache(none, generatedAt: in_(-600), isStale: false, now: now), "No reset time")
+        XCTAssertEqual(WidgetText.resetAndCache(resets, generatedAt: in_(-600), isStale: true, now: now), "Resets in 2h 10m · cached")
+        XCTAssertEqual(WidgetText.resetAndCache(resets, generatedAt: in_(-600), isStale: false, now: now), "Resets in 2h 10m")
+        XCTAssertEqual(WidgetText.resetAndCache(none, generatedAt: in_(-600), isStale: true, now: now), "Cached · 10 min ago")
+        XCTAssertEqual(WidgetText.resetAndCache(none, generatedAt: in_(-600), isStale: false, now: now), "No reset time")
     }
 
     func testLeadingIsTheMostUsedHeadlineWindow() throws {
