@@ -123,6 +123,16 @@ Each provider has `id`, `name`, `plan`, an optional `planName` (see [Plan names]
 - `resetsAt`: UTC, or null.
 - `windowSeconds`: window length, or null.
 
+### Banked limit resets
+
+`openai` has `bankedResets` (companion 2.5.32+) while the ChatGPT account has limit resets saved up; otherwise the key is absent:
+
+- `available`: how many are saved.
+- `usableNow`: how many ChatGPT would accept now, when it says so. It can be lower than `available`, because a reset is only accepted when it would change a limit.
+- `credits`: one entry per reset, the soonest to expire first, with `expiresAt` (UTC, or null when it doesn't expire) and an optional `title`. It can be empty or shorter than `available`.
+
+The same count and the next expiry are in `details` as "Limit resets available". The companion reads the list at most once an hour, and only while there is something to list. It only reads: it can't use a reset. Claude's banked resets aren't shown, because Anthropic gives their count only to Claude Code itself.
+
 ### Plan names
 
 `plan` is the provider's raw plan id and never changes meaning. `planName` (companion 2.5.18+) is the plan's display name. It is set for `claude` and `openai` when the companion knows the plan id, for `cursor` when Cursor names the plan (`planName` from `GetPlanInfo`, untested), and for `kimi` from `user.membership.level` (untested); otherwise the key is absent. Clients show `planName` when present, else `plan` as before.
