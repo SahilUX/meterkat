@@ -24,6 +24,7 @@ struct DashboardView: View {
                 NotPairedView()
             }
         }
+        .clearsWindowControls()
         .background(Brand.ground)
         .sheet(item: $detail) { detail in
             WindowDetailSheet(detail: detail)
@@ -106,6 +107,11 @@ struct DashboardView: View {
             NoProvidersView(allOff: true)
         } else if let error = store.lastError {
             UnreachableNote(message: error)
+            if store.canStartDemo {
+                Button("Try with sample data") { store.startDemo() }
+                    .buttonStyle(PlainActionStyle())
+                    .underline()
+            }
         } else {
             HStack(spacing: 12) {
                 ProgressView()
@@ -423,6 +429,7 @@ struct NotPairedView: View {
                         .foregroundStyle(Brand.inkSecondary)
                 }
                 .fixedSize(horizontal: false, vertical: true)
+                GetCompanion("Don't have it yet? Open this page on your computer:")
             }
             .frame(maxWidth: DuoColumn.width, alignment: .leading)
             .fittingBesideFold(maxWidth: DuoColumn.width)

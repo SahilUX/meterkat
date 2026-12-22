@@ -16,8 +16,8 @@ settings:
     DEVELOPMENT_TEAM: 627Y9R25T5
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "2.9.0"
-    CURRENT_PROJECT_VERSION: "12"
+    MARKETING_VERSION: "2.10.0"
+    CURRENT_PROJECT_VERSION: "13"
 targets:
   Meterkat:
     type: application
@@ -88,8 +88,6 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         WKApplication: true
         WKCompanionAppBundleIdentifier: com.sahil.meterkat
-        NSAppTransportSecurity:
-          NSAllowsArbitraryLoads: true
     entitlements:
       path: Watch/MeterkatWatch.entitlements
       properties:

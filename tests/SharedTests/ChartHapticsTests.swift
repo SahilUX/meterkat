@@ -1,6 +1,15 @@
 import XCTest
 
 final class ChartHapticsTests: XCTestCase {
+    func testMonotonicTimeCountsSeconds() {
+        let before = MonotonicTime.now
+        XCTAssertGreaterThanOrEqual(before, 0)
+        Thread.sleep(forTimeInterval: 0.05)
+        let gap = MonotonicTime.now - before
+        XCTAssertGreaterThanOrEqual(gap, 0.05)
+        XCTAssertLessThan(gap, 5)
+    }
+
     func testInitialSelectionIsSilentAndRepeatedStepDoesNotTick() {
         var policy = ChartHaptics()
         XCTAssertNil(policy.update(step: 1, time: 0))

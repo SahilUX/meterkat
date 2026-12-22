@@ -60,6 +60,7 @@ struct SettingsView: View {
                 helpSection
             }
             .brandList()
+            .clearsWindowControls()
             .toolbar(.hidden, for: .navigationBar)
             .task {
                 // Runs again when the root reappears, e.g. back from the Alerts page.

@@ -501,7 +501,7 @@ enum SharedStore {
     /// The "Try with sample data" demo is on. Only this flag is saved: the sample
     /// data itself is rebuilt from `DemoData` each time and never written to the
     /// snapshot, history or client keys above, so widgets never see it. Read it
-    /// through `DemoMode.isActive`, which ignores the flag next to a real client.
+    /// through `DemoMode.isActive`, which ignores the flag next to a client that has answered.
     static var demoMode: Bool {
         get { defaults.bool(forKey: demoKey) }
         set { defaults.set(newValue, forKey: demoKey) }
