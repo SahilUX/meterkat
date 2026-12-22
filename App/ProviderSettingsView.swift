@@ -470,6 +470,9 @@ extension ProviderID {
 
     /// What the Add list says about a provider: what's still needed on the computer, or its plan.
     func setupHint(in snapshot: UsageSnapshot?) -> String {
+        if let snapshot, !snapshot.providers.isEmpty, snapshot.provider(self) == nil {
+            return "Not reported by your computer. Check it's turned on there."
+        }
         guard let snapshot, let usage = snapshot.provider(self), usage.status != "not_signed_in" else {
             return usesAPIKey ? "Needs an API key on your computer" : "Needs a sign-in on your computer"
         }

@@ -17,8 +17,8 @@ class AlertSummaryTest {
     @Test
     fun providersNamesTheAddedOnes() {
         assertEquals("None added", AlertSummary.providers(UsagePreferences(), emptyList()))
-        assertEquals("Claude and OpenAI", AlertSummary.providers(only("claude" to quiet, "openai" to quiet), emptyList()))
-        assertEquals("Claude, OpenAI and 1 more", AlertSummary.providers(only("claude" to quiet, "openai" to quiet, "copilot" to quiet), emptyList()))
+        assertEquals("Claude and ChatGPT", AlertSummary.providers(only("claude" to quiet, "openai" to quiet), emptyList()))
+        assertEquals("Claude, ChatGPT and 1 more", AlertSummary.providers(only("claude" to quiet, "openai" to quiet, "copilot" to quiet), emptyList()))
     }
 
     @Test

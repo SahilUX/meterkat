@@ -36,6 +36,16 @@ class ProviderListTest {
     }
 
     @Test
+    fun anUpdateKeepsSavedSwitches() {
+        fun saved(vararg on: Pair<String, Boolean>) =
+            UsagePreferences(providers = on.associate { (id, enabled) -> id to ProviderPreferences(enabled = enabled) })
+        assertEquals(listOf("openai", "gemini"), order(saved("claude" to false, "openai" to true, "copilot" to false)))
+        assertEquals("On, though no computer reports it", listOf("claude", "openai", "copilot", "gemini", "cursor").toSet(), order(saved("cursor" to true)).toSet())
+        assertEquals(emptyList<String>(), order(saved("claude" to false, "openai" to false, "copilot" to false, "gemini" to false)))
+        assertEquals("An id from a newer build", order(UsagePreferences()), order(saved("newprovider" to true)))
+    }
+
+    @Test
     fun turningOneOffLeavesTheOthersAndKeepsItsAlerts() {
         val prefs = UsagePreferences(providers = mapOf("claude" to ProviderPreferences(limitThreshold = 60.0)))
         val off = ProviderList.set("claude", false, prefs)
@@ -74,7 +84,8 @@ class ProviderListTest {
     @Test
     fun theAddListSaysWhatIsMissing() {
         assertEquals("Needs a sign-in on your computer", ProviderList.hint("gemini", reported))
-        assertEquals("Needs an API key on your computer", ProviderList.hint("deepseek", reported))
+        assertEquals("Needs an API key on your computer", ProviderList.hint("deepseek", emptyList()))
+        assertEquals("Not reported by your computer. Check it's turned on there.", ProviderList.hint("deepseek", reported))
         assertEquals("Signed in", ProviderList.hint("claude", reported))
     }
 }

@@ -56,6 +56,7 @@ object ProviderList {
     fun hint(id: String, reported: List<ProviderUsage>): String {
         val usage = reported.firstOrNull { it.id == id && it.status != "not_signed_in" }
         return when {
+            reported.isNotEmpty() && reported.none { it.id == id } -> "Not reported by your computer. Check it's turned on there."
             usage == null && id in keyUsesApiKey -> "Needs an API key on your computer"
             usage == null -> "Needs a sign-in on your computer"
             usage.status == "ok" -> usage.planLabel?.let { "$it plan" } ?: "Signed in"

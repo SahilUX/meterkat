@@ -232,8 +232,8 @@ struct ConnectionSettings: View {
 // MARK: - Providers
 
 /// Which providers the companion tracks, and their keys: a compact list, and
-/// one provider's page pushed in place of it. The pushed page is plain state,
-/// so switching Settings tab or leaving Settings returns to the list.
+/// one provider's page pushed in place of it. Switching Settings tab or
+/// leaving Settings returns to the list.
 struct ProvidersSettings: View {
     @EnvironmentObject private var model: CompanionModel
     @EnvironmentObject private var route: ProvidersRoute
@@ -345,9 +345,7 @@ private struct ProviderCompactList: View {
             }
             ForEach(Array(providers.enumerated()), id: \.element.id) { index, provider in
                 row(provider)
-                    .overlay(alignment: .top) {
-                        if target == provider.id { Rectangle().fill(Brand.ink).frame(height: 2) }
-                    }
+                    .background(target == provider.id ? Brand.ink.opacity(0.08) : .clear)
                     .draggable(provider.id)
                     .dropDestination(for: String.self) { ids, _ in
                         guard let source = providers.firstIndex(where: { $0.id == ids.first }) else { return false }
@@ -379,23 +377,28 @@ private struct ProviderCompactList: View {
     }
 
     private func row(_ provider: DetectedProvider) -> some View {
-        Button { open(provider.id) } label: {
-            HStack(spacing: 12) {
-                ProviderRowLabel(provider: provider)
-                if setup.busy.contains(provider.id) {
-                    ProgressView().controlSize(.small)
-                }
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Brand.inkSecondary)
-                    .accessibilityHidden(true)
+        // Not a Button: on a Mac it takes the mouse press, and the row couldn't be dragged.
+        HStack(spacing: 12) {
+            ProviderRowLabel(provider: provider)
+            if setup.busy.contains(provider.id) {
+                ProgressView().controlSize(.small)
             }
-            .padding(.vertical, 10)
-            .contentShape(Rectangle())
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Brand.inkSecondary)
+                .accessibilityHidden(true)
         }
-        .buttonStyle(.plain)
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+        .onTapGesture { open(provider.id) }
+        .focusable(interactions: .activate)
+        .onKeyPress(keys: [.return, .space]) { _ in
+            open(provider.id)
+            return .handled
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
+        .accessibilityAction { open(provider.id) }
         .accessibilityLabel("\(provider.name), \(ProviderStatus.line(provider))")
         .accessibilityHint("Opens \(provider.name) settings")
     }
@@ -441,7 +444,7 @@ struct AddProviderSheet: View {
                 .foregroundStyle(Brand.ink)
                 .accessibilityAddTraits(.isHeader)
             if rest.isEmpty {
-                Text(setup.error ?? "Every provider Meterkat supports is already added.")
+                Text(setup.error ?? (setup.isLoading ? "Looking for sign-ins…" : "Every provider Meterkat supports is already added."))
                     .brandFont(.body)
                     .foregroundStyle(Brand.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)

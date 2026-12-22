@@ -156,6 +156,19 @@ final class SharedStoreModelsTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(UsageSettings.self, from: newer).providerSort, ProviderSort())
     }
 
+    func testAnUpdateKeepsSavedSwitches() throws {
+        func shown(_ providers: String) throws -> [ProviderID] {
+            let old = Data("{\"providers\":{\(providers)}}".utf8)
+            return try JSONDecoder().decode(UsageSettings.self, from: old).addedProviders(in: listed, at: referenceNow)
+        }
+        XCTAssertEqual(Set(try shown(#""claude":{"enabled":false},"openai":{"enabled":true},"copilot":{"enabled":false}"#)),
+                       [.openai, .gemini])
+        XCTAssertEqual(try shown(#""claude":{"enabled":false},"openai":{"enabled":false},"copilot":{"enabled":false},"gemini":{"enabled":false}"#),
+                       [], "All off stays all off")
+        XCTAssertEqual(try shown(#""newprovider":{"enabled":true}"#),
+                       UsageSettings().addedProviders(in: listed, at: referenceNow), "An id from a newer build")
+    }
+
     func testAddingAndRemovingLeavesTheOthersAlone() {
         var settings = UsageSettings()
         settings.setAdded(false, .claude, in: listed)

@@ -180,9 +180,9 @@ private fun SettingsRow(title: String, subtitle: String?, click: (() -> Unit)?, 
     )
 }
 
-/** A provider with its status line and a switch that shows or hides it. */
+/** A provider with its status line, opening its page. */
 @Composable
-private fun ProviderRow(id: String, state: MeterkatState, open: () -> Unit) {
+private fun ProviderRow(id: String, state: MeterkatState, modifier: Modifier = Modifier, open: () -> Unit) {
     val prefs = state.preferences.providers[id] ?: ProviderPreferences()
     val provider = state.providers.firstOrNull { it.id == id }
     val problem = provider != null && provider.status != "ok" && provider.status != "no_plan"
@@ -413,8 +413,10 @@ fun ProvidersScreen(state: MeterkatState, navigate: (String) -> Unit, update: (U
         }
         return
     }
-    var ids by remember(saved) { mutableStateOf(saved) }
+    var ids by remember { mutableStateOf(saved) }
     var dragged by remember { mutableStateOf<String?>(null) }
+    val latest by rememberUpdatedState(saved)
+    LaunchedEffect(saved, dragged) { if (dragged == null) ids = saved }
     var offset by remember { mutableFloatStateOf(0f) }
     val list = rememberLazyListState()
     val save by rememberUpdatedState { order: List<String> ->
@@ -441,7 +443,7 @@ fun ProvidersScreen(state: MeterkatState, navigate: (String) -> Unit, update: (U
                     }
                 },
                 onDragEnd = { if (dragged != null) save(ids); dragged = null; offset = 0f },
-                onDragCancel = { ids = saved; dragged = null; offset = 0f },
+                onDragCancel = { ids = latest; dragged = null; offset = 0f },
             )
         },
         list,
@@ -453,14 +455,17 @@ fun ProvidersScreen(state: MeterkatState, navigate: (String) -> Unit, update: (U
             Box(
                 (if (lifted) Modifier.zIndex(1f).graphicsLayer { translationY = offset } else Modifier.animateItem())
                     .background(if (lifted) MaterialTheme.meterkat.raised else MaterialTheme.meterkat.ground)
-                    .semantics {
+            ) {
+                ProviderRow(
+                    id,
+                    state,
+                    Modifier.semantics {
                         customActions = listOfNotNull(
                             if (index > 0) CustomAccessibilityAction("Move up") { save(ProviderList.moved(ids, index, index - 1)); true } else null,
                             if (index < ids.lastIndex) CustomAccessibilityAction("Move down") { save(ProviderList.moved(ids, index, index + 1)); true } else null,
                         )
-                    }
-            ) {
-                ProviderRow(id, state) { navigate("provider:$id") }
+                    },
+                ) { navigate("provider:$id") }
             }
         }
     }

@@ -12,7 +12,7 @@ object AlertSummary {
     fun preferences(prefs: UsagePreferences, id: String): ProviderPreferences =
         prefs.providers[id] ?: ProviderPreferences()
 
-    /** "Claude, OpenAI and 3 more". */
+    /** "Claude, ChatGPT and 3 more". */
     fun providers(prefs: UsagePreferences, reported: List<ProviderUsage>): String {
         val names = ProviderList.added(prefs, reported).map { providerNames[it] ?: it }
         return when (names.size) {

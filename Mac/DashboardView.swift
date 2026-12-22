@@ -129,6 +129,7 @@ struct DashboardView: View {
         // Coming back to Machines starts at its list, as a fresh page would.
         .onChange(of: section) { machinesRoute = .list }
         .onChange(of: section) { providersRoute.openID = nil }
+        .onChange(of: settingsTab) { providersRoute.openID = nil }
         .environmentObject(providersRoute)
         .onChange(of: section) { showUsageDetail(nil) }
         .onDisappear { showUsageDetail(nil) }

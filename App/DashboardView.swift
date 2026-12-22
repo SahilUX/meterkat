@@ -100,7 +100,7 @@ struct DashboardView: View {
                     splitsAtFold: splitsAtFold
                 )
             } else {
-                NoProvidersView(allOff: store.settings.enabledProviders.isEmpty)
+                NoProvidersView(allOff: store.addedProviders.isEmpty)
             }
             footer(snapshot, now: now)
         } else if store.settings.enabledProviders.isEmpty {

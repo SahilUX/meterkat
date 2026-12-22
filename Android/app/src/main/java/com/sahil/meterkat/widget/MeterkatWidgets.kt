@@ -42,6 +42,7 @@ import androidx.glance.layout.padding
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
+import com.sahil.meterkat.domain.ProviderList
 import com.sahil.meterkat.MeterkatApplication
 import com.sahil.meterkat.R
 import com.sahil.meterkat.model.MeterkatState
@@ -230,7 +231,7 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
             now = Instant.now()
         }
     }
-    val visible = state.providers.filter {
+    val visible = ProviderList.sorted(state.providers, state.preferences).filter {
         (state.preferences.providers[it.identityKey] ?: state.preferences.providers[it.id])?.enabled != false
     }
     val account = visible.find { it.identityKey == selection.account }

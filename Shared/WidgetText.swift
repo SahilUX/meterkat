@@ -32,7 +32,7 @@ enum WidgetText {
     /// Why the multi-provider widgets have no provider to list.
     static func noProviders(snapshot: UsageSnapshot?, settings: UsageSettings) -> String {
         guard let snapshot else { return "No data yet. Open \(AppConstants.appName) to refresh." }
-        let enabled = settings.enabledProviders
+        let enabled = settings.addedProviders(in: snapshot)
         if enabled.isEmpty { return "All providers are turned off in \(AppConstants.appName)." }
         if enabled.contains(where: { snapshot.provider($0)?.status == "not_signed_in" }) {
             return "None of your providers is signed in on your computer."
