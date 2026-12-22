@@ -203,6 +203,7 @@ private fun ProviderRow(id: String, state: MeterkatState, modifier: Modifier = M
     BrandListRow(
         providerNames[id] ?: id,
         status,
+        modifier = modifier,
         onClick = open,
         leading = { ProviderMark(id, 40) },
         trailing = {
@@ -442,7 +443,13 @@ fun ProvidersScreen(state: MeterkatState, navigate: (String) -> Unit, update: (U
                         offset += row.offset - over.offset
                     }
                 },
-                onDragEnd = { if (dragged != null) save(ids); dragged = null; offset = 0f },
+                onDragEnd = {
+                    // A refresh during the drag may have added or removed a provider.
+                    ids = ids.filter { it in latest } + (latest - ids.toSet())
+                    if (dragged != null) save(ids)
+                    dragged = null
+                    offset = 0f
+                },
                 onDragCancel = { ids = latest; dragged = null; offset = 0f },
             )
         },
