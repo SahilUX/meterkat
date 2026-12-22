@@ -66,7 +66,7 @@ You can turn any of them off in iOS Settings. Without the camera, you can paste 
 
 ## Sample data
 
-"Try with sample data" shows made-up numbers built into the app. It makes no network connection and leaves nothing on the device when you exit.
+"Try with sample data" shows made-up numbers built into the app. The sample needs no network connection and leaves nothing on the device when you exit.
 
 ## Children
 

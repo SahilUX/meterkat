@@ -37,7 +37,7 @@ Comma-separated, no spaces after the commas. No provider or product names: Apple
 AI usage,rate limit,quota,tokens,coding,developer,limits,tracker,monitor,widget,LLM,CLI,reset,pace
 ```
 
-### Description (2383/4000)
+### Description (2401/4000)
 
 ```text
 Know how much of your AI coding plans you have left, and when each limit resets, without opening a terminal.
@@ -67,7 +67,7 @@ PRIVATE BY DESIGN
 - No account, no sign-up, no ads.
 - No analytics, no tracking, no crash reporting. The developer collects nothing.
 - Your provider sign-ins never leave your computer. The app only receives usage numbers.
-- Each paired device gets its own token. You can see your paired devices and revoke any of them, with Face ID to confirm.
+- Each paired device gets its own token. With owner access, you can see the paired devices and revoke any of them, with Face ID to confirm.
 
 Meterkat is open source (AGPL-3.0). Source code and issues: github.com/SahilUX/meterkat
 
@@ -79,8 +79,8 @@ Meterkat is not affiliated with, endorsed by or sponsored by any of the provider
 ```text
 Meterkat has a new design on iPhone and Apple Watch.
 
-- Every limit is now a graph with an even pace line and a forecast. Drag along a graph to read any point.
-- New Home Screen and Lock Screen widgets.
+- Every limit is now a graph with an even pace line and a forecast. Tap a graph to open it, then drag along it to read any point.
+- Redesigned Home Screen and Lock Screen widgets.
 - Complications for your watch face and Smart Stack.
 - Two more providers: Token Harbor and Antigravity.
 - The setup guide says where to get the companion for your Mac or Linux computer.
@@ -141,11 +141,11 @@ You don't need a computer or a login to review it. The app has built-in sample d
 2. The Usage tab shows made-up usage for Claude, ChatGPT Codex and GitHub Copilot: limits, graphs, a forecast, a banner for the next limit to run out, and "API costs and tokens". Tap a graph for its detail. Switch provider with the logos above the tab bar.
 3. OpenRouter is deliberately shown as not set up, so you can see how the app reports a missing key. This is not a fault.
 4. The line "Sample data. Pair a computer to see yours." stays at the top of the Usage tab. "Exit sample data" is below it and in Settings.
-5. The Apple Watch app and its complications show the same sample data, labelled as sample. iPhone widgets keep their not-paired state.
+5. The Apple Watch app and its complications show the same sample data, labelled as sample. iPhone widgets never show the sample data.
 
 If you enter an address that doesn't answer, the "Can't reach the companion" screen offers the same sample data.
 
-What is new in this version: a redesigned iPhone and Watch app, new widgets, Watch complications, two more providers, and a setup guide that says where to get the companion.
+What is new in this version: a redesigned iPhone and Watch app, redesigned widgets, Watch complications, two more providers, and a setup guide that says where to get the companion.
 
 Permissions:
 - Camera: only to scan the pairing QR code the companion shows.
@@ -168,42 +168,31 @@ Upload at least the 6.9-inch iPhone set. Apple scales it for smaller iPhones. Th
 
 ### Where the data comes from
 
-Two ways to get clean screens:
-
-- **Demo mode (made-up data, no private details).** Tap "Try with sample data". The screens show the "Sample data" bar. That is honest, and App Review accepts it, but it is on every screen.
-- **A real companion with real data.** No "Sample data" bar. Check that no email address or machine name that should stay private appears in the frame before you upload.
-
-The Apple Watch shows the sample data, with a "Sample data" label, while the demo is on. A complication on a watch face shows it too, marked "Sample".
+Take every frame from the **Release** build. Usage and Watch screens use "Try with sample data" and keep its label, because the app can't hide it and the screenshots must be truthful. Widgets never show the sample, so the Home Screen frame is paired with a throwaway local companion that serves made-up numbers. Never use a real account.
 
 ### iPhone, 6.9-inch (1320 × 2868, portrait)
 
-Take them on an iPhone 18 Pro Max (or any 6.9-inch model) in the simulator or on a device. Keep the status bar clean. Light mode for all, so the set looks consistent; add dark-mode versions only if there is room.
+An iPhone 18 Pro Max simulator, light mode, status bar at 9:41 with full battery. Files are in `docs/screenshots/app-store/`, in upload order.
 
-| # | Screen | What to show | Suggested caption |
-|---|---|---|---|
-| 1 | Usage tab, Claude page | Session, weekly and Fable bars, the "next limit" banner on top, the provider bar at the bottom. Reference: `docs/screenshots/ios-demo/usage.png`. | Every limit, and when it runs out |
-| 2 | Weekly limit detail (tap the weekly row or the banner) | The chart with the actual line, the projection and the blocked stretch. Reference: `docs/screenshots/ios-demo/weekly-detail.png`. | See where your usage is heading |
-| 3 | Usage tab, Codex page, scrolled to the cost card | Session and weekly bars, then "At standard API rates" and the token stats. Reference: `docs/screenshots/ios-demo/codex.png`. | Tokens and estimated API cost |
-| 4 | Usage tab in the Graph style (Settings > Display > Graph) | Charts instead of bars for the Claude windows. | Bars or graphs, used or remaining |
-| 5 | Widgets | Home Screen or Lock Screen with Meterkat widgets. Needs real paired data (widgets stay in their not-paired state in the demo), or a Debug build started with `-MeterkatDebugScreen widgets`, which draws the layouts from built-in sample data. | Limits on your Home Screen |
-| 6 | Settings > Providers > a provider | The alert settings: threshold and reset alerts for one provider. | Alerts before you hit a limit |
-
-Captured screens from the simulator in demo mode (1320 × 2868, light) are in `docs/screenshots/app-store/`: `iphone-6.9-1-usage.png`, `-2-detail-sheet.png`, `-3-codex-cost.png`, `-4-settings.png` and `-5-onboarding-pair.png`. They keep the "Sample data" bar, because the app can't hide it and the screenshots must be truthful. The cost-card shot stands in for row 3 and the Settings shot for the Settings screen. Retake them when the UI changes.
-
-Optional: the "Pair with your computer" step (`docs/screenshots/ios-demo/onboarding-pair.png`) if the set needs a screen that explains the setup. It is a good last screenshot.
-
-### Apple Watch
-
-Apple Watch screenshots are optional but recommended, because the Watch app ships inside the iPhone app. Use the largest size App Store Connect asks for (an Ultra-class watch) and check the exact pixel size on the upload page, because Apple changes it.
-
-| # | Screen | What to show |
+| # | File | Screen |
 |---|---|---|
-| W1 | Provider list | The list with each provider's first window as a percent and a bar. |
-| W2 | Provider detail | One provider's windows with their bars and reset times. |
+| 1 | `iphone-6.9-1-usage.png` | Usage tab, Claude: the banner for the next limit, and the first graphs. |
+| 2 | `iphone-6.9-2-detail-sheet.png` | The Claude weekly limit, opened from the banner. |
+| 3 | `iphone-6.9-3-api-costs.png` | "API costs and tokens" for ChatGPT Codex. |
+| 4 | `iphone-6.9-4-widgets.png` | Home Screen widgets. |
+| 5 | `iphone-6.9-5-setup.png` | The setup guide's "Set up the companion" step. |
 
-Captured screens from a Series 11 46mm simulator in demo mode (416 × 496, an accepted size) are in `docs/screenshots/app-store/`: `watch-1-usage-list.png` (W1), `watch-2-claude-limits.png` and `watch-3-codex-limits.png` (W2). The list and the Codex frame keep the orange "Sample data" label. Retake them when the Watch UI changes.
+### Apple Watch (416 × 496)
 
-These frames were taken with `NavigationStack` around the Watch app's root view. Without it, the rows in the Watch source at `bb25a2a` do not open the provider detail on the watchOS 27.2 simulator, and the list renders dimmed. Check on a watch before relying on the detail frames.
+A 46mm Series 11 simulator paired with the iPhone running the sample data. App Store Connect uses one size for every watch.
+
+| # | File | Screen |
+|---|---|---|
+| W1 | `watch-1-usage-list.png` | The provider list. |
+| W2 | `watch-2-claude-limits.png` | Claude's limits. |
+| W3 | `watch-3-codex-limits.png` | ChatGPT Codex's limits. |
+
+Retake the sets when the UI changes.
 
 ### Before you upload
 

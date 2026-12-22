@@ -194,7 +194,7 @@ struct OnboardingView: View {
         VStack(spacing: 0) {
             switch step {
             case .welcome:
-                if store.canStartDemo {
+                if store.canStartDemo, !pairing.isChecking {
                     Button("Try with sample data") { store.startDemo() }
                         .buttonStyle(PlainActionStyle())
                 }

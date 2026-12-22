@@ -89,9 +89,9 @@ final class UsageStore: ObservableObject {
     /// Fetches from the companion unless a fetch is already running.
     func refresh() async {
         if isDemo {
-            // No network: the sample is rebuilt so its reset times stay ahead of now.
+            // The sample is rebuilt so its reset times stay ahead of now.
             loadDemoData()
-            return
+            // A saved client that never answered is still tried: its first real numbers end the demo.
         }
         guard isPaired, !isLoading else { return }
         _ = await fetchClients()
@@ -165,7 +165,8 @@ final class UsageStore: ObservableObject {
         clients.removeAll { $0.id == id }
         clientErrors.removeValue(forKey: id)
         machineInfo.removeValue(forKey: id)
-        if clients.isEmpty { stopAutoRefresh() }
+        // The demo keeps the loop: it rebuilds the sample.
+        if clients.isEmpty, !isDemo { stopAutoRefresh() }
         persistClients()
         publishMerged()
         if clients.isEmpty { Task { await NotificationManager.clearAlerts() } }
