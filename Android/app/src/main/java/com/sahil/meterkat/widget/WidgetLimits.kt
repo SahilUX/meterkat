@@ -101,7 +101,7 @@ internal enum class WidgetStyle { LIST, COMPACT, FULL }
  * How a widget arranges its limits. [value] is the leading number's size in sp, null in a list.
  * [meta] is the line under it; null means there is no room and the header names the limit.
  * [shown] counts the limits drawn, the lead included. [body] is the small text's size in sp and
- * [label] the size of names and row values. [gap] is spare height in dp to put above each row.
+ * [label] the size of names and row values. [resets] says which rows show their reset time. [gap] is spare height in dp to put above each row.
  */
 internal data class WidgetPlan(
     val style: WidgetStyle,
@@ -110,7 +110,7 @@ internal data class WidgetPlan(
     val label: Int,
     val meta: String?,
     val shown: Int,
-    val rowResets: Boolean,
+    val resets: List<Boolean>,
     val mode: WidgetModePlace,
     val showCache: Boolean,
     val gap: Float,
@@ -149,12 +149,15 @@ internal fun widgetPlan(
     for (body in if (width >= 230) listOf(14, 12) else listOf(12)) {
         val word = textWidth(" $mode", body, false)
 
-        fun rowsFit(rows: List<WidgetRowText>, label: Int, resets: Boolean, words: Boolean) = rows.all {
+        fun rowFits(row: WidgetRowText, label: Int, reset: Boolean, words: Boolean) =
             // A long name may be shortened, so only its first part has to fit.
-            minOf(textWidth(it.label, body, false), 64f) + 8 + textWidth(it.percent, label, true) +
+            minOf(textWidth(row.label, body, false), 64f) + 8 + textWidth(row.percent, label, true) +
                 (if (words) word else 0f) +
-                (if (resets && it.countdown != null) 4 + textWidth(it.countdown, body, false) else 0f) + 3 <= width
-        }
+                (if (reset && row.countdown != null) 4 + textWidth(row.countdown, body, false) else 0f) + 3 <= width
+
+        // As on the iPhone, a row that is too long drops its own reset time and the others keep theirs.
+        fun resets(rows: List<WidgetRowText>, label: Int, words: Boolean) =
+            rows.map { it.countdown != null && rowFits(it, label, reset = true, words) }
 
         fun add(plan: WidgetPlan, used: Float) {
             for (showCache in if (cache != null && fits(cache, body)) listOf(true, false) else listOf(false)) {
@@ -177,12 +180,12 @@ internal fun widgetPlan(
                 val label = body + 2
                 if (fits(reset, body)) add(
                     WidgetPlan(WidgetStyle.FULL, value, body, label, reset, count + 1,
-                        rowsFit(rows, label, resets = true, words = false), place, false, 0f),
+                        resets(rows, label, words = false), place, false, 0f),
                     line(label) + line(body) + 5 + line(value) + line(body) +
                         if (count > 0) 6 + count * (line(label) + 2) else 0f)
                 for (meta in listOf(short, null)) add(
                     WidgetPlan(WidgetStyle.COMPACT, value, body, body, meta, count + 1,
-                        rowsFit(rows, body, resets = true, words = false), place, false, 0f),
+                        resets(rows, body, words = false), place, false, 0f),
                     line(body) + line(value) + (if (meta == null) 0f else line(body)) + count * line(body))
             }
         }
@@ -190,26 +193,25 @@ internal fun widgetPlan(
             val rows = limits.take(count)
             val counter = if (count < limits.size) 4 + textWidth("+9", body, false) else 0f
             val used = (count + 1) * line(body)
-            fun list(resets: Boolean, place: WidgetModePlace) =
-                add(WidgetPlan(WidgetStyle.LIST, null, body, body, null, count, resets, place, false, 0f), used)
-            if (rowsFit(rows, body, resets = true, words = true)) list(true, WidgetModePlace.ROWS)
-            if (rowsFit(rows, body, resets = true, words = false))
-                list(true, if (word + counter + 3 <= headerWidth(body)) WidgetModePlace.HEADER else WidgetModePlace.NONE)
-            list(false, if (rowsFit(rows, body, resets = false, words = true)) WidgetModePlace.ROWS else WidgetModePlace.NONE)
+            fun list(words: Boolean, place: WidgetModePlace) = add(WidgetPlan(
+                WidgetStyle.LIST, null, body, body, null, count, resets(rows, body, words), place, false, 0f), used)
+            if (rows.all { rowFits(it, body, reset = false, words = true) }) list(true, WidgetModePlace.ROWS)
+            list(false, if (word + counter + 3 <= headerWidth(body)) WidgetModePlace.HEADER else WidgetModePlace.NONE)
         }
     }
     fun resets(plan: WidgetPlan): Int {
         val lead = if (plan.value != null && plan.meta != null && (metas.size == 1 || plan.meta != metas.last())) 1 else 0
-        return lead + if (plan.rowResets) plan.shown - (if (plan.value == null) 0 else 1) else 0
+        return lead + plan.resets.count { it }
     }
     return plans.maxWithOrNull(compareBy<WidgetPlan>(
         { it.shown },
         { it.mode != WidgetModePlace.NONE },
         ::resets,
-        { it.style },
+        // Below 28 sp the number no longer leads, so the compact layout's larger one is closer to the iPhone.
+        { if (it.style == WidgetStyle.FULL && (it.value ?: 0) < 28) WidgetStyle.COMPACT else it.style },
         { minOf(it.value ?: 0, 28) },
         { it.showCache },
         { it.body },
         { it.value ?: 0 },
-    )) ?: WidgetPlan(WidgetStyle.COMPACT, 18, 12, 12, null, 1, false, WidgetModePlace.NONE, false, 0f)
+    )) ?: WidgetPlan(WidgetStyle.COMPACT, 18, 12, 12, null, 1, emptyList(), WidgetModePlace.NONE, false, 0f)
 }

@@ -62,7 +62,7 @@ class WidgetLimitsTest {
         for ((width, height) in listOf(160 to 130, 160 to 180, 300 to 220)) for (count in 1..3) {
             val plan = plan(width, height, claude.take(count))
             assertEquals("$count at ${width}x$height", count, plan.shown)
-            assertTrue("resets of $count at ${width}x$height", plan.rowResets && plan.meta != null && "3h 38m" in plan.meta!!)
+            assertTrue("resets of $count at ${width}x$height", plan.resets.all { it } && plan.meta != null && "3h 38m" in plan.meta!!)
             assertEquals("$count at ${width}x$height", WidgetModePlace.VALUE, plan.mode)
         }
         for (count in 1..3) assertEquals("the iPhone's layout", WidgetStyle.FULL, plan(160, 180, claude.take(count)).style)
@@ -75,10 +75,15 @@ class WidgetLimitsTest {
         val row = plan(276, 102, claude)
         assertNull(row.value)
         assertEquals(3, row.shown)
-        assertTrue(row.rowResets)
+        assertTrue(row.resets.all { it })
         assertEquals(WidgetModePlace.ROWS, row.mode)
         assertEquals("the smallest size drops resets before a limit", 2, plan(110, 72, claude).shown)
-        assertFalse(plan(110, 72, claude).rowResets)
+        assertFalse(plan(110, 72, claude).resets.any { it })
+    }
+
+    @Test fun aLongRowDropsOnlyItsOwnReset() {
+        val long = claude.take(2) + WidgetRowText("Opus Extended Thinking", "2d 18h", "100%")
+        assertEquals(listOf(true, false), plan(160, 180, long).resets)
     }
 
     @Test fun oneLimitGetsTheWholeWidget() {

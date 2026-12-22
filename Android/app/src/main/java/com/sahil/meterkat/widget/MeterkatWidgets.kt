@@ -333,7 +333,8 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
             if (plan.style == WidgetStyle.FULL) {
                 Text(widgetLeadLabel(window), GlanceModifier.fillMaxWidth().clickable(open),
                     style = TextStyle(color = sub, fontSize = body), maxLines = 1)
-                androidx.glance.layout.Spacer(GlanceModifier.defaultWeight())
+                // The iPhone's small widget pushes the value to the bottom; a tall list of many providers starts at the top.
+                androidx.glance.layout.Spacer(if (requiresAccount) GlanceModifier.defaultWeight() else GlanceModifier.height(4.dp))
             }
             if (plan.value != null) {
                 Row(GlanceModifier.fillMaxWidth().padding(top = if (plan.style == WidgetStyle.FULL) 0.dp else plan.gap.dp).clickable(open), verticalAlignment = Alignment.Bottom) {
@@ -351,10 +352,11 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
                 Text(cache, GlanceModifier.fillMaxWidth(), style = TextStyle(color = sub, fontSize = body), maxLines = 1)
             val from = if (plan.value == null) 0 else 1
             // Glance draws at most ten children per container.
-            limits.zip(rows).subList(from, plan.shown).chunked(10).take(5).forEach { chunk ->
+            limits.zip(rows).subList(from, plan.shown).zip(plan.resets).chunked(10).take(5).forEach { chunk ->
                 Column(GlanceModifier.fillMaxWidth().padding(top = if (plan.style == WidgetStyle.FULL) 4.dp else 0.dp)) {
-                    chunk.forEach { (limit, row) ->
-                        WidgetLimitRow(row, plan, mode, ink, sub, GlanceModifier.fillMaxWidth().padding(top = plan.gap.dp)
+                    chunk.forEach { (item, showReset) ->
+                        val (limit, row) = item
+                        WidgetLimitRow(row, showReset, plan, mode, ink, sub, GlanceModifier.fillMaxWidth().padding(top = plan.gap.dp)
                             .clickable(actionStartActivity(destination(context, limit.first.identityKey, limit.second.id))))
                     }
                 }
@@ -368,6 +370,7 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
 @Composable
 private fun WidgetLimitRow(
     row: WidgetRowText,
+    showReset: Boolean,
     plan: WidgetPlan,
     mode: String,
     ink: androidx.glance.unit.ColorProvider,
@@ -377,7 +380,7 @@ private fun WidgetLimitRow(
     val quiet = TextStyle(color = sub, fontSize = plan.body.sp)
     Row(modifier, verticalAlignment = Alignment.Bottom) {
         Text(row.label, GlanceModifier.defaultWeight(), style = quiet, maxLines = 1)
-        if (plan.rowResets && row.countdown != null)
+        if (showReset && row.countdown != null)
             Text(row.countdown, GlanceModifier.padding(start = 4.dp), style = quiet, maxLines = 1)
         Text(row.percent, GlanceModifier.padding(start = 8.dp).semantics { contentDescription = "${row.percent} $mode" },
             style = TextStyle(color = ink, fontSize = plan.label.sp, fontWeight = FontWeight.Medium), maxLines = 1)
