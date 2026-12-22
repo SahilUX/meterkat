@@ -261,6 +261,21 @@ class PairingTests(ServerCase):
         self.assertEqual(self.call("GET", "/v1/history", body["token"])[0], 200)
         self.assertEqual(self.call("GET", "/v1/me", body["token"])[1]["role"], "viewer")
 
+    def test_history_serves_recent_points_only_when_asked(self):
+        history = {"claude|w": [[int(time.time()) - 1800, 10.0], [int(time.time()) - 700, 40.0]]}
+        self.poller.history = mock.Mock()
+        self.poller.history.points.side_effect = lambda p, w, since: [list(x) for x in history["%s|%s" % (p, w)]]
+        snap = {"providers": [{"id": "claude", "status": "ok", "windows": [{"id": "w", "percent": 60.0}]}]}
+        with mock.patch.object(self.poller, "get", return_value=snap):
+            for query, expected in (("", None), ("?recent=10", [40.0, 60.0]), ("?recent=60", [10.0, 40.0, 60.0]),
+                                    ("?recent=0", None), ("?recent=-5", None), ("?recent=nan", None),
+                                    ("?recent=inf", None), ("?recent=x", None)):
+                with self.subTest(query=query):
+                    status, body = self.call("GET", "/v1/history" + query, SHARED)
+                    self.assertEqual(status, 200)
+                    recent = body["series"][0].get("recent")
+                    self.assertEqual(recent and [y for _, y in recent], expected)
+
     def test_a_pairing_without_a_name_still_gets_the_shared_token(self):
         code = self.codes.issue(SHARED)
         status, body = self.call("POST", "/v1/pair", body={"code": code})

@@ -53,7 +53,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.29"
+VERSION = "2.5.30"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -3456,6 +3456,7 @@ class History:
         self.path = path
         self.lock = threading.Lock()
         self.series = self._load()
+        self.last_seen = {}  # series key -> time of the latest reading, stored or not
 
     def _load(self):
         if not os.path.exists(self.path):
@@ -3480,6 +3481,8 @@ class History:
 
     def record(self, snapshot):
         """Append each ok window's percent when it changed or HISTORY_MIN_GAP passed; save once.
+        A change also stores the last reading before it, so a flat stretch then a jump reads as
+        that and not as a slow climb since the last stored point.
         Points are stamped with the provider's fetchedAt, so last good data
         re-served during an outage or 429 backoff is never recorded as new."""
         now = int(time.time())
@@ -3494,10 +3497,18 @@ class History:
                     pct = to_float(w.get("percent"))
                     if pct is None:
                         continue
-                    points = self.series.setdefault("%s|%s" % (provider.get("id"), w.get("id")), [])
-                    if points and (t <= points[-1][0] or
-                                   points[-1][1] == pct and t - points[-1][0] < HISTORY_MIN_GAP):
+                    key = "%s|%s" % (provider.get("id"), w.get("id"))
+                    points = self.series.setdefault(key, [])
+                    if points and t <= points[-1][0]:
                         continue
+                    seen = self.last_seen.get(key)
+                    self.last_seen[key] = t
+                    if points:
+                        last_t, last_pct = points[-1]
+                        if last_pct == pct and t - last_t < HISTORY_MIN_GAP:
+                            continue
+                        if last_pct != pct and seen is not None and last_t < seen < t:
+                            points.append([seen, last_pct])
                     points.append([t, pct])
                     changed = True
             if changed:
@@ -3547,8 +3558,15 @@ def last_reset_index(points):
     return start
 
 
-def history_payload(history, snapshot, provider=None, window=None):
-    """GET /v1/history: the current cycle of every window in the snapshot, ending at now."""
+def recent_points(points, minutes, now):
+    """The points of the last `minutes`, plus the one before them: the percent the span started at."""
+    first = next((i for i, p in enumerate(points) if p[0] > now - minutes * 60), len(points))
+    return points[max(first - 1, 0):]
+
+
+def history_payload(history, snapshot, provider=None, window=None, recent_minutes=None):
+    """GET /v1/history: the current cycle of every window in the snapshot, ending at now.
+    `recent_minutes` adds `recent` to each series: that span without downsampling."""
     now = int(time.time())
     series = []
     for p in snapshot.get("providers") or []:
@@ -3572,14 +3590,17 @@ def history_payload(history, snapshot, provider=None, window=None):
                 # serve only the latest one.
                 points = points[last_reset_index(points):]
             prediction = usage_prediction(w, points, now) if p.get("status") == "ok" and not p.get("stale") and pct is not None else None
-            series.append({
+            entry = {
                 "provider": p.get("id"),
                 "window": w.get("id"),
                 "resetsAt": resets,
                 "windowSeconds": w.get("windowSeconds"),
                 "points": downsample(points, HISTORY_SERVED_POINTS),
                 "prediction": prediction,
-            })
+            }
+            if recent_minutes is not None:
+                entry["recent"] = recent_points(points, recent_minutes, now)
+            series.append(entry)
     return {"generatedAt": now_iso(), "series": series}
 
 
@@ -4597,9 +4618,13 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
                     return self._send_json(500, {"error": "snapshot failed"})
                 if path == "/v1/usage":
                     return self._send_json(200, dict(snap, companionId=cfg.get("companionId")))
+                recent = to_float(query.get("recent", [None])[0])
+                if recent is not None and not 0 < recent < float("inf"):
+                    recent = None
                 return self._send_json(200, history_payload(poller.history, snap,
                                                             query.get("provider", [None])[0],
-                                                            query.get("window", [None])[0]))
+                                                            query.get("window", [None])[0],
+                                                            recent_minutes=recent))
             if path == "/v1/me":
                 principal = self._authenticate()
                 if principal is None:
@@ -5059,8 +5084,9 @@ def parse_rates(specs):
 
 def watch_rise(points, minutes, now):
     """Percent points gained in the last `minutes` of one window's history: the latest percent minus
-    the lowest within the span, counting only points after the most recent reset (a drop in percent).
-    None when fewer than two points qualify."""
+    the lowest within the span, counting only points after the most recent reset. When no point falls
+    on the start of the span, its percent is read off the line between the points on either side, so
+    neither slow polling nor an outage inflates the rise. None when fewer than two points qualify."""
     pts = []
     for p in points or []:
         try:
@@ -5068,11 +5094,13 @@ def watch_rise(points, minutes, now):
         except (TypeError, ValueError, IndexError):
             continue
     pts.sort()
-    start = 0
-    for i in range(1, len(pts)):
-        if pts[i][1] < pts[i - 1][1]:
-            start = i
-    span = [p for p in pts[start:] if now - minutes * 60 <= p[0] <= now + 60]
+    cycle = [p for p in pts[last_reset_index(pts):] if p[0] <= now + 60]
+    start = now - minutes * 60
+    span = [p for p in cycle if p[0] >= start]
+    before = cycle[:len(cycle) - len(span)]
+    if span and before:
+        (t0, y0), (t1, y1) = before[-1], span[0]
+        span.insert(0, (start, y0 + (y1 - y0) * (start - t0) / (t1 - t0)))
     if len(span) < 2:
         return None
     return span[-1][1] - min(y for _, y in span)
@@ -5096,7 +5124,9 @@ def watch_rate_check(snapshot, history, provider_id, rates, now=None):
         if rate is None or (reset_epoch is not None and reset_epoch <= now) or wid not in series:
             continue
         points, minutes = rate
-        rise = watch_rise(series[wid].get("points"), minutes, now)
+        # A companion before 2.5.30 sends only the downsampled `points`.
+        recent = series[wid].get("recent")
+        rise = watch_rise(recent if isinstance(recent, list) else series[wid].get("points"), minutes, now)
         if rise is None:
             continue
         over = rise >= points
@@ -5297,6 +5327,7 @@ def _watch_loop(args, cfg):
     states = {}        # provider -> last state key printed
     tripped = set()    # providers that reached a threshold (continuous mode)
     max_age = WATCH_MAX_READING_AGE
+    history_query = "/v1/history?recent=%d" % math.ceil(max([v[1] for v in rates.values() if v is not None] or [0]))
 
     def emit(events):
         for ev in events:
@@ -5350,7 +5381,7 @@ def _watch_loop(args, cfg):
         any_rate = False
         if rate_on:
             history = None
-            code, body = local_get(port, "/v1/history", cfg["token"], timeout=HTTP_TIMEOUT + 5)
+            code, body = local_get(port, history_query, cfg["token"], timeout=HTTP_TIMEOUT + 5)
             if code == 200 and isinstance(body, dict):
                 history, rate_failed = body, False
             elif not rate_failed or args.once:
