@@ -95,6 +95,24 @@ final class SharedStoreModelsTests: XCTestCase {
         XCTAssertEqual(client.name, "testbox")
     }
 
+    func testMatchesAPairingLinkToTheComputerAlreadyPaired() {
+        func client(_ local: String?, _ remote: String?, id: String? = nil) -> PairedClient {
+            PairedClient(name: "Mac", config: CompanionConfig(localURL: local, remoteURL: remote, token: "fake-token"),
+                         snapshot: UsageSnapshot(generatedAt: referenceNow, host: nil, companionVersion: nil, providers: [], companionId: id))
+        }
+        func routes(_ local: String?, _ remote: String?) -> [CompanionRoute] {
+            CompanionConfig(localURL: local, remoteURL: remote, token: "fake-token").routes
+        }
+        let home = "http://192.168.1.10:47300", tail = "http://100.64.0.1:47300", other = "http://100.64.0.2:47300"
+        XCTAssertTrue(client(home, tail).isSameCompanion(routes: routes(home, tail), companionID: nil))
+        XCTAssertTrue(client(home, tail).isSameCompanion(routes: routes(nil, tail), companionID: "aaa"))
+        XCTAssertFalse(client(home, tail).isSameCompanion(routes: routes(home, other), companionID: nil),
+                       "Two networks can share a local address")
+        XCTAssertFalse(client(home, nil, id: "aaa").isSameCompanion(routes: routes(home, nil), companionID: "bbb"))
+        XCTAssertTrue(client(home, nil, id: "aaa").isSameCompanion(routes: routes("http://192.168.1.77:47300", nil), companionID: "aaa"),
+                      "The id outlives a change of address")
+    }
+
     // MARK: - Settings
 
     func testSettingsDecodeWithMissingKeys() throws {

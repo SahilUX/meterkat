@@ -335,8 +335,8 @@ final class PairingModel: ObservableObject {
                         guard !Task.isCancelled else { return }
                         self.pendingOwner = owner
                         self.adopt(paired, store: store)
-                    case .upgraded(let name):
-                        self.message = "Owner access added to \(name)."
+                    case .updated(let change):
+                        self.message = change
                     }
                 } catch {
                     self.message = error.localizedDescription

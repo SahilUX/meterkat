@@ -163,6 +163,20 @@ struct PairedClient: Codable, Equatable, Identifiable {
         self.usageDeviceID = usageDeviceID
     }
 
+    /// Whether this is the companion behind a pairing link. Its id decides when
+    /// both are known. Otherwise a shared address does, unless both also have
+    /// remote addresses that differ: two networks can each have a computer at
+    /// the same local address.
+    func isSameCompanion(routes: [CompanionRoute], companionID: String?) -> Bool {
+        if let known = snapshot?.companionId, let companionID { return known == companionID }
+        func overlap(_ a: [CompanionRoute], _ b: [CompanionRoute]) -> Bool {
+            !Set(a.map(\.baseURL)).isDisjoint(with: b.map(\.baseURL))
+        }
+        guard overlap(config.routes, routes) else { return false }
+        let before = config.routes.filter { $0.kind == .remote }, after = routes.filter { $0.kind == .remote }
+        return before.isEmpty || after.isEmpty || overlap(before, after)
+    }
+
     /// The name used when a client is added without one.
     static let defaultName = "Default companion"
 

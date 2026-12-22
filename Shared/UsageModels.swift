@@ -7,6 +7,8 @@ struct UsageSnapshot: Codable, Equatable {
     var host: String?
     var companionVersion: String?
     var providers: [ProviderUsage]
+    /// Stays the same when the computer's addresses change.
+    var companionId: String? = nil
 
     func provider(_ id: ProviderID) -> ProviderUsage? {
         providers.first { $0.id == id.rawValue }

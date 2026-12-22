@@ -605,15 +605,15 @@ struct CompanionSettingsView: View {
         if let pairingCode {
             let link = CompanionConfig(localURL: localText, remoteURL: remoteText, token: "", pairingCode: pairingCode)
             do {
-                switch try await store.redeemPairing(link) {
+                switch try await store.redeemPairing(link, editing: effectiveClientID) {
                 case .ready(let paired, let owner):
                     resolvedToken = paired.token
                     grant = owner
-                case .upgraded(let name):
+                case .updated(let change):
                     self.pairingCode = nil
                     message = nil
                     isTesting = false
-                    store.pairingMessage = "Owner access added to \(name)."
+                    store.pairingMessage = change
                     if clientID == nil { dismiss() }
                     return
                 }

@@ -387,17 +387,24 @@ final class MachinesModel: ObservableObject {
         let result = try await MachineAPI.redeem(code: code, name: Self.thisMacName, routes: routes)
         // Only an owner token can manage devices; a viewer link would add a machine that can't.
         guard result.role == "owner" else {
-            // The code is used up either way. Revoke what was just made, so the machine doesn't keep a stray device.
-            if let id = result.deviceID {
-                try? await MachineAPI.revoke(id, on: MachineEndpoint(routes: routes, token: result.token))
-            }
-            throw MachineError.notOwner
+            // The code is used up either way, and a viewer can't revoke itself.
+            guard let id = result.deviceID else { throw MachineError.notOwner }
+            throw MachineError.http(0, "\(MachineError.notOwner.localizedDescription) That machine now lists "
+                + "\(Self.thisMacName) as a viewer. To remove it, run `meterkat devices revoke \(id)` there.")
         }
         let machine = Machine(
             id: UUID(), name: config.name ?? URL(string: routes.first?.baseURL ?? "")?.host ?? "Machine",
             localURL: config.localURL, remoteURL: config.remoteURL, deviceID: result.deviceID, addedAt: .now)
         guard MachineKeychain.set(result.token, for: machine.id) else {
-            throw MachineError.http(0, "Couldn't save the token in the keychain.")
+            let reason = "Couldn't save the token in the keychain."
+            guard let id = result.deviceID else { throw MachineError.http(0, reason) }
+            do {
+                try await MachineAPI.revoke(id, on: MachineEndpoint(routes: routes, token: result.token))
+            } catch {
+                throw MachineError.http(0, "\(reason) That machine still lists \(Self.thisMacName) as an owner. "
+                    + "To remove it, run `meterkat devices revoke \(id)` there.")
+            }
+            throw MachineError.http(0, reason)
         }
         machines.append(machine)
         save()
