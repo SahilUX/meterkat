@@ -101,7 +101,7 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
     var pairLink by rememberSaveable { mutableStateOf<String?>(null) }
     var replaceId by rememberSaveable { mutableStateOf<String?>(null) }
     var ownerFor by rememberSaveable { mutableStateOf<String?>(null) }
-    var pairing by remember { mutableStateOf(false) }
+    val pairing by model.pairing.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     var resumed by remember { mutableStateOf(false) }
     var now by remember { mutableStateOf(Instant.now()) }
@@ -187,6 +187,18 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
         if (pageState.currentState != page || pageState.targetState != page) pageState.animateTo(page)
     }
     LaunchedEffect(model) { model.events.collect { snackbar.showSnackbar(it) } }
+    LaunchedEffect(pairing.done) {
+        if (!pairing.done) return@LaunchedEffect
+        val message = if (ownerFor == null) "Client paired." else "Owner access added."
+        if (ownerFor == null) {
+            page = "usage"
+            selection = ""
+        }
+        pairLink = null
+        ownerFor = null
+        scope.launch { snackbar.showSnackbar(message) }
+        model.clearPairing()
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumed = true }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { resumed = false }
     LaunchedEffect(resumed) { model.foreground(resumed) }
@@ -220,6 +232,7 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                     pairLink = raw
                     replaceId = null
                     ownerFor = null
+                    model.clearPairing()
                 }
                 uri.scheme == "meterkat" && uri.host == "open" -> {
                     page = "usage"
@@ -511,37 +524,18 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
         pairLink?.let { initial ->
             PairingDialog(
                 initial,
-                pairing,
+                pairing.busy,
                 state.clients.firstOrNull { it.id == ownerFor },
                 {
-                    if (!pairing) {
+                    if (!pairing.busy) {
+                        model.clearPairing()
                         pairLink = null
                         ownerFor = null
                     }
                 },
-                { raw ->
-                    pairing = true
-                    scope.launch {
-                        try {
-                            repository.pair(raw, replaceId, ownerFor)
-                            pairLink = null
-                            if (ownerFor == null) {
-                                page = "usage"
-                                selection = ""
-                            }
-                            snackbar.showSnackbar(
-                                if (ownerFor == null) "Client paired." else "Owner access added."
-                            )
-                            ownerFor = null
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            snackbar.showSnackbar(e.message ?: "Could not pair.")
-                        } finally {
-                            pairing = false
-                        }
-                    }
-                },
+                { raw -> model.pair(raw, replaceId, ownerFor) },
+                pairing.error,
+                model::clearPairing,
             )
         }
         val offered = updates.available
@@ -796,9 +790,12 @@ internal fun PairingDialog(
     ownerFor: ClientRecord?,
     dismiss: () -> Unit,
     connect: (String) -> Unit,
+    failure: String? = null,
+    clearFailure: () -> Unit = {},
 ) {
     var draft by rememberSaveable(initial) { mutableStateOf(initial) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var invalid by remember { mutableStateOf<String?>(null) }
+    val error = invalid ?: failure
     val context = LocalContext.current
     val colors = MaterialTheme.meterkat
     val config = runCatching { PairingLinks.parse(draft) }.getOrNull()
@@ -806,7 +803,7 @@ internal fun PairingDialog(
         SheetFrame(footer = {
             PrimaryButton(if (busy) "Connecting…" else if (ownerFor == null) "Pair" else "Add owner access", {
                 try { PairingLinks.parse(draft); connect(draft) }
-                catch (e: Exception) { error = e.message }
+                catch (e: Exception) { invalid = e.message }
             }, enabled = !busy && draft.isNotBlank())
             PlainAction("Cancel", close, enabled = !busy)
         }) {
@@ -821,7 +818,8 @@ internal fun PairingDialog(
                     draft,
                     {
                         draft = it
-                        error = null
+                        invalid = null
+                        clearFailure()
                     },
                     "Meterkat pairing link",
                     isError = error != null,
@@ -836,7 +834,13 @@ internal fun PairingDialog(
                 }
                 PlainAction(
                     "Scan QR code",
-                    { scanPairingCode(context, { draft = it }) { error = it } },
+                    {
+                        scanPairingCode(context, {
+                            draft = it
+                            invalid = null
+                            clearFailure()
+                        }) { invalid = it }
+                    },
                     enabled = !busy,
                     modifier = Modifier.offset(x = (-12).dp),
                 )

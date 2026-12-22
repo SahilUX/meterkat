@@ -10,10 +10,15 @@ import com.sahil.meterkat.model.UsagePreferences
 import java.time.Instant
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
+
+/** Where pairing with a link stands. [error] can say how to remove a device the link left behind. */
+data class PairingState(val busy: Boolean = false, val error: String? = null, val done: Boolean = false)
 
 /** Keeps repository jobs alive through configuration changes, while polling only in foreground. */
 class MeterkatViewModel(val repository: MeterkatRepository) : ViewModel() {
@@ -77,6 +82,30 @@ class MeterkatViewModel(val repository: MeterkatRepository) : ViewModel() {
                     }
                 }
             else null
+    }
+
+    private val _pairing = MutableStateFlow(PairingState())
+    val pairing: StateFlow<PairingState> = _pairing.asStateFlow()
+
+    /** Pairs here, not in the screen's scope: a rotation after the code is used would lose the token. */
+    fun pair(raw: String, replaceId: String?, ownerFor: String?) {
+        if (_pairing.value.busy) return
+        _pairing.value = PairingState(busy = true)
+        viewModelScope.launch {
+            _pairing.value =
+                try {
+                    repository.pair(raw, replaceId, ownerFor)
+                    PairingState(done = true)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    PairingState(error = e.message ?: "Could not pair.")
+                }
+        }
+    }
+
+    fun clearPairing() {
+        if (!_pairing.value.busy) _pairing.value = PairingState()
     }
 
     fun perform(block: suspend () -> Unit) {
