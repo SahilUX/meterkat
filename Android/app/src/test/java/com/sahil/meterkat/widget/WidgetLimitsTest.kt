@@ -54,7 +54,9 @@ class WidgetLimitsTest {
         val room = width - if (width < 130) 16f else 24f
         return widgetPlan(room, height - if (height < 150) 16f else 24f, limits,
             "Resets in 3h 38m", listOf("5-hour · resets in 3h 38m", "5-hour · 3h 38m", "5-hour"), "used",
-            if (stale) "Cached · 20 min ago" else null, true, "Claude", "5h", { it * scale }, room - 48, measure)
+            if (stale) "Cached · 20 min ago" else null, true, "Claude", "5h", { it * scale },
+            // The logo, and the refresh icon where the widget is large enough for it.
+            room - if (width >= 150 && height >= 96) 48 else 24, measure)
     }
 
     /** The height the widget draws [plan] at, in dp, without its padding. */

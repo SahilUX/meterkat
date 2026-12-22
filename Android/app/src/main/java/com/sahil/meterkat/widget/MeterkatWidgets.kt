@@ -303,13 +303,18 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
     val cache = if (stale) widgetCacheAge(providers.mapNotNull { providerTimestamp(state, it) }.minOrNull(), now) else null
     val room = size.width.value - 2 * padX
     val corner = if (showRefresh) 24f else 0f
+    val headerWidth = room - corner - 24 - if (stale) 20 else 0
     val plan = widgetPlan(room, size.height.value - 2 * padY, rows, resetLabel(window, now), widgetMetaLines(window, now),
         mode, cache, allowList = kind == WidgetKind.PROVIDER, name = provider.name, limitName = widgetShortLabel(window), dp = ::dp,
-        headerWidth = room - corner - 24 - if (stale) 20 else 0,
+        headerWidth = headerWidth,
         textWidth = ::textWidth)
     val headerLine = widgetLine(plan.label, ::dp)
     val hidden = if (kind == WidgetKind.PROVIDER) rows.size - plan.shown else 0
     val wordBesideName = plan.mode == WidgetModePlace.HEADER && plan.header != WidgetHeader.MODE
+    val modeTitle = mode.replaceFirstChar(Char::uppercase)
+    val hiddenSpoken = if (hidden == 1) "1 more limit" else "$hidden more limits"
+    val showHidden = hidden > 0 && (plan.header != WidgetHeader.MODE ||
+        textWidth(modeTitle, plan.label, true) + 4 + textWidth("+$hidden", plan.body, false) + 3 <= headerWidth)
     val body = plan.body.sp
     val open = actionStartActivity(destination(context, provider.identityKey, window.id))
     Box(ground) {
@@ -321,21 +326,22 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
                     when (plan.header) {
                         WidgetHeader.NAME_AND_LIMIT -> widgetLimitLabel(provider.name, widgetShortLabel(window))
                         WidgetHeader.LIMIT -> widgetShortLabel(window)
-                        WidgetHeader.MODE -> mode.replaceFirstChar(Char::uppercase)
+                        WidgetHeader.MODE -> modeTitle
                         WidgetHeader.NAME, WidgetHeader.NONE -> provider.name
                     },
                     // Glance can't let a name shrink and still hug the word after it.
                     (if (wordBesideName) GlanceModifier else GlanceModifier.defaultWeight()).semantics {
                         if (plan.header == WidgetHeader.MODE || plan.header == WidgetHeader.LIMIT)
-                            contentDescription = widgetLimitLabel(provider.name, if (plan.header == WidgetHeader.MODE) mode else widgetShortLabel(window))
+                            contentDescription = widgetLimitLabel(provider.name, if (plan.header == WidgetHeader.MODE) mode else widgetShortLabel(window)) +
+                                if (hidden > 0 && !showHidden) ", $hiddenSpoken" else ""
                     },
                     style = TextStyle(color = ink, fontSize = plan.label.sp, fontWeight = FontWeight.Medium), maxLines = 1)
                 if (wordBesideName)
                     Text(mode, GlanceModifier.defaultWeight().padding(start = 4.dp), style = TextStyle(color = sub, fontSize = body), maxLines = 1)
-                if (hidden > 0)
+                if (showHidden)
                     // The mark keeps the plus sign in front in right-to-left languages.
                     Text("\u200E+$hidden", GlanceModifier.padding(start = 4.dp)
-                        .semantics { contentDescription = if (hidden == 1) "1 more limit" else "$hidden more limits" },
+                        .semantics { contentDescription = hiddenSpoken },
                         style = TextStyle(color = sub, fontSize = body), maxLines = 1)
                 // Without room for the "Cached" line, a clock marks an old reading.
                 if (stale && !plan.showCache)

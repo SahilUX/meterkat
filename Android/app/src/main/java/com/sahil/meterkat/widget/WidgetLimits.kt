@@ -161,19 +161,20 @@ internal fun widgetPlan(
 
         /** The best of [options] that fits the header, with "used" or "left" unless [place] already has it. */
         fun header(options: List<WidgetHeader>, place: WidgetModePlace, label: Int, count: Int): Pair<WidgetHeader, WidgetModePlace>? {
-            val room = headerWidth - 3 - if (count < limits.size) 4 + textWidth("+9", body, false) else 0f
-            fun fits(option: WidgetHeader, extra: Float) = extra + textWidth(when (option) {
+            val more = if (count < limits.size) 4 + textWidth("+9", body, false) else 0f
+            fun fits(option: WidgetHeader, extra: Float) = 3 + extra + textWidth(when (option) {
                 WidgetHeader.NAME -> name
                 WidgetHeader.NAME_AND_LIMIT -> widgetLimitLabel(name, limitName)
                 WidgetHeader.LIMIT -> limitName
                 else -> mode
-            }, label, true) <= room
+            }, label, true) <= headerWidth
             if (place == WidgetModePlace.NONE) {
-                options.firstOrNull { fits(it, word) }?.let { return it to WidgetModePlace.HEADER }
+                options.firstOrNull { fits(it, word + more) }?.let { return it to WidgetModePlace.HEADER }
+                // "Used" or "left" outranks "+2"; the widget draws both when they fit.
                 if (WidgetHeader.NAME in options && fits(WidgetHeader.MODE, 0f)) return WidgetHeader.MODE to WidgetModePlace.HEADER
             }
             // A provider's name may be shortened; a limit's may not.
-            return (options.firstOrNull { fits(it, 0f) } ?: WidgetHeader.NAME.takeIf { it in options })?.let { it to place }
+            return (options.firstOrNull { fits(it, more) } ?: WidgetHeader.NAME.takeIf { it in options })?.let { it to place }
         }
         val named = listOf(WidgetHeader.NAME_AND_LIMIT, WidgetHeader.LIMIT)
         val plain = listOf(WidgetHeader.NAME)
