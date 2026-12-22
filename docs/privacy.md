@@ -1,6 +1,6 @@
 # Meterkat privacy policy
 
-Last updated: 28 November 2026
+Last updated: 5 December 2026
 
 Meterkat shows how much of your AI coding plans you have left. This page says what it does with your data. The short version: the developer collects nothing.
 
@@ -82,4 +82,4 @@ If this policy changes, the new version will be published at this address with a
 
 ## Contact
 
-Questions about privacy: hello@sahilsaleem.com
+Questions about privacy: support@sahilsaleem.com

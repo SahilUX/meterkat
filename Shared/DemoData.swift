@@ -4,13 +4,14 @@ import Foundation
 /// app with a real client: it is offered only while nothing is paired, and it
 /// ends the moment one is.
 enum DemoMode {
-    /// Whether the "Try with sample data" button may show.
+    /// Whether the "Try with sample data" button may show: nothing is paired, or no paired
+    /// client has ever answered (a mistyped address, say), so there are no real numbers to hide.
     static func isAvailable(clients: [PairedClient]) -> Bool {
-        clients.isEmpty
+        clients.allSatisfy { $0.snapshot == nil }
     }
 
-    /// Demo mode is on: the saved flag is set and no real client exists. A
-    /// flag left over next to a real client is ignored.
+    /// Demo mode is on: the saved flag is set and no client has real numbers. A
+    /// flag left over next to a client that has answered is ignored.
     static func isActive(flag: Bool, clients: [PairedClient]) -> Bool {
         flag && isAvailable(clients: clients)
     }

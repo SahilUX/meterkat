@@ -1,6 +1,6 @@
 # App Store listing: Meterkat for iPhone and Apple Watch
 
-Everything to paste into App Store Connect for the first submission. The copy describes what the app does today. When a feature changes, change it here too.
+Everything to paste into App Store Connect for the next version. The copy describes what the app does today. When a feature changes, change it here too.
 
 Character counts include spaces and are measured against Apple's limits.
 
@@ -19,7 +19,7 @@ Character counts include spaces and are measured against Apple's limits.
 | Requires | iOS 17 or later. Apple Watch app: watchOS 10 or later |
 | Sign-in required for review | No |
 
-## Version 1.0 text
+## Version 2.10.0 text
 
 ### Promotional text (170/170)
 
@@ -37,32 +37,31 @@ Comma-separated, no spaces after the commas. No provider or product names: Apple
 AI usage,rate limit,quota,tokens,coding,developer,limits,tracker,monitor,widget,LLM,CLI,reset,pace
 ```
 
-### Description (2489/4000)
+### Description (2383/4000)
 
 ```text
 Know how much of your AI coding plans you have left, and when each limit resets, without opening a terminal.
 
-Meterkat shows your session, weekly, monthly and daily limits for the AI tools you code with, on your iPhone, your Home Screen and Lock Screen, and your Apple Watch.
+Meterkat shows your session, daily, weekly and monthly limits for the AI tools you code with, on your iPhone and your Apple Watch.
 
 WHAT YOU SEE
-- Every limit as a bar or a graph, shown as used or as remaining.
-- A pace marker that shows whether you are ahead of or behind an even pace for the window.
-- A projection of when a limit will run out, and a "next limit" banner for the one that runs out first, with how much to slow down to make it to the reset.
-- A chart of your usage in the current window, with the projection drawn on it.
+- A graph for every limit, counted as used or as left.
+- An even pace line, so you can tell whether you are using a plan too fast.
+- A forecast of when a limit will run out, and a banner for the one that runs out first.
 - Estimated API cost and token counts for Claude Code and Codex, from the logs on your own computer. These are estimates at standard API prices, not a bill.
 - Widgets for the Home Screen and Lock Screen.
 - Alerts when a limit gets close to the level you choose, and when a limit resets.
-- An Apple Watch app with the same limits on your wrist, and complications for your watch face and Smart Stack.
+- An Apple Watch app, plus complications for your watch face and Smart Stack.
 
 PROVIDERS
-Claude Code, Codex, GitHub Copilot, Gemini CLI, Cursor, OpenCode Go, Kimi Code, MiniMax, Alibaba Model Studio, OpenRouter, Z.ai and DeepSeek. Turn off the ones you don't use.
+Claude Code, Codex, GitHub Copilot, Gemini CLI, Cursor, OpenCode Go, Kimi Code, MiniMax, Alibaba Model Studio, OpenRouter, Z.ai, DeepSeek, Token Harbor and Antigravity. Turn off the ones you don't use. A few are marked "Untested" in the app because their numbers haven't been checked against a live account yet.
 
 HOW IT WORKS
-Meterkat needs a small companion program running on a Mac or Linux computer where your AI tools are signed in. The companion is free and open source. It reads the sign-ins your tools already store, asks each provider for your usage, and serves a summary to the app over your home network or Tailscale. You pair the app by scanning a QR code or pasting a link. You can pair more than one computer.
+Meterkat needs a small companion program on a Mac or Linux computer where your AI tools are signed in. It is free and open source. The companion reads the sign-ins your tools already store, asks each provider for your usage, and sends a summary to the app over your home network or Tailscale. Pair by scanning a QR code or pasting a link. You can pair more than one computer.
 
-Install the companion with one command, or with the Meterkat Mac app, which sets it up for you. Setup steps are at sahilsaleem.com/apps/meterkat and in the project's README.
+On a Mac, use the free Meterkat Mac app, which sets the companion up for you. Get it, and the Linux steps, at sahilsaleem.com/apps/meterkat.
 
-Want to look around first? Tap "Try with sample data" in the app. It shows made-up usage, with no computer and no sign-in needed.
+Want to look around first? Tap "Try with sample data". It shows made-up usage, and you don't need a computer or a sign-in.
 
 PRIVATE BY DESIGN
 - No account, no sign-up, no ads.
@@ -78,7 +77,17 @@ Meterkat is not affiliated with, endorsed by or sponsored by any of the provider
 ### What's New in this version
 
 ```text
-First release. Track your AI plan limits and when they reset, on iPhone and Apple Watch. New to Meterkat? Tap "Try with sample data" to look around without a computer.
+Meterkat has a new design on iPhone and Apple Watch.
+
+- Every limit is now a graph with an even pace line and a forecast. Drag along a graph to read any point.
+- New Home Screen and Lock Screen widgets.
+- Complications for your watch face and Smart Stack.
+- Two more providers: Token Harbor and Antigravity.
+- The setup guide says where to get the companion for your Mac or Linux computer.
+- You can try the sample data even if pairing didn't work.
+- Fixed Watch crashes caused by bad usage data, and a Back button that iPad window buttons covered.
+
+Your paired computers and settings carry over.
 ```
 
 ## Age rating
@@ -124,26 +133,33 @@ The full policy is [`docs/privacy.md`](privacy.md).
 Paste this into the "Notes" field. No demo account is needed.
 
 ```text
-Meterkat shows how much of a person's AI coding plans (Claude Code, Codex, GitHub Copilot and others) they have left. It gets the numbers from a small open-source "companion" program that the user runs on their own Mac or Linux computer, where their AI tools are signed in. The app talks only to that companion, over the user's local network or Tailscale. There are no accounts, no sign-in and no server run by the developer.
+Meterkat shows how much of a person's AI coding plans (Claude, ChatGPT Codex, GitHub Copilot and others) they have left. It reads the numbers from a small open-source "companion" program that the user runs on their own Mac or Linux computer, where their AI tools are signed in. The app talks only to that companion, over the user's local network or Tailscale. There are no accounts, no sign-in and no server run by the developer.
 
-You can't pair a companion during review, so the app has a demo mode:
+You don't need a computer or a login to review it. The app has built-in sample data:
 
-1. On first launch, go to the "Pair with your computer" step and tap "Try with sample data". If setup was skipped, the same button is on the Usage tab.
-2. The Usage tab then shows made-up usage for Claude, ChatGPT Codex, GitHub Copilot and OpenRouter, with limits, charts, a projected run-out, a "next limit" banner, and cost and token stats. Tap any limit row for its chart.
-3. A "Sample data" bar with "Exit demo" stays at the top of the Usage tab while the demo is on. Settings has "Exit demo" too. Exiting returns the app to its not-paired state and leaves nothing behind.
-4. The Apple Watch app shows the same sample data, labelled "Sample data", and so do its watch face complications ("Sample" in the rectangular and inline sizes, a flask in the circular one). iPhone widgets keep their normal not-paired state during the demo.
+1. On the first screen, tap "Try with sample data". The same button is on the "Pair with your computer" step, on the Usage tab when nothing is paired, and in Settings.
+2. The Usage tab shows made-up usage for Claude, ChatGPT Codex and GitHub Copilot: limits, graphs, a forecast, a banner for the next limit to run out, and "API costs and tokens". Tap a graph for its detail. Switch provider with the logos above the tab bar.
+3. OpenRouter is deliberately shown as not set up, so you can see how the app reports a missing key. This is not a fault.
+4. The line "Sample data. Pair a computer to see yours." stays at the top of the Usage tab. "Exit sample data" is below it and in Settings.
+5. The Apple Watch app and its complications show the same sample data, labelled as sample. iPhone widgets keep their not-paired state.
 
-The demo makes no network connection. It is offered only when no companion is paired.
+If you enter an address that doesn't answer, the "Can't reach the companion" screen offers the same sample data.
+
+What is new in this version: a redesigned iPhone and Watch app, new widgets, Watch complications, two more providers, and a setup guide that says where to get the companion.
 
 Permissions:
 - Camera: only to scan the pairing QR code the companion shows.
 - Local network: to reach the user's companion on their home network.
 - Face ID: to confirm revoking a paired device.
 - Notifications: usage limit and reset alerts.
+All are optional for the sample data.
 
-Networking: the companion speaks plain HTTP on private network or Tailscale addresses that the user supplies, so the app allows arbitrary loads in App Transport Security. It connects to nothing else.
+Networking: the companion uses plain HTTP on private network or Tailscale addresses that the user enters, so the iPhone app and its widgets allow arbitrary loads in App Transport Security. They connect to nothing else. The Watch app makes no network calls.
 
-Source code, setup steps and the privacy policy are public: https://github.com/SahilUX/meterkat
+Provider names and logos only identify the plan being shown. Meterkat is not affiliated with these companies. Settings > About says so too.
+
+Source code and setup steps: https://github.com/SahilUX/meterkat
+Privacy policy: https://sahilsaleem.com/apps/meterkat/privacy
 ```
 
 ## Screenshots

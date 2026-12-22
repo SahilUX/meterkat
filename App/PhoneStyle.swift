@@ -181,6 +181,72 @@ struct MetaText: View {
     }
 }
 
+/// Where to get the companion or the Mac app: the page's address, to type on the computer or
+/// send there with the share sheet.
+struct GetCompanion: View {
+    private static let page = URL(string: "https://sahilsaleem.com/apps/meterkat")!
+    var lead: String
+    init(_ lead: String) { self.lead = lead }
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(spacing: 12))
+        VStack(alignment: .leading, spacing: 0) {
+            Text(lead)
+                .brandFont(.body)
+                .foregroundStyle(Brand.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            layout {
+                Text(verbatim: "sahilsaleem.com/apps/meterkat")
+                    .brandFont(.label)
+                    .foregroundStyle(Brand.ink)
+                    .textSelection(.enabled)
+                    .minimumScaleFactor(0.8)
+                if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                ShareLink(item: Self.page) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(PlainActionStyle())
+                .accessibilityLabel("Share the download page")
+            }
+            .frame(minHeight: 44)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: - iPad window controls
+
+extension View {
+    /// Keeps a page that draws its own header clear of the iPad's window buttons, which float over
+    /// the top leading corner (iPadOS 26 and later). Pages with a navigation bar don't need it: the
+    /// system moves the bar's items aside. Does nothing on an iPhone.
+    func clearsWindowControls() -> some View { modifier(ClearsWindowControls()) }
+}
+
+private struct ClearsWindowControls: ViewModifier {
+    // The idiom says "phone" for an iPhone app running on an iPad; the model doesn't.
+    private static let isPad = UIDevice.current.model.hasPrefix("iPad")
+    @State private var inset: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *), Self.isPad {
+            content
+                .safeAreaPadding(.top, inset)
+                // The corner inset is measured from the window's edge, so take off the safe area
+                // the page already keeps.
+                .onGeometryChange(for: CGFloat.self) {
+                    max(0, $0.containerCornerInsets.topLeading.height - $0.safeAreaInsets.top)
+                } action: { inset = $0 }
+        } else {
+            content
+        }
+    }
+}
+
 // MARK: - Freshness
 
 enum Freshness {

@@ -270,7 +270,7 @@ private final class SideBarSpaceView: UIView {
     private func currentTabBar(in window: UIWindow, region: CGRect, retry: Bool = false) -> UITabBar? {
         if let tabBar, tabBar.window === window { return tabBar }
         let key = TabSearchMemo.Key(window: ObjectIdentifier(window), region: region)
-        let now = ProcessInfo.processInfo.systemUptime
+        let now = MonotonicTime.now
         guard tabSearch.shouldSearch(key, now: now, retry: retry) else { return nil }
         tabBar = Self.first(UITabBar.self, in: window)
         tabSearch.record(found: tabBar != nil, for: key, now: now)
