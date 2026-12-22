@@ -296,11 +296,14 @@ enum PanelPreview {
 /// page (Settings has no window of its own), sidebar and header included, at the window's minimum
 /// size (820×520), its default (1100×760, the default) or wide (1600×1000), then exits. With
 /// `--demo`, Providers lists made-up detection results (`DemoProviders`) instead of running the
-/// companion's detection; `--provider openrouter` then shows a page with a saved key.
+/// companion's detection; `--provider openrouter` then shows a page with a saved key,
+/// `--provider add` the plus sheet alone, and `--provider none` the empty list.
 enum SettingsPreview {
     @MainActor
     static func run(path: String, tab: String?, provider: String? = nil, size: String?, scale: CGFloat, dark: Bool, demo: Bool) -> Never {
-        if let provider { OffscreenRender.setForThisRun("settingsProvider", to: provider) }
+        if let provider, provider != "add", provider != "none" {
+            OffscreenRender.setForThisRun("settingsProvider", to: provider)
+        }
         OffscreenRender.setForThisRun(SettingsTab.storageKey,
                                       to: (SettingsTab(rawValue: tab ?? "") ?? .connection).rawValue)
         OffscreenRender.setForThisRun(Prefs.mainSection, to: MainSection.settings.rawValue)
@@ -313,7 +316,13 @@ enum SettingsPreview {
             frame = parts.count == 2 ? CGSize(width: parts[0], height: parts[1]) : CGSize(width: 1100, height: 760)
         default: frame = CGSize(width: 1100, height: 760)
         }
-        if demo { ProviderSetupModel.renderProviders = DemoProviders.detected }
+        if demo {
+            ProviderSetupModel.renderProviders = DemoProviders.detected.map {
+                var detected = $0
+                if provider == "none" { detected.enabled = false }
+                return detected
+            }
+        }
         Task { @MainActor in
             let now = Date.now
             let model = await OffscreenRender.model(demo: demo, now: now)
@@ -321,6 +330,12 @@ enum SettingsPreview {
                 .environmentObject(model)
                 .environmentObject(demo ? MachinesModel.demo(providers: model.providers, now: now) : MachinesModel())
                 .environmentObject(UpdateController(preview: UpdateFlow()))
+            if provider == "add" {
+                let sheet = AddProviderSheet(setup: ProviderSetupModel(providers: ProviderSetupModel.renderProviders ?? [])) { _ in }
+                    .brandContext(.macWindow).macBrandChrome()
+                let png = await OffscreenRender.png(sheet, width: 440, dark: dark, scale: scale)
+                OffscreenRender.finish(png, path: path, what: "add a provider")
+            }
             let png = await OffscreenRender.png(view, width: frame.width, height: frame.height, dark: dark,
                                                 scale: scale, settle: .seconds(3))
             OffscreenRender.finish(png, path: path, what: "settings")
@@ -473,7 +488,7 @@ enum DemoProviders {
     static let detected: [DetectedProvider] = [
         DetectedProvider(id: "claude", name: "Claude", found: true, source: "macOS Keychain", hint: nil,
                          enabled: true, takesKey: false, savedKey: false),
-        DetectedProvider(id: "codex", name: "ChatGPT Codex", found: true, source: "~/.codex/auth.json", hint: nil,
+        DetectedProvider(id: "openai", name: "ChatGPT Codex", found: true, source: "~/.codex/auth.json", hint: nil,
                          enabled: true, takesKey: false, savedKey: false),
         DetectedProvider(id: "openrouter", name: "OpenRouter", found: false, source: nil, hint: nil,
                          enabled: true, takesKey: true, savedKey: true),

@@ -236,20 +236,25 @@ struct ConnectionSettings: View {
 /// so switching Settings tab or leaving Settings returns to the list.
 struct ProvidersSettings: View {
     @EnvironmentObject private var model: CompanionModel
+    @EnvironmentObject private var route: ProvidersRoute
     @StateObject private var setup = ProviderSetupModel(providers: ProviderSetupModel.renderProviders ?? [])
-    /// `--render-settings --provider <id>` opens a page for the renderer.
-    @State private var openID: String? = UserDefaults.standard.string(forKey: "settingsProvider")
 
     var body: some View {
         Group {
-            if let openID {
-                ProviderPage(setup: setup, providerID: openID) { self.openID = nil }
+            if let openID = route.openID {
+                ProviderPage(setup: setup, providerID: openID) { route.openID = nil }
             } else {
                 SettingsGroup(title: "Providers",
-                              intro: "Providers you turn off aren't checked, and they disappear here, in the menu bar and on your phone.") {
-                    ProviderCompactList(setup: setup) { openID = $0 }
+                              intro: added.isEmpty ? nil : "Checked on this Mac, and shown here, in the menu bar and on your phone.") {
+                    ProviderCompactList(setup: setup, providers: added) { route.openID = $0 }
                 }
             }
+        }
+        .onChange(of: added.count, initial: true) { _, count in route.canSort = count > 1 }
+        .sheet(isPresented: $route.isAdding) {
+            AddProviderSheet(setup: setup) { route.openID = $0 }
+                .brandContext(.macWindow)
+                .macBrandChrome()
         }
         .task {
             setup.app = model
@@ -261,12 +266,67 @@ struct ProvidersSettings: View {
             await setup.load()
         }
     }
+
+    /// The tracked providers in the chosen order, then any this build doesn't know.
+    private var added: [DetectedProvider] {
+        let tracked = setup.providers.filter(\.enabled)
+        let known = model.ordered(ProviderID.allCases).compactMap { id in tracked.first { $0.id == id.rawValue } }
+        return known + tracked.filter { ProviderID(rawValue: $0.id) == nil }
+    }
 }
 
-/// One row per provider: the row opens its page, the switch tracks it.
+/// Where the Providers page is. The window header's plus and sort need it too.
+@MainActor
+final class ProvidersRoute: ObservableObject {
+    /// `--render-settings --provider <id>` opens a page for the renderer.
+    @Published var openID: String? = UserDefaults.standard.string(forKey: "settingsProvider")
+    @Published var isAdding = false
+    @Published var canSort = false
+}
+
+/// Sorts the providers. "My order" is the one dragged in the list.
+struct ProviderSortMenu: View {
+    @EnvironmentObject private var model: CompanionModel
+
+    var body: some View {
+        Menu {
+            Picker("Sort by", selection: sort(\.key)) {
+                ForEach(ProviderSort.Key.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.inline)
+            if model.providerSort.key != .manual {
+                let labels = model.providerSort.directionLabels
+                Picker("Direction", selection: sort(\.descending)) {
+                    Text(labels.ascending).tag(false)
+                    Text(labels.descending).tag(true)
+                }
+                .pickerStyle(.inline)
+            }
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(IconButtonStyle())
+        .fixedSize()
+        .help("Sort providers")
+        .accessibilityLabel("Sort providers")
+        .accessibilityValue(model.providerSort.key.label)
+    }
+
+    private func sort<Value>(_ keyPath: WritableKeyPath<ProviderSort, Value>) -> Binding<Value> {
+        Binding(get: { model.providerSort[keyPath: keyPath] },
+                set: { value in model.arrange { $0.providerSort[keyPath: keyPath] = value } })
+    }
+}
+
+/// One row per tracked provider, opening its page. Drag a row, or use its context menu, to reorder.
 private struct ProviderCompactList: View {
+    @EnvironmentObject private var model: CompanionModel
     @ObservedObject var setup: ProviderSetupModel
+    let providers: [DetectedProvider]
     let open: (String) -> Void
+    @State private var target: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -276,9 +336,30 @@ private struct ProviderCompactList: View {
                     Text("Looking for sign-ins…").brandFont(.body).foregroundStyle(Brand.inkSecondary)
                 }
                 .padding(.vertical, 8)
+            } else if providers.isEmpty, setup.error == nil {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("No providers yet").brandFont(.label).foregroundStyle(Brand.ink)
+                    Text("Add one with the plus at the top.").brandFont(.meta).foregroundStyle(Brand.inkSecondary)
+                }
+                .padding(.vertical, 8)
             }
-            ForEach(setup.providers) { provider in
+            ForEach(Array(providers.enumerated()), id: \.element.id) { index, provider in
                 row(provider)
+                    .overlay(alignment: .top) {
+                        if target == provider.id { Rectangle().fill(Brand.ink).frame(height: 2) }
+                    }
+                    .draggable(provider.id)
+                    .dropDestination(for: String.self) { ids, _ in
+                        guard let source = providers.firstIndex(where: { $0.id == ids.first }) else { return false }
+                        move(from: source, to: index)
+                        return true
+                    } isTargeted: { target = $0 ? provider.id : (target == provider.id ? nil : target) }
+                    .contextMenu {
+                        Button("Move Up") { move(from: index, to: index - 1) }.disabled(index == 0)
+                        Button("Move Down") { move(from: index, to: index + 1) }.disabled(index == providers.count - 1)
+                    }
+                    .accessibilityAction(named: "Move up") { move(from: index, to: index - 1) }
+                    .accessibilityAction(named: "Move down") { move(from: index, to: index + 1) }
             }
             if let error = setup.error {
                 Label(error, systemImage: "exclamationmark.triangle")
@@ -290,46 +371,115 @@ private struct ProviderCompactList: View {
         }
     }
 
+    private func move(from source: Int, to destination: Int) {
+        guard source != destination, providers.indices.contains(source), providers.indices.contains(destination) else { return }
+        var moved = providers
+        moved.insert(moved.remove(at: source), at: destination)
+        model.arrange { $0.reorder(to: moved.compactMap { ProviderID(rawValue: $0.id) }) }
+    }
+
     private func row(_ provider: DetectedProvider) -> some View {
-        let status = ProviderStatus.line(provider)
-        return HStack(spacing: 12) {
-            Button { open(provider.id) } label: {
-                HStack(spacing: 12) {
-                    ProviderLogo(providerID: provider.id)
-                        .frame(width: 18, height: 18)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(provider.name)
-                            .brandFont(.label)
-                            .foregroundStyle(Brand.ink)
-                        Text(verbatim: status)
-                            .brandFont(.meta)
-                            .foregroundStyle(Brand.inkSecondary)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 12)
+        Button { open(provider.id) } label: {
+            HStack(spacing: 12) {
+                ProviderRowLabel(provider: provider)
+                if setup.busy.contains(provider.id) {
+                    ProgressView().controlSize(.small)
                 }
-                .contentShape(Rectangle())
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Brand.inkSecondary)
+                    .accessibilityHidden(true)
             }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(provider.name), \(status)")
-            .accessibilityHint("Opens \(provider.name) settings")
-            if setup.busy.contains(provider.id) {
-                ProgressView().controlSize(.small)
-            }
-            Toggle("Track \(provider.name)", isOn: setup.enabled(provider))
-                .labelsHidden()
-                .toggleStyle(.brandSwitch)
-                .controlSize(.small)
-                .disabled(setup.busy.contains(provider.id))
-            Image(systemName: "chevron.right")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Brand.inkSecondary)
-                .accessibilityHidden(true)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
         }
-        .padding(.vertical, 10)
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel("\(provider.name), \(ProviderStatus.line(provider))")
+        .accessibilityHint("Opens \(provider.name) settings")
+    }
+}
+
+/// A provider's logo and name over what was found for it.
+private struct ProviderRowLabel: View {
+    let provider: DetectedProvider
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ProviderLogo(providerID: provider.id)
+                .frame(width: 18, height: 18)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(provider.name)
+                    .brandFont(.label)
+                    .foregroundStyle(Brand.ink)
+                Text(verbatim: ProviderStatus.line(provider))
+                    .brandFont(.meta)
+                    .foregroundStyle(Brand.inkSecondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 12)
+        }
+    }
+}
+
+/// The providers that aren't tracked yet, the ones found on this Mac first. One click adds one,
+/// and opens its page when it still needs a key.
+struct AddProviderSheet: View {
+    @ObservedObject var setup: ProviderSetupModel
+    let open: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let rest = setup.providers.filter { !$0.enabled }
+        let ready = rest.filter { $0.found || $0.savedKey }
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Add a provider")
+                .brandFont(.title)
+                .foregroundStyle(Brand.ink)
+                .accessibilityAddTraits(.isHeader)
+            if rest.isEmpty {
+                Text(setup.error ?? "Every provider Meterkat supports is already added.")
+                    .brandFont(.body)
+                    .foregroundStyle(Brand.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ViewThatFits(in: .vertical) {
+                list(ready + rest.filter { !ready.contains($0) })
+                ScrollView { list(ready + rest.filter { !ready.contains($0) }) }
+            }
+            .frame(maxHeight: 420)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .buttonStyle(PlainActionStyle())
+                    .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 440)
+    }
+
+    private func list(_ providers: [DetectedProvider]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(providers) { provider in
+                Button { add(provider) } label: {
+                    ProviderRowLabel(provider: provider)
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Adds it to your providers")
+            }
+        }
+    }
+
+    private func add(_ provider: DetectedProvider) {
+        setup.enabled(provider).wrappedValue = true
+        dismiss()
+        if provider.takesKey, !provider.found, !provider.savedKey { open(provider.id) }
     }
 }
 
@@ -355,7 +505,7 @@ enum ProviderStatus {
 }
 
 /// One provider's page: back, the logo and name (the hero), what was found
-/// (muted), the switch, the key field with its filled Save, Check Again as
+/// (muted), the key field with its filled Save, Check Again and Turn off as
 /// plain text, and Remove Key alone at the bottom in red.
 private struct ProviderPage: View {
     @ObservedObject var setup: ProviderSetupModel
@@ -419,18 +569,6 @@ private struct ProviderPage: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            SettingsRow(title: "Track \(provider.name)",
-                        detail: "Off stops checking it, and it disappears here, in the menu bar and on your phone.") {
-                HStack(spacing: 8) {
-                    if setup.busy.contains(provider.id) {
-                        ProgressView().controlSize(.small)
-                    }
-                    Toggle("Track \(provider.name)", isOn: setup.enabled(provider))
-                        .labelsHidden()
-                        .toggleStyle(.brandSwitch)
-                        .disabled(setup.busy.contains(provider.id))
-                }
-            }
             if provider.takesKey {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(provider.id == "copilot" ? "GitHub token" : "API key")
@@ -452,6 +590,20 @@ private struct ProviderPage: View {
             }
             .buttonStyle(PlainActionStyle())
             .disabled(setup.isLoading)
+            VStack(alignment: .leading, spacing: 4) {
+                Button(provider.enabled ? "Turn off \(provider.name)" : "Add \(provider.name)") {
+                    setup.enabled(provider).wrappedValue = !provider.enabled
+                    if provider.enabled { back() }
+                }
+                .buttonStyle(PlainActionStyle())
+                .disabled(setup.busy.contains(provider.id))
+                if provider.enabled {
+                    Text("Meterkat stops checking it, and it disappears here, in the menu bar and on your phone. Nothing is deleted, and you can add it again with the plus.")
+                        .brandFont(.meta)
+                        .foregroundStyle(Brand.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             if provider.takesKey && provider.savedKey {
                 DestructiveAction(
                     title: "Remove Key",

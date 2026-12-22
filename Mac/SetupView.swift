@@ -303,6 +303,8 @@ final class ProviderSetupModel: ObservableObject {
         Binding(
             get: { provider.enabled },
             set: { [weak self] on in
+                // Shown at once. `change` reads the real state back.
+                if let index = self?.providers.firstIndex(where: { $0.id == provider.id }) { self?.providers[index].enabled = on }
                 self?.change(provider) { try await CompanionCLI.setEnabled(on, provider: provider.id) }
             }
         )

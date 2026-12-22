@@ -64,6 +64,9 @@ struct DashboardView: View {
     @State private var machinesRoute: MachinesRoute
     @State private var addingMachine = false
     @State private var renamingMachine: MachinesModel.Machine?
+    /// The Providers page in Settings: the list, a provider or the add sheet.
+    @StateObject private var providersRoute = ProvidersRoute()
+    @AppStorage(SettingsTab.storageKey) private var settingsTab = SettingsTab.connection
     @State private var usageSelection: WindowSelection?
     @Binding private var usageDetailPresented: Bool
     @AppStorage(Prefs.barMode) private var barMode = BarMode.used
@@ -125,6 +128,8 @@ struct DashboardView: View {
         .onAppear { if snapshotDate == nil { Task { await model.refresh() } } }
         // Coming back to Machines starts at its list, as a fresh page would.
         .onChange(of: section) { machinesRoute = .list }
+        .onChange(of: section) { providersRoute.openID = nil }
+        .environmentObject(providersRoute)
         .onChange(of: section) { showUsageDetail(nil) }
         .onDisappear { showUsageDetail(nil) }
         .sheet(isPresented: $addingMachine) {
@@ -176,6 +181,14 @@ struct DashboardView: View {
                         .keyboardShortcut("n", modifiers: .command)
                         .help("Add a machine (⌘N)")
                         .accessibilityLabel("Add a machine")
+                }
+                if section == .settings, settingsTab == .providers, providersRoute.openID == nil {
+                    if providersRoute.canSort { ProviderSortMenu() }
+                    Button { providersRoute.isAdding = true } label: { Image(systemName: "plus") }
+                        .buttonStyle(IconButtonStyle())
+                        .keyboardShortcut("n", modifiers: .command)
+                        .help("Add a provider (⌘N)")
+                        .accessibilityLabel("Add a provider")
                 }
             }
             .padding(.horizontal, 32)
