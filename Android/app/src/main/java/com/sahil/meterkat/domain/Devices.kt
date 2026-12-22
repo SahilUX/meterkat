@@ -72,17 +72,66 @@ fun routesOverlap(a: List<CompanionRoute>, b: List<CompanionRoute>): Boolean {
     return b.any { key(it) in known }
 }
 
-/**
- * The computer already on this phone that a redeemed link belongs to. The phone's new token takes
- * the old one's place there, so pairing twice doesn't list the computer twice. Null when it's new,
- * or when the companion gave its shared token (no [role]).
- */
-fun pairedAlready(clients: List<ClientRecord>, routes: List<CompanionRoute>, role: String?): ClientRecord? =
-    if (role == null) null else clients.firstOrNull { routesOverlap(it.routes, routes) }
+/** What to do with a link once the companion has answered. */
+sealed interface PairingPlan {
+    data object Add : PairingPlan
 
-/** A viewer link must not take owner access away from a phone that has it. */
-fun losesOwnerAccess(existing: ClientRecord, role: String?): Boolean =
-    existing.isOwner && !existing.authRejected && role != "owner"
+    /** [id]'s entry gets the new token. [previous] is what it held for the same computer. */
+    data class Update(val id: String, val previous: ClientRecord?) : PairingPlan
+
+    /** [known] is the entry that already stands for the link's computer. */
+    data class Refuse(val message: String, val known: ClientRecord?) : PairingPlan
+}
+
+/**
+ * Whether [existing] is the companion behind a link. Its id decides when both are known. Otherwise a
+ * shared address does, unless both also have remote addresses that differ: two networks can each
+ * have a computer at the same local address.
+ */
+fun isSameCompanion(existing: ClientRecord, routes: List<CompanionRoute>, companionId: String?): Boolean {
+    val known = existing.snapshot?.companionId
+    if (known != null && companionId != null) return known == companionId
+    if (!routesOverlap(existing.routes, routes)) return false
+    val before = existing.routes.filter { it.kind == "remote" }
+    val after = routes.filter { it.kind == "remote" }
+    return before.isEmpty() || after.isEmpty() || routesOverlap(before, after)
+}
+
+/**
+ * Pairing a listed computer updates its entry, and a viewer link never takes a working owner token
+ * away. [role] is null when the companion gave its shared token. [replaceId] and [ownerFor] name the
+ * entry the user chose to replace, or to get owner access on.
+ */
+fun planPairing(
+    clients: List<ClientRecord>,
+    routes: List<CompanionRoute>,
+    companionId: String?,
+    role: String?,
+    replaceId: String? = null,
+    ownerFor: String? = null,
+): PairingPlan {
+    val known = if (role == null) null else clients.firstOrNull { isSameCompanion(it, routes, companionId) }
+    return when {
+        ownerFor != null ->
+            if (role == "owner") PairingPlan.Update(ownerFor, clients.firstOrNull { it.id == ownerFor })
+            else
+                PairingPlan.Refuse(
+                    "That is a viewer link. Run meterkat pair --owner on the client to make an owner link.",
+                    known,
+                )
+        known != null && replaceId != null && known.id != replaceId ->
+            PairingPlan.Refuse("This client is already paired, as ${known.name}.", known)
+        known != null && known.isOwner && !known.authRejected && role != "owner" ->
+            PairingPlan.Refuse("This phone already has owner access to ${known.name}.", known)
+        replaceId != null -> PairingPlan.Update(replaceId, known)
+        known != null -> PairingPlan.Update(known.id, known)
+        else -> PairingPlan.Add
+    }
+}
+
+/** The link's addresses, plus an old one only for a kind the link doesn't have. */
+fun updatedRoutes(old: List<CompanionRoute>, link: List<CompanionRoute>): List<CompanionRoute> =
+    link + old.filter { route -> link.none { it.kind == route.kind } }
 
 /** An owner link is for the computer the user chose when it shares an address or has the same name. */
 fun isSameComputer(existing: ClientRecord, link: PairingConfig): Boolean =

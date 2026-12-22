@@ -88,6 +88,20 @@ class CompanionTransport {
     suspend fun probe(route: CompanionRoute, token: String): UsageSnapshot =
         usageJson.decodeFromString(get(route, token, "/v1/usage", 6))
 
+    /** The companion's stable id, or null when it can't be read. */
+    suspend fun companionId(routes: List<CompanionRoute>, token: String): String? {
+        for (route in routes) {
+            try {
+                return probe(route, token).companionId
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Try the next address.
+            }
+        }
+        return null
+    }
+
     /**
      * Redeems a pairing code and names this phone, so the companion gives it a token of its own that
      * can be revoked alone. A companion older than 2.5.0 ignores the name and answers with its

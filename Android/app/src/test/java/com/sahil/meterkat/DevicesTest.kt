@@ -197,24 +197,83 @@ class DevicesTest {
         }
     }
 
+    private fun routes(local: String?, remote: String? = null) =
+        listOfNotNull(local?.let { CompanionRoute("local", "http://$it:47300") },
+            remote?.let { CompanionRoute("remote", "http://$it:47300") })
+
+    private fun record(id: String, routes: List<CompanionRoute>, role: String? = "viewer", companion: String? = null) =
+        ClientRecord(id, "name-$id", routes, role = role,
+            snapshot = UsageSnapshot("2026-10-25T12:00:00Z", providers = emptyList(), companionId = companion))
+
     @Test
     fun pairingAgainUpdatesTheSameComputer() {
-        val routes = listOf(CompanionRoute("local", "http://192.168.1.40:47300"))
-        val box = ClientRecord("c", "devbox", routes)
-        val other = ClientRecord("d", "mac", listOf(CompanionRoute("local", "http://192.168.1.41:47300")))
-        assertEquals("c", pairedAlready(listOf(other, box), routes, "viewer")?.id)
-        assertEquals("c", pairedAlready(listOf(other, box), routes, "owner")?.id)
-        assertNull(pairedAlready(listOf(other), routes, "viewer"))
-        assertNull(pairedAlready(listOf(box), routes, null))
+        val home = routes("192.168.1.40", "100.64.0.1")
+        val box = record("c", home, role = null)
+        val other = record("d", routes("192.168.1.41"))
+        for (role in listOf("viewer", "owner"))
+            assertEquals(PairingPlan.Update("c", box), planPairing(listOf(other, box), home, null, role))
+        assertEquals(PairingPlan.Add, planPairing(listOf(other), home, null, "viewer"))
+        assertEquals("a shared token can't tell", PairingPlan.Add, planPairing(listOf(box), home, null, null))
+    }
+
+    @Test
+    fun twoComputersAtTheSameLocalAddressStayApart() {
+        val home = record("c", routes("192.168.1.10", "100.64.0.1"), role = "owner")
+        assertEquals(PairingPlan.Add, planPairing(listOf(home), routes("192.168.1.10", "100.64.0.2"), null, "viewer"))
+        val lanOnly = record("c", routes("192.168.1.10"), role = "owner", companion = "aaa")
+        assertEquals(PairingPlan.Add, planPairing(listOf(lanOnly), routes("192.168.1.10"), "bbb", "viewer"))
+        assertEquals("known by its id at a new address", PairingPlan.Update("c", lanOnly),
+            planPairing(listOf(lanOnly), routes("192.168.1.77"), "aaa", "owner"))
     }
 
     @Test
     fun aViewerLinkNeverTakesOwnerAccessAway() {
-        val owner = ClientRecord("c", "devbox", emptyList(), role = "owner")
-        assertTrue(losesOwnerAccess(owner, "viewer"))
-        assertFalse(losesOwnerAccess(owner, "owner"))
-        assertFalse(losesOwnerAccess(owner.copy(authRejected = true), "viewer"))
-        assertFalse(losesOwnerAccess(owner.copy(role = null), "viewer"))
+        val address = routes("192.168.1.40")
+        val owner = record("c", address, role = "owner")
+        for (replaceId in listOf(null, "c")) {
+            val plan = planPairing(listOf(owner), address, null, "viewer", replaceId)
+            assertEquals(PairingPlan.Refuse("This phone already has owner access to name-c.", owner), plan)
+        }
+        val rejected = owner.copy(authRejected = true)
+        assertEquals(PairingPlan.Update("c", rejected), planPairing(listOf(rejected), address, null, "viewer"))
+        assertEquals(PairingPlan.Update("c", owner), planPairing(listOf(owner), address, null, "owner"))
+    }
+
+    @Test
+    fun replacingAPairingNeverListsAComputerTwice() {
+        val x = record("x", routes("192.168.1.40"))
+        val y = record("y", routes("192.168.1.41"))
+        assertEquals(PairingPlan.Refuse("This client is already paired, as name-y.", y),
+            planPairing(listOf(x, y), y.routes, null, "viewer", replaceId = "x"))
+        assertEquals("another computer takes the entry over", PairingPlan.Update("x", null),
+            planPairing(listOf(x, y), routes("192.168.1.42"), null, "viewer", replaceId = "x"))
+    }
+
+    @Test
+    fun ownerAccessNeedsAnOwnerLink() {
+        val box = record("c", routes("192.168.1.40"))
+        assertTrue(planPairing(listOf(box), box.routes, null, "viewer", ownerFor = "c") is PairingPlan.Refuse)
+        assertTrue(planPairing(listOf(box), box.routes, null, null, ownerFor = "c") is PairingPlan.Refuse)
+        assertEquals(PairingPlan.Update("c", box), planPairing(listOf(box), box.routes, null, "owner", ownerFor = "c"))
+    }
+
+    @Test
+    fun pairingAgainDropsAnAddressTheLinkReplaces() {
+        assertEquals(routes("192.168.1.50", "100.64.0.1"),
+            updatedRoutes(routes("192.168.1.40", "100.64.0.1"), routes("192.168.1.50")))
+        assertEquals(routes("192.168.1.50", "100.64.0.2"),
+            updatedRoutes(routes("192.168.1.40", "100.64.0.1"), routes("192.168.1.50", "100.64.0.2")))
+    }
+
+    @Test
+    fun readsTheCompanionIdFromTheFirstAddressThatAnswers() = runTest {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"generatedAt":"2026-10-25T12:00:00Z","providers":[],"companionId":"aaa"}"""))
+            val route = CompanionRoute("remote", server.url("/").toString().trimEnd('/'))
+            assertEquals("aaa", CompanionTransport().companionId(listOf(CompanionRoute("local", "http://127.0.0.1:1"), route), "t"))
+            server.enqueue(MockResponse().setResponseCode(401))
+            assertNull(CompanionTransport().companionId(listOf(route), "t"))
+        }
     }
 
     @Test

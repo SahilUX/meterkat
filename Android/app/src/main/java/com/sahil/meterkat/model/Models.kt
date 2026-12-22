@@ -20,6 +20,8 @@ data class UsageSnapshot(
     val host: String? = null,
     val companionVersion: String? = null,
     val providers: List<ProviderUsage>,
+    /** Stays the same when the computer's addresses change. */
+    val companionId: String? = null,
 )
 
 @Serializable
