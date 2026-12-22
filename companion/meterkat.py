@@ -53,7 +53,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.30"
+VERSION = "2.5.31"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -3605,7 +3605,9 @@ def history_payload(history, snapshot, provider=None, window=None, recent_minute
 
 
 def usage_prediction(window, points, now):
-    """Project usage from the last 5% of the window, with a cycle-average fallback."""
+    """Project usage from the last 5% of the window, with a cycle-average fallback.
+    A provider can refill an allowance and leave the reset time alone. Both rates then count from
+    the refill, whose time is returned as `cycleStartedAt`."""
     resets = epoch_seconds(window.get("resetsAt"))
     seconds = to_float(window.get("windowSeconds"))
     current = to_float(window.get("percent"))
@@ -3613,8 +3615,16 @@ def usage_prediction(window, points, now):
         return None
     start = resets - seconds
     span = seconds * 0.05
-    recent = sorted((float(x), float(y)) for x, y in points
-                    if len(xy := (x, y)) == 2 and x >= max(start, now - span) and x <= now)
+    cycle = sorted((float(x), float(y)) for x, y in points if start <= x <= now)
+    trend_start, refilled, base = max(start, now - span), None, 0.0
+    first = last_reset_index(cycle)
+    if first:
+        # The refill came after the last reading before the fall. A refill can be partial, or go
+        # unseen for hours, so what the first reading after it shows isn't counted as use.
+        refilled = start = cycle[first - 1][0]
+        base = cycle[first][1]
+        cycle = cycle[first:]
+    recent = [p for p in cycle if p[0] >= trend_start]
     use_trend = len(recent) >= 2 and recent[-1][0] - recent[0][0] >= span * 0.25
     if use_trend:
         mean_x = sum(x for x, _ in recent) / len(recent)
@@ -3626,7 +3636,7 @@ def usage_prediction(window, points, now):
         elapsed = now - start
         if elapsed <= 0:
             return None
-        rate = current / elapsed
+        rate = (current - base) / elapsed
         basis = "window_average"
     rate = max(rate, 0.0)
     remaining = resets - now
@@ -3638,7 +3648,8 @@ def usage_prediction(window, points, now):
         "projectedAtReset": current + rate * remaining,
         "runsOutAt": normalize_time(runs_out) if runs_out is not None else None,
         "basis": basis,
-        "trendMinutes": span / 60.0,
+        "trendMinutes": (min(span, now - refilled) if refilled is not None else span) / 60.0,
+        "cycleStartedAt": normalize_time(refilled) if refilled is not None else None,
     }
 
 
@@ -5069,6 +5080,8 @@ def parse_rates(specs):
             points, minutes = float(m.group(1)), float(m.group(2))
             if m.group(3) == "h":
                 minutes *= 60
+            if not (math.isfinite(points) and math.isfinite(minutes)):
+                raise ValueError("bad rate %r: too large" % spec[:40])
             if points <= 0:
                 raise ValueError("bad rate %r: points must be above 0" % spec)
             if minutes <= 0:
@@ -5103,7 +5116,7 @@ def watch_rise(points, minutes, now):
         span.insert(0, (start, y0 + (y1 - y0) * (start - t0) / (t1 - t0)))
     if len(span) < 2:
         return None
-    return span[-1][1] - min(y for _, y in span)
+    return round(span[-1][1] - min(y for _, y in span), 9)
 
 
 def watch_rate_check(snapshot, history, provider_id, rates, now=None):

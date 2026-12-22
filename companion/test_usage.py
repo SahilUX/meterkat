@@ -432,6 +432,66 @@ class OpenAIWindowTests(unittest.TestCase):
                 self.assertGreater(prediction["ratePerHour"], 0)
 
 
+class RefillPredictionTests(unittest.TestCase):
+    """The allowance is refilled mid-cycle while the reset time stays the same."""
+    NOW = 1_800_000_000
+    WEEK = 7 * 86400
+    RESETS_IN = 45.4 * 3600
+
+    def predict(self, percent, readings, resets_in=RESETS_IN):
+        """readings: [(hours before now, percent)], oldest first."""
+        window = {"percent": percent, "resetsAt": meterkat.normalize_time(self.NOW + resets_in),
+                  "windowSeconds": self.WEEK}
+        points = [[self.NOW - h * 3600, y] for h, y in readings] + [[self.NOW, percent]]
+        return meterkat.usage_prediction(window, points, self.NOW)
+
+    def refilled(self, hours, percent):
+        """100% until `hours` ago, then a steady climb from 0 to `percent`, a reading every 6 minutes."""
+        steps = int(round(hours * 10))
+        before = [(hours + 0.1 * i, 100.0) for i in range(60, 0, -1)]
+        return before + [(hours - i / 10.0, percent * i / steps) for i in range(steps)]
+
+    def test_trend_counts_from_the_refill(self):
+        p = self.predict(13.0, self.refilled(3.6, 13.0))
+        self.assertEqual(p["basis"], "recent_trend")
+        self.assertAlmostEqual(p["ratePerHour"], 13 / 3.6, delta=0.01)
+        self.assertAlmostEqual(p["trendMinutes"], 3.7 * 60, delta=0.1)
+        runs_out = meterkat.epoch_seconds(p["runsOutAt"])
+        self.assertAlmostEqual((runs_out - self.NOW) / 3600, 87 / (13 / 3.6), delta=0.1)
+        self.assertEqual(p["cycleStartedAt"], meterkat.normalize_time(self.NOW - 3.7 * 3600))
+
+    def test_average_counts_from_the_refill_while_the_trend_is_short(self):
+        p = self.predict(13.0, self.refilled(1.0, 13.0))
+        self.assertEqual(p["basis"], "window_average")
+        self.assertAlmostEqual(p["ratePerHour"], 13 / 1.1, delta=0.01)
+        self.assertIsNotNone(p["runsOutAt"])
+
+    def test_a_reading_just_after_the_refill_still_gives_a_rate(self):
+        p = self.predict(0.0, [(3, 90.0), (0.1, 100.0)])
+        self.assertEqual((p["basis"], p["ratePerHour"], p["runsOutAt"]), ("window_average", 0.0, None))
+
+    def test_what_a_partial_refill_left_is_not_use(self):
+        p = self.predict(41.0, [(1.1, 100.0), (1, 40.0)])
+        self.assertAlmostEqual(p["ratePerHour"], 1 / 1.1, delta=0.01)
+
+    def test_an_outage_around_the_refill_does_not_overstate_the_rate(self):
+        p = self.predict(20.0, [(10, 90.0), (0.1, 20.0)])
+        self.assertEqual(p["ratePerHour"], 0.0)
+
+    def test_a_small_correction_is_not_a_refill(self):
+        readings = [(8 - i * 0.1, 20 + i * 0.25) for i in range(80)]
+        readings[40] = (readings[40][0], readings[39][1] - 4.9)
+        p = self.predict(40.0, readings)
+        self.assertIsNone(p["cycleStartedAt"])
+        self.assertAlmostEqual(p["trendMinutes"], self.WEEK * 0.05 / 60)
+        self.assertAlmostEqual(p["ratePerHour"], 2.5, delta=0.2)
+
+    def test_a_fall_before_the_window_started_is_ignored(self):
+        p = self.predict(10.0, [(8, 100.0), (6, 0.0), (3, 5.0)], resets_in=self.WEEK - 4 * 3600)
+        self.assertIsNone(p["cycleStartedAt"])
+        self.assertAlmostEqual(p["ratePerHour"], 5 / 3, delta=0.01)
+
+
 class IdleHistoryTests(unittest.TestCase):
     NOW = 1_800_000_000
 

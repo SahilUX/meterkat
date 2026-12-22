@@ -6,7 +6,8 @@ struct UsageProjection: Equatable {
     enum Basis: Equatable {
         /// Least-squares trend of the samples from the last `minutes`.
         case recentTrend(minutes: Double)
-        /// Usage so far spread evenly over the time since the window started.
+        /// Usage so far spread evenly over the time since the window started,
+        /// or since `refilledAt`.
         case windowAverage
     }
 
@@ -24,13 +25,17 @@ struct UsageProjection: Equatable {
     /// Before this moment too little of the window has passed to trust an
     /// extrapolation, so run-out warnings stay quiet. Nil: no such limit.
     var alertsFrom: Date? = nil
+    /// When the provider refilled the allowance and left the reset time alone.
+    /// Nil in a normal cycle.
+    var refilledAt: Date? = nil
 
     /// A window must be 10% elapsed (at most 6 hours) before its projection
     /// can warn: 30 minutes into a 5-hour window, 6 hours into a weekly one.
     /// At 5% after 10 minutes the average would "project" a run-out in hours.
-    static func alertsFrom(for window: UsageWindow) -> Date? {
+    /// After a refill the same wait counts from the refill.
+    static func alertsFrom(for window: UsageWindow, refilledAt: Date? = nil) -> Date? {
         guard let start = window.windowStart, let seconds = window.windowSeconds else { return nil }
-        return start.addingTimeInterval(min(Double(seconds) * 0.1, 6 * 3_600))
+        return max(start, refilledAt ?? start).addingTimeInterval(min(Double(seconds) * 0.1, 6 * 3_600))
     }
 
     /// Enough of the window has passed for the projection to warn.
@@ -61,7 +66,24 @@ struct UsageProjection: Equatable {
                                ratePerHour: rate,
                                projectedAtReset: tail.projectedAtReset,
                                runsOutAt: tail.runsOutAt, basis: basis,
-                               alertsFrom: alertsFrom(for: window))
+                               alertsFrom: alertsFrom(for: window, refilledAt: data.cycleStartedAt),
+                               refilledAt: data.cycleStartedAt)
+    }
+
+    /// Percent points: a fall this big between two samples is a refill, a
+    /// smaller one a provider's correction. A fall to 0 always is. The
+    /// companion's `last_reset_index` has the same rule.
+    private static let refillDrop = 5.0
+
+    /// The samples since the latest refill, and the time of the last sample
+    /// before it.
+    private static func sinceRefill(_ samples: [UsageSample]) -> (samples: [UsageSample], refilledAt: Date?) {
+        let first = samples.indices.dropFirst().last {
+            let before = samples[$0 - 1].percent, after = samples[$0].percent
+            return before > after && (after <= 0 || before - after >= refillDrop)
+        }
+        guard let first else { return (samples, nil) }
+        return (Array(samples[first...]), samples[first - 1].date)
     }
 
     /// How far back the trend looks: the last 5% of the usage window
@@ -82,20 +104,25 @@ struct UsageProjection: Equatable {
         let minimumTrendSpan = trendMinutes * 60 * 0.25
 
         let trendStart = max(start, now.addingTimeInterval(-trendMinutes * 60))
-        let recent = samples
-            .filter { $0.date >= trendStart && $0.date <= now }
-            .sorted { $0.date < $1.date }
+        let cycle = sinceRefill(samples
+            .filter { $0.date >= start && $0.date <= now }
+            .sorted { $0.date < $1.date })
+        let recent = cycle.samples.filter { $0.date >= trendStart }
 
         let perSecond: Double
         let basis: Basis
         if recent.count >= 2, let first = recent.first, let last = recent.last,
            last.date.timeIntervalSince(first.date) >= minimumTrendSpan {
             perSecond = slope(of: recent)
-            basis = .recentTrend(minutes: trendMinutes)
+            let sinceRefill = cycle.refilledAt.map { now.timeIntervalSince($0) / 60 } ?? trendMinutes
+            basis = .recentTrend(minutes: min(trendMinutes, sinceRefill))
         } else {
-            let elapsed = now.timeIntervalSince(start)
+            let elapsed = now.timeIntervalSince(cycle.refilledAt ?? start)
             guard elapsed > 0 else { return nil }
-            perSecond = current / elapsed
+            // A refill can be partial, or go unseen for hours, so what the
+            // first sample after it shows isn't counted as use.
+            let base = cycle.refilledAt == nil ? 0 : cycle.samples.first?.percent ?? 0
+            perSecond = (current - base) / elapsed
             basis = .windowAverage
         }
 
@@ -109,7 +136,8 @@ struct UsageProjection: Equatable {
             projectedAtReset: tail.projectedAtReset,
             runsOutAt: tail.runsOutAt,
             basis: basis,
-            alertsFrom: alertsFrom(for: window)
+            alertsFrom: alertsFrom(for: window, refilledAt: cycle.refilledAt),
+            refilledAt: cycle.refilledAt
         )
     }
 
@@ -121,7 +149,9 @@ struct UsageProjection: Equatable {
 
     var outlookText: String {
         if current >= 100 { return "Limit reached until reset" }
-        if !isEstablished { return "Too early in the window to forecast" }
+        if !isEstablished {
+            return refilledAt == nil ? "Too early in the window to forecast" : "Too early after the refill to forecast"
+        }
         if let runsOutText { return runsOutText }
         return "Lasts until reset (~\(UsageFormat.percent(max(0, 100 - projectedAtReset))) left)"
     }
@@ -291,7 +321,8 @@ struct UsageProjection: Equatable {
         case .recentTrend(let minutes):
             let span = minutes >= 120 ? "\(SafeNumber.int((minutes / 60).rounded())) hr" : "\(SafeNumber.int(minutes)) min"
             return "Projection from the last \(span)"
-        case .windowAverage: return "Projection from the average since the window started"
+        case .windowAverage:
+            return "Projection from the average since \(refilledAt == nil ? "the window started" : "the limit was refilled")"
         }
     }
 
