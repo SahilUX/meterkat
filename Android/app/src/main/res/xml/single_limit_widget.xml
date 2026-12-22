@@ -7,4 +7,4 @@
     android:description="@string/single_limit_widget_description"
     android:initialLayout="@layout/glance_default_loading_layout"
     android:configure="com.sahil.meterkat.widget.WidgetConfigurationActivity"
-    android:widgetFeatures="reconfigurable" android:widgetCategory="home_screen" />
+    android:widgetFeatures="reconfigurable|hide_from_picker" android:widgetCategory="home_screen" />
