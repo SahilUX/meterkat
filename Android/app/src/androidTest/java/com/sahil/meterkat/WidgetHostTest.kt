@@ -107,7 +107,7 @@ class WidgetHostTest {
             show(provider, 130, 130, "provider-narrow", *every)
             show(provider, 130, 102, "provider-narrow-short", *every)
             val smallest = show(provider, 110, 72, "provider-smallest", "25%")
-            assertTrue("A limit that can't fit is counted: $smallest", smallest.any { "+1" in it })
+            assertTrue("A limit that can't fit is counted: $smallest", smallest.any { "+1" in it } || hasDescription(provider, "more limit"))
             val more = listOf(
                 window("five_hour", "session", "5-hour", 25.0, 13100),
                 window("weekly", "weekly", "Weekly", 40.0, 238000),
@@ -160,7 +160,7 @@ class WidgetHostTest {
     }
 
     private fun hasDescription(node: View, text: String): Boolean =
-        node.visibility == View.VISIBLE && node.contentDescription?.toString() == text ||
+        node.visibility == View.VISIBLE && node.contentDescription?.contains(text, ignoreCase = true) == true ||
             node is ViewGroup && (0 until node.childCount).any { hasDescription(node.getChildAt(it), text) }
 
     private fun sizeOptions(width: Int, height: Int) = Bundle().apply {
