@@ -54,8 +54,17 @@ class WidgetLimitsTest {
         val room = width - if (width < 130) 16f else 24f
         return widgetPlan(room, height - if (height < 150) 16f else 24f, limits,
             "Resets in 3h 38m", listOf("5-hour · resets in 3h 38m", "5-hour · 3h 38m", "5-hour"), "used",
-            if (stale) "Cached · 20 min ago" else null, true, { it * scale },
-            { room - 48 - measure("Claude", it, true) }, measure)
+            if (stale) "Cached · 20 min ago" else null, true, "Claude", "5h", { it * scale }, room - 48, measure)
+    }
+
+    /** The height the widget draws [plan] at, in dp, without its padding. */
+    private fun drawn(plan: WidgetPlan, scale: Float): Float {
+        fun line(sp: Int) = widgetLine(sp) { it * scale }
+        val rows = plan.shown - if (plan.value == null) 0 else 1
+        return (if (plan.header == WidgetHeader.NONE) 0f else line(plan.label)) +
+            (if (plan.style == WidgetStyle.FULL) line(plan.body) + (if (rows > 0) 4 else 0) else 0f) +
+            (plan.value?.let(::line) ?: 0f) + (if (plan.meta != null) line(plan.body) else 0f) +
+            (if (plan.showCache) line(plan.body) else 0f) + rows * (line(plan.label) + plan.gap)
     }
 
     @Test fun everyLimitShowsWithItsResetAtTheSizesPeopleUse() {
@@ -94,9 +103,13 @@ class WidgetLimitsTest {
     }
 
     @Test fun largeTextKeepsAValueAndNeverOverflows() {
-        for (scale in listOf(1.3f, 2f)) for ((width, height) in listOf(110 to 72, 160 to 130, 160 to 180, 300 to 220)) {
-            val plan = plan(width, height, five, scale = scale)
-            assertTrue("$scale at ${width}x$height", plan.shown >= 1 && plan.gap >= 0f)
+        val sizes = listOf(110 to 72, 110 to 102, 130 to 102, 160 to 130, 160 to 180, 276 to 102, 300 to 220)
+        for (scale in listOf(1f, 1.3f, 1.5f, 1.8f, 2f)) for ((width, height) in sizes) for (count in 1..5) {
+            val plan = plan(width, height, five.take(count), scale = scale)
+            val room = height - if (height < 150) 16f else 24f
+            assertTrue("$count, $scale at ${width}x$height: $plan", plan.shown >= 1 && plan.gap >= 0f && drawn(plan, scale) <= room)
+            if (plan.header != WidgetHeader.NONE)
+                assertTrue("used is said, $count, $scale at ${width}x$height: $plan", plan.mode != WidgetModePlace.NONE)
         }
         assertEquals("never vanishes", 1, plan(40, 20, five).shown)
     }
@@ -107,12 +120,13 @@ class WidgetLimitsTest {
     }
 
     @Test fun aLeadingNumberAlwaysKeepsItsName() {
-        for (scale in listOf(1f, 1.5f, 1.8f)) for ((width, height) in listOf(130 to 102, 160 to 130, 160 to 180)) {
-            val plan = plan(width, height, five, scale = scale)
-            val header = width - (if (width < 130) 16f else 24f) - 48 - "Claude".length * plan.body * scale * 0.6f
-            if (plan.value != null && plan.meta == null && plan.shown > 1)
-                assertTrue("$scale at ${width}x$height", " · 5h".length * plan.body * scale * 0.6f <= header)
-        }
+        for (scale in listOf(1f, 1.5f, 1.8f, 2f)) for (count in 1..5)
+            for ((width, height) in listOf(110 to 72, 130 to 102, 160 to 130, 160 to 180)) {
+                val plan = plan(width, height, five.take(count), scale = scale)
+                if (plan.value != null && plan.meta == null)
+                    assertTrue("$count, $scale at ${width}x$height: $plan",
+                        plan.header == WidgetHeader.NAME_AND_LIMIT || plan.header == WidgetHeader.LIMIT)
+            }
     }
 
     @Test fun cacheAge() {

@@ -263,13 +263,16 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
         windows.map { provider to it }
     }
     if (state.clients.isEmpty() || (requiresAccount && account == null) || limits.isEmpty()) {
+        val turnedOff = if (requiresAccount && account == null) state.providers.find { it.identityKey == selection.account } else null
         Box(ground) {
             Column(GlanceModifier.fillMaxSize().padding(horizontal = padX.dp, vertical = padY.dp)) {
                 Row(GlanceModifier.fillMaxWidth().padding(end = if (showRefresh) 24.dp else 0.dp)) {
                     Text(
                         when {
                             state.clients.isEmpty() -> "Open Meterkat to pair a client."
+                            turnedOff != null -> "${turnedOff.name} is turned off."
                             requiresAccount && account == null -> "Choose an account in widget settings."
+                            requiresAccount && account?.status == "not_signed_in" -> "${account.name} isn't signed in."
                             kind == WidgetKind.SINGLE -> "This limit is unavailable. Edit this widget to choose another."
                             else -> "No limits available. Open Meterkat to check your accounts."
                         },
@@ -301,27 +304,37 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
     val room = size.width.value - 2 * padX
     val corner = if (showRefresh) 24f else 0f
     val plan = widgetPlan(room, size.height.value - 2 * padY, rows, resetLabel(window, now), widgetMetaLines(window, now),
-        mode, cache, allowList = kind == WidgetKind.PROVIDER, dp = ::dp,
-        headerWidth = { room - corner - 24 - (if (stale) 20 else 0) - textWidth(provider.name, it, true) },
+        mode, cache, allowList = kind == WidgetKind.PROVIDER, name = provider.name, limitName = widgetShortLabel(window), dp = ::dp,
+        headerWidth = room - corner - 24 - if (stale) 20 else 0,
         textWidth = ::textWidth)
     val headerLine = widgetLine(plan.label, ::dp)
     val hidden = if (kind == WidgetKind.PROVIDER) rows.size - plan.shown else 0
+    val wordBesideName = plan.mode == WidgetModePlace.HEADER && plan.header != WidgetHeader.MODE
     val body = plan.body.sp
     val open = actionStartActivity(destination(context, provider.identityKey, window.id))
     Box(ground) {
         Column(GlanceModifier.fillMaxSize().padding(horizontal = padX.dp, vertical = padY.dp)) {
-            Row(GlanceModifier.fillMaxWidth().height(headerLine.dp).padding(end = corner.dp).clickable(open),
+            if (plan.header != WidgetHeader.NONE) Row(GlanceModifier.fillMaxWidth().height(headerLine.dp).padding(end = corner.dp).clickable(open),
                 verticalAlignment = Alignment.CenterVertically) {
                 WidgetProviderLogo(provider.id)
-                Text(if (plan.value != null && plan.meta == null) widgetLimitLabel(provider.name, widgetShortLabel(window))
-                    else provider.name,
+                Text(
+                    when (plan.header) {
+                        WidgetHeader.NAME_AND_LIMIT -> widgetLimitLabel(provider.name, widgetShortLabel(window))
+                        WidgetHeader.LIMIT -> widgetShortLabel(window)
+                        WidgetHeader.MODE -> mode.replaceFirstChar(Char::uppercase)
+                        WidgetHeader.NAME, WidgetHeader.NONE -> provider.name
+                    },
                     // Glance can't let a name shrink and still hug the word after it.
-                    if (plan.mode == WidgetModePlace.HEADER) GlanceModifier else GlanceModifier.defaultWeight(),
+                    (if (wordBesideName) GlanceModifier else GlanceModifier.defaultWeight()).semantics {
+                        if (plan.header == WidgetHeader.MODE || plan.header == WidgetHeader.LIMIT)
+                            contentDescription = widgetLimitLabel(provider.name, if (plan.header == WidgetHeader.MODE) mode else widgetShortLabel(window))
+                    },
                     style = TextStyle(color = ink, fontSize = plan.label.sp, fontWeight = FontWeight.Medium), maxLines = 1)
-                if (plan.mode == WidgetModePlace.HEADER)
-                    Text(" $mode", GlanceModifier.defaultWeight(), style = TextStyle(color = sub, fontSize = body), maxLines = 1)
+                if (wordBesideName)
+                    Text(mode, GlanceModifier.defaultWeight().padding(start = 4.dp), style = TextStyle(color = sub, fontSize = body), maxLines = 1)
                 if (hidden > 0)
-                    Text("+$hidden", GlanceModifier.padding(start = 4.dp)
+                    // The mark keeps the plus sign in front in right-to-left languages.
+                    Text("\u200E+$hidden", GlanceModifier.padding(start = 4.dp)
                         .semantics { contentDescription = if (hidden == 1) "1 more limit" else "$hidden more limits" },
                         style = TextStyle(color = sub, fontSize = body), maxLines = 1)
                 // Without room for the "Cached" line, a clock marks an old reading.
@@ -338,11 +351,11 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
             }
             if (plan.value != null) {
                 Row(GlanceModifier.fillMaxWidth().padding(top = if (plan.style == WidgetStyle.FULL) 0.dp else plan.gap.dp).clickable(open), verticalAlignment = Alignment.Bottom) {
-                    Text(percent, GlanceModifier.semantics { contentDescription = "$percent $mode" },
+                    Text(percent, GlanceModifier.semantics { contentDescription = spokenPercent(percent, mode, plan) },
                         style = TextStyle(color = ink, fontSize = plan.value.sp, fontWeight = FontWeight.Bold,
                             fontFamily = NumberFamily), maxLines = 1)
                     if (plan.mode == WidgetModePlace.VALUE)
-                        Text(" $mode", style = TextStyle(color = sub, fontSize = body), maxLines = 1)
+                        Text(mode, GlanceModifier.padding(start = 4.dp), style = TextStyle(color = sub, fontSize = body), maxLines = 1)
                 }
                 if (plan.meta != null)
                     Text(plan.meta, GlanceModifier.fillMaxWidth().clickable(open),
@@ -351,12 +364,14 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
             if (plan.showCache && cache != null)
                 Text(cache, GlanceModifier.fillMaxWidth(), style = TextStyle(color = sub, fontSize = body), maxLines = 1)
             val from = if (plan.value == null) 0 else 1
+            val logo = if (plan.header == WidgetHeader.NONE) provider.id else null
             // Glance draws at most ten children per container.
             limits.zip(rows).subList(from, plan.shown).zip(plan.resets).chunked(10).take(5).forEach { chunk ->
                 Column(GlanceModifier.fillMaxWidth().padding(top = if (plan.style == WidgetStyle.FULL) 4.dp else 0.dp)) {
                     chunk.forEach { (item, showReset) ->
                         val (limit, row) = item
-                        WidgetLimitRow(row, showReset, plan, mode, ink, sub, GlanceModifier.fillMaxWidth().padding(top = plan.gap.dp)
+                        WidgetLimitRow(row, showReset, plan, mode, logo, ink, sub, GlanceModifier.fillMaxWidth()
+                            .padding(top = plan.gap.dp, end = if (logo != null) corner.dp else 0.dp)
                             .clickable(actionStartActivity(destination(context, limit.first.identityKey, limit.second.id))))
                     }
                 }
@@ -373,20 +388,26 @@ private fun WidgetLimitRow(
     showReset: Boolean,
     plan: WidgetPlan,
     mode: String,
+    logo: String?,
     ink: androidx.glance.unit.ColorProvider,
     sub: androidx.glance.unit.ColorProvider,
     modifier: GlanceModifier,
 ) {
     val quiet = TextStyle(color = sub, fontSize = plan.body.sp)
     Row(modifier, verticalAlignment = Alignment.Bottom) {
+        logo?.let { WidgetProviderLogo(it) }
         Text(row.label, GlanceModifier.defaultWeight(), style = quiet, maxLines = 1)
         if (showReset && row.countdown != null)
             Text(row.countdown, GlanceModifier.padding(start = 4.dp), style = quiet, maxLines = 1)
-        Text(row.percent, GlanceModifier.padding(start = 8.dp).semantics { contentDescription = "${row.percent} $mode" },
+        Text(row.percent, GlanceModifier.padding(start = 8.dp).semantics { contentDescription = spokenPercent(row.percent, mode, plan) },
             style = TextStyle(color = ink, fontSize = plan.label.sp, fontWeight = FontWeight.Medium), maxLines = 1)
-        if (plan.mode == WidgetModePlace.ROWS) Text(" $mode", style = quiet, maxLines = 1)
+        if (plan.mode == WidgetModePlace.ROWS) Text(mode, GlanceModifier.padding(start = 4.dp), style = quiet, maxLines = 1)
     }
 }
+
+/** TalkBack reads "used" or "left" with the number, unless the text next to it already says so. */
+private fun spokenPercent(percent: String, mode: String, plan: WidgetPlan) =
+    if (plan.mode == WidgetModePlace.VALUE || plan.mode == WidgetModePlace.ROWS) percent else "$percent $mode"
 
 @Composable
 private fun WidgetProviderLogo(id: String) {

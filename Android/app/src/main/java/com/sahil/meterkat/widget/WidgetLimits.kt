@@ -91,6 +91,12 @@ internal data class WidgetRowText(val label: String, val countdown: String?, val
 internal enum class WidgetModePlace { VALUE, ROWS, HEADER, NONE }
 
 /**
+ * What the header says next to the logo. [MODE] is "Used" or "Left" where the provider's name leaves
+ * no room for the word, and [NONE] is no header at all, for a widget one line tall.
+ */
+internal enum class WidgetHeader { NAME, NAME_AND_LIMIT, LIMIT, MODE, NONE }
+
+/**
  * [FULL] is the iPhone's small widget (`ProviderLimitsWidgetLayout` in Shared): name, limit, value,
  * reset, rows. Android offers shorter and narrower sizes than the iPhone, so [COMPACT] moves the
  * limit's name onto the reset line, and [LIST] makes every limit a row.
@@ -105,6 +111,7 @@ internal enum class WidgetStyle { LIST, COMPACT, FULL }
  */
 internal data class WidgetPlan(
     val style: WidgetStyle,
+    val header: WidgetHeader,
     val value: Int?,
     val body: Int,
     val label: Int,
@@ -121,12 +128,13 @@ internal fun widgetLine(sp: Int, dp: (Float) -> Float): Float = dp(sp.toFloat())
 
 /**
  * The arrangement of [limits] that fits [width] by [height] dp (inside the padding) and keeps the
- * most. A limit outranks "used" or "left", which outranks reset times, which outrank the iPhone's
- * look; text sizes come last.
+ * most. A limit outranks "used" or "left", which outranks the provider's name, then reset times, then
+ * the iPhone's look; text sizes come last.
  *
  * [reset] is the leading limit's reset line and [metas] what replaces it in the compact layout, best
  * first, the last one without a reset. [cache] is the line for an old reading, null for a fresh one.
- * [headerWidth] is what the header has for "used" or "left" after everything else on it, by text size.
+ * [headerWidth] is what the header has for text beside its icons, [name] the provider and [limitName]
+ * the leading limit there.
  * [textWidth] measures a text in dp at a size in sp, bold or not.
  */
 internal fun widgetPlan(
@@ -138,8 +146,10 @@ internal fun widgetPlan(
     mode: String,
     cache: String?,
     allowList: Boolean,
+    name: String,
+    limitName: String,
     dp: (Float) -> Float,
-    headerWidth: (Int) -> Float,
+    headerWidth: Float,
     textWidth: (String, Int, Boolean) -> Float,
 ): WidgetPlan {
     val plans = mutableListOf<WidgetPlan>()
@@ -147,7 +157,26 @@ internal fun widgetPlan(
     fun fits(text: String, sp: Int) = textWidth(text, sp, false) + 3 <= width
 
     for (body in if (width >= 230) listOf(14, 12) else listOf(12)) {
-        val word = textWidth(" $mode", body, false)
+        val word = 4 + textWidth(mode, body, false)
+
+        /** The best of [options] that fits the header, with "used" or "left" unless [place] already has it. */
+        fun header(options: List<WidgetHeader>, place: WidgetModePlace, label: Int, count: Int): Pair<WidgetHeader, WidgetModePlace>? {
+            val room = headerWidth - 3 - if (count < limits.size) 4 + textWidth("+9", body, false) else 0f
+            fun fits(option: WidgetHeader, extra: Float) = extra + textWidth(when (option) {
+                WidgetHeader.NAME -> name
+                WidgetHeader.NAME_AND_LIMIT -> widgetLimitLabel(name, limitName)
+                WidgetHeader.LIMIT -> limitName
+                else -> mode
+            }, label, true) <= room
+            if (place == WidgetModePlace.NONE) {
+                options.firstOrNull { fits(it, word) }?.let { return it to WidgetModePlace.HEADER }
+                if (WidgetHeader.NAME in options && fits(WidgetHeader.MODE, 0f)) return WidgetHeader.MODE to WidgetModePlace.HEADER
+            }
+            // A provider's name may be shortened; a limit's may not.
+            return (options.firstOrNull { fits(it, 0f) } ?: WidgetHeader.NAME.takeIf { it in options })?.let { it to place }
+        }
+        val named = listOf(WidgetHeader.NAME_AND_LIMIT, WidgetHeader.LIMIT)
+        val plain = listOf(WidgetHeader.NAME)
 
         fun rowFits(row: WidgetRowText, label: Int, reset: Boolean, words: Boolean) =
             // A long name may be shortened, so only its first part has to fit.
@@ -178,28 +207,29 @@ internal fun widgetPlan(
             for (count in limits.indices) {
                 val rows = limits.subList(1, count + 1)
                 val label = body + 2
-                if (fits(reset, body)) add(
-                    WidgetPlan(WidgetStyle.FULL, value, body, label, reset, count + 1,
-                        resets(rows, label, words = false), place, false, 0f),
+                if (fits(reset, body)) header(plain, place, label, count + 1)?.let { (top, where) -> add(
+                    WidgetPlan(WidgetStyle.FULL, top, value, body, label, reset, count + 1,
+                        resets(rows, label, words = false), where, false, 0f),
                     line(label) + line(body) + 5 + line(value) + line(body) +
-                        if (count > 0) 6 + count * (line(label) + 2) else 0f)
-                // Without the line under the number, the header has to name the limit in full.
-                val counter = if (count + 1 < limits.size) 4 + textWidth("+9", body, false) else 0f
-                val named = textWidth(" · " + limits.first().label, body, true) + counter + 3 <= headerWidth(body)
-                for (meta in if (named || count == 0) listOf(short, null) else listOf(short)) add(
-                    WidgetPlan(WidgetStyle.COMPACT, value, body, body, meta, count + 1,
-                        resets(rows, body, words = false), place, false, 0f),
-                    line(body) + line(value) + (if (meta == null) 0f else line(body)) + count * line(body))
+                        if (count > 0) 6 + count * (line(label) + 2) else 0f) }
+                // Without the line under the number, the header has to name the limit.
+                for (meta in listOf(short, null)) {
+                    val (top, where) = header(if (meta == null) named else plain, place, body, count + 1) ?: continue
+                    add(WidgetPlan(WidgetStyle.COMPACT, top, value, body, body, meta, count + 1,
+                            resets(rows, body, words = false), where, false, 0f),
+                        line(body) + line(value) + (if (meta == null) 0f else line(body)) + count * line(body))
+                }
             }
         }
         if (allowList && limits.size > 1) for (count in 1..limits.size) {
             val rows = limits.take(count)
-            val counter = if (count < limits.size) 4 + textWidth("+9", body, false) else 0f
-            val used = (count + 1) * line(body)
-            fun list(words: Boolean, place: WidgetModePlace) = add(WidgetPlan(
-                WidgetStyle.LIST, null, body, body, null, count, resets(rows, body, words), place, false, 0f), used)
-            if (rows.all { rowFits(it, body, reset = false, words = true) }) list(true, WidgetModePlace.ROWS)
-            list(false, if (word + counter + 3 <= headerWidth(body)) WidgetModePlace.HEADER else WidgetModePlace.NONE)
+            fun list(words: Boolean) {
+                val (top, where) = header(plain, if (words) WidgetModePlace.ROWS else WidgetModePlace.NONE, body, count) ?: return
+                add(WidgetPlan(WidgetStyle.LIST, top, null, body, body, null, count, resets(rows, body, words), where, false, 0f),
+                    (count + 1) * line(body))
+            }
+            if (rows.all { rowFits(it, body, reset = false, words = true) }) list(true)
+            list(false)
         }
     }
     fun resets(plan: WidgetPlan): Int {
@@ -209,6 +239,7 @@ internal fun widgetPlan(
     return plans.maxWithOrNull(compareBy<WidgetPlan>(
         { it.shown },
         { it.mode != WidgetModePlace.NONE },
+        { it.header == WidgetHeader.NAME || it.header == WidgetHeader.NAME_AND_LIMIT },
         ::resets,
         // Below 28 sp the number no longer leads, so the compact layout's larger one is closer to the iPhone.
         { if (it.style == WidgetStyle.FULL && (it.value ?: 0) < 28) WidgetStyle.COMPACT else it.style },
@@ -216,5 +247,10 @@ internal fun widgetPlan(
         { it.showCache },
         { it.body },
         { it.value ?: 0 },
-    )) ?: WidgetPlan(WidgetStyle.COMPACT, 18, 12, 12, null, 1, emptyList(), WidgetModePlace.NONE, false, 0f)
+    )) ?: limits.first().let { only ->
+        // Too short for a header and a number: one line with the limit and its value.
+        val words = textWidth(only.label, 12, false) + 8 + textWidth(only.percent, 12, true) + 4 + textWidth(mode, 12, false) + 3 <= headerWidth
+        WidgetPlan(WidgetStyle.LIST, WidgetHeader.NONE, null, 12, 12, null, 1, listOf(false),
+            if (words) WidgetModePlace.ROWS else WidgetModePlace.NONE, false, 0f)
+    }
 }
