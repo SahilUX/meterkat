@@ -42,11 +42,11 @@ enum WidgetText {
 
     /// Enabled providers the snapshot reports and is signed in to: ones with
     /// limits first, then ones that only have a status line, each in
-    /// `ProviderID` order. Providers not signed in on the computer are left
+    /// the order chosen in Settings. Providers not signed in on the computer are left
     /// out; with eight providers they'd crowd out the ones in use.
     static func visibleProviders(snapshot: UsageSnapshot?, settings: UsageSettings) -> [ProviderID] {
         guard let snapshot else { return [] }
-        let reported = settings.enabledProviders.compactMap { id -> (ProviderID, ProviderUsage)? in
+        let reported = settings.ordered(settings.enabledProviders, in: snapshot).compactMap { id -> (ProviderID, ProviderUsage)? in
             guard let usage = snapshot.provider(id), usage.status != "not_signed_in" else { return nil }
             return (id, usage)
         }

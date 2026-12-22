@@ -355,11 +355,43 @@ enum BarMode: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// How providers are ordered in Settings, on the Usage page and in widgets.
+struct ProviderSort: Codable, Equatable {
+    enum Key: String, Codable, CaseIterable, Identifiable {
+        case manual, name, usageLeft, nextReset
+
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .manual: return "My order"
+            case .name: return "Name"
+            case .usageLeft: return "Usage left"
+            case .nextReset: return "Next reset"
+            }
+        }
+    }
+
+    var key: Key = .manual
+    var descending = false
+
+    /// What each direction means for the key, ascending first.
+    var directionLabels: (ascending: String, descending: String) {
+        switch key {
+        case .manual, .name: return ("A to Z", "Z to A")
+        case .usageLeft: return ("Least left first", "Most left first")
+        case .nextReset: return ("Soonest first", "Latest first")
+        }
+    }
+}
+
 struct UsageSettings: Codable, Equatable {
     var providers: [String: ProviderSettings] = [:]
     /// Always `.graph` since the 2026 redesign; kept so older builds can read it.
     var usageStyle: UsageStyle = .graph
     var barMode: BarMode = .used
+    /// Provider ids in the order the user dragged them to. Ids left out follow in `ProviderID` order.
+    var providerOrder: [String] = []
+    var providerSort = ProviderSort()
 
     init() {}
 
@@ -368,6 +400,9 @@ struct UsageSettings: Codable, Equatable {
         providers = try c.decodeIfPresent([String: ProviderSettings].self, forKey: .providers) ?? [:]
         usageStyle = try c.decodeIfPresent(UsageStyle.self, forKey: .usageStyle) ?? .graph
         barMode = try c.decodeIfPresent(BarMode.self, forKey: .barMode) ?? .used
+        providerOrder = try c.decodeIfPresent([String].self, forKey: .providerOrder) ?? []
+        // A sort added by a newer build falls back to the user's order.
+        providerSort = (try? c.decodeIfPresent(ProviderSort.self, forKey: .providerSort)) ?? ProviderSort()
     }
 
     subscript(provider: ProviderID) -> ProviderSettings {
@@ -398,6 +433,70 @@ struct UsageSettings: Codable, Equatable {
             settings[provider].enabled = usage.isOK
         }
         return settings == self ? nil : settings
+    }
+
+    /// Whether the provider is in the Settings list. Without a saved choice, it is when the
+    /// companion reports it, which is also when the Usage page shows it.
+    func isAdded(_ provider: ProviderID, in snapshot: UsageSnapshot?) -> Bool {
+        providers[provider.rawValue]?.enabled ?? (snapshot?.provider(provider) != nil)
+    }
+
+    /// The providers in the Settings list, in display order.
+    func addedProviders(in snapshot: UsageSnapshot?, at date: Date = .now) -> [ProviderID] {
+        ordered(ProviderID.allCases.filter { isAdded($0, in: snapshot) }, in: snapshot, at: date)
+    }
+
+    /// Adds a provider to the list or takes it out. Its alert choices are kept either way.
+    mutating func setAdded(_ added: Bool, _ provider: ProviderID, in snapshot: UsageSnapshot?) {
+        // Saves the choices the other providers only had by default, so the first change
+        // doesn't leave them to `addingNewProviders`, which drops ones that aren't signed in.
+        for other in ProviderID.allCases where providers[other.rawValue] == nil && snapshot?.provider(other) != nil {
+            self[other].enabled = true
+        }
+        self[provider].enabled = added
+        guard !providerOrder.isEmpty else { return }
+        providerOrder.removeAll { $0 == provider.rawValue }
+        if added { providerOrder.append(provider.rawValue) }
+    }
+
+    /// Saves the order the user dragged the list into.
+    mutating func reorder(to providers: [ProviderID]) {
+        providerOrder = providers.map(\.rawValue)
+        providerSort = ProviderSort()
+    }
+
+    /// `ids` in display order. Providers without the sorted value come last in either direction.
+    func ordered(_ ids: [ProviderID], in snapshot: UsageSnapshot?, at date: Date = .now) -> [ProviderID] {
+        let known = ProviderID.allCases
+        let mine = ids.sorted { lhs, rhs in
+            let l = providerOrder.firstIndex(of: lhs.rawValue) ?? .max, r = providerOrder.firstIndex(of: rhs.rawValue) ?? .max
+            return l == r ? known.firstIndex(of: lhs)! < known.firstIndex(of: rhs)! : l < r
+        }
+        func windows(_ id: ProviderID) -> [UsageWindow] {
+            (snapshot?.providers ?? []).filter { $0.id == id.rawValue }.flatMap(\.windows)
+        }
+        switch providerSort.key {
+        case .manual:
+            return mine
+        case .name:
+            let names = mine.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
+            return providerSort.descending ? names.reversed() : names
+        case .usageLeft:
+            return sorted(mine) { windows($0).map { 100 - $0.effectivePercent(at: date) }.min() }
+        case .nextReset:
+            return sorted(mine) { windows($0).compactMap(\.resetsAt).filter { $0 > date }.min()?.timeIntervalSince(date) }
+        }
+    }
+
+    private func sorted(_ ids: [ProviderID], by value: (ProviderID) -> Double?) -> [ProviderID] {
+        let rows = ids.enumerated().map { (id: $0.element, offset: $0.offset, value: value($0.element)) }
+        return rows.sorted { lhs, rhs in
+            guard let l = lhs.value, let r = rhs.value else {
+                return lhs.value == nil && rhs.value == nil ? lhs.offset < rhs.offset : lhs.value != nil
+            }
+            if l == r { return lhs.offset < rhs.offset }
+            return providerSort.descending ? l > r : l < r
+        }.map(\.id)
     }
 }
 
