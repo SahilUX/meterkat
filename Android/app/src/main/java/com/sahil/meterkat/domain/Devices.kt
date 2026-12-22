@@ -79,8 +79,7 @@ sealed interface PairingPlan {
     /** [id]'s entry gets the new token. [previous] is what it held for the same computer. */
     data class Update(val id: String, val previous: ClientRecord?) : PairingPlan
 
-    /** [known] is the entry that already stands for the link's computer. */
-    data class Refuse(val message: String, val known: ClientRecord?) : PairingPlan
+    data class Refuse(val message: String) : PairingPlan
 }
 
 /**
@@ -123,28 +122,32 @@ fun planPairing(
                 .maxByOrNull { hasId(it, companionId) }
     val chosen = clients.firstOrNull { it.id == ownerFor }
     return when {
-        chosen?.snapshot?.companionId != null && companionId != null && !hasId(chosen, companionId) ->
-            PairingPlan.Refuse("That link is for a different client.", known)
+        // Two computers can share a name, so the companion's id or an address has to match.
+        ownerFor != null && role == "owner" && (chosen == null || !isSameCompanion(chosen, routes, companionId)) ->
+            PairingPlan.Refuse("Couldn't confirm that the link is for ${chosen?.name ?: "this client"}.")
         ownerFor != null ->
             if (role == "owner") PairingPlan.Update(ownerFor, chosen)
             else
                 PairingPlan.Refuse(
-                    "That is a viewer link. Run meterkat pair --owner on the client to make an owner link.",
-                    known,
+                    "That is a viewer link. Run meterkat pair --owner on the client to make an owner link."
                 )
         known != null && replaceId != null && known.id != replaceId ->
-            PairingPlan.Refuse("This client is already paired, as ${known.name}.", known)
+            PairingPlan.Refuse("This client is already paired, as ${known.name}.")
         known != null && known.isOwner && !known.authRejected && role != "owner" ->
-            PairingPlan.Refuse("This phone already has owner access to ${known.name}.", known)
+            PairingPlan.Refuse("This phone already has owner access to ${known.name}.")
         replaceId != null -> PairingPlan.Update(replaceId, known)
         known != null -> PairingPlan.Update(known.id, known)
         else -> PairingPlan.Add
     }
 }
 
-/** The link's addresses, plus an old one only for a kind the link doesn't have. */
-fun updatedRoutes(old: List<CompanionRoute>, link: List<CompanionRoute>): List<CompanionRoute> =
-    link + old.filter { route -> link.none { it.kind == route.kind } }
+/**
+ * How to remove a device a link left behind. Real ids are hex. Anything else came from a server that
+ * isn't a companion, and mustn't end up in a command.
+ */
+fun removalHint(deviceId: String): String =
+    if (Regex("[0-9a-f]{1,32}").matches(deviceId)) "run meterkat devices revoke $deviceId on that computer"
+    else "run meterkat devices on that computer and revoke the newest one"
 
 /** An owner link is for the computer the user chose when it shares an address or has the same name. */
 fun isSameComputer(existing: ClientRecord, link: PairingConfig): Boolean =

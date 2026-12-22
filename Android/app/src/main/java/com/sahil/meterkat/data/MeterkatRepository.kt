@@ -9,10 +9,9 @@ import androidx.datastore.preferences.preferencesDataStore
 import androidx.room.Room
 import com.sahil.meterkat.domain.ClientMerge
 import com.sahil.meterkat.domain.PairingPlan
-import com.sahil.meterkat.domain.hasId
 import com.sahil.meterkat.domain.isSameComputer
 import com.sahil.meterkat.domain.planPairing
-import com.sahil.meterkat.domain.updatedRoutes
+import com.sahil.meterkat.domain.removalHint
 import com.sahil.meterkat.model.*
 import java.util.UUID
 import kotlinx.coroutines.*
@@ -161,9 +160,6 @@ class MeterkatRepository(private val context: Context) {
         val role = redeemed?.takeIf { it.deviceId != null }?.role
         val companionId = if (role == null) null else transport.companionId(candidate.routes, token)
         var refused: PairingPlan.Refuse? = null
-        // The owner token goes only to addresses this phone already had for that computer: the
-        // link's server could be another one, and every viewer can read a companion's id and claim it.
-        var knownToken: String? = null
         var replaced: ClientRecord? = null
         mutex.withLock {
             val rows = dao.all()
@@ -171,10 +167,6 @@ class MeterkatRepository(private val context: Context) {
                 planPairing(clientRows().map { it.first }, candidate.routes, companionId, role, replaceId, ownerFor)
             if (plan is PairingPlan.Refuse) {
                 refused = plan
-                knownToken =
-                    plan.known?.takeIf { it.isOwner && hasId(it, companionId) }
-                        ?.let { known -> rows.first { it.id == known.id } }
-                        ?.let { vault.decrypt(it.encryptedToken) }
                 return@withLock
             }
             val update = plan as? PairingPlan.Update
@@ -196,10 +188,11 @@ class MeterkatRepository(private val context: Context) {
             replaced = update?.previous
             val client =
                 update?.previous?.takeIf { replaceId == null }?.let { previous ->
-                    val routes = updatedRoutes(previous.routes, candidate.routes)
+                    // An address the link leaves out may be another computer's, left by an earlier
+                    // link, and mustn't get the new token.
                     previous.copy(
-                        routes = routes,
-                        lastRoute = previous.lastRoute?.takeIf { it in routes },
+                        routes = candidate.routes,
+                        lastRoute = previous.lastRoute?.takeIf { it in candidate.routes },
                         error = null,
                         authRejected = false,
                         role = role,
@@ -225,27 +218,33 @@ class MeterkatRepository(private val context: Context) {
         }
         val link = ClientRecord("", "", candidate.routes)
         refused?.let { plan ->
-            val spare = redeemed?.deviceId
-            val owner = knownToken
-            if (spare != null && owner != null) revokeQuietly(plan.known!!, owner, spare)
-            throw IllegalArgumentException(plan.message)
+            val spare = redeemed?.deviceId ?: throw IllegalArgumentException(plan.message)
+            // The new device can only remove itself, with its own token: its id comes from the link's
+            // server, so it never goes into a revoke made with a saved owner token.
+            if (role == "owner" && revokeQuietly(link, token, spare)) throw IllegalArgumentException(plan.message)
+            throw IllegalArgumentException(
+                "${plan.message} That computer now lists this phone as ${if (role == "owner") "an owner" else "a viewer"}. " +
+                    "To remove it, ${removalHint(spare)}."
+            )
         }
-        // This phone's earlier device on the same computer has no use any more. Only an owner can revoke.
-        replaced?.deviceId?.takeIf { role == "owner" && it != redeemed?.deviceId }?.let {
-            revokeQuietly(link, token, it)
-        }
+        // This phone's earlier device on the same computer has no use any more. Only an owner can
+        // revoke, and an id saved under an address the link doesn't have may be another computer's.
+        replaced?.takeIf { role == "owner" && candidate.routes.containsAll(it.routes) }
+            ?.deviceId?.takeIf { it != redeemed?.deviceId }?.let { revokeQuietly(link, token, it) }
         com.sahil.meterkat.background.RefreshWorker.schedule(context)
         refresh()
     }
 
     /** When this fails, the device stays in the computer's list, where an owner can revoke it. */
-    private suspend fun revokeQuietly(client: ClientRecord, token: String, deviceId: String) {
+    private suspend fun revokeQuietly(client: ClientRecord, token: String, deviceId: String): Boolean =
         try {
             transport.revoke(client, token, deviceId)
+            true
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {}
-    }
+        } catch (_: Exception) {
+            false
+        }
 
     private suspend fun clientRows(): List<Pair<ClientRecord, ClientEntity>> =
         withContext(Dispatchers.IO) {
