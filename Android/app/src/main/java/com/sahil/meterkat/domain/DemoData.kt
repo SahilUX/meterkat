@@ -115,7 +115,7 @@ object DemoData {
     private fun codex(now: Instant) =
         ProviderUsage(
             id = "openai",
-            name = "OpenAI",
+            name = "ChatGPT",
             plan = "pro",
             account = "sample@example.com",
             status = "ok",

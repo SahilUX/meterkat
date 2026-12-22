@@ -421,7 +421,7 @@ struct NotPairedView: View {
                         .brandContext(.phoneSheet)
                         .foregroundStyle(Brand.ink)
                         .accessibilityAddTraits(.isHeader)
-                    Text("Meterkat reads your Claude, OpenAI, Copilot, Gemini, Cursor and other AI plan limits from a small companion running on your Mac or Linux machine.")
+                    Text("Meterkat reads your Claude, ChatGPT, Copilot, Gemini, Cursor and other AI plan limits from a small companion running on your Mac or Linux machine.")
                         .brandFont(.body)
                         .foregroundStyle(Brand.ink)
                     Text("On a Mac, open the Meterkat menu bar app to show its pairing QR code. On Linux, run `meterkat pair`. You can also enter the addresses and token in Settings.")

@@ -169,6 +169,32 @@ object UsageProjection {
      */
     private const val REFILL_DROP = 5.0
 
+    private fun isRefill(before: Double, after: Double) =
+        before > after && (after <= 0 || before - after >= REFILL_DROP)
+
+    /**
+     * The readings without the falls that one later step takes back: the CLI switched to another
+     * account and back, or one bad reading. The companion's `without_dips` has the same rule.
+     */
+    private fun withoutDips(points: List<List<Double>>): List<List<Double>> {
+        val kept = mutableListOf<List<Double>>()
+        var index = 0
+        while (index < points.size) {
+            val level = kept.lastOrNull()?.get(1)
+            if (level != null && isRefill(level, points[index][1])) {
+                val fall = level - points[index][1]
+                index =
+                    (index + 1..points.lastIndex).firstOrNull {
+                        val percent = points[it][1]
+                        kotlin.math.abs(percent - level) < REFILL_DROP && (percent - points[it - 1][1]) * 2 >= fall
+                    } ?: index
+            }
+            kept += points[index]
+            index++
+        }
+        return kept
+    }
+
     fun make(window: UsageWindow, points: List<List<Double>>, now: Instant): Projection? {
         val reset = instant(window.resetsAt)?.takeIf { it > now } ?: return null
         val seconds = window.windowSeconds?.takeIf { it > 0 } ?: return null
@@ -185,12 +211,8 @@ object UsageProjection {
                         it[0] <= now.epochSecond
                 }
                 .sortedBy { it[0] }
-        val first =
-            (1..cycle.lastIndex).lastOrNull {
-                val before = cycle[it - 1][1]
-                val after = cycle[it][1]
-                before > after && (after <= 0 || before - after >= REFILL_DROP)
-            }
+                .let(::withoutDips)
+        val first = (1..cycle.lastIndex).lastOrNull { isRefill(cycle[it - 1][1], cycle[it][1]) }
         // The refill came after the last reading before the fall. A refill can be partial, or go
         // unseen for hours, so what the first reading after it shows isn't counted as use.
         val refilledAt = first?.let { cycle[it - 1][0] }

@@ -71,8 +71,8 @@ struct QRScannerSheet: View {
                 }
                 .buttonStyle(PlainActionStyle())
                 .underline()
+                .padding(.horizontal, 16)
             }
-            .padding(.horizontal, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }

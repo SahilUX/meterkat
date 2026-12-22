@@ -62,6 +62,9 @@ struct APICostSheet: View {
                     if let period = cost.period(range) {
                         costSection(cost, period)
                         tokenSection(cost, period)
+                        if provider.id == ProviderID.openai.rawValue {
+                            note("On Plus, Pro and Business, some ChatGPT use counts toward the same limits as Codex. These estimates count only Codex on this Mac, so your limits can move more than they show.")
+                        }
                     } else {
                         Label("Update the companion on your computers to 2.2 or later to see the \(range.longLabel).",
                               systemImage: "arrow.down.circle")

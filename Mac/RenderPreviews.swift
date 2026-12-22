@@ -488,7 +488,7 @@ enum DemoProviders {
     static let detected: [DetectedProvider] = [
         DetectedProvider(id: "claude", name: "Claude", found: true, source: "macOS Keychain", hint: nil,
                          enabled: true, takesKey: false, savedKey: false),
-        DetectedProvider(id: "openai", name: "ChatGPT Codex", found: true, source: "~/.codex/auth.json", hint: nil,
+        DetectedProvider(id: "openai", name: "ChatGPT", found: true, source: "~/.codex/auth.json", hint: nil,
                          enabled: true, takesKey: false, savedKey: false),
         DetectedProvider(id: "openrouter", name: "OpenRouter", found: false, source: nil, hint: nil,
                          enabled: true, takesKey: true, savedKey: true),
