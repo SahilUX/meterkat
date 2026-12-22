@@ -210,6 +210,7 @@ final class VisualProofs: XCTestCase {
             try draw("large-all-limits-four", .large, allLimits(only(["claude", "openai", "opencode", "gemini"])))
             try draw("large-all-limits-cached", .large, allLimits(cached, stale: true))
             try draw("large-all-limits-one-expired", .large, allLimits(geminiExpired))
+            try draw("medium-usage-overview-one-expired-offline", .medium, overview(geminiExpired, stale: true))
             try draw("medium-usage-overview-one-expired", .medium, overview(geminiExpired))
             try draw("small-provider-limits-other-expired", .small, limits(.small, snapshot: geminiExpired))
             try draw("large-all-limits-one", .large, allLimits(only(["claude"])))
