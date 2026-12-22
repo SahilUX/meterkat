@@ -373,8 +373,10 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
             if (plan.showCache && cache != null)
                 Text(cache, GlanceModifier.fillMaxWidth(), style = TextStyle(color = sub, fontSize = body), maxLines = 1)
             val from = if (plan.value == null) 0 else 1
-            val logo = if (plan.header == WidgetHeader.NONE) provider.id else null
-            val onlyLine = listOfNotNull(widgetLimitLabel(provider.name, widgetShortLabel(window)),
+            // On a one-line widget the limit's name comes before the logo.
+            val logo = provider.id.takeIf { plan.header == WidgetHeader.NONE &&
+                16 + textWidth(rows[0].label, plan.body, false) + 8 + textWidth(percent, plan.label, true) + 3 <= room - corner }
+            val onlyLine = if (plan.header != WidgetHeader.NONE) null else listOfNotNull(widgetLimitLabel(provider.name, widgetShortLabel(window)),
                 if (stale) "cached reading" else null, if (hidden > 0) hiddenSpoken else null).joinToString()
             // Glance draws at most ten children per container.
             limits.zip(rows).subList(from, plan.shown).zip(plan.resets).chunked(10).take(5).forEach { chunk ->
@@ -382,7 +384,7 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
                     chunk.forEach { (item, showReset) ->
                         val (limit, row) = item
                         WidgetLimitRow(row, showReset, plan, mode, logo, onlyLine, ink, sub, GlanceModifier.fillMaxWidth()
-                            .padding(top = plan.gap.dp, end = if (logo != null) corner.dp else 0.dp)
+                            .padding(top = plan.gap.dp, end = if (onlyLine != null) corner.dp else 0.dp)
                             .clickable(actionStartActivity(destination(context, limit.first.identityKey, limit.second.id))))
                     }
                 }
@@ -400,7 +402,7 @@ private fun WidgetLimitRow(
     plan: WidgetPlan,
     mode: String,
     logo: String?,
-    spokenWithLogo: String,
+    spoken: String?,
     ink: androidx.glance.unit.ColorProvider,
     sub: androidx.glance.unit.ColorProvider,
     modifier: GlanceModifier,
@@ -408,7 +410,7 @@ private fun WidgetLimitRow(
     val quiet = TextStyle(color = sub, fontSize = plan.body.sp)
     Row(modifier, verticalAlignment = Alignment.Bottom) {
         logo?.let { WidgetProviderLogo(it) }
-        Text(row.label, GlanceModifier.defaultWeight().semantics { contentDescription = if (logo != null) spokenWithLogo else row.label },
+        Text(row.label, GlanceModifier.defaultWeight().semantics { contentDescription = spoken ?: row.label },
             style = quiet, maxLines = 1)
         if (showReset && row.countdown != null)
             Text(row.countdown, GlanceModifier.padding(start = 4.dp), style = quiet, maxLines = 1)
