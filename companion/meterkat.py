@@ -5080,6 +5080,8 @@ def parse_rates(specs):
             points, minutes = float(m.group(1)), float(m.group(2))
             if m.group(3) == "h":
                 minutes *= 60
+            if not (math.isfinite(points) and math.isfinite(minutes)):
+                raise ValueError("bad rate %r: too large" % spec[:40])
             if points <= 0:
                 raise ValueError("bad rate %r: points must be above 0" % spec)
             if minutes <= 0:
@@ -5114,7 +5116,7 @@ def watch_rise(points, minutes, now):
         span.insert(0, (start, y0 + (y1 - y0) * (start - t0) / (t1 - t0)))
     if len(span) < 2:
         return None
-    return span[-1][1] - min(y for _, y in span)
+    return round(span[-1][1] - min(y for _, y in span), 9)
 
 
 def watch_rate_check(snapshot, history, provider_id, rates, now=None):

@@ -630,7 +630,8 @@ class RateSpecTests(unittest.TestCase):
         self.assertIsNone(r["model"])
 
     def test_rejects_bad_specs(self):
-        for spec in ("10", "0/10m", "10/0m", "-5/10m", "x/10m", "10/10d", "five_hour=10/10m", "session=abc"):
+        for spec in ("10", "0/10m", "10/0m", "-5/10m", "x/10m", "10/10d", "five_hour=10/10m", "session=abc",
+                     "10/" + "9" * 400 + "m", "9" * 400 + "/10m"):
             with self.assertRaises(ValueError, msg=spec):
                 meterkat.parse_rates([spec])
 
@@ -652,6 +653,12 @@ class RiseTests(unittest.TestCase):
     def test_the_percent_at_the_start_of_the_span_is_interpolated(self):
         self.assertAlmostEqual(meterkat.watch_rise([[NOW - 900, 10], [NOW, 40]], 10, NOW), 20)
         self.assertAlmostEqual(meterkat.watch_rise([[NOW - 3600, 40], [NOW, 60]], 10, NOW), 20 / 6)
+
+    def test_a_rise_of_exactly_the_limit_reaches_it(self):
+        # One-decimal readings 192 s apart: the interpolated start leaves 9.999999999999993 unrounded.
+        for start in range(0, 60):
+            pts = [[NOW - 192 * k, round(start + 40 - 3.2 * k, 1)] for k in range(6)]
+            self.assertGreaterEqual(meterkat.watch_rise(pts, 10, NOW), 10)
 
     def test_the_percent_before_a_reset_is_not_a_baseline(self):
         self.assertEqual(meterkat.watch_rise([[NOW - 700, 1], [NOW - 650, 90], [NOW - 300, 2], [NOW, 6]], 10, NOW), 4)
