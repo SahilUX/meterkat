@@ -1,6 +1,6 @@
 # Meterkat privacy policy
 
-Last updated: 5 December 2026
+Last updated: 22 December 2026
 
 Meterkat shows how much of your AI coding plans you have left. This page says what it does with your data. The short version: the developer collects nothing.
 

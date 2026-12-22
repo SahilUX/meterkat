@@ -179,7 +179,7 @@ An iPhone 18 Pro Max simulator, light mode, status bar at 9:41 with full battery
 | 1 | `iphone-6.9-1-usage.png` | Usage tab, Claude: the banner for the next limit, and the first graphs. |
 | 2 | `iphone-6.9-2-detail-sheet.png` | The Claude weekly limit, opened from the banner. |
 | 3 | `iphone-6.9-3-api-costs.png` | "API costs and tokens" for ChatGPT Codex. |
-| 4 | `iphone-6.9-4-widgets.png` | Home Screen widgets. |
+| 4 | `iphone-6.9-4-widgets.png` | Home Screen widgets. To be taken. |
 | 5 | `iphone-6.9-5-setup.png` | The setup guide's "Set up the companion" step. |
 
 ### Apple Watch (416 × 496)
@@ -192,7 +192,7 @@ A 46mm Series 11 simulator paired with the iPhone running the sample data. App S
 | W2 | `watch-2-claude-limits.png` | Claude's limits. |
 | W3 | `watch-3-codex-limits.png` | ChatGPT Codex's limits. |
 
-Retake the sets when the UI changes.
+The Watch files in the folder are from before 2.10.0 and still have to be retaken. Retake the sets when the UI changes.
 
 ### Before you upload
 
