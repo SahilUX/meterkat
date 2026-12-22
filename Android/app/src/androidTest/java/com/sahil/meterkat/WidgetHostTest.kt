@@ -38,6 +38,7 @@ class WidgetHostTest {
     private val context get() = instrumentation.targetContext
     private val now = Instant.now()
     private val sessionPercent = AtomicReference(25.0)
+    private val claudeWindows = AtomicReference<List<UsageWindow>?>(null)
     private val failures = mutableListOf<String>()
 
     private fun window(id: String, kind: String, label: String, percent: Double, seconds: Long) =
@@ -45,7 +46,7 @@ class WidgetHostTest {
 
     private val snapshot get() = UsageSnapshot(now.toString(), providers = listOf(
         ProviderUsage("claude", "Claude", account = "alpha@example.test", status = "ok", fetchedAt = now.toString(),
-            windows = listOf(
+            windows = claudeWindows.get() ?: listOf(
                 window("weekly_fable", "model", "Fable", 13.0, 238000),
                 window("weekly", "weekly", "Weekly", 40.0, 238000),
                 window("five_hour", "session", "5-hour", sessionPercent.get(), 13100))),
@@ -97,15 +98,33 @@ class WidgetHostTest {
             val (_, single) = place(SingleLimitReceiver::class.java)
             val (_, all) = place(AllLimitsReceiver::class.java)
 
-            show(provider, 160, 180, "provider-small", "5-hour limit", "25%", "Week", "40%", "Fable", "13%")
-            show(provider, 300, 220, "provider-large", "5-hour limit", "25%", "Week", "40%", "Fable", "13%")
-            val short = show(provider, 160, 130, "provider-short", "25%", "+2")
-            assertFalse("Rows that don't fit are counted, not cut: $short", "Fable" in short)
-            show(provider, 110, 72, "provider-smallest", "25%")
-            show(provider, 276, 102, "provider-one-row", "25%", " used")
-            show(provider, 130, 102, "provider-narrow-short", "25%", " used")
-            show(provider, 130, 130, "provider-narrow", "25%", " used")
-            show(single, 160, 160, "single-already-placed", "Weekly limit", "40%")
+            val large = context.resources.configuration.fontScale > 1.1f
+            val every = if (large) arrayOf("25%") else arrayOf("25%", "Week", "40%", "Fable", "13%")
+            show(provider, 160, 180, "provider-small", *every)
+            show(provider, 160, 130, "provider-short", *every)
+            show(provider, 300, 220, "provider-large", *every)
+            show(provider, 276, 102, "provider-one-row", *every)
+            show(provider, 130, 130, "provider-narrow", *every)
+            show(provider, 130, 102, "provider-narrow-short", *every)
+            val smallest = show(provider, 110, 72, "provider-smallest", "25%")
+            assertTrue("A limit that can't fit is counted: $smallest", smallest.any { it.startsWith("+") })
+            val more = listOf(
+                window("five_hour", "session", "5-hour", 25.0, 13100),
+                window("weekly", "weekly", "Weekly", 40.0, 238000),
+                window("weekly_fable", "model", "Fable", 13.0, 238000),
+                window("weekly_long", "model", "Opus Extended Thinking Preview", 100.0, 238000),
+                window("monthly", "monthly", "Monthly", 31.0, 900000))
+            for (count in listOf(1, 2, 5)) {
+                claudeWindows.set(more.take(count))
+                runBlocking { repository.refresh() }
+                for ((width, height) in listOf(160 to 130, 160 to 180, 110 to 72, 300 to 220)) {
+                    val last = if (large || height == 72) "25%" else listOf("25%", "40%", "", "", "31%")[count - 1]
+                    show(provider, width, height, "provider-$count-limits-${width}x$height", "25%", last)
+                }
+            }
+            claudeWindows.set(null)
+            runBlocking { repository.refresh() }
+            show(single, 160, 160, "single-already-placed", "40%")
             show(all, 320, 480, "all-limits", "OpenAI · Week", "50%")
 
             failing.set(true)
@@ -114,11 +133,11 @@ class WidgetHostTest {
                 repository.updatePreferences(repository.state.value.preferences.copy(remaining = true))
             }
             val stale = show(provider, 160, 180, "provider-small-stale", "75%", " left")
-            assertTrue("A cached reading says so: $stale", stale.any { "stale" in it })
-            for ((width, height) in listOf(110 to 72, 130 to 102, 130 to 130, 276 to 102)) {
+            assertTrue("A cached reading says so: $stale", stale.any { "Cached" in it } || hasDescription(provider, "Cached reading"))
+            for ((width, height) in listOf(110 to 72, 130 to 102, 160 to 130, 276 to 102)) {
                 val texts = show(provider, width, height, "provider-stale-${width}x$height", "75%")
                 assertTrue("A cached reading at ${width}x$height is marked: $texts",
-                    texts.any { "stale" in it } || hasDescription(provider, "Cached reading"))
+                    texts.any { "Cached" in it } || hasDescription(provider, "Cached reading"))
             }
             sessionPercent.set(0.0)
             failing.set(false)

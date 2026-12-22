@@ -65,45 +65,151 @@ internal fun widgetCountdown(window: UsageWindow, now: Instant): String? {
     return if (reset <= now) "Reset" else com.sahil.meterkat.ui.countdown(reset, now)
 }
 
-/** The main value's text size in sp, the height it takes in dp, and whether "used" or "left" fits beside it. */
-internal data class WidgetValue(val size: Int, val height: Float, val showMode: Boolean)
-
-/**
- * The largest main value that fits [height] by [width] dp, up to [largest] sp. "used" or "left"
- * gives way only when even the smallest value leaves no room for it. [dp] converts a text size,
- * [percentWidth] measures the value at a size, and [modeWidth] is the word's width.
- */
-internal fun widgetValue(
-    height: Float,
-    width: Float,
-    largest: Int,
-    dp: (Float) -> Float,
-    percentWidth: (Int) -> Float,
-    modeWidth: Float,
-): WidgetValue {
-    fun tall(size: Int) = dp(size.toFloat()) * 1.36f
-    val sizes = listOf(44, 36, 28, 22, 18).filter { it <= largest && tall(it) <= height }.ifEmpty { listOf(18) }
-    // A few dp to spare: the widget's own text can measure slightly wider.
-    sizes.firstOrNull { percentWidth(it) + modeWidth + 3 <= width }?.let { return WidgetValue(it, tall(it), true) }
-    val size = sizes.firstOrNull { percentWidth(it) + 3 <= width } ?: sizes.last()
-    return WidgetValue(size, tall(size), false)
+/** The compact layout's line under the value, best first: "5-hour · resets in 3h 38m", "5-hour · 3h 38m", "5-hour". */
+internal fun widgetMetaLines(window: UsageWindow, now: Instant): List<String> {
+    val name = widgetLeadLabel(window).removeSuffix(" limit")
+    val countdown = widgetCountdown(window, now) ?: return listOf(name)
+    val full = if (countdown == "Reset") "$name · reset, awaiting update" else "$name · resets in $countdown"
+    return listOf(full, "$name · ${countdown.replaceFirstChar { it.lowercase() }}", name)
 }
 
-/** What fits under a widget's main value. */
-internal data class WidgetFit(val showReset: Boolean, val rows: Int, val showFreshness: Boolean)
+/** "Cached · 5 min ago". Mirrors `WidgetText.cacheAge` in Shared. */
+internal fun widgetCacheAge(since: Instant?, now: Instant): String {
+    val minutes = java.time.Duration.between(since ?: return "Cached", now).toMinutes().coerceAtLeast(0)
+    return when {
+        minutes < 1 -> "Cached · just now"
+        minutes < 60 -> "Cached · $minutes min ago"
+        minutes < 1440 -> "Cached · ${minutes / 60} hr ago"
+        else -> "Cached · ${minutes / 1440} d ago"
+    }
+}
+
+/** One limit as a widget row. [countdown] is null when the provider names no reset. */
+internal data class WidgetRowText(val label: String, val countdown: String?, val percent: String)
+
+/** Where "used" or "left" is written. */
+internal enum class WidgetModePlace { VALUE, ROWS, HEADER, NONE }
 
 /**
- * Shares [available] dp between the reset line, [others] compact rows and the "Updated" line. A
- * stale reading keeps its line before any row does; a fresh one only uses what is left.
+ * [FULL] is the iPhone's small widget (`ProviderLimitsWidgetLayout` in Shared): name, limit, value,
+ * reset, rows. Android offers shorter and narrower sizes than the iPhone, so [COMPACT] moves the
+ * limit's name onto the reset line, and [LIST] makes every limit a row.
  */
-internal fun widgetFit(available: Float, others: Int, stale: Boolean, line: Float = 18f): WidgetFit {
-    var left = available
-    val reserve = if (stale) line else 0f
-    val showReset = left >= line
-    if (showReset) left -= line
-    val staleLine = stale && left >= reserve
-    if (staleLine) left -= reserve
-    val rows = (left / line).toInt().coerceIn(0, others)
-    left -= rows * line
-    return WidgetFit(showReset, rows, staleLine || (!stale && left >= line))
+internal enum class WidgetStyle { LIST, COMPACT, FULL }
+
+/**
+ * How a widget arranges its limits. [value] is the leading number's size in sp, null in a list.
+ * [meta] is the line under it; null means there is no room and the header names the limit.
+ * [shown] counts the limits drawn, the lead included. [body] is the small text's size in sp and
+ * [label] the size of names and row values. [gap] is spare height in dp to put above each row.
+ */
+internal data class WidgetPlan(
+    val style: WidgetStyle,
+    val value: Int?,
+    val body: Int,
+    val label: Int,
+    val meta: String?,
+    val shown: Int,
+    val rowResets: Boolean,
+    val mode: WidgetModePlace,
+    val showCache: Boolean,
+    val gap: Float,
+)
+
+/** A text line's height in dp; the font's own padding is part of it. [dp] converts a text size. */
+internal fun widgetLine(sp: Int, dp: (Float) -> Float): Float = dp(sp.toFloat()) * 1.38f
+
+/**
+ * The arrangement of [limits] that fits [width] by [height] dp (inside the padding) and keeps the
+ * most. A limit outranks "used" or "left", which outranks reset times, which outrank the iPhone's
+ * look; text sizes come last.
+ *
+ * [reset] is the leading limit's reset line and [metas] what replaces it in the compact layout, best
+ * first, the last one without a reset. [cache] is the line for an old reading, null for a fresh one.
+ * [headerWidth] is what the header has for "used" or "left" after everything else on it, by text size.
+ * [textWidth] measures a text in dp at a size in sp, bold or not.
+ */
+internal fun widgetPlan(
+    width: Float,
+    height: Float,
+    limits: List<WidgetRowText>,
+    reset: String,
+    metas: List<String>,
+    mode: String,
+    cache: String?,
+    allowList: Boolean,
+    dp: (Float) -> Float,
+    headerWidth: (Int) -> Float,
+    textWidth: (String, Int, Boolean) -> Float,
+): WidgetPlan {
+    val plans = mutableListOf<WidgetPlan>()
+    fun line(sp: Int) = widgetLine(sp, dp)
+    fun fits(text: String, sp: Int) = textWidth(text, sp, false) + 3 <= width
+
+    for (body in if (width >= 230) listOf(14, 12) else listOf(12)) {
+        val word = textWidth(" $mode", body, false)
+
+        fun rowsFit(rows: List<WidgetRowText>, label: Int, resets: Boolean, words: Boolean) = rows.all {
+            // A long name may be shortened, so only its first part has to fit.
+            minOf(textWidth(it.label, body, false), 64f) + 8 + textWidth(it.percent, label, true) +
+                (if (words) word else 0f) +
+                (if (resets && it.countdown != null) 4 + textWidth(it.countdown, body, false) else 0f) + 3 <= width
+        }
+
+        fun add(plan: WidgetPlan, used: Float) {
+            for (showCache in if (cache != null && fits(cache, body)) listOf(true, false) else listOf(false)) {
+                val spare = height - used - if (showCache) line(body) else 0f
+                if (spare < 0) continue
+                val gaps = (plan.shown + if (showCache) 1 else 0).coerceAtLeast(1)
+                plans += plan.copy(showCache = showCache,
+                    gap = if (plan.style == WidgetStyle.FULL) 2f else (spare / gaps).coerceAtMost(6f))
+            }
+        }
+
+        for (value in listOf(44, 36, 28, 24, 22, 18)) {
+            if (value > 36 && width < 230) continue
+            val number = textWidth(limits.first().percent, value, true) + 3
+            if (number > width) continue
+            val place = if (number + word <= width) WidgetModePlace.VALUE else WidgetModePlace.NONE
+            val short = metas.firstOrNull { fits(it, body) } ?: metas.last()
+            for (count in limits.indices) {
+                val rows = limits.subList(1, count + 1)
+                val label = body + 2
+                if (fits(reset, body)) add(
+                    WidgetPlan(WidgetStyle.FULL, value, body, label, reset, count + 1,
+                        rowsFit(rows, label, resets = true, words = false), place, false, 0f),
+                    line(label) + line(body) + 5 + line(value) + line(body) +
+                        if (count > 0) 6 + count * (line(label) + 2) else 0f)
+                for (meta in listOf(short, null)) add(
+                    WidgetPlan(WidgetStyle.COMPACT, value, body, body, meta, count + 1,
+                        rowsFit(rows, body, resets = true, words = false), place, false, 0f),
+                    line(body) + line(value) + (if (meta == null) 0f else line(body)) + count * line(body))
+            }
+        }
+        if (allowList && limits.size > 1) for (count in 1..limits.size) {
+            val rows = limits.take(count)
+            val counter = if (count < limits.size) 4 + textWidth("+9", body, false) else 0f
+            val used = (count + 1) * line(body)
+            fun list(resets: Boolean, place: WidgetModePlace) =
+                add(WidgetPlan(WidgetStyle.LIST, null, body, body, null, count, resets, place, false, 0f), used)
+            if (rowsFit(rows, body, resets = true, words = true)) list(true, WidgetModePlace.ROWS)
+            if (rowsFit(rows, body, resets = true, words = false))
+                list(true, if (word + counter + 3 <= headerWidth(body)) WidgetModePlace.HEADER else WidgetModePlace.NONE)
+            list(false, if (rowsFit(rows, body, resets = false, words = true)) WidgetModePlace.ROWS else WidgetModePlace.NONE)
+        }
+    }
+    fun resets(plan: WidgetPlan): Int {
+        val lead = if (plan.value != null && plan.meta != null && (metas.size == 1 || plan.meta != metas.last())) 1 else 0
+        return lead + if (plan.rowResets) plan.shown - (if (plan.value == null) 0 else 1) else 0
+    }
+    return plans.maxWithOrNull(compareBy<WidgetPlan>(
+        { it.shown },
+        { it.mode != WidgetModePlace.NONE },
+        ::resets,
+        { it.style },
+        { minOf(it.value ?: 0, 28) },
+        { it.showCache },
+        { it.body },
+        { it.value ?: 0 },
+    )) ?: WidgetPlan(WidgetStyle.COMPACT, 18, 12, 12, null, 1, false, WidgetModePlace.NONE, false, 0f)
 }

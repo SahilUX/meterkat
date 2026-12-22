@@ -4,7 +4,9 @@ import com.sahil.meterkat.model.ProviderUsage
 import com.sahil.meterkat.model.UsageWindow
 import java.time.Instant
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WidgetLimitsTest {
@@ -42,32 +44,79 @@ class WidgetLimitsTest {
         assertEquals("Window_9", widgetLeadLabel(window("window_9", "", "other")))
     }
 
-    private fun value(height: Float, width: Float, largest: Int = 36, digits: Int = 3, scale: Float = 1f) =
-        widgetValue(height, width, largest, { it * scale }, { it * scale * (0.58f * digits + 0.75f) }, 29f * scale)
+    private val claude = listOf(
+        WidgetRowText("5h", "3h 38m", "25%"), WidgetRowText("Week", "2d 18h", "40%"), WidgetRowText("Fable", "2d 18h", "13%"))
+    private val five = claude + WidgetRowText("Opus", "2d 18h", "8%") + WidgetRowText("Month", "12d 4h", "31%")
 
-    @Test fun theMainValueShrinksToTheSpaceItHas() {
-        assertEquals(WidgetValue(36, 36 * 1.36f, true), value(100f, 136f))
-        assertEquals("one row high", 22, value(37f, 252f, largest = 44).size)
-        assertEquals("130 dp wide", WidgetValue(28, 28 * 1.36f, true), value(72f, 106f))
-        assertEquals("110 dp wide", WidgetValue(18, 18 * 1.36f, true), value(72f, 86f))
-        assertEquals("large text drops the word before the value", false, value(72f, 86f, scale = 1.5f).showMode)
-        assertEquals("never vanishes", 18, value(5f, 10f).size)
+    /** Plans a widget of [width] by [height] dp with the padding and header the widget has at that size. */
+    private fun plan(width: Int, height: Int, limits: List<WidgetRowText>, stale: Boolean = false, scale: Float = 1f): WidgetPlan {
+        val measure = { text: String, sp: Int, bold: Boolean -> text.length * sp * scale * if (bold) 0.6f else 0.52f }
+        val room = width - if (width < 130) 16f else 24f
+        return widgetPlan(room, height - if (height < 150) 16f else 24f, limits,
+            "Resets in 3h 38m", listOf("5-hour · resets in 3h 38m", "5-hour · 3h 38m", "5-hour"), "used",
+            if (stale) "Cached · 20 min ago" else null, true, { it * scale },
+            { room - 48 - measure("Claude", it, true) }, measure)
+    }
+
+    @Test fun everyLimitShowsWithItsResetAtTheSizesPeopleUse() {
+        for ((width, height) in listOf(160 to 130, 160 to 180, 300 to 220)) for (count in 1..3) {
+            val plan = plan(width, height, claude.take(count))
+            assertEquals("$count at ${width}x$height", count, plan.shown)
+            assertTrue("resets of $count at ${width}x$height", plan.rowResets && plan.meta != null && "3h 38m" in plan.meta!!)
+            assertEquals("$count at ${width}x$height", WidgetModePlace.VALUE, plan.mode)
+        }
+        for (count in 1..3) assertEquals("the iPhone's layout", WidgetStyle.FULL, plan(160, 180, claude.take(count)).style)
+        assertEquals("the iPhone's number size", 36, plan(160, 180, claude).value)
+        assertEquals(5, plan(160, 180, five).shown)
+        assertEquals("shorter than any iPhone widget", 5, plan(160, 130, five).shown)
+    }
+
+    @Test fun aShortWidgetListsItsLimitsInsteadOfHidingThem() {
+        val row = plan(276, 102, claude)
+        assertNull(row.value)
+        assertEquals(3, row.shown)
+        assertTrue(row.rowResets)
+        assertEquals(WidgetModePlace.ROWS, row.mode)
+        assertEquals("the smallest size drops resets before a limit", 2, plan(110, 72, claude).shown)
+        assertFalse(plan(110, 72, claude).rowResets)
+    }
+
+    @Test fun oneLimitGetsTheWholeWidget() {
+        assertTrue(plan(160, 180, claude.take(1)).value!! >= 36)
+        val smallest = plan(110, 72, claude.take(1))
+        assertEquals(1, smallest.shown)
+        assertTrue(smallest.value != null)
+    }
+
+    @Test fun largeTextKeepsAValueAndNeverOverflows() {
+        for (scale in listOf(1.3f, 2f)) for ((width, height) in listOf(110 to 72, 160 to 130, 160 to 180, 300 to 220)) {
+            val plan = plan(width, height, five, scale = scale)
+            assertTrue("$scale at ${width}x$height", plan.shown >= 1 && plan.gap >= 0f)
+        }
+        assertEquals("never vanishes", 1, plan(40, 20, five).shown)
+    }
+
+    @Test fun aStaleReadingSaysSoWhenThereIsRoomButKeepsEveryLimit() {
+        assertTrue(plan(300, 220, claude, stale = true).showCache)
+        assertEquals(3, plan(160, 130, claude, stale = true).shown)
+    }
+
+    @Test fun cacheAge() {
+        assertEquals("Cached · just now", widgetCacheAge(now, now))
+        assertEquals("Cached · 5 min ago", widgetCacheAge(now.minusSeconds(300), now))
+        assertEquals("Cached · 3 hr ago", widgetCacheAge(now.minusSeconds(3 * 3600), now))
+        assertEquals("Cached · 2 d ago", widgetCacheAge(now.minusSeconds(2 * 86400), now))
+    }
+
+    @Test fun theLineUnderTheValue() {
+        assertEquals(listOf("5-hour · resets in 3h", "5-hour · 3h", "5-hour"),
+            widgetMetaLines(window("five_hour", "5-hour", resetsAt = "2026-12-22T15:00:00Z"), now).map { it.replace("3h 0m", "3h") })
+        assertEquals(listOf("Fable weekly"), widgetMetaLines(window("weekly_fable", "Fable"), now))
     }
 
     @Test fun rowCountdowns() {
         assertEquals("2d 18h", widgetCountdown(window("weekly", "Weekly", resetsAt = "2026-12-25T06:00:00Z"), now))
         assertEquals("Reset", widgetCountdown(window("weekly", "Weekly", resetsAt = "2026-12-22T11:00:00Z"), now))
         assertNull(widgetCountdown(window("weekly", "Weekly"), now))
-    }
-
-    @Test fun roomGoesToTheResetThenRowsThenTheUpdateTime() {
-        assertEquals(WidgetFit(showReset = false, rows = 0, showFreshness = false), widgetFit(-10f, 3, stale = false))
-        assertEquals(WidgetFit(showReset = true, rows = 2, showFreshness = false), widgetFit(56f, 3, stale = false))
-        assertEquals(WidgetFit(showReset = true, rows = 2, showFreshness = true), widgetFit(72f, 2, stale = false))
-    }
-
-    @Test fun aStaleReadingSaysSoBeforeItListsMoreLimits() {
-        assertEquals(WidgetFit(showReset = true, rows = 1, showFreshness = true), widgetFit(56f, 3, stale = true))
-        assertEquals(WidgetFit(showReset = true, rows = 0, showFreshness = false), widgetFit(20f, 3, stale = true))
     }
 }
