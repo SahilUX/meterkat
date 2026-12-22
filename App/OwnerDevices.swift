@@ -185,7 +185,10 @@ enum OwnerAPI {
         let body = try JSONSerialization.data(withJSONObject: ["code": code, "name": name])
         let (data, http) = try await send("POST", "/v1/pair", routes: routes, token: nil, body: body)
         switch http.statusCode {
-        case 200: return try decode(PairReply.self, data)
+        case 200:
+            let reply = try decode(PairReply.self, data)
+            guard !reply.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw OwnerError.decoding }
+            return reply
         case 400, 401: throw OwnerError.pairingFailed
         default: throw failure(http, data)
         }

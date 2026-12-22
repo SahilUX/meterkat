@@ -95,7 +95,7 @@ struct OnboardingView: View {
             // The Pair step shows the outcome, so don't leave an alert waiting behind the cover.
             guard let message, step.rawValue <= OnboardingStep.pair.rawValue else { return }
             store.pairingMessage = nil
-            if pairing.results.isEmpty { pairing.message = message }
+            pairing.message = message
         }
     }
 

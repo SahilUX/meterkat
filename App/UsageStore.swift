@@ -238,9 +238,11 @@ final class UsageStore: ObservableObject {
             if let editing { forgetOwnerAccess(editing) }
             return .ready(paired, nil)
         }
+        let losesOwner = !known.keepsOwnerAccess(movingTo: routes) && known.ownerDeviceID != nil
         let earlier = Self.earlierDevice(known.usageDeviceID, replacedBy: deviceID)
         guard known.id != editing else {
-            if !earlier.isEmpty { pairingMessage = "\(known.name) has a new pairing.\(earlier)" }
+            let note = Self.ownerNote(losesOwner) + earlier
+            if !note.isEmpty { pairingMessage = "\(known.name) has a new pairing.\(note)" }
             return .ready(paired, nil)
         }
         if editing != nil {
@@ -248,13 +250,12 @@ final class UsageStore: ObservableObject {
             throw OwnerError.http(0, "This machine is already paired, as \(known.name). \(Self.strayDevice(deviceID, role: "a viewer"))")
         }
         guard let index = clients.firstIndex(where: { $0.id == known.id }) else { return .ready(paired, nil) }
-        let losesOwner = !known.keepsOwnerAccess(movingTo: routes) && known.ownerDeviceID != nil
         if losesOwner { forgetOwnerAccess(known.id) }
         replacePairing(at: index, with: paired, usageDeviceID: deviceID)
         persistClients()
         _ = await fetchClients()
         return .updated("\(known.name) was already paired. Its pairing is updated."
-            + (losesOwner ? " Its address changed, so get owner access again to manage its devices." : "") + earlier)
+            + Self.ownerNote(losesOwner) + earlier)
     }
 
     /// A link's addresses and token replace the saved ones together. Keeping an old address would send
@@ -327,10 +328,14 @@ final class UsageStore: ObservableObject {
         "The machine still lists \(deviceName) as \(role). To remove it, \(PairedClient.removalHint(deviceID: id))."
     }
 
+    private static func ownerNote(_ lost: Bool) -> String {
+        lost ? " Its address changed, so get owner access again to manage its devices." : ""
+    }
+
     /// The device an earlier pairing left on the machine. Only an owner can revoke it there.
     private static func earlierDevice(_ id: String?, replacedBy new: String) -> String {
         guard let id, id != new else { return "" }
-        return " The machine still lists this iPhone's earlier pairing. To remove it, \(PairedClient.removalHint(deviceID: id))."
+        return " The machine may still list this iPhone's earlier pairing. To remove it, \(PairedClient.removalHint(deviceID: id))."
     }
 
     /// Saves the owner access that came with a pairing, or revokes it and says so.
