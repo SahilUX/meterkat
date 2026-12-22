@@ -13,12 +13,20 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
         completionHandler([.banner, .sound, .list])
     }
 
-    /// A tapped alert opens its provider, the way a widget does.
-    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-              let key = response.notification.request.content.userInfo[NotificationManager.providerKey] as? String,
-              let url = ProviderUsage.appURL(identityKey: key) else { return }
-        await UIApplication.shared.open(url)
+    /// A tapped alert opens its provider, the way a widget does. Not the `async` form: UIKit wants the
+    /// completion on the main thread, and that form can finish on another one and crash.
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let key = response.notification.request.content.userInfo[NotificationManager.providerKey] as? String
+        let url = response.actionIdentifier == UNNotificationDefaultActionIdentifier
+            ? key.flatMap(ProviderUsage.appURL(identityKey:)) : nil
+        DispatchQueue.main.async {
+            if let url { UIApplication.shared.open(url) }
+            completionHandler()
+        }
     }
 }
 
