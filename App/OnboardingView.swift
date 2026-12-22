@@ -317,7 +317,7 @@ final class PairingModel: ObservableObject {
     }
 
     /// Saves the config and tests every route at once.
-    func adopt(_ newConfig: CompanionConfig, store: UsageStore) {
+    func adopt(_ newConfig: CompanionConfig, store: UsageStore, fromLink: Bool = true) {
         guard newConfig.isComplete else {
             message = "Add a token and at least one address."
             return
@@ -326,6 +326,8 @@ final class PairingModel: ObservableObject {
             config = newConfig
             localURL = newConfig.localURL ?? ""
             remoteURL = newConfig.remoteURL ?? ""
+            // An earlier machine's token mustn't go to this link's addresses.
+            token = ""
             message = "Redeeming one-time pairing code…"
             probeTask?.cancel()
             probeTask = Task {
@@ -350,7 +352,7 @@ final class PairingModel: ObservableObject {
         token = newConfig.token
         message = nil
         host = nil
-        store.save(config: newConfig, owner: pendingOwner)
+        store.save(config: newConfig, owner: pendingOwner, fromLink: fromLink)
         pendingOwner = nil
 
         probeTask?.cancel()
@@ -364,7 +366,7 @@ final class PairingModel: ObservableObject {
     }
 
     func connectManually(store: UsageStore) {
-        adopt(CompanionConfig(localURL: localURL, remoteURL: remoteURL, token: token), store: store)
+        adopt(CompanionConfig(localURL: localURL, remoteURL: remoteURL, token: token), store: store, fromLink: false)
     }
 
     func pasteLink(store: UsageStore) {

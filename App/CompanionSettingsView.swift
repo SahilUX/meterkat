@@ -316,7 +316,7 @@ struct ClientRenameSheet: View {
         guard let client, !trimmed.isEmpty else { return }
         let newName = trimmed
         // `updateClient` renames at once, then refetches with the unchanged config.
-        Task { _ = await store.updateClient(client.id, name: newName, config: client.config) }
+        Task { _ = await store.updateClient(client.id, name: newName, config: client.config, fromLink: false) }
         dismiss()
     }
 }
@@ -597,10 +597,12 @@ struct CompanionSettingsView: View {
         (client != nil || pairingCode != nil || !trimmed(tokenText).isEmpty) && !(trimmed(localText).isEmpty && trimmed(remoteText).isEmpty)
     }
 
-    private func saveAndTest() async {
+    /// `linkToken` is the token of a link that carries one instead of a one-time code.
+    private func saveAndTest(linkToken: String? = nil) async {
         message = nil
         isTesting = true
-        var resolvedToken = client?.config.token ?? trimmed(tokenText)
+        var resolvedToken = PairedClient.pairingToken(link: linkToken, saved: client?.config.token, typed: trimmed(tokenText))
+        let fromLink = linkToken != nil || pairingCode != nil
         var grant: OwnerGrant?
         // Read before the first await: a background refresh can reset the fields.
         let localURL = localText, remoteURL = remoteText, clientName = nameText
@@ -637,7 +639,7 @@ struct CompanionSettingsView: View {
         // Save + fetch (which updates the dashboard) while each route is probed on its own.
         let editingID = effectiveClientID
         async let connecting: String? = {
-            if let editingID { return await store.updateClient(editingID, name: clientName, config: config, owner: grant) }
+            if let editingID { return await store.updateClient(editingID, name: clientName, config: config, owner: grant, fromLink: fromLink) }
             let error = await store.addClient(config, name: clientName, owner: grant)
             return error
         }()
@@ -671,7 +673,7 @@ struct CompanionSettingsView: View {
         remoteText = config.remoteURL ?? ""
         tokenText = config.token
         pairingCode = config.pairingCode
-        Task { await saveAndTest() }
+        Task { await saveAndTest(linkToken: config.pairingCode == nil ? config.token : nil) }
     }
 
     private func pastePairingLink() {

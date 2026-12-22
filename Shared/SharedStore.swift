@@ -193,6 +193,18 @@ struct PairedClient: Codable, Equatable, Identifiable {
         Set(routes).isSubset(of: config.routes)
     }
 
+    /// Whether the owner token may stay when `new` replaces the saved pairing. Only the user, typing an
+    /// address for the token already saved, can add one.
+    func keepsOwnerAccess(replacedBy new: CompanionConfig, fromLink: Bool) -> Bool {
+        (!fromLink && config.token == new.token) || keepsOwnerAccess(movingTo: new.routes)
+    }
+
+    /// The token to use with the addresses being saved. A link's addresses only ever get the link's own
+    /// token: the saved one may be another machine's.
+    static func pairingToken(link: String?, saved: String?, typed: String) -> String {
+        link ?? saved ?? typed
+    }
+
     /// How to remove a device a link left behind. Real ids are hex. Anything else came from a server
     /// that isn't a companion, and mustn't end up in a command.
     static func removalHint(deviceID: String) -> String {

@@ -227,13 +227,14 @@ enum OwnerKeychain {
         return String(data: data, encoding: .utf8)
     }
 
+    /// A failed write leaves the token that was there.
     @discardableResult
     static func set(_ token: String, for id: UUID) -> Bool {
-        delete(id)
-        var query = base(id)
-        query[kSecValueData as String] = Data(token.utf8)
-        query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        return SecItemAdd(query as CFDictionary, nil) == errSecSuccess
+        let values: [String: Any] = [kSecValueData as String: Data(token.utf8),
+                                     kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+        let updated = SecItemUpdate(base(id) as CFDictionary, values as CFDictionary)
+        guard updated == errSecItemNotFound else { return updated == errSecSuccess }
+        return SecItemAdd(base(id).merging(values) { $1 } as CFDictionary, nil) == errSecSuccess
     }
 
     static func delete(_ id: UUID) {
