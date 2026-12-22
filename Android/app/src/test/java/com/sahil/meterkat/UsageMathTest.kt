@@ -145,6 +145,67 @@ class UsageMathTest {
         assertNotNull(projection.runsOutAt)
     }
 
+    private val weekly =
+        UsageWindow(
+            "weekly",
+            label = "Weekly",
+            percent = 13.0,
+            resetsAt = now.plusSeconds(163_440).toString(),
+            windowSeconds = 604_800,
+        )
+
+    private fun reading(hoursAgo: Double, percent: Double) =
+        listOf(now.epochSecond - hoursAgo * 3600, percent)
+
+    /** 100% until [hours] ago, then a steady climb from 0 to [percent], a reading every 6 minutes. */
+    private fun refilled(hours: Double, percent: Double): List<List<Double>> {
+        val steps = Math.round(hours * 10).toInt()
+        return (60 downTo 1).map { reading(hours + it / 10.0, 100.0) } +
+            (0..steps).map { reading(hours - it / 10.0, percent * it / steps) }
+    }
+
+    @Test
+    fun trendCountsFromARefillBeforeTheResetTime() {
+        val projection = UsageProjection.make(weekly, refilled(3.6, 13.0), now)!!
+        assertEquals(13 / 3.6, projection.ratePerHour, 0.01)
+        assertEquals("Recent 222 min trend", projection.basis)
+        assertEquals(24.1, (projection.runsOutAt!!.epochSecond - now.epochSecond) / 3600.0, 0.1)
+    }
+
+    @Test
+    fun averageCountsFromTheRefillWhileTheTrendIsShort() {
+        val projection = UsageProjection.make(weekly, refilled(1.0, 13.0), now)!!
+        assertEquals(13 / 1.1, projection.ratePerHour, 0.01)
+        assertEquals("Average since the limit was refilled", projection.basis)
+        assertNotNull(projection.runsOutAt)
+    }
+
+    @Test
+    fun whatAPartialRefillLeftIsNotUse() {
+        val readings = listOf(reading(1.1, 100.0), reading(1.0, 40.0), reading(0.0, 41.0))
+        val projection = UsageProjection.make(weekly.copy(percent = 41.0), readings, now)!!
+        assertEquals(1 / 1.1, projection.ratePerHour, 0.01)
+    }
+
+    @Test
+    fun aSmallCorrectionIsNotARefill() {
+        val readings =
+            (0..80).map { reading((80 - it) / 10.0, if (it == 40) 24.85 else 20 + it * 0.25) }
+        val projection = UsageProjection.make(weekly.copy(percent = 40.0), readings, now)!!
+        assertEquals("Recent 504 min trend", projection.basis)
+        assertEquals(2.5, projection.ratePerHour, 0.2)
+    }
+
+    @Test
+    fun companionPredictionNamesTheRefill() {
+        val data = UsagePredictionData(13.0, 11.8, 549.0, null, "window_average", 66.0, "2026-01-01T00:00:00Z")
+        assertEquals("Average since the limit was refilled", UsageProjection.from(data, weekly, now)?.basis)
+        assertEquals(
+            "Average since this window started",
+            UsageProjection.from(data.copy(cycleStartedAt = null), weekly, now)?.basis,
+        )
+    }
+
     @Test
     fun resolvesBlankAccountFromKnownAccount() {
         val known = provider(account = "Known@Example.com")

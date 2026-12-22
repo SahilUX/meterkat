@@ -1,6 +1,8 @@
 import contextlib
 import io
 import json
+import os
+import tempfile
 import threading
 import time
 import unittest
@@ -628,14 +630,15 @@ class RateSpecTests(unittest.TestCase):
         self.assertIsNone(r["model"])
 
     def test_rejects_bad_specs(self):
-        for spec in ("10", "0/10m", "10/0m", "-5/10m", "x/10m", "10/10d", "five_hour=10/10m", "session=abc"):
+        for spec in ("10", "0/10m", "10/0m", "-5/10m", "x/10m", "10/10d", "five_hour=10/10m", "session=abc",
+                     "10/" + "9" * 400 + "m", "9" * 400 + "/10m"):
             with self.assertRaises(ValueError, msg=spec):
                 meterkat.parse_rates([spec])
 
 
 class RiseTests(unittest.TestCase):
     def test_rise_is_latest_minus_lowest_in_span(self):
-        pts = [[NOW - 900, 5], [NOW - 500, 20], [NOW - 300, 22], [NOW, 31]]
+        pts = [[NOW - 900, 5], [NOW - 600, 20], [NOW - 300, 22], [NOW, 31]]
         self.assertEqual(meterkat.watch_rise(pts, 10, NOW), 11)  # the 5 is outside the 10-minute span
 
     def test_reset_in_span_ignores_older_points(self):
@@ -644,9 +647,103 @@ class RiseTests(unittest.TestCase):
 
     def test_too_few_points_is_no_verdict(self):
         self.assertIsNone(meterkat.watch_rise([[NOW, 40]], 10, NOW))
-        self.assertIsNone(meterkat.watch_rise([[NOW - 900, 5], [NOW, 40]], 10, NOW))
         self.assertIsNone(meterkat.watch_rise([[NOW - 300, 90], [NOW, 2]], 10, NOW))  # reset leaves one point
         self.assertIsNone(meterkat.watch_rise([], 10, NOW))
+
+    def test_the_percent_at_the_start_of_the_span_is_interpolated(self):
+        self.assertAlmostEqual(meterkat.watch_rise([[NOW - 900, 10], [NOW, 40]], 10, NOW), 20)
+        self.assertAlmostEqual(meterkat.watch_rise([[NOW - 3600, 40], [NOW, 60]], 10, NOW), 20 / 6)
+
+    def test_a_rise_of_exactly_the_limit_reaches_it(self):
+        # 3.2 points every 192 s is 10 in 10 minutes; unrounded, many of these come out just below it.
+        for tenths in range(600):
+            pts = [[NOW - 192 * k, round(tenths / 10 + 3.2 * (6 - k), 1)] for k in range(7)]
+            self.assertGreaterEqual(meterkat.watch_rise(pts, 10, NOW), 10, tenths)
+
+    def test_the_percent_before_a_reset_is_not_a_baseline(self):
+        self.assertEqual(meterkat.watch_rise([[NOW - 700, 1], [NOW - 650, 90], [NOW - 300, 2], [NOW, 6]], 10, NOW), 4)
+
+    def test_a_small_correction_is_not_a_reset(self):
+        self.assertEqual(meterkat.watch_rise([[NOW - 480, 40], [NOW - 360, 48], [NOW - 240, 47], [NOW, 55]], 10, NOW), 15)
+
+
+class RecordedRateTests(unittest.TestCase):
+    """Polls go through the real History.record, history_payload and watch_rate_check."""
+
+    def trips(self, readings, rate, window_seconds=18000):
+        """readings: [(epoch, percent)]; returns the RATE events at the last one."""
+        now = readings[-1][0]
+        resets = meterkat.normalize_time(now + 3600)
+        with tempfile.TemporaryDirectory() as folder:
+            history = meterkat.History(os.path.join(folder, "history.json"))
+            with mock.patch.object(history, "_save"):
+                for t, pct in readings:
+                    win = {"id": "w", "kind": "session", "label": "W", "percent": pct, "resetsAt": resets,
+                           "windowSeconds": window_seconds}
+                    snap = {"providers": [{"id": "claude", "status": "ok", "stale": False,
+                                           "fetchedAt": meterkat.normalize_time(t), "windows": [win]}]}
+                    with mock.patch.object(meterkat.time, "time", return_value=t):
+                        history.record(snap)
+            rates = meterkat.parse_rates([rate])
+            with mock.patch.object(meterkat.time, "time", return_value=now):
+                payload = meterkat.history_payload(history, snap, recent_minutes=rates["session"][1])
+        return meterkat.watch_rate_check(snap, payload, "claude", rates, now=now)[1], payload["series"][0]
+
+    def test_a_jump_after_a_flat_stretch_always_trips(self):
+        for poll in (120, 123, 130):
+            for rate in ("10/10m", "10/5m"):
+                for flat in range(2, 32):
+                    with self.subTest(poll=poll, rate=rate, flat=flat):
+                        readings = [(NOW + i * poll, 40) for i in range(flat)] + [(NOW + flat * poll, 60)]
+                        events, _ = self.trips(readings, rate)
+                        self.assertEqual([e["rise"] for e in events], [20])
+
+    def test_a_long_series_keeps_its_recent_low(self):
+        start = NOW - 1200 * 600
+        readings = [(start + i * 600, 10 + i * 0.03) for i in range(1200)]
+        last_t, last = readings[-1]
+        readings += [(last_t + 120 * i, last + 3 * i) for i in range(1, 6)]
+        events, series = self.trips(readings, "10/10m", window_seconds=30 * 86400)
+        self.assertEqual(len(series["points"]), meterkat.HISTORY_SERVED_POINTS)
+        self.assertEqual(len(events), 1)
+        self.assertAlmostEqual(events[0]["rise"], 15, delta=0.1)
+
+    def test_an_outage_is_not_a_jump(self):
+        events, _ = self.trips([(NOW, 40), (NOW + 120, 40), (NOW + 7200, 60)], "10/10m")
+        self.assertEqual(events, [])
+
+    def test_a_climb_under_the_limit_never_trips(self):
+        gaps = [62, 180, 95, 140, 71, 166, 120, 88, 153, 110]
+        for name, rate, per_minute, polls in (("uneven", "10/10m", 0.9, gaps * 6), ("short", "10/5m", 1.7, [122] * 40),
+                                              ("slow", "10/10m", 0.7, [900] * 9), ("slower", "10/10m", 0.4, [1800] * 9)):
+            times = [NOW]
+            for gap in polls:
+                times.append(times[-1] + gap)
+            readings = [(t, round((t - NOW) / 60 * per_minute, 1)) for t in times]
+            for end in range(3, len(readings) + 1):
+                with self.subTest(name=name, end=end):
+                    self.assertEqual(self.trips(readings[:end], rate)[0], [])
+
+    def test_a_jump_shows_through_a_small_correction(self):
+        percents = [40] * 8 + [44, 48, 47, 51, 55]
+        events, _ = self.trips([(NOW + i * 120, y) for i, y in enumerate(percents)], "10/10m")
+        self.assertEqual([e["rise"] for e in events], [15])
+
+    def test_a_jump_trips_after_missed_polls(self):
+        for flat in range(2, 14):
+            for missed in (1, 2, 3):
+                with self.subTest(flat=flat, missed=missed):
+                    readings = [(NOW + i * 122, 40) for i in range(flat)]
+                    events, _ = self.trips(readings + [(readings[-1][0] + (missed + 1) * 122, 60)], "10/10m")
+                    self.assertEqual(len(events), 1)
+
+    def test_a_change_also_stores_the_last_reading_before_it(self):
+        _, series = self.trips([(NOW, 40), (NOW + 120, 40), (NOW + 240, 40), (NOW + 360, 60), (NOW + 480, 61)], "10/10m")
+        self.assertEqual([(t - NOW, y) for t, y in series["points"]], [(0, 40), (240, 40), (360, 60), (480, 61)])
+
+    def test_history_has_no_recent_points_unless_asked(self):
+        snap = {"providers": [{"id": "claude", "status": "ok", "windows": [{"id": "w", "percent": 1.0}]}]}
+        self.assertNotIn("recent", meterkat.history_payload(None, snap)["series"][0])
 
 
 class RateCommandTests(unittest.TestCase):
@@ -659,7 +756,7 @@ class RateCommandTests(unittest.TestCase):
             calls.append(path)
             if path == "/health":
                 return 200, {"ok": True, "pollSeconds": 120}
-            if path == "/v1/history":
+            if path.startswith("/v1/history"):
                 h = histories.pop(0)
                 return (None, None) if h is None else (200, h)
             return snaps.pop(0)
@@ -681,13 +778,13 @@ class RateCommandTests(unittest.TestCase):
     def test_no_history_fetch_without_rate(self):
         code, _, calls = self.run_watch([self.snap()], [], "--once")
         self.assertEqual(code, 0)
-        self.assertNotIn("/v1/history", calls)
+        self.assertFalse([c for c in calls if c.startswith("/v1/history")])
 
     def test_once_rate_exits_5_and_prints_line(self):
         h = rate_history(points=ramp(30, 45))
         code, lines, calls = self.run_watch([self.snap(pct=45)], [h], "--once", "--rate", "10/10m")
         self.assertEqual(code, 5)
-        self.assertEqual(calls.count("/v1/history"), 1)
+        self.assertEqual([c for c in calls if c.startswith("/v1/history")], ["/v1/history?recent=10"])
         self.assertTrue(lines[0].startswith("OK claude"))
         self.assertEqual(lines[1], "RATE claude session (5-hour) +15 points in 10 min >= 10/10m, at 45%% (resets %s)"
                          % meterkat.local_time(FUTURE))
