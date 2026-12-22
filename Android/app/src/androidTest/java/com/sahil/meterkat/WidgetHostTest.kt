@@ -21,6 +21,7 @@ import java.io.File
 import java.net.URLEncoder
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.*
 import org.junit.Assert.*
@@ -36,6 +37,7 @@ class WidgetHostTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext
     private val now = Instant.now()
+    private val sessionPercent = AtomicReference(25.0)
     private val failures = mutableListOf<String>()
 
     private fun window(id: String, kind: String, label: String, percent: Double, seconds: Long) =
@@ -46,7 +48,7 @@ class WidgetHostTest {
             windows = listOf(
                 window("weekly_fable", "model", "Fable", 13.0, 238000),
                 window("weekly", "weekly", "Weekly", 40.0, 238000),
-                window("five_hour", "session", "5-hour", 25.0, 13100))),
+                window("five_hour", "session", "5-hour", sessionPercent.get(), 13100))),
         ProviderUsage("openai", "OpenAI", account = "beta@example.test", status = "ok", fetchedAt = now.toString(),
             windows = listOf(
                 window("weekly", "weekly", "Weekly", 50.0, 432000),
@@ -88,8 +90,6 @@ class WidgetHostTest {
                 lateinit var view: AppWidgetHostView
                 instrumentation.runOnMainSync {
                     view = host.createView(context, id, manager.getAppWidgetInfo(id))
-                    // A launcher reports the size inside the host view's padding, so draw at that size.
-                    view.setPadding(0, 0, 0, 0)
                 }
                 return id to view
             }
@@ -102,6 +102,9 @@ class WidgetHostTest {
             val short = show(provider, 160, 130, "provider-short", "25%", "+2")
             assertFalse("Rows that don't fit are counted, not cut: $short", "Fable" in short)
             show(provider, 110, 72, "provider-smallest", "25%")
+            show(provider, 276, 102, "provider-one-row", "25%", " used")
+            show(provider, 130, 102, "provider-narrow-short", "25%", " used")
+            show(provider, 130, 130, "provider-narrow", "25%", " used")
             show(single, 160, 160, "single-already-placed", "Weekly limit", "40%")
             show(all, 320, 480, "all-limits", "OpenAI · Week", "50%")
 
@@ -111,7 +114,17 @@ class WidgetHostTest {
                 repository.updatePreferences(repository.state.value.preferences.copy(remaining = true))
             }
             val stale = show(provider, 160, 180, "provider-small-stale", "75%", " left")
-            assertTrue("A cached reading says so: $stale", stale.any { "stale" in it || "cached" in it })
+            assertTrue("A cached reading says so: $stale", stale.any { "stale" in it })
+            for ((width, height) in listOf(110 to 72, 130 to 102, 130 to 130, 276 to 102)) {
+                val texts = show(provider, width, height, "provider-stale-${width}x$height", "75%")
+                assertTrue("A cached reading at ${width}x$height is marked: $texts",
+                    texts.any { "stale" in it } || hasDescription(provider, "Cached reading"))
+            }
+            sessionPercent.set(0.0)
+            failing.set(false)
+            runBlocking { repository.refresh() }
+            for ((width, height) in listOf(110 to 72, 110 to 130, 130 to 102, 130 to 130, 276 to 102))
+                show(provider, width, height, "provider-full-${width}x$height", "100%")
             assertTrue(failures.joinToString("\n"), failures.isEmpty())
         } finally {
             instrumentation.runOnMainSync { host.stopListening() }
@@ -125,6 +138,10 @@ class WidgetHostTest {
             server.shutdown()
         }
     }
+
+    private fun hasDescription(node: View, text: String): Boolean =
+        node.visibility == View.VISIBLE && node.contentDescription?.toString() == text ||
+            node is ViewGroup && (0 until node.childCount).any { hasDescription(node.getChildAt(it), text) }
 
     private fun sizeOptions(width: Int, height: Int) = Bundle().apply {
         putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, width)
@@ -146,6 +163,9 @@ class WidgetHostTest {
         var seen = emptyList<String>()
         while (SystemClock.elapsedRealtime() < deadline) {
             instrumentation.runOnMainSync {
+                // A launcher reports the size inside the host view's padding, so draw at that size.
+                // Android puts its default padding back when the app is reinstalled.
+                view.setPadding(0, 0, 0, 0)
                 view.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
                 view.layout(0, 0, w, h)
@@ -155,14 +175,12 @@ class WidgetHostTest {
                 // The host applies a resize in two steps; let the last one land before the picture.
                 SystemClock.sleep(500)
                 instrumentation.runOnMainSync {
+                    view.setPadding(0, 0, 0, 0)
                     view.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
                         View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
                     view.layout(0, 0, w, h)
                     seen = texts(view, view)
-                    val picture = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                    view.draw(Canvas(picture))
-                    val folder = File(context.getExternalFilesDir(null), "widget-proofs").apply { mkdirs() }
-                    File(folder, "$name.png").outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                    save(view, w, h, name)
                 }
                 val cut = cutTexts(view, view)
                 if (cut.isNotEmpty()) failures += "$name at ${width}x$height cuts $cut"
@@ -170,8 +188,16 @@ class WidgetHostTest {
             }
             SystemClock.sleep(50)
         }
-        fail("$name did not show ${expected.toList()} at ${width}x$height. Texts: $seen")
+        instrumentation.runOnMainSync { save(view, w, h, "failed-$name") }
+        fail("$name did not show ${expected.toList()} at ${width}x$height. Texts: $seen. Cut: ${cutTexts(view, view)}")
         return seen
+    }
+
+    private fun save(view: View, w: Int, h: Int, name: String) {
+        val picture = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        view.draw(Canvas(picture))
+        val folder = File(context.getExternalFilesDir(null), "widget-proofs").apply { mkdirs() }
+        File(folder, "$name.png").outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     /** The texts that are drawn whole: not cut by [root] or by any container on the way up to it. */

@@ -37,12 +37,27 @@ class WidgetLimitsTest {
         assertEquals("Chat", widgetShortLabel(window("monthly_chat", "Monthly chat")))
         assertEquals("Fable", widgetShortLabel(window("weekly_fable", "Fable")))
         assertEquals("5-hour limit", widgetLeadLabel(window("five_hour", "5-hour")))
+        assertEquals("3-day limit", widgetLeadLabel(window("window_259200", "3-day", "other")))
+        assertEquals("Fable weekly", widgetLeadLabel(window("weekly_fable", "Fable")))
+        assertEquals("Window_9", widgetLeadLabel(window("window_9", "", "other")))
+    }
+
+    private fun value(height: Float, width: Float, largest: Int = 36, digits: Int = 3, scale: Float = 1f) =
+        widgetValue(height, width, largest, { it * scale }, { it * scale * (0.58f * digits + 0.75f) }, 29f * scale)
+
+    @Test fun theMainValueShrinksToTheSpaceItHas() {
+        assertEquals(WidgetValue(36, 36 * 1.36f, true), value(100f, 136f))
+        assertEquals("one row high", 22, value(37f, 252f, largest = 44).size)
+        assertEquals("130 dp wide", WidgetValue(28, 28 * 1.36f, true), value(72f, 106f))
+        assertEquals("110 dp wide", WidgetValue(18, 18 * 1.36f, true), value(72f, 86f))
+        assertEquals("large text drops the word before the value", false, value(72f, 86f, scale = 1.5f).showMode)
+        assertEquals("never vanishes", 18, value(5f, 10f).size)
     }
 
     @Test fun rowCountdowns() {
         assertEquals("2d 18h", widgetCountdown(window("weekly", "Weekly", resetsAt = "2026-12-25T06:00:00Z"), now))
         assertEquals("Reset", widgetCountdown(window("weekly", "Weekly", resetsAt = "2026-12-22T11:00:00Z"), now))
-        assertEquals("—", widgetCountdown(window("weekly", "Weekly"), now))
+        assertNull(widgetCountdown(window("weekly", "Weekly"), now))
     }
 
     @Test fun roomGoesToTheResetThenRowsThenTheUpdateTime() {
