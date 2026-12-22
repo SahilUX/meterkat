@@ -416,7 +416,7 @@ fun ProvidersScreen(state: MeterkatState, navigate: (String) -> Unit, update: (U
     var ids by remember { mutableStateOf(saved) }
     var dragged by remember { mutableStateOf<String?>(null) }
     val latest by rememberUpdatedState(saved)
-    LaunchedEffect(saved, dragged) { if (dragged == null) ids = saved }
+    LaunchedEffect(saved) { if (dragged == null) ids = saved }
     var offset by remember { mutableFloatStateOf(0f) }
     val list = rememberLazyListState()
     val save by rememberUpdatedState { order: List<String> ->
