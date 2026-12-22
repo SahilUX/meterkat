@@ -3456,6 +3456,7 @@ class History:
         self.path = path
         self.lock = threading.Lock()
         self.series = self._load()
+        self.last_seen = {}  # series key -> time of the latest reading, stored or not
 
     def _load(self):
         if not os.path.exists(self.path):
@@ -3480,6 +3481,8 @@ class History:
 
     def record(self, snapshot):
         """Append each ok window's percent when it changed or HISTORY_MIN_GAP passed; save once.
+        A change also stores the last reading before it, so a flat stretch then a jump reads as
+        that and not as a slow climb since the last stored point.
         Points are stamped with the provider's fetchedAt, so last good data
         re-served during an outage or 429 backoff is never recorded as new."""
         now = int(time.time())
@@ -3494,10 +3497,18 @@ class History:
                     pct = to_float(w.get("percent"))
                     if pct is None:
                         continue
-                    points = self.series.setdefault("%s|%s" % (provider.get("id"), w.get("id")), [])
-                    if points and (t <= points[-1][0] or
-                                   points[-1][1] == pct and t - points[-1][0] < HISTORY_MIN_GAP):
+                    key = "%s|%s" % (provider.get("id"), w.get("id"))
+                    points = self.series.setdefault(key, [])
+                    if points and t <= points[-1][0]:
                         continue
+                    seen = self.last_seen.get(key)
+                    self.last_seen[key] = t
+                    if points:
+                        last_t, last_pct = points[-1]
+                        if last_pct == pct and t - last_t < HISTORY_MIN_GAP:
+                            continue
+                        if last_pct != pct and seen is not None and last_t < seen < t:
+                            points.append([seen, last_pct])
                     points.append([t, pct])
                     changed = True
             if changed:
@@ -5071,21 +5082,11 @@ def parse_rates(specs):
     return out
 
 
-def watch_max_gap(poll_seconds=None):
-    """Longest gap between two recorded points that still means the percent stayed flat between
-    them. History.record skips an unchanged percent for HISTORY_MIN_GAP, then writes it at the next
-    poll; a longer gap is an outage."""
-    if isinstance(poll_seconds, bool) or not isinstance(poll_seconds, (int, float)) or poll_seconds <= 0:
-        poll_seconds = DEFAULT_POLL_SECONDS
-    return HISTORY_MIN_GAP + 2 * poll_seconds
-
-
-def watch_rise(points, minutes, now, max_gap=None):
+def watch_rise(points, minutes, now):
     """Percent points gained in the last `minutes` of one window's history: the latest percent minus
-    the lowest within the span, counting only points after the most recent reset (a drop in percent).
-    The span starts at the percent of the last point before it, unless more than `max_gap` seconds
-    separate that point from the next. None when fewer than two points qualify."""
-    max_gap = watch_max_gap() if max_gap is None else max_gap
+    the lowest within the span, counting only points after the most recent reset. When no point falls
+    on the start of the span, its percent is read off the line between the points on either side, so
+    neither slow polling nor an outage inflates the rise. None when fewer than two points qualify."""
     pts = []
     for p in points or []:
         try:
@@ -5093,21 +5094,19 @@ def watch_rise(points, minutes, now, max_gap=None):
         except (TypeError, ValueError, IndexError):
             continue
     pts.sort()
-    start = 0
-    for i in range(1, len(pts)):
-        if pts[i][1] < pts[i - 1][1]:
-            start = i
-    cycle = [p for p in pts[start:] if p[0] <= now + 60]
-    span = [p for p in cycle if p[0] >= now - minutes * 60]
+    cycle = [p for p in pts[last_reset_index(pts):] if p[0] <= now + 60]
+    start = now - minutes * 60
+    span = [p for p in cycle if p[0] >= start]
     before = cycle[:len(cycle) - len(span)]
-    if span and before and span[0][0] - before[-1][0] <= max_gap:
-        span.insert(0, before[-1])
+    if span and before:
+        (t0, y0), (t1, y1) = before[-1], span[0]
+        span.insert(0, (start, y0 + (y1 - y0) * (start - t0) / (t1 - t0)))
     if len(span) < 2:
         return None
     return span[-1][1] - min(y for _, y in span)
 
 
-def watch_rate_check(snapshot, history, provider_id, rates, now=None, max_gap=None):
+def watch_rate_check(snapshot, history, provider_id, rates, now=None):
     """One poll -> (verdicts, trips). verdicts: {window id: bool} for windows that have a rate verdict
     (a threshold, a live window and two or more points); trips: RATE events for the windows over."""
     now = now if now is not None else time.time()
@@ -5127,7 +5126,7 @@ def watch_rate_check(snapshot, history, provider_id, rates, now=None, max_gap=No
         points, minutes = rate
         # A companion before 2.5.30 sends only the downsampled `points`.
         recent = series[wid].get("recent")
-        rise = watch_rise(recent if isinstance(recent, list) else series[wid].get("points"), minutes, now, max_gap)
+        rise = watch_rise(recent if isinstance(recent, list) else series[wid].get("points"), minutes, now)
         if rise is None:
             continue
         over = rise >= points
@@ -5328,8 +5327,7 @@ def _watch_loop(args, cfg):
     states = {}        # provider -> last state key printed
     tripped = set()    # providers that reached a threshold (continuous mode)
     max_age = WATCH_MAX_READING_AGE
-    max_gap = watch_max_gap()
-    history_query = "/v1/history?recent=%g" % max([v[1] for v in rates.values() if v is not None] or [0])
+    history_query = "/v1/history?recent=%d" % math.ceil(max([v[1] for v in rates.values() if v is not None] or [0]))
 
     def emit(events):
         for ev in events:
@@ -5359,7 +5357,6 @@ def _watch_loop(args, cfg):
             _, health = local_get(port, "/health")
             if isinstance(health, dict):
                 max_age = watch_max_age(health.get("pollSeconds"))
-                max_gap = watch_max_gap(health.get("pollSeconds"))
             if isinstance(health, dict) and health.get("pollSeconds") == 0:
                 emit([{"event": "WARN", "provider": label,
                        "message": "WARN the service runs with --poll-seconds 0; "
@@ -5397,7 +5394,7 @@ def _watch_loop(args, cfg):
                 for pid in providers:
                     if pid in tripped:
                         continue
-                    verdicts, trips = watch_rate_check(snapshot, history, pid, rates, max_gap=max_gap)
+                    verdicts, trips = watch_rate_check(snapshot, history, pid, rates)
                     fresh = []
                     for ev in trips:
                         if (pid, ev["windowId"]) not in rate_over:

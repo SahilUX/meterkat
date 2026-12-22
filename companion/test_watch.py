@@ -637,8 +637,8 @@ class RateSpecTests(unittest.TestCase):
 
 class RiseTests(unittest.TestCase):
     def test_rise_is_latest_minus_lowest_in_span(self):
-        pts = [[NOW - 900, 5], [NOW - 620, 20], [NOW - 500, 21], [NOW - 300, 22], [NOW, 31]]
-        self.assertEqual(meterkat.watch_rise(pts, 10, NOW), 11)  # the span started at 20, not 5
+        pts = [[NOW - 900, 5], [NOW - 600, 20], [NOW - 300, 22], [NOW, 31]]
+        self.assertEqual(meterkat.watch_rise(pts, 10, NOW), 11)  # the 5 is outside the 10-minute span
 
     def test_reset_in_span_ignores_older_points(self):
         pts = [[NOW - 500, 90], [NOW - 300, 95], [NOW - 200, 2], [NOW, 6]]
@@ -646,27 +646,18 @@ class RiseTests(unittest.TestCase):
 
     def test_too_few_points_is_no_verdict(self):
         self.assertIsNone(meterkat.watch_rise([[NOW, 40]], 10, NOW))
-        self.assertIsNone(meterkat.watch_rise([[NOW - 900, 5], [NOW, 40]], 10, NOW))
         self.assertIsNone(meterkat.watch_rise([[NOW - 300, 90], [NOW, 2]], 10, NOW))  # reset leaves one point
         self.assertIsNone(meterkat.watch_rise([], 10, NOW))
 
-    def test_the_span_starts_at_the_last_percent_before_it(self):
-        self.assertEqual(meterkat.watch_rise([[NOW - 730, 40], [NOW, 60]], 10, NOW), 20)
-        self.assertEqual(meterkat.watch_rise([[NOW - 700, 40], [NOW, 60]], 5, NOW), 20)
-
-    def test_an_outage_before_the_span_is_not_a_jump(self):
-        self.assertIsNone(meterkat.watch_rise([[NOW - 3600, 40], [NOW, 60]], 10, NOW))
-        self.assertEqual(meterkat.watch_rise([[NOW - 3600, 40], [NOW - 120, 60], [NOW, 61]], 10, NOW), 1)
+    def test_the_percent_at_the_start_of_the_span_is_interpolated(self):
+        self.assertAlmostEqual(meterkat.watch_rise([[NOW - 900, 10], [NOW, 40]], 10, NOW), 20)
+        self.assertAlmostEqual(meterkat.watch_rise([[NOW - 3600, 40], [NOW, 60]], 10, NOW), 20 / 6)
 
     def test_the_percent_before_a_reset_is_not_a_baseline(self):
         self.assertEqual(meterkat.watch_rise([[NOW - 700, 1], [NOW - 650, 90], [NOW - 300, 2], [NOW, 6]], 10, NOW), 4)
 
-    def test_slower_polling_allows_a_longer_flat_gap(self):
-        points = [[NOW - 1100, 40], [NOW, 60]]
-        self.assertIsNone(meterkat.watch_rise(points, 10, NOW, meterkat.watch_max_gap(120)))
-        self.assertEqual(meterkat.watch_rise(points, 10, NOW, meterkat.watch_max_gap(300)), 20)
-        for unknown in (None, 0, True, "x"):
-            self.assertEqual(meterkat.watch_max_gap(unknown), meterkat.watch_max_gap(120))
+    def test_a_small_correction_is_not_a_reset(self):
+        self.assertEqual(meterkat.watch_rise([[NOW - 480, 40], [NOW - 360, 48], [NOW - 240, 47], [NOW, 55]], 10, NOW), 15)
 
 
 class RecordedRateTests(unittest.TestCase):
@@ -713,6 +704,35 @@ class RecordedRateTests(unittest.TestCase):
     def test_an_outage_is_not_a_jump(self):
         events, _ = self.trips([(NOW, 40), (NOW + 120, 40), (NOW + 7200, 60)], "10/10m")
         self.assertEqual(events, [])
+
+    def test_a_climb_under_the_limit_never_trips(self):
+        gaps = [62, 180, 95, 140, 71, 166, 120, 88, 153, 110]
+        for name, rate, per_minute, polls in (("uneven", "10/10m", 0.9, gaps * 6), ("short", "10/5m", 1.7, [122] * 40),
+                                              ("slow", "10/10m", 0.7, [900] * 9), ("slower", "10/10m", 0.4, [1800] * 9)):
+            times = [NOW]
+            for gap in polls:
+                times.append(times[-1] + gap)
+            readings = [(t, round((t - NOW) / 60 * per_minute, 1)) for t in times]
+            for end in range(3, len(readings) + 1):
+                with self.subTest(name=name, end=end):
+                    self.assertEqual(self.trips(readings[:end], rate)[0], [])
+
+    def test_a_jump_shows_through_a_small_correction(self):
+        percents = [40] * 8 + [44, 48, 47, 51, 55]
+        events, _ = self.trips([(NOW + i * 120, y) for i, y in enumerate(percents)], "10/10m")
+        self.assertEqual([e["rise"] for e in events], [15])
+
+    def test_a_jump_trips_after_missed_polls(self):
+        for flat in range(2, 14):
+            for missed in (1, 2, 3):
+                with self.subTest(flat=flat, missed=missed):
+                    readings = [(NOW + i * 122, 40) for i in range(flat)]
+                    events, _ = self.trips(readings + [(readings[-1][0] + (missed + 1) * 122, 60)], "10/10m")
+                    self.assertEqual(len(events), 1)
+
+    def test_a_change_also_stores_the_last_reading_before_it(self):
+        _, series = self.trips([(NOW, 40), (NOW + 120, 40), (NOW + 240, 40), (NOW + 360, 60), (NOW + 480, 61)], "10/10m")
+        self.assertEqual([(t - NOW, y) for t, y in series["points"]], [(0, 40), (240, 40), (360, 60), (480, 61)])
 
     def test_history_has_no_recent_points_unless_asked(self):
         snap = {"providers": [{"id": "claude", "status": "ok", "windows": [{"id": "w", "percent": 1.0}]}]}
