@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs the `meterkat` companion CLI for the Meterkat iOS app (macOS + Linux).
+# Installs the `meterkat` companion CLI for the Meterkat apps (macOS + Linux).
 #
 #   ./companion/install.sh [meterkat install flags, e.g. --no-menubar --port 47300]
 #   ./companion/install.sh --files-only   # copy the files and stop (used by `meterkat update`)

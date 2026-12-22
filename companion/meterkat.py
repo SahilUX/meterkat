@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
 """meterkat: the Meterkat companion CLI.
 
-Reads the credentials of the already-signed-in Claude Code, Codex, OpenCode,
-GitHub (gh / Copilot), Gemini CLI and Cursor tools on this machine (and
-OpenRouter / Z.ai / DeepSeek keys), polls the providers' usage
-endpoints, and serves a normalized JSON snapshot at GET /v1/usage for the AI
-Usage iOS app, plus the usage history of the current windows at GET /v1/history.
-GET /v1/pairing (loopback only) returns the pairing link for the Mac app. Each pairing
-creates the client's own read-only token (viewer) or, for `meterkat pair --owner`, a
-token that can also manage devices (owner). See `meterkat devices`.
+Reads the credentials of the already-signed-in AI coding tools on this machine (and any saved API keys),
+polls the providers' usage endpoints, and serves a normalized JSON snapshot at GET /v1/usage for the
+Meterkat apps, plus the usage history of the current windows at GET /v1/history.
+GET /v1/pairing (loopback only) returns the pairing link for the Mac app. A client that sends its name
+when it pairs gets its own token (viewer, or owner for `meterkat pair --owner`); one that sends none gets
+the shared token. See `meterkat devices`.
 
 Python 3.9+ standard library only. Runs on macOS and Linux.
 
@@ -2812,7 +2810,7 @@ def parse_zai(payload):
     Every entry is kept, classed by the length its unit and number give: up to 6 hours is the 5-hour
     window, exactly a week weekly, a month (unit 5) `monthly_credits` or similar. TIME_LIMIT, the monthly
     MCP tool-call allowance, always has the id `monthly`. With an unknown unit, TOKENS_LIMIT is the
-    5-hour window (as before) and any other type gets `zai_<type>` (kind `model`, no length)."""
+    5-hour window and any other type gets `zai_<type>` (kind `model`, no length)."""
     data = payload.get("data") if isinstance(payload, dict) and isinstance(payload.get("data"), dict) else payload
     limits = data.get("limits") if isinstance(data, dict) else None
     if not isinstance(limits, list):
@@ -3114,7 +3112,7 @@ def parse_kimi(payload):
       (Go/Plus/Pro/Max/Ultra) reportedly have the monthly pool and no weekly one.
     - older: top-level `usage` {limit, used, remaining, resetTime}, the weekly quota; `monthly` only when
       its name says month. `limits[]` [{window: {duration, timeUnit: "TIME_UNIT_MINUTE"}, detail: {...}}]:
-      up to 5 hours is `five_hour`, a longer one `kimi_<name>` (kind `model`), as before.
+      up to 5 hours is `five_hour`, a longer one `kimi_<name>` (kind `model`).
     A window's period never comes from the time left before its reset."""
     if not isinstance(payload, dict):
         return None
