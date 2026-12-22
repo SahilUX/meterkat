@@ -32,8 +32,14 @@ enum WatchText {
 
     /// The window's percentage, 0 once its reset time has passed.
     static func percent(_ window: WatchWindow, now: Date) -> Double {
-        if let reset = window.resetsAt, reset <= now { return 0 }
+        if let reset = window.resetsAt, hasPassed(reset, now: now) { return 0 }
         return window.shownPercent
+    }
+
+    /// Compares seconds, not dates: whether a date that isn't a number is `<=` another
+    /// depends on the system version.
+    private static func hasPassed(_ reset: Date, now: Date) -> Bool {
+        reset.timeIntervalSince(now) <= 0
     }
 
     /// "2h 14m", "3d 4h", "12m".
@@ -50,7 +56,7 @@ enum WatchText {
     /// "Resets in 2h 14m", "Reset" once it has, "No reset time" when the window has none.
     static func resetLine(_ window: WatchWindow, now: Date) -> String {
         guard let reset = window.resetsAt else { return "No reset time" }
-        if reset <= now { return "Reset" }
+        if hasPassed(reset, now: now) { return "Reset" }
         return "Resets in \(countdown(to: reset, from: now))"
     }
 
@@ -89,7 +95,7 @@ enum WatchText {
         var parts = [provider.name, windowName(window).lowercasedFirst,
                      "\(Int(percent(window, now: now).rounded())) percent used"]
         if let reset = window.resetsAt {
-            parts.append(reset <= now ? "has reset" : "resets in \(spokenDuration(reset.timeIntervalSince(now)))")
+            parts.append(hasPassed(reset, now: now) ? "has reset" : "resets in \(spokenDuration(reset.timeIntervalSince(now)))")
         }
         return parts.joined(separator: ", ")
     }
