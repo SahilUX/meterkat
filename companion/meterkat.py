@@ -197,7 +197,7 @@ def to_float(value):
         return None
     try:
         return float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -1032,7 +1032,10 @@ def openai_extra_details(data):
 
 def _count(value):
     number = to_float(value)
-    return int(number) if number is not None and math.isfinite(number) and number >= 0 else None
+    return int(min(number, 9999)) if number is not None and math.isfinite(number) and number >= 0 else None
+
+
+MAX_LISTED_RESETS = 20
 
 
 def parse_openai_resets(data, listing=None):
@@ -1049,20 +1052,25 @@ def parse_openai_resets(data, listing=None):
         available = usable
     if not available:
         return None
+    now = now_iso()
     credits = []
     rows = listing.get("credits") if isinstance(listing, dict) else None
     for row in rows if isinstance(rows, list) else []:
         if not isinstance(row, dict) or row.get("status") != "available":
             continue
-        credit = {"expiresAt": normalize_time(row.get("expires_at"))}
+        expires = normalize_time(row.get("expires_at"))
+        if expires and expires <= now:
+            continue  # the list is cached, so a reset can expire while it's kept
+        credit = {"expiresAt": expires}
         title = row.get("title")
-        if isinstance(title, str) and title.strip():
-            credit["title"] = title.strip()[:80]
+        title = "".join(c for c in title if c.isprintable()).strip() if isinstance(title, str) else ""
+        if title:
+            credit["title"] = title[:80]
         credits.append(credit)
     credits.sort(key=lambda c: (c["expiresAt"] is None, c["expiresAt"] or ""))
-    banked = {"available": available, "credits": credits[:available]}
+    banked = {"available": available, "credits": credits[:min(available, MAX_LISTED_RESETS)]}
     if usable is not None:
-        banked["usableNow"] = usable
+        banked["usableNow"] = min(usable, available)
     return banked
 
 
@@ -1075,28 +1083,33 @@ def banked_resets_text(banked):
     return text + (" · next expires in %s" % left if left else "")
 
 
-# account id -> (monotonic time, available count, reset-credits response). The list only changes when a
-# reset is granted, used or expires, so it's read again after an hour or when the count changes.
+# (account id, email) -> (monotonic time to read again, available count, reset-credits response). The list
+# only changes when a reset is granted, used or expires, so it's kept for an hour or until the count changes.
 _openai_resets_cache = {}
 OPENAI_RESETS_TTL = 3600
+OPENAI_RESETS_RETRY = 600
+OPENAI_RESETS_TIMEOUT = 5
 
 
-def openai_resets_listing(data, headers, account_id):
+def openai_resets_listing(data, headers, account):
     """The reset-credits response, or None when there are none or it can't be read: the count from the
     usage response is still shown then."""
     summary = parse_openai_resets(data)
     if not summary:
         return None
-    cached = _openai_resets_cache.get(account_id)
+    cached = _openai_resets_cache.get(account)
     now = time.monotonic()
-    if cached and cached[1] == summary["available"] and now - cached[0] < OPENAI_RESETS_TTL:
+    if cached and cached[1] == summary["available"] and now < cached[0]:
         return cached[2]
+    keep = OPENAI_RESETS_TTL
     try:
-        listing = http_get_json(OPENAI_RESETS_URL, headers, OPENAI_EXPIRED)
+        listing = http_get_json(OPENAI_RESETS_URL, headers, OPENAI_EXPIRED, timeout=OPENAI_RESETS_TIMEOUT)
     except ProviderError as e:
         log("openai: banked resets list not read (%s)" % (("HTTP %d" % e.http_code) if e.http_code else "no answer"))
         listing = cached[2] if cached and cached[1] == summary["available"] else None
-    _openai_resets_cache[account_id] = (now, summary["available"], listing)
+        if e.http_code != 429:
+            keep = OPENAI_RESETS_RETRY
+    _openai_resets_cache[account] = (now + keep, summary["available"], listing)
     return listing
 
 
@@ -1174,7 +1187,7 @@ def fetch_openai():
     if not isinstance(data, dict):
         raise ProviderError("Unexpected response from ChatGPT usage endpoint", transient=True)
     plan = data.get("plan_type") or plan
-    banked = parse_openai_resets(data, openai_resets_listing(data, headers, account_id))
+    banked = parse_openai_resets(data, openai_resets_listing(data, headers, (account_id, data.get("email") or account)))
     return provider_result("openai", name, plan=plan, plan_name=openai_plan_name(plan), banked_resets=banked,
                            account=data.get("email") or account, windows=parse_openai_windows(data),
                            details=parse_openai_details(data, banked))

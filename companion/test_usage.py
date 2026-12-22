@@ -393,6 +393,51 @@ class OpenAIWindowTests(unittest.TestCase):
             listing = meterkat.openai_resets_listing(data, {}, "a")
         self.assertEqual(meterkat.parse_openai_resets(data, listing), {"available": 1, "credits": []})
 
+    def test_an_expired_reset_is_left_out(self):
+        past, soon, late = self.in_(hours=-1), self.in_(days=5, hours=3), self.in_(days=20)
+        rows = {"credits": [{"status": "available", "expires_at": at} for at in (late, past, soon)]}
+        for count, listed in ((1, [soon]), (2, [soon, late])):
+            banked = meterkat.parse_openai_resets({"rate_limit_reset_credits": {"available_count": count}}, rows)
+            self.assertEqual([c["expiresAt"] for c in banked["credits"]], listed)
+            self.assertEqual(meterkat.banked_resets_text(banked), "%d available · next expires in 5d 3h" % count)
+
+    def test_a_reset_that_expires_while_the_list_is_cached_is_left_out(self):
+        data = {"rate_limit_reset_credits": {"available_count": 1}}
+        first, second = self.in_(seconds=500), self.in_(days=2)
+        answer = {"credits": [{"status": "available", "expires_at": at} for at in (first, second)]}
+        with mock.patch.object(meterkat, "http_get_json", return_value=answer) as get, \
+                mock.patch.dict(meterkat._openai_resets_cache, clear=True):
+            def listed():
+                return meterkat.parse_openai_resets(data, meterkat.openai_resets_listing(data, {}, "a"))["credits"]
+            self.assertEqual(listed(), [{"expiresAt": first}])
+            with mock.patch.object(meterkat, "now_iso", return_value=self.in_(hours=1)):
+                self.assertEqual(listed(), [{"expiresAt": second}])
+            self.assertEqual(get.call_count, 1)
+
+    def test_a_failed_list_is_retried_sooner_unless_rate_limited(self):
+        data = {"rate_limit_reset_credits": {"available_count": 1}}
+        for code, calls in ((500, 2), (429, 1)):
+            with mock.patch.object(meterkat, "http_get_json",
+                                   side_effect=meterkat.ProviderError("no", http_code=code)) as get, \
+                    mock.patch.object(meterkat.time, "monotonic", side_effect=[1000.0, 1000.0 + 700]), \
+                    mock.patch.dict(meterkat._openai_resets_cache, clear=True):
+                meterkat.openai_resets_listing(data, {}, "a")
+                meterkat.openai_resets_listing(data, {}, "a")
+                self.assertEqual(get.call_count, calls, code)
+
+    def test_odd_banked_resets_stay_small_and_printable(self):
+        rows = {"credits": [{"status": "available", "expires_at": self.in_(days=1), "title": "Full\u202e\x07 reset\ud800"}] * 500}
+        summary = {"available_count": 10 ** 400, "applicable_available_count": 3}
+        self.assertIsNone(meterkat.to_float(10 ** 400))
+        banked = meterkat.parse_openai_resets({"rate_limit_reset_credits": summary}, rows)
+        self.assertEqual(banked["available"], 3)
+        banked = meterkat.parse_openai_resets({"rate_limit_reset_credits": {"available_count": 1e300}}, rows)
+        self.assertEqual((banked["available"], len(banked["credits"])), (9999, 20))
+        self.assertEqual(banked["credits"][0]["title"], "Full reset")
+        banked = meterkat.parse_openai_resets(
+            {"rate_limit_reset_credits": {"available_count": 1, "applicable_available_count": 3}})
+        self.assertEqual(banked["usableNow"], 1)
+
     def test_individual_spend_limit_window(self):
         limit = {"limit": 50, "used": 10, "remaining": 40, "used_percent": 20.0, "reset_at": self.RESET_EPOCH}
         windows = self.parse(self.win(18000), spend_control={"reached": False, "individual_limit": limit})
