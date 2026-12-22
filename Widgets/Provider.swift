@@ -4,7 +4,8 @@ import WidgetKit
 struct UsageEntry: TimelineEntry {
     var date: Date
     var snapshot: UsageSnapshot?
-    /// True when the live fetch failed and `snapshot` came from the App Group cache.
+    /// True when nothing could be fetched, so the whole `snapshot` is cached. A single provider's
+    /// old reading is marked on the provider (`ProviderUsage.isStale`).
     var isStale: Bool
     var isPaired: Bool
     /// The app's provider switches and bar mode, read when the timeline was built.
@@ -42,7 +43,7 @@ enum UsageLoader {
         let snapshot = ClientMerge.snapshot(result.clients, unavailable: Set(result.errors.keys)) ?? SharedStore.lastSnapshot
         if result.didFetch { SharedStore.lastSnapshot = snapshot }
         return Result(snapshot: snapshot,
-                      isStale: !result.didFetch || snapshot?.providers.contains(where: \.isStale) == true,
+                      isStale: !result.didFetch,
                       isPaired: true)
     }
 

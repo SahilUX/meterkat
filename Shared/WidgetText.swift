@@ -184,6 +184,30 @@ enum WidgetText {
         return "Cached · \(hours / 24) d ago"
     }
 
+    /// When the oldest cached reading among `ids` was taken, or nil when each of them is fresh.
+    /// `isStale` marks the whole snapshot as cached; otherwise only a provider that says so counts,
+    /// so one with an expired sign-in doesn't mark the others.
+    static func cachedAt(_ ids: [ProviderID], snapshot: UsageSnapshot?, isStale: Bool) -> Date? {
+        guard let snapshot else { return nil }
+        return cached(ids, snapshot: snapshot, isStale: isStale)
+            .map { $0.fetchedAt ?? snapshot.generatedAt }.min()
+    }
+
+    private static func cached(_ ids: [ProviderID], snapshot: UsageSnapshot, isStale: Bool) -> [ProviderUsage] {
+        ids.compactMap { snapshot.provider($0) }.filter { isStale || $0.isStale }
+    }
+
+    /// The multi-provider widgets' cache line: "Cached · 12 min ago" when every reading is cached,
+    /// "Gemini cached · 3 d ago" or "2 cached · 3 d ago" when some are, nil when none is.
+    static func cacheLine(_ ids: [ProviderID], snapshot: UsageSnapshot?, isStale: Bool, now: Date) -> String? {
+        guard let snapshot, let oldest = cachedAt(ids, snapshot: snapshot, isStale: isStale) else { return nil }
+        let age = cacheAge(since: oldest, now: now)
+        let stale = ids.filter { !cached([$0], snapshot: snapshot, isStale: isStale).isEmpty }
+        if stale.count == ids.filter({ snapshot.provider($0) != nil }).count { return age }
+        let who = stale.count == 1 ? stale[0].displayName : String(stale.count)
+        return who + " c" + age.dropFirst()
+    }
+
     /// The one line under a Lock Screen value: "Resets in 2h 10m", with " · cached" for a cached
     /// reading, or the cache age when there is no reset to name.
     static func resetAndCache(_ window: UsageWindow, generatedAt: Date?, isStale: Bool, now: Date) -> String {

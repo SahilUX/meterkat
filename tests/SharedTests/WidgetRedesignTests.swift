@@ -56,6 +56,36 @@ final class WidgetRedesignTests: XCTestCase {
         XCTAssertEqual(WidgetText.resetAndCache(none, generatedAt: in_(-600), isStale: false, now: now), "No reset time")
     }
 
+    func testAPassedResetStillSaysTheReadingIsCached() {
+        let passed = window(percent: 1, resetsAt: in_(-60))
+        XCTAssertTrue(WidgetText.resetAndCache(passed, generatedAt: in_(-600), isStale: true, now: now).hasSuffix(" · cached"))
+    }
+
+    func testOnlyTheProviderWithAnOldReadingIsCached() {
+        var gemini = provider(id: "gemini", stale: true)
+        gemini.fetchedAt = in_(-3 * 86_400)
+        var claude = provider(id: "claude")
+        claude.fetchedAt = in_(-30)
+        let snapshot = UsageSnapshot(generatedAt: now, host: nil, companionVersion: nil, providers: [claude, gemini])
+        func at(_ ids: [ProviderID], whole: Bool = false) -> Date? {
+            WidgetText.cachedAt(ids, snapshot: snapshot, isStale: whole)
+        }
+        func line(_ ids: [ProviderID], whole: Bool = false) -> String? {
+            WidgetText.cacheLine(ids, snapshot: snapshot, isStale: whole, now: now)
+        }
+        XCTAssertNil(at([.claude]))
+        XCTAssertNil(line([.claude]))
+        XCTAssertEqual(at([.gemini]), in_(-3 * 86_400))
+        XCTAssertEqual(line([.gemini]), "Cached · 3 d ago")
+        XCTAssertEqual(line([.claude, .gemini]), "Gemini cached · 3 d ago")
+        // Nothing could be fetched: every reading is cached, each as old as it is.
+        XCTAssertEqual(at([.claude], whole: true), in_(-30))
+        XCTAssertEqual(line([.claude, .gemini], whole: true), "Cached · 3 d ago")
+        // A provider that isn't in the snapshot has no reading to mark.
+        XCTAssertNil(at([.openai], whole: true))
+        XCTAssertNil(WidgetText.cachedAt([.claude], snapshot: nil, isStale: true))
+    }
+
     func testLeadingIsTheMostUsedHeadlineWindow() throws {
         let snapshot = UsageSnapshot(generatedAt: now, host: nil, companionVersion: nil, providers: [
             provider(id: "claude", windows: [window(percent: 42, resetsAt: in_(3600))]),

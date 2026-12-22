@@ -155,6 +155,17 @@ final class VisualProofs: XCTestCase {
     private var cached: UsageSnapshot {
         var snap = snapshot
         snap.generatedAt = now.addingTimeInterval(-12 * 60)
+        for i in snap.providers.indices { snap.providers[i].fetchedAt = snap.generatedAt }
+        return snap
+    }
+
+    /// Fresh, except Gemini: its sign-in expired three days ago.
+    private var geminiExpired: UsageSnapshot {
+        var snap = snapshot
+        for i in snap.providers.indices where snap.providers[i].id == "gemini" {
+            snap.providers[i].stale = true
+            snap.providers[i].fetchedAt = now.addingTimeInterval(-3 * 86_400)
+        }
         return snap
     }
 
@@ -198,11 +209,15 @@ final class VisualProofs: XCTestCase {
             try draw("large-all-limits-three", .large, allLimits(only(["claude", "openai", "opencode"])))
             try draw("large-all-limits-four", .large, allLimits(only(["claude", "openai", "opencode", "gemini"])))
             try draw("large-all-limits-cached", .large, allLimits(cached, stale: true))
+            try draw("large-all-limits-one-expired", .large, allLimits(geminiExpired))
+            try draw("medium-usage-overview-one-expired", .medium, overview(geminiExpired))
+            try draw("small-provider-limits-other-expired", .small, limits(.small, snapshot: geminiExpired))
             try draw("large-all-limits-one", .large, allLimits(only(["claude"])))
         }
     }
 
-    /// The largest text the widgets allow (xLarge), where clipping shows first.
+    /// The largest text the widgets allow (xLarge). macOS ignores the text size when it draws these,
+    /// so they look like the normal ones: check clipping at xLarge on an iOS simulator.
     func testHomeWidgetsAtLargestText() throws {
         for look in [Look.light, .dark] {
             let l = look.rawValue
@@ -255,6 +270,8 @@ final class VisualProofs: XCTestCase {
         try draw("circular-claude-5h", .accessoryCircular, single(.accessoryCircular))
         try draw("circular-openai-weekly", .accessoryCircular, single(.accessoryCircular, .openai, slot: .weekly))
         try draw("circular-remaining", .accessoryCircular, single(.accessoryCircular, mode: .remaining))
+        try draw("circular-cached", .accessoryCircular, single(.accessoryCircular, snapshot: cached, stale: true))
+        try draw("inline-cached", .accessoryInline, single(.accessoryInline, snapshot: cached, stale: true))
         try draw("inline-claude-5h", .accessoryInline, single(.accessoryInline))
         try draw("inline-remaining", .accessoryInline, single(.accessoryInline, mode: .remaining))
     }

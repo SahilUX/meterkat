@@ -328,7 +328,8 @@ private struct WidgetLeadBlock: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(WidgetText.spoken(provider: WidgetText.providerName(id, usage), window: window,
                                               title: WidgetText.windowName(window, providerID: id), mode: mode,
-                                              generatedAt: generatedAt, isStale: isStale, now: date))
+                                              generatedAt: generatedAt, isStale: isStale, now: date)
+                            + (hidden > 0 ? ", \(hidden) more" : ""))
     }
 }
 
@@ -347,6 +348,7 @@ struct SingleLimitWidgetLayout: View {
     var isPaired = true
 
     private var usage: ProviderUsage? { snapshot?.provider(provider) }
+    private var cachedAt: Date? { WidgetText.cachedAt([provider], snapshot: snapshot, isStale: isStale) }
     private var isEnabled: Bool { settings.isEnabled(provider.rawValue) }
     /// Nil when the provider is turned off in the app, even if the companion reports it.
     private var window: UsageWindow? { isEnabled ? usage?.widgetWindow(for: slot) : nil }
@@ -385,7 +387,7 @@ struct SingleLimitWidgetLayout: View {
             WidgetNotPairedView()
         } else if let window {
             WidgetLeadBlock(id: provider, usage: usage, window: window, mode: mode, date: date,
-                            generatedAt: snapshot?.generatedAt, isStale: isStale)
+                            generatedAt: cachedAt, isStale: cachedAt != nil)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
             VStack(alignment: .leading, spacing: 0) {
@@ -417,8 +419,14 @@ struct SingleLimitWidgetLayout: View {
                     Text(UsageFormat.percent(mode.value(used: used)).replacingOccurrences(of: "%", with: ""))
                         .font(.system(size: 17, weight: .semibold))
                         .monospacedDigit()
-                    Text(tinyLabel)
-                        .font(.system(size: 9, weight: .medium))
+                    HStack(spacing: 1) {
+                        if cachedAt != nil {
+                            Image(systemName: "clock.arrow.circlepath")
+                                .font(.system(size: 7, weight: .semibold))
+                        }
+                        Text(tinyLabel)
+                            .font(.system(size: 9, weight: .medium))
+                    }
                 }
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
@@ -427,7 +435,8 @@ struct SingleLimitWidgetLayout: View {
             .widgetAccentable()
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(provider.displayName) \(longLabel)")
-            .accessibilityValue(UsageGraphText.spokenValue(usedPercent: used, mode: mode))
+            .accessibilityValue(UsageGraphText.spokenValue(usedPercent: used, mode: mode)
+                                + (cachedAt == nil ? "" : ", cached"))
         } else {
             ZStack {
                 AccessoryWidgetBackground()
@@ -450,8 +459,8 @@ struct SingleLimitWidgetLayout: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         } else {
             AccessoryLimitRectangular(provider: provider, usage: usage, window: window, others: [],
-                                      mode: mode, date: date, generatedAt: snapshot?.generatedAt,
-                                      isStale: isStale, reason: reason, placeholder: placeholderValue)
+                                      mode: mode, date: date, generatedAt: cachedAt,
+                                      isStale: cachedAt != nil, reason: reason, placeholder: placeholderValue)
         }
     }
 
@@ -464,10 +473,12 @@ struct SingleLimitWidgetLayout: View {
         } else if let window {
             let value = WidgetText.summaryPercent(window, mode: mode, at: date)
             let countdown = WidgetText.countdown(window, at: date)
+            // Every variant of a cached reading says so, whichever one fits.
+            let cached = cachedAt == nil ? "" : " · cached"
             ViewThatFits {
-                Text("\(provider.displayName) \(shortLabel) \(value) · \(countdown)")
-                Text("\(provider.displayName) \(shortLabel) \(value)")
-                Text("\(shortLabel) \(value) · \(countdown)")
+                Text("\(provider.displayName) \(shortLabel) \(value) · \(countdown)\(cached)")
+                Text("\(provider.displayName) \(shortLabel) \(value)\(cached)")
+                Text(cached.isEmpty ? "\(shortLabel) \(value) · \(countdown)" : "\(shortLabel) \(value)\(cached)")
             }
         } else {
             Text("\(provider.displayName) \(shortLabel) \(placeholderValue)")
@@ -569,6 +580,7 @@ struct ProviderLimitsWidgetLayout: View {
     static let maxRows = 3
 
     private var usage: ProviderUsage? { snapshot?.provider(provider) }
+    private var cachedAt: Date? { WidgetText.cachedAt([provider], snapshot: snapshot, isStale: isStale) }
     private var isEnabled: Bool { settings.isEnabled(provider.rawValue) }
     private var allRows: [UsageWindow] { isEnabled ? WidgetText.windows(of: usage) : [] }
     private var headline: UsageWindow? { isEnabled ? WidgetText.headline(of: usage) : nil }
@@ -609,8 +621,8 @@ struct ProviderLimitsWidgetLayout: View {
 
     private func lockScreen(others: [UsageWindow]) -> some View {
         AccessoryLimitRectangular(provider: provider, usage: usage, window: headline, others: others,
-                                  mode: mode, date: date, generatedAt: snapshot?.generatedAt,
-                                  isStale: isStale, reason: reason, placeholder: isEnabled ? "N/A" : "Off")
+                                  mode: mode, date: date, generatedAt: cachedAt,
+                                  isStale: cachedAt != nil, reason: reason, placeholder: isEnabled ? "N/A" : "Off")
     }
 
     // MARK: Home Screen
@@ -642,7 +654,7 @@ struct ProviderLimitsWidgetLayout: View {
     private func content(_ headline: UsageWindow, rows: [UsageWindow], hidden: Int) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             WidgetLeadBlock(id: provider, usage: usage, window: headline, mode: mode, date: date,
-                            generatedAt: snapshot?.generatedAt, isStale: isStale, hidden: hidden)
+                            generatedAt: cachedAt, isStale: cachedAt != nil, hidden: hidden)
             if !rows.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(rows) { window in
@@ -704,9 +716,10 @@ struct OverviewWidgetLayout: View {
         let shown = Array(providers.prefix(limit))
         let hidden = providers.count - shown.count
         let windows = WidgetText.windows(of: lead.usage).filter { $0.id != lead.window.id }
+        let leadCachedAt = WidgetText.cachedAt([lead.id], snapshot: snapshot, isStale: isStale)
         return HStack(alignment: .top, spacing: 18) {
             WidgetLeadBlock(id: lead.id, usage: lead.usage, window: lead.window, mode: settings.barMode,
-                            date: date, generatedAt: snapshot?.generatedAt, isStale: isStale, prominent: true,
+                            date: date, generatedAt: leadCachedAt, isStale: leadCachedAt != nil, prominent: true,
                             showsCache: false)
                 .frame(width: 132)
                 .frame(maxHeight: .infinity, alignment: .topLeading)
@@ -723,8 +736,8 @@ struct OverviewWidgetLayout: View {
                     WidgetMoreBadge(count: hidden, spelledOut: true)
                 }
                 Spacer(minLength: 0)
-                if isStale, let generatedAt = snapshot?.generatedAt {
-                    WidgetMetaLine(text: WidgetText.cacheAge(since: generatedAt, now: date))
+                if let line = WidgetText.cacheLine([lead.id] + providers, snapshot: snapshot, isStale: isStale, now: date) {
+                    WidgetMetaLine(text: line)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -856,8 +869,9 @@ struct AllLimitsWidgetLayout: View {
         }
         return VStack(alignment: .leading, spacing: 10) {
             if let lead {
+                let cachedAt = WidgetText.cachedAt([lead.id], snapshot: snapshot, isStale: isStale)
                 WidgetLeadBlock(id: lead.id, usage: lead.usage, window: lead.window, mode: settings.barMode,
-                                date: date, generatedAt: snapshot?.generatedAt, isStale: isStale,
+                                date: date, generatedAt: cachedAt, isStale: cachedAt != nil,
                                 prominent: true, showsCache: false, isLeading: true)
             }
             VStack(alignment: .leading, spacing: sectionSpacing(style)) {
@@ -874,7 +888,7 @@ struct AllLimitsWidgetLayout: View {
                 WidgetMoreBadge(count: providers.count - shown.count, spelledOut: true)
             }
             Spacer(minLength: 0)
-            footer
+            footer(providers)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
@@ -888,10 +902,10 @@ struct AllLimitsWidgetLayout: View {
 
     /// "Updated 10:41 · sample", or how old a cached reading is.
     @ViewBuilder
-    private var footer: some View {
+    private func footer(_ providers: [ProviderID]) -> some View {
         if let snapshot {
-            if isStale {
-                WidgetMetaLine(text: WidgetText.cacheAge(since: snapshot.generatedAt, now: date))
+            if let line = WidgetText.cacheLine(providers, snapshot: snapshot, isStale: isStale, now: date) {
+                WidgetMetaLine(text: line)
             } else {
                 (Text("Updated ") + Text(snapshot.generatedAt, style: .time) + Text(snapshot.host.map { " · \($0)" } ?? ""))
                     .brandFont(.meta)
