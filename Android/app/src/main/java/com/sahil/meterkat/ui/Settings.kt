@@ -585,7 +585,7 @@ fun AppearanceScreen(preferences: UsagePreferences, update: (UsagePreferences) -
         SectionTitle("Theme")
         MetaText("Follows your phone's light or dark appearance. Both use Meterkat's brand colours.")
         SectionTitle("Widgets")
-        MetaText("Touch and hold the home screen, choose Widgets, then Meterkat. Choose a provider and limit as you place one. Touch and hold it later to resize or change it.")
+        MetaText("Touch and hold the home screen, choose Widgets, then Meterkat. Choose a provider as you place one: its widget shows every limit that fits. Touch and hold it later to resize or change it.")
     }
 }
 

@@ -1,3 +1,5 @@
 # Home Assistant's test harness for the custom integration in custom_components/meterkat.
 # Pinned to the Home Assistant release on the Pi (2026.10); needs Python 3.14.
 pytest-homeassistant-custom-component==0.13.374
+# The version Home Assistant 2026.10 pins; its test harness doesn't, and later ones break it.
+habluetooth==7.1.2

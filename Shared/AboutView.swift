@@ -65,6 +65,11 @@ struct AboutView: View {
                     .brandFont(.body)
                     .foregroundStyle(Brand.ink)
                     .fixedSize(horizontal: false, vertical: true)
+
+                Text("Meterkat is not affiliated with or endorsed by the AI providers it shows. Their names and logos belong to them.")
+                    .brandFont(.meta)
+                    .foregroundStyle(Brand.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             #if os(watchOS)

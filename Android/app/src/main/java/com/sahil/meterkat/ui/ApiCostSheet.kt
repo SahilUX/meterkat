@@ -95,6 +95,13 @@ fun ColumnScope.ApiCostSheet(provider: ProviderUsage, done: () -> Unit) {
             else {
                 CostSection(cost, period, range)
                 TokenSection(cost, period, range)
+                if (provider.id == "openai") {
+                    Text(
+                        "On Plus, Pro and Business, some ChatGPT use counts toward the same limits as Codex. These estimates count only Codex on your computers, so your limits can move more than they show.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.inkSecondary,
+                    )
+                }
             }
         }
         provider.breakdown?.let { ProductSection(it, provider) }

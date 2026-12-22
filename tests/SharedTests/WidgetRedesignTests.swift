@@ -47,12 +47,64 @@ final class WidgetRedesignTests: XCTestCase {
         XCTAssertEqual(WidgetText.cacheAge(since: in_(60), now: now), "Cached · just now")
     }
 
-    func testResetOrCache() {
+    func testResetAndCache() {
         let resets = window(percent: 1, resetsAt: in_(2 * 3600 + 600))
         let none = window(percent: 1, resetsAt: nil)
-        XCTAssertEqual(WidgetText.resetOrCache(resets, generatedAt: in_(-600), isStale: true, now: now), "Resets in 2h 10m")
-        XCTAssertEqual(WidgetText.resetOrCache(none, generatedAt: in_(-600), isStale: true, now: now), "Cached · 10 min ago")
-        XCTAssertEqual(WidgetText.resetOrCache(none, generatedAt: in_(-600), isStale: false, now: now), "No reset time")
+        XCTAssertEqual(WidgetText.resetAndCache(resets, generatedAt: in_(-600), isStale: true, now: now), "Resets in 2h 10m · cached")
+        XCTAssertEqual(WidgetText.resetAndCache(resets, generatedAt: in_(-600), isStale: false, now: now), "Resets in 2h 10m")
+        XCTAssertEqual(WidgetText.resetAndCache(none, generatedAt: in_(-600), isStale: true, now: now), "Cached · 10 min ago")
+        XCTAssertEqual(WidgetText.resetAndCache(none, generatedAt: in_(-600), isStale: false, now: now), "No reset time")
+    }
+
+    func testAPassedResetStillSaysTheReadingIsCached() {
+        let passed = window(percent: 1, resetsAt: in_(-60))
+        XCTAssertTrue(WidgetText.resetAndCache(passed, generatedAt: in_(-600), isStale: true, now: now).hasSuffix(" · cached"))
+    }
+
+    /// One reading per provider: its id, age in seconds, and whether the companion re-served it.
+    private func readings(_ ages: [(String, TimeInterval, stale: Bool)]) -> UsageSnapshot {
+        UsageSnapshot(generatedAt: now, host: nil, companionVersion: nil, providers: ages.map { id, age, stale in
+            var usage = provider(id: id, windows: [window(percent: 10, resetsAt: in_(3600))], stale: stale)
+            usage.fetchedAt = in_(-age)
+            return usage
+        })
+    }
+
+    func testOnlyTheProviderWithAnOldReadingIsCached() {
+        let snapshot = readings([("claude", 60, stale: false), ("gemini", 3 * 86_400, stale: true)])
+        XCTAssertNil(WidgetText.cachedAt([.claude], snapshot: snapshot, isStale: false))
+        XCTAssertEqual(WidgetText.cachedAt([.gemini], snapshot: snapshot, isStale: false), in_(-3 * 86_400))
+        // Nothing could be fetched: every reading is cached, each as old as it is.
+        XCTAssertEqual(WidgetText.cachedAt([.claude], snapshot: snapshot, isStale: true), in_(-60))
+        // A provider that isn't in the snapshot has no reading to mark.
+        XCTAssertNil(WidgetText.cachedAt([.openai], snapshot: snapshot, isStale: true))
+        XCTAssertNil(WidgetText.cachedAt([.claude], snapshot: nil, isStale: true))
+    }
+
+    func testAReadingFromAComputerThatDidNotAnswerIsCached() {
+        var snapshot = readings([("claude", 60, stale: false)])
+        snapshot.providers[0].sourceIsStale = true
+        XCTAssertEqual(WidgetText.cachedAt([.claude], snapshot: snapshot, isStale: false), in_(-60))
+    }
+
+    func testCacheLineNamesWhatIsOld() {
+        func line(_ snapshot: UsageSnapshot, whole: Bool = false) -> String? {
+            WidgetText.cacheLine([.claude, .openai, .gemini, .bailian], snapshot: snapshot, isStale: whole, now: now)
+        }
+        let expired = readings([("claude", 60, stale: false), ("gemini", 3 * 86_400, stale: true)])
+        XCTAssertEqual(line(expired), "Gemini cached · 3 d ago")
+        // Offline as well: Claude's reading isn't three days old.
+        XCTAssertEqual(line(expired, whole: true), "Cached · up to 3 d ago")
+        XCTAssertEqual(line(readings([("claude", 720, stale: false), ("gemini", 720, stale: false)]), whole: true),
+                       "Cached · 12 min ago")
+        XCTAssertEqual(line(readings([("claude", 60, stale: false), ("openai", 720, stale: true), ("gemini", 7200, stale: true)])),
+                       "2 cached · up to 2 hr ago")
+        XCTAssertEqual(line(readings([("claude", 60, stale: false), ("bailian", 720, stale: true)])), "1 cached · 12 min ago")
+        XCTAssertNil(line(readings([("claude", 60, stale: false)])))
+        // A provider without limits has no reading to call cached.
+        var empty = expired
+        empty.providers[1].windows = []
+        XCTAssertNil(line(empty))
     }
 
     func testLeadingIsTheMostUsedHeadlineWindow() throws {

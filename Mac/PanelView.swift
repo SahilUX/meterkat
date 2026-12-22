@@ -238,12 +238,14 @@ struct StatusBanner: View {
     @EnvironmentObject private var model: CompanionModel
     @Environment(\.openWindow) private var openWindow
     @AppStorage(Prefs.setupDone) private var setupDone = false
+    @AppStorage(Prefs.mainSection) private var section = MainSection.usage
 
     var body: some View {
         switch model.state {
         case .notInstalled, .offline where !Launchd.isInstalled:
             row("The companion isn't set up on this Mac.", symbol: "exclamationmark.triangle") {
                 Button("Set Up…") {
+                    section = .usage  // Settings stays open during setup
                     setupDone = false
                     AppDelegate.present { openWindow(id: MainWindow.id) }
                 }

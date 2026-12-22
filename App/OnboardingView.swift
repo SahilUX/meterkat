@@ -60,6 +60,7 @@ struct OnboardingView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
         }
+        .clearsWindowControls()
         .background(Brand.ground)
         .brandContext(.phone)
         .tint(Brand.ink)
@@ -94,7 +95,7 @@ struct OnboardingView: View {
             // The Pair step shows the outcome, so don't leave an alert waiting behind the cover.
             guard let message, step.rawValue <= OnboardingStep.pair.rawValue else { return }
             store.pairingMessage = nil
-            if pairing.results.isEmpty { pairing.message = message }
+            pairing.message = message
         }
     }
 
@@ -193,13 +194,14 @@ struct OnboardingView: View {
         VStack(spacing: 0) {
             switch step {
             case .welcome:
-                if store.canStartDemo {
+                if store.canStartDemo, !pairing.isChecking {
                     Button("Try with sample data") { store.startDemo() }
                         .buttonStyle(PlainActionStyle())
                 }
             case .pair:
                 if !pairing.isConnected {
-                    if store.canStartDemo {
+                    // Not mid-check: the answer decides whether there are real numbers to show.
+                    if store.canStartDemo, !pairing.isChecking {
                         Button("Try with sample data") { store.startDemo() }
                             .buttonStyle(PlainActionStyle())
                     }
@@ -303,6 +305,8 @@ final class PairingModel: ObservableObject {
     @Published var token = ""
 
     private var probeTask: Task<Void, Never>?
+    /// A one-time code is on its way. A second link would cancel it after the companion may have used it.
+    private var isRedeeming = false
     /// Owner access that came with the pairing link being adopted.
     private var pendingOwner: OwnerGrant?
 
@@ -315,26 +319,32 @@ final class PairingModel: ObservableObject {
     }
 
     /// Saves the config and tests every route at once.
-    func adopt(_ newConfig: CompanionConfig, store: UsageStore) {
+    func adopt(_ newConfig: CompanionConfig, store: UsageStore, fromLink: Bool = true) {
         guard newConfig.isComplete else {
             message = "Add a token and at least one address."
             return
         }
+        guard !isRedeeming else { return }
         if newConfig.pairingCode != nil {
             config = newConfig
             localURL = newConfig.localURL ?? ""
             remoteURL = newConfig.remoteURL ?? ""
+            // An earlier machine's token mustn't go to this link's addresses.
+            token = ""
             message = "Redeeming one-time pairing code…"
             probeTask?.cancel()
+            isRedeeming = true
             probeTask = Task {
+                defer { isRedeeming = false }
                 do {
                     switch try await store.redeemPairing(newConfig) {
                     case .ready(let paired, let owner):
                         guard !Task.isCancelled else { return }
+                        isRedeeming = false
                         self.pendingOwner = owner
                         self.adopt(paired, store: store)
-                    case .upgraded(let name):
-                        self.message = "Owner access added to \(name)."
+                    case .updated(let change):
+                        self.message = change
                     }
                 } catch {
                     self.message = error.localizedDescription
@@ -348,7 +358,7 @@ final class PairingModel: ObservableObject {
         token = newConfig.token
         message = nil
         host = nil
-        store.save(config: newConfig, owner: pendingOwner)
+        store.save(config: newConfig, owner: pendingOwner, fromLink: fromLink)
         pendingOwner = nil
 
         probeTask?.cancel()
@@ -362,7 +372,7 @@ final class PairingModel: ObservableObject {
     }
 
     func connectManually(store: UsageStore) {
-        adopt(CompanionConfig(localURL: localURL, remoteURL: remoteURL, token: token), store: store)
+        adopt(CompanionConfig(localURL: localURL, remoteURL: remoteURL, token: token), store: store, fromLink: false)
     }
 
     func pasteLink(store: UsageStore) {
@@ -442,7 +452,7 @@ private struct WelcomeStep: View {
             }
             .frame(maxWidth: .infinity)
 
-            Text("Meterkat tracks Claude, ChatGPT Codex, Copilot, Gemini, Cursor and more, and forecasts when each limit will run out.")
+            Text("Meterkat tracks Claude, ChatGPT, Copilot, Gemini, Cursor and more, and forecasts when each limit will run out.")
                 .brandFont(.body)
                 .foregroundStyle(Brand.ink)
 
@@ -462,15 +472,17 @@ private struct CompanionStep: View {
                 .brandFont(.body)
                 .foregroundStyle(Brand.ink)
 
+            StepSection("Get it") {
+                GetCompanion("It's free. Open this page on your computer:")
+            }
+
             StepSection("On a Mac") {
-                Text("Install the Meterkat app. Its menu bar icon shows your pairing QR code.")
+                Text("Install the Meterkat app from that page. Its menu bar icon shows your pairing QR code.")
             }
 
             StepSection("On Linux") {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("From the Meterkat project folder, run:")
-                    CommandRow(command: "./companion/install.sh")
-                    Text("Then show the pairing code:")
+                    Text("Follow the Linux install notes on that page, then show the pairing code:")
                     CommandRow(command: "meterkat pair")
                 }
             }

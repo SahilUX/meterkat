@@ -157,7 +157,8 @@ final class UsageProjectionTests: XCTestCase {
     }
 
     func testFallingTrendClampsRateToZero() throws {
-        let samples = [sample(minutesAgo: 10, 50), sample(minutesAgo: 0, 40)]
+        // Under 5 points: a correction, not a refill.
+        let samples = [sample(minutesAgo: 10, 44), sample(minutesAgo: 0, 40)]
         let w = window(percent: 40, resetsAt: resetsAt)
         let p = try XCTUnwrap(UsageProjection.make(window: w, samples: samples, now: referenceNow))
         XCTAssertEqual(p.ratePerHour, 0)
@@ -302,16 +303,6 @@ final class UsageProjectionTests: XCTestCase {
                        .init(text: "Limit reached", warns: true))
     }
 
-    func testBarProjectedFillOnlyWhenRunningOut() {
-        let over = projection(rate: 20, current: 60, hoursLeft: 10)
-        XCTAssertEqual(over.barProjectedFill(mode: .used), 100)
-        XCTAssertEqual(over.barProjectedFill(mode: .remaining), 0)
-        let fine = projection(rate: 1, current: 60, hoursLeft: 10)
-        XCTAssertNil(fine.barProjectedFill(mode: .used))
-        XCTAssertNil(fine.barProjectedFill(mode: .remaining))
-        XCTAssertNil(projection(rate: 5, current: 100, hoursLeft: 10).barProjectedFill(mode: .used))
-    }
-
     func testBlockedRangeRunsFromTheLimitToTheReset() throws {
         let over = projection(rate: 20, current: 60, hoursLeft: 10)
         let range = try XCTUnwrap(over.blockedRange)
@@ -422,7 +413,6 @@ final class UsageProjectionTests: XCTestCase {
         XCTAssertFalse(p.runsOutBeforeReset)
         XCTAssertNil(p.resetSummary(mode: .used))
         XCTAssertNil(p.resetSummary(mode: .remaining))
-        XCTAssertNil(p.barProjectedFill(mode: .used))
         XCTAssertNil(p.blockedRange)
         XCTAssertNil(p.bannerLines(title: "Current session", windowSeconds: 18_000))
         XCTAssertNil(p.detailOutlook(windowSeconds: 18_000))
@@ -551,5 +541,99 @@ final class UsageProjectionTests: XCTestCase {
         let p = UsageProjection(current: 95, now: now, resetsAt: date("2026-10-24T21:58:00Z"), ratePerHour: 50,
                                 projectedAtReset: 150, runsOutAt: date("2026-10-24T21:57:50Z"), basis: .windowAverage)
         XCTAssertEqual(plain(p.runsOutWhenText), "Sat, 9:58 PM")
+    }
+
+    // MARK: - An allowance refilled before its reset time
+
+    /// 100% until `hours` ago, then a steady climb from 0 to `percent`, a sample every 6 minutes.
+    private func refilled(hours: Double, percent: Double) -> [UsageSample] {
+        let steps = Int((hours * 10).rounded())
+        let before = (1...60).reversed().map { sample(minutesAgo: (hours + 0.1 * Double($0)) * 60, 100) }
+        let after = (0...steps).map { step in
+            sample(minutesAgo: (hours - Double(step) / 10) * 60, percent * Double(step) / Double(steps))
+        }
+        return before + after
+    }
+
+    func testTrendCountsFromTheRefill() throws {
+        let w = weekly(percent: 13, daysLeft: 45.4 / 24)
+        let p = try XCTUnwrap(UsageProjection.make(window: w, samples: refilled(hours: 3.6, percent: 13), now: referenceNow))
+        XCTAssertEqual(p.ratePerHour, 13 / 3.6, accuracy: 0.01)
+        XCTAssertEqual(p.basisDescription, "Projection from the last 4 hr")
+        XCTAssertEqual(try XCTUnwrap(p.runsOutAt).timeIntervalSince(referenceNow) / 3_600, 87 / (13 / 3.6), accuracy: 0.1)
+        XCTAssertEqual(try XCTUnwrap(p.refilledAt).timeIntervalSince(referenceNow), -3.7 * 3_600, accuracy: 1)
+        XCTAssertFalse(p.isEstablished)
+        XCTAssertEqual(p.outlookText, "Too early after the refill to forecast")
+    }
+
+    func testAnotherAccountForAnHourIsNotARefill() throws {
+        let a = (0..<60).map { sample(minutesAgo: 480 - Double($0) * 6, 56 + Double($0) * 0.05) }
+        let b = (0..<10).map { sample(minutesAgo: 120 - Double($0) * 6, 12 + Double($0) * 0.1) }
+        for lower in [0.0, 1] {  // Back at the percent it left, or a correction below it.
+            let back = (0...10).map { sample(minutesAgo: 60 - Double($0) * 6, 59 - lower + Double($0) * 0.1) }
+            let w = weekly(percent: 60 - lower, daysLeft: 45.4 / 24)
+            let p = try XCTUnwrap(UsageProjection.make(window: w, samples: a + b + back, now: referenceNow))
+            XCTAssertNil(p.refilledAt)
+            XCTAssertEqual(p.ratePerHour, 0.5, accuracy: 0.05 + lower * 0.1)
+            XCTAssertNil(p.runsOutAt)
+        }
+    }
+
+    func testOneBadReadingIsNotARefill() throws {
+        for level in [60.0, 3] {
+            let samples = (0...80).map { sample(minutesAgo: 480 - Double($0) * 6, $0 == 79 ? 0 : level) }
+            let w = weekly(percent: level, daysLeft: 45.4 / 24)
+            let p = try XCTUnwrap(UsageProjection.make(window: w, samples: samples, now: referenceNow))
+            XCTAssertNil(p.refilledAt)
+            XCTAssertEqual(p.ratePerHour, 0, accuracy: 1e-9)
+        }
+    }
+
+    func testAverageCountsFromTheRefillWhileTheTrendIsShort() throws {
+        let w = weekly(percent: 13, daysLeft: 45.4 / 24)
+        let p = try XCTUnwrap(UsageProjection.make(window: w, samples: refilled(hours: 1, percent: 13), now: referenceNow))
+        XCTAssertEqual(p.basis, .windowAverage)
+        XCTAssertEqual(p.ratePerHour, 13 / 1.1, accuracy: 0.01)
+        XCTAssertNotNil(p.runsOutAt)
+        XCTAssertEqual(p.basisDescription, "Projection from the average since the limit was refilled")
+    }
+
+    func testWhatAPartialRefillLeftIsNotUse() throws {
+        let samples = [sample(minutesAgo: 66, 100), sample(minutesAgo: 60, 40), sample(minutesAgo: 0, 41)]
+        let w = weekly(percent: 41, daysLeft: 45.4 / 24)
+        let p = try XCTUnwrap(UsageProjection.make(window: w, samples: samples, now: referenceNow))
+        XCTAssertEqual(p.ratePerHour, 1 / 1.1, accuracy: 0.01)
+    }
+
+    func testWarningsStartSixHoursAfterAWeeklyRefill() throws {
+        let w = weekly(percent: 20, daysLeft: 45.4 / 24)
+        let p = try XCTUnwrap(UsageProjection.make(window: w, samples: refilled(hours: 6, percent: 20), now: referenceNow))
+        XCTAssertTrue(p.runsOutBeforeReset)
+    }
+
+    func testASmallCorrectionIsNotARefill() throws {
+        var samples = (0...80).map { sample(minutesAgo: Double(80 - $0) * 6, 20 + Double($0) * 0.25) }
+        samples[40].percent = samples[39].percent - 4.9
+        let p = try XCTUnwrap(UsageProjection.make(window: weekly(percent: 40), samples: samples, now: referenceNow))
+        XCTAssertNil(p.refilledAt)
+        XCTAssertEqual(p.basis, .recentTrend(minutes: 504))
+        XCTAssertEqual(p.ratePerHour, 2.5, accuracy: 0.2)
+    }
+
+    func testCompanionPredictionCarriesTheRefill() throws {
+        let json = """
+        {"current": 13, "ratePerHour": 11.8, "projectedAtReset": 549, "runsOutAt": null,
+         "basis": "window_average", "trendMinutes": 66, "cycleStartedAt": "2026-01-01T00:00:00Z"}
+        """
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        var data = try decoder.decode(UsagePredictionData.self, from: Data(json.utf8))
+        XCTAssertNotNil(data.cycleStartedAt)
+        data.cycleStartedAt = referenceNow.addingTimeInterval(-3_600)
+        let w = weekly(percent: 13, daysLeft: 45.4 / 24)
+        let p = try XCTUnwrap(UsageProjection.from(data, window: w, now: referenceNow))
+        XCTAssertFalse(p.isEstablished)
+        XCTAssertEqual(p.outlookText, "Too early after the refill to forecast")
+        XCTAssertEqual(p.basisDescription, "Projection from the average since the limit was refilled")
     }
 }

@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
 """meterkat: the Meterkat companion CLI.
 
-Reads the credentials of the already-signed-in Claude Code, Codex, OpenCode,
-GitHub (gh / Copilot), Gemini CLI and Cursor tools on this machine (and
-OpenRouter / Z.ai / DeepSeek keys), polls the providers' usage
-endpoints, and serves a normalized JSON snapshot at GET /v1/usage for the AI
-Usage iOS app, plus the usage history of the current windows at GET /v1/history.
-GET /v1/pairing (loopback only) returns the pairing link for the Mac app. Each pairing
-creates the client's own read-only token (viewer) or, for `meterkat pair --owner`, a
-token that can also manage devices (owner). See `meterkat devices`.
+Reads the credentials of the already-signed-in AI coding tools on this machine (and any saved API keys),
+polls the providers' usage endpoints, and serves a normalized JSON snapshot at GET /v1/usage for the
+Meterkat apps, plus the usage history of the current windows at GET /v1/history.
+GET /v1/pairing (loopback only) returns the pairing link for the Mac app. A client that sends its name
+when it pairs gets its own token (viewer, or owner for `meterkat pair --owner`); one that sends none gets
+the shared token. See `meterkat devices`.
 
 Python 3.9+ standard library only. Runs on macOS and Linux.
 
@@ -45,6 +43,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -53,7 +52,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.29"
+VERSION = "2.5.35"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -105,6 +104,7 @@ LOOPBACK = ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 
 CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 OPENAI_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
+OPENAI_RESETS_URL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
 OPENCODE_USAGE_URL = "https://opencode.ai/zen/go/v1/usage"
 OPENROUTER_KEY_URL = "https://openrouter.ai/api/v1/key"
 OPENROUTER_CREDITS_URL = "https://openrouter.ai/api/v1/credits"
@@ -196,7 +196,7 @@ def to_float(value):
         return None
     try:
         return float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -411,9 +411,10 @@ UNTESTED_PROVIDERS = frozenset({"cursor", "zai", "kimi", "gemini", "antigravity"
 
 
 def provider_result(pid, name, status="ok", plan=None, account=None, error=None, windows=None, fetched=True,
-                    details=None, breakdown=None, plan_name=None):
+                    details=None, breakdown=None, plan_name=None, banked_resets=None):
     """`details` is a list of (label, value) pairs; it and `breakdown` are left out when empty.
     `plan_name` is the plan's display name (`planName`), left out when unknown; `plan` stays the raw id.
+    `banked_resets` (`bankedResets`) is left out unless the account has some.
     Providers in UNTESTED_PROVIDERS get `"untested": true`, whatever the status."""
     result = {
         "id": pid,
@@ -433,6 +434,8 @@ def provider_result(pid, name, status="ok", plan=None, account=None, error=None,
         result["details"] = [{"label": label, "value": value} for label, value in details]
     if breakdown:
         result["breakdown"] = breakdown
+    if banked_resets:
+        result["bankedResets"] = banked_resets
     if pid in UNTESTED_PROVIDERS:
         result["untested"] = True
     return result
@@ -1026,7 +1029,90 @@ def openai_extra_details(data):
     return details
 
 
-def parse_openai_details(data):
+def _count(value):
+    number = to_float(value)
+    return int(min(number, 9999)) if number is not None and math.isfinite(number) and number >= 0 else None
+
+
+MAX_LISTED_RESETS = 20
+
+
+def parse_openai_resets(data, listing=None):
+    """Banked limit resets: {"available", "usableNow"?, "credits": [{"title"?, "expiresAt"}]}, soonest
+    to expire first, or None without any. `usableNow` can be lower, as a reset is only accepted when
+    a limit would change. `listing` is the reset-credits response; without it `credits` is empty.
+    Credit ids stay in the companion."""
+    summary = data.get("rate_limit_reset_credits")
+    if not isinstance(summary, dict):
+        return None
+    usable = _count(summary.get("applicable_available_count"))
+    available = _count(summary.get("available_count"))
+    if available is None:
+        available = usable
+    if not available:
+        return None
+    now = now_iso()
+    credits = []
+    rows = listing.get("credits") if isinstance(listing, dict) else None
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict) or row.get("status") != "available":
+            continue
+        expires = normalize_time(row.get("expires_at"))
+        if expires and expires <= now:
+            continue  # the list is cached, so a reset can expire while it's kept
+        credit = {"expiresAt": expires}
+        title = row.get("title")
+        title = "".join(c for c in title if c.isprintable()).strip() if isinstance(title, str) else ""
+        if title:
+            credit["title"] = title[:80]
+        credits.append(credit)
+    credits.sort(key=lambda c: (c["expiresAt"] is None, c["expiresAt"] or ""))
+    banked = {"available": available, "credits": credits[:min(available, MAX_LISTED_RESETS)]}
+    if usable is not None:
+        banked["usableNow"] = min(usable, available)
+    return banked
+
+
+def banked_resets_text(banked):
+    """"2 available, 1 usable now · next expires in 5d 3h"."""
+    text = "%d available" % banked["available"]
+    if banked.get("usableNow", banked["available"]) < banked["available"]:
+        text += ", %d usable now" % banked["usableNow"]
+    left = next((_time_left(c["expiresAt"]) for c in banked["credits"] if c["expiresAt"]), None)
+    return text + (" · next expires in %s" % left if left else "")
+
+
+# (account id, email) -> (monotonic time to read again, available count, reset-credits response). The list
+# only changes when a reset is granted, used or expires, so it's kept for an hour or until the count changes.
+_openai_resets_cache = {}
+OPENAI_RESETS_TTL = 3600
+OPENAI_RESETS_RETRY = 600
+OPENAI_RESETS_TIMEOUT = 5
+
+
+def openai_resets_listing(data, headers, account):
+    """The reset-credits response, or None when there are none or it can't be read: the count from the
+    usage response is still shown then."""
+    summary = parse_openai_resets(data)
+    if not summary:
+        return None
+    cached = _openai_resets_cache.get(account)
+    now = time.monotonic()
+    if cached and cached[1] == summary["available"] and now < cached[0]:
+        return cached[2]
+    keep = OPENAI_RESETS_TTL
+    try:
+        listing = http_get_json(OPENAI_RESETS_URL, headers, OPENAI_EXPIRED, timeout=OPENAI_RESETS_TIMEOUT)
+    except ProviderError as e:
+        log("openai: banked resets list not read (%s)" % (("HTTP %d" % e.http_code) if e.http_code else "no answer"))
+        listing = cached[2] if cached and cached[1] == summary["available"] else None
+        if e.http_code != 429:
+            keep = OPENAI_RESETS_RETRY
+    _openai_resets_cache[account] = (now + keep, summary["available"], listing)
+    return listing
+
+
+def parse_openai_details(data, banked=None):
     details = []
     rate = data.get("rate_limit") if isinstance(data.get("rate_limit"), dict) else {}
     if rate.get("limit_reached") is True:
@@ -1038,15 +1124,8 @@ def parse_openai_details(data):
             details.append(("Credits", "Unlimited"))
         elif credits.get("has_credits") or balance:
             details.append(("Credits", format_money(balance or 0.0)))
-    resets = data.get("rate_limit_reset_credits")
-    count = None
-    if isinstance(resets, dict):
-        # applicable_available_count is what can be used now; available_count may be higher.
-        count = to_float(resets.get("applicable_available_count"))
-        if count is None:
-            count = to_float(resets.get("available_count"))
-    if count and count > 0:
-        details.append(("Limit resets available", "%d available" % count))
+    if banked:
+        details.append(("Limit resets available", banked_resets_text(banked)))
     review = data.get("code_review_rate_limit")
     if isinstance(review, dict):
         parsed = openai_window_from(review.get("primary_window") or review, "weekly")
@@ -1075,8 +1154,19 @@ def openai_plan_name(plan_type):
     return OPENAI_PLAN_NAMES.get(str(plan_type or "").strip().lower())
 
 
+def openai_headers(access, account_id):
+    headers = {
+        "Authorization": "Bearer " + access,
+        "User-Agent": "codex_cli_rs/0.50.0",
+        "Accept": "application/json",
+    }
+    if account_id:
+        headers["ChatGPT-Account-Id"] = account_id
+    return headers
+
+
 def fetch_openai():
-    name = "ChatGPT Codex"
+    name = "ChatGPT"
     auth = read_json_file(os.path.join(codex_home(), "auth.json"))
     tokens = auth.get("tokens") if isinstance(auth, dict) else None
     if not isinstance(tokens, dict) or not tokens.get("access_token"):
@@ -1096,20 +1186,15 @@ def fetch_openai():
     if exp and exp < time.time():
         return provider_result("openai", name, status="error", plan=plan, account=account, error=OPENAI_EXPIRED,
                                plan_name=openai_plan_name(plan))
-    headers = {
-        "Authorization": "Bearer " + access,
-        "User-Agent": "codex_cli_rs/0.50.0",
-        "Accept": "application/json",
-    }
-    if account_id:
-        headers["ChatGPT-Account-Id"] = account_id
+    headers = openai_headers(access, account_id)
     data = http_get_json(OPENAI_USAGE_URL, headers, OPENAI_EXPIRED)
     if not isinstance(data, dict):
         raise ProviderError("Unexpected response from ChatGPT usage endpoint", transient=True)
     plan = data.get("plan_type") or plan
-    return provider_result("openai", name, plan=plan, plan_name=openai_plan_name(plan),
+    banked = parse_openai_resets(data, openai_resets_listing(data, headers, (account_id, data.get("email") or account)))
+    return provider_result("openai", name, plan=plan, plan_name=openai_plan_name(plan), banked_resets=banked,
                            account=data.get("email") or account, windows=parse_openai_windows(data),
-                           details=parse_openai_details(data))
+                           details=parse_openai_details(data, banked))
 
 
 # --------------------------------------------------------------------------
@@ -2731,7 +2816,7 @@ def parse_zai(payload):
     Every entry is kept, classed by the length its unit and number give: up to 6 hours is the 5-hour
     window, exactly a week weekly, a month (unit 5) `monthly_credits` or similar. TIME_LIMIT, the monthly
     MCP tool-call allowance, always has the id `monthly`. With an unknown unit, TOKENS_LIMIT is the
-    5-hour window (as before) and any other type gets `zai_<type>` (kind `model`, no length)."""
+    5-hour window and any other type gets `zai_<type>` (kind `model`, no length)."""
     data = payload.get("data") if isinstance(payload, dict) and isinstance(payload.get("data"), dict) else payload
     limits = data.get("limits") if isinstance(data, dict) else None
     if not isinstance(limits, list):
@@ -3033,7 +3118,7 @@ def parse_kimi(payload):
       (Go/Plus/Pro/Max/Ultra) reportedly have the monthly pool and no weekly one.
     - older: top-level `usage` {limit, used, remaining, resetTime}, the weekly quota; `monthly` only when
       its name says month. `limits[]` [{window: {duration, timeUnit: "TIME_UNIT_MINUTE"}, detail: {...}}]:
-      up to 5 hours is `five_hour`, a longer one `kimi_<name>` (kind `model`), as before.
+      up to 5 hours is `five_hour`, a longer one `kimi_<name>` (kind `model`).
     A window's period never comes from the time left before its reset."""
     if not isinstance(payload, dict):
         return None
@@ -3456,6 +3541,7 @@ class History:
         self.path = path
         self.lock = threading.Lock()
         self.series = self._load()
+        self.last_seen = {}  # series key -> time of the latest reading, stored or not
 
     def _load(self):
         if not os.path.exists(self.path):
@@ -3480,6 +3566,8 @@ class History:
 
     def record(self, snapshot):
         """Append each ok window's percent when it changed or HISTORY_MIN_GAP passed; save once.
+        A change also stores the last reading before it, so a flat stretch then a jump reads as
+        that and not as a slow climb since the last stored point.
         Points are stamped with the provider's fetchedAt, so last good data
         re-served during an outage or 429 backoff is never recorded as new."""
         now = int(time.time())
@@ -3494,10 +3582,18 @@ class History:
                     pct = to_float(w.get("percent"))
                     if pct is None:
                         continue
-                    points = self.series.setdefault("%s|%s" % (provider.get("id"), w.get("id")), [])
-                    if points and (t <= points[-1][0] or
-                                   points[-1][1] == pct and t - points[-1][0] < HISTORY_MIN_GAP):
+                    key = "%s|%s" % (provider.get("id"), w.get("id"))
+                    points = self.series.setdefault(key, [])
+                    if points and t <= points[-1][0]:
                         continue
+                    seen = self.last_seen.get(key)
+                    self.last_seen[key] = t
+                    if points:
+                        last_t, last_pct = points[-1]
+                        if last_pct == pct and t - last_t < HISTORY_MIN_GAP:
+                            continue
+                        if last_pct != pct and seen is not None and last_t < seen < t:
+                            points.append([seen, last_pct])
                     points.append([t, pct])
                     changed = True
             if changed:
@@ -3535,20 +3631,49 @@ class History:
 HISTORY_RESET_DROP = 5.0  # percent points: a fall this big between two readings is a reset
 
 
+def _is_reset(before, after):
+    return before > after and (after <= 0 or before - after >= HISTORY_RESET_DROP)
+
+
+def without_dips(points, low_is_refill=False):
+    """Time-ordered [epoch, percent] points without the falls that one later step takes back: the CLI
+    switched to another account and back, or one bad reading. A refilled allowance is used up again in
+    smaller steps, so only a step of at least half the fall, back to within HISTORY_RESET_DROP points
+    of the percent before it, counts. Swift's and Kotlin's `withoutDips` have the same rule.
+    `low_is_refill` keeps every fall to under HISTORY_RESET_DROP, where a refill's first reading lands:
+    the rate guard would rather trip on one bad 0 than miss heavy use after a real refill."""
+    out, i = [], 0
+    while i < len(points):
+        if out and _is_reset(out[-1][1], points[i][1]) and not (low_is_refill and points[i][1] < HISTORY_RESET_DROP):
+            level, fall = out[-1][1], out[-1][1] - points[i][1]
+            i = next((j for j in range(i + 1, len(points))
+                      if abs(points[j][1] - level) < HISTORY_RESET_DROP
+                      and (points[j][1] - points[j - 1][1]) * 2 >= fall), i)
+        out.append(points[i])
+        i += 1
+    return out
+
+
 def last_reset_index(points):
     """Index of the first point of the latest cycle in time-ordered [epoch, percent] points.
     A reset is a fall to 0 from above 0, or a fall of HISTORY_RESET_DROP points or more; a smaller
     fall (a provider's one- or two-point correction) is not. 0 when there is none."""
     start = 0
     for i in range(1, len(points)):
-        before, after = points[i - 1][1], points[i][1]
-        if before > after and (after <= 0 or before - after >= HISTORY_RESET_DROP):
+        if _is_reset(points[i - 1][1], points[i][1]):
             start = i
     return start
 
 
-def history_payload(history, snapshot, provider=None, window=None):
-    """GET /v1/history: the current cycle of every window in the snapshot, ending at now."""
+def recent_points(points, minutes, now):
+    """The points of the last `minutes`, plus the one before them: the percent the span started at."""
+    first = next((i for i, p in enumerate(points) if p[0] > now - minutes * 60), len(points))
+    return points[max(first - 1, 0):]
+
+
+def history_payload(history, snapshot, provider=None, window=None, recent_minutes=None):
+    """GET /v1/history: the current cycle of every window in the snapshot, ending at now.
+    `recent_minutes` adds `recent` to each series: that span without downsampling or dips."""
     now = int(time.time())
     series = []
     for p in snapshot.get("providers") or []:
@@ -3570,21 +3695,29 @@ def history_payload(history, snapshot, provider=None, window=None):
             if end is None and secs and secs > 0:
                 # No reset time (an idle window): the 24 hours may hold several finished windows;
                 # serve only the latest one.
-                points = points[last_reset_index(points):]
+                cycle = without_dips(points)
+                since = cycle[last_reset_index(cycle)][0] if cycle else now
+                points = [p for p in points if p[0] >= since]
             prediction = usage_prediction(w, points, now) if p.get("status") == "ok" and not p.get("stale") and pct is not None else None
-            series.append({
+            entry = {
                 "provider": p.get("id"),
                 "window": w.get("id"),
                 "resetsAt": resets,
                 "windowSeconds": w.get("windowSeconds"),
                 "points": downsample(points, HISTORY_SERVED_POINTS),
                 "prediction": prediction,
-            })
+            }
+            if recent_minutes is not None:
+                # Dips go first: one that began before the span would hide the level it came from.
+                entry["recent"] = recent_points(without_dips(points, low_is_refill=True), recent_minutes, now)
+            series.append(entry)
     return {"generatedAt": now_iso(), "series": series}
 
 
 def usage_prediction(window, points, now):
-    """Project usage from the last 5% of the window, with a cycle-average fallback."""
+    """Project usage from the last 5% of the window, with a cycle-average fallback.
+    A provider can refill an allowance and leave the reset time alone. Both rates then count from
+    the refill, whose time is returned as `cycleStartedAt`."""
     resets = epoch_seconds(window.get("resetsAt"))
     seconds = to_float(window.get("windowSeconds"))
     current = to_float(window.get("percent"))
@@ -3592,8 +3725,16 @@ def usage_prediction(window, points, now):
         return None
     start = resets - seconds
     span = seconds * 0.05
-    recent = sorted((float(x), float(y)) for x, y in points
-                    if len(xy := (x, y)) == 2 and x >= max(start, now - span) and x <= now)
+    cycle = without_dips(sorted((float(x), float(y)) for x, y in points if start <= x <= now))
+    trend_start, refilled, base = max(start, now - span), None, 0.0
+    first = last_reset_index(cycle)
+    if first:
+        # The refill came after the last reading before the fall. A refill can be partial, or go
+        # unseen for hours, so what the first reading after it shows isn't counted as use.
+        refilled = start = cycle[first - 1][0]
+        base = cycle[first][1]
+        cycle = cycle[first:]
+    recent = [p for p in cycle if p[0] >= trend_start]
     use_trend = len(recent) >= 2 and recent[-1][0] - recent[0][0] >= span * 0.25
     if use_trend:
         mean_x = sum(x for x, _ in recent) / len(recent)
@@ -3605,7 +3746,7 @@ def usage_prediction(window, points, now):
         elapsed = now - start
         if elapsed <= 0:
             return None
-        rate = current / elapsed
+        rate = (current - base) / elapsed
         basis = "window_average"
     rate = max(rate, 0.0)
     remaining = resets - now
@@ -3617,7 +3758,8 @@ def usage_prediction(window, points, now):
         "projectedAtReset": current + rate * remaining,
         "runsOutAt": normalize_time(runs_out) if runs_out is not None else None,
         "basis": basis,
-        "trendMinutes": span / 60.0,
+        "trendMinutes": (min(span, now - refilled) if refilled is not None else span) / 60.0,
+        "cycleStartedAt": normalize_time(refilled) if refilled is not None else None,
     }
 
 
@@ -3627,7 +3769,7 @@ def usage_prediction(window, points, now):
 
 PROVIDERS = [
     ("claude", "Claude", fetch_claude),
-    ("openai", "ChatGPT Codex", fetch_openai),
+    ("openai", "ChatGPT", fetch_openai),
     ("opencode", "OpenCode Go", fetch_opencode),
     ("openrouter", "OpenRouter", fetch_openrouter),
     ("copilot", "GitHub Copilot", fetch_copilot),
@@ -4597,9 +4739,13 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
                     return self._send_json(500, {"error": "snapshot failed"})
                 if path == "/v1/usage":
                     return self._send_json(200, dict(snap, companionId=cfg.get("companionId")))
+                recent = to_float(query.get("recent", [None])[0])
+                if recent is not None and not 0 < recent < float("inf"):
+                    recent = None
                 return self._send_json(200, history_payload(poller.history, snap,
                                                             query.get("provider", [None])[0],
-                                                            query.get("window", [None])[0]))
+                                                            query.get("window", [None])[0],
+                                                            recent_minutes=recent))
             if path == "/v1/me":
                 principal = self._authenticate()
                 if principal is None:
@@ -4981,6 +5127,217 @@ def cmd_history(args, cfg):
 
 
 # --------------------------------------------------------------------------
+# reset (internal testing: only there with METERKAT_INTERNAL=1)
+# --------------------------------------------------------------------------
+
+RESET_ATTEMPTS_PATH = os.path.join(CONFIG_DIR, "reset-attempts.json")
+RESET_TIMEOUT = 25
+# What coding agents set in the shells they start. An agent can clear it, so this only stops accidents.
+AGENT_ENV = ("AI_AGENT", "AGENT", "CLAUDECODE", "CODEX_SANDBOX", "CODEX_THREAD_ID", "COPILOT_CLI", "CURSOR_AGENT",
+             "GEMINI_CLI", "OPENCODE")
+
+
+def internal_build():
+    return os.environ.get("METERKAT_INTERNAL") == "1"
+
+
+def load_reset_attempts():
+    """The attempts still without an answer. Raises OSError or ValueError when the file is there but can't
+    be read: taking that for "none" would send a second request for a reset that may be used already."""
+    try:
+        with open(RESET_ATTEMPTS_PATH, "r", encoding="utf-8") as f:
+            attempts = json.load(f)
+    except FileNotFoundError:
+        return {}
+    if not isinstance(attempts, dict) or not all(
+            isinstance(a, dict) and all(isinstance(a.get(k), str) and a[k] for k in ("credit", "request"))
+            for a in attempts.values()):
+        raise ValueError("not a list of attempts")
+    return attempts
+
+
+def save_reset_attempt(account, attempt):
+    """Keeps `attempt` for `account` (None forgets it). Raises OSError when it can't be saved."""
+    attempts = load_reset_attempts()
+    if attempt is None:
+        attempts.pop(account, None)
+    else:
+        attempts[account] = attempt
+    os.makedirs(CONFIG_DIR, mode=0o700, exist_ok=True)
+    tmp = RESET_ATTEMPTS_PATH + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(attempts, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, RESET_ATTEMPTS_PATH)
+
+
+def next_reset_credit(rows):
+    """The usable reset-credits row that expires first; one without an expiry comes last."""
+    usable = []
+    for row in rows:
+        if row.get("status") != "available" or not isinstance(row.get("id"), str) or not row["id"]:
+            continue
+        expires = normalize_time(row.get("expires_at"))
+        if expires is None or expires > now_iso():
+            usable.append((expires is None, expires or "", row))
+    return min(usable, key=lambda u: u[:2])[2] if usable else None
+
+
+def _printable(value, limit=120):
+    return "".join(c for c in value if c.isprintable()).strip()[:limit] if isinstance(value, str) else ""
+
+
+def cmd_reset(args, cfg):
+    """Uses one saved Codex limit reset, after the person at the terminal confirms it. A used reset
+    can't be given back, so nothing here retries by itself: an attempt without an answer keeps its
+    request id, and running the command again repeats that same request."""
+    if not (sys.stdin.isatty() and sys.stdout.isatty()) or any(os.environ.get(k) for k in AGENT_ENV):
+        print("meterkat: a person has to run this in their own terminal.", file=sys.stderr)
+        return 2
+    import fcntl  # not on Windows, where the rest of the CLI still loads
+    try:
+        os.makedirs(CONFIG_DIR, mode=0o700, exist_ok=True)
+        lock = open(os.path.join(CONFIG_DIR, "reset.lock"), "a")
+    except OSError:
+        print("meterkat: can't write to %s, so nothing was sent." % CONFIG_DIR, file=sys.stderr)
+        return 1
+    with lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            print("meterkat: `meterkat reset` is already open in another terminal.", file=sys.stderr)
+            return 1
+        return _reset_one()
+
+
+def _reset_one():
+    auth = read_json_file(os.path.join(codex_home(), "auth.json"))
+    tokens = auth.get("tokens") if isinstance(auth, dict) else None
+    if not isinstance(tokens, dict) or not tokens.get("access_token"):
+        print("meterkat: Codex isn't signed in with ChatGPT on this computer. Run `codex login`.", file=sys.stderr)
+        return 1
+    claims = jwt_claims(tokens.get("id_token") or "")
+    claims = claims if isinstance(claims, dict) else {}
+    auth_claims = claims.get("https://api.openai.com/auth")
+    account_id = tokens.get("account_id") or (
+        auth_claims.get("chatgpt_account_id") if isinstance(auth_claims, dict) else None)
+    headers = openai_headers(tokens["access_token"], account_id)
+    try:
+        usage = http_get_json(OPENAI_USAGE_URL, headers, OPENAI_EXPIRED)
+        listing = http_get_json(OPENAI_RESETS_URL, headers, OPENAI_EXPIRED)
+    except ProviderError as e:
+        print("meterkat: couldn't read your saved resets (%s). Nothing was sent now." % (
+            "HTTP %d" % e.http_code if e.http_code else "no answer"), file=sys.stderr)
+        return 1
+    usage = usage if isinstance(usage, dict) else {}
+    rows = listing.get("credits") if isinstance(listing, dict) else None
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        print("meterkat: couldn't read your saved resets. Nothing was sent.", file=sys.stderr)
+        return 1
+    email = _printable(usage.get("email") or claims.get("email"))
+    if not email:
+        print("meterkat: ChatGPT didn't say which account this is. Nothing was sent.", file=sys.stderr)
+        return 1
+    auth_claims = auth_claims if isinstance(auth_claims, dict) else {}
+    # Never the email instead: another key would hide an attempt that got no answer.
+    user = auth_claims.get("chatgpt_user_id") or auth_claims.get("user_id") or claims.get("sub")
+    if not user:
+        print("meterkat: couldn't read the Codex sign-in on this computer. Nothing was sent. Run `codex login`.",
+              file=sys.stderr)
+        return 1
+    account = hashlib.sha256(("%s %s" % (account_id, user)).encode("utf-8")).hexdigest()[:16]
+
+    try:
+        attempt = load_reset_attempts().get(account)
+    except (OSError, ValueError):
+        print("meterkat: couldn't read %s, which may hold an attempt that got no answer. Nothing was sent.\n"
+              "Check your usage before you fix or delete that file." % RESET_ATTEMPTS_PATH, file=sys.stderr)
+        return 1
+    if attempt is not None:
+        credit = next((row for row in rows if row.get("id") == attempt["credit"]), None)
+        if credit is not None and credit.get("status") == "redeeming":
+            print("Your last reset is still being applied. Check your usage in a few minutes.")
+            return 1
+        if credit is not None and credit.get("status") not in ("available", "redeemed", "expired"):
+            print("ChatGPT doesn't say yet what became of your last reset. Nothing was sent now. "
+                  "Check your usage, then run this again later.")
+            return 1
+        if credit is None or credit.get("status") != "available":
+            try:
+                save_reset_attempt(account, None)
+            except OSError:
+                pass  # the next run checks it again
+            print("The reset from your last attempt is no longer available, so it was used or it expired. "
+                  "Nothing was used now.")
+            return 0
+        print("Your last attempt got no answer. This repeats the same request, so it can't use a second reset.\n")
+    else:
+        credit = next_reset_credit(rows)
+        if credit is None:
+            print("There's no saved reset on %s." % email)
+            return 0
+        summary = usage.get("rate_limit_reset_credits")
+        if isinstance(summary, dict) and _count(summary.get("applicable_available_count")) == 0:
+            print("%s has a saved reset, but no limit would change now. Nothing was used." % email)
+            return 0
+
+    expires = normalize_time(credit.get("expires_at"))
+    left = _time_left(expires) if expires else None
+    print("Account:  %s" % email)
+    print("Plan:     %s" % (_printable(usage.get("plan_type")).replace("_", " ") or "not stated by ChatGPT"))
+    print("Resets:   %s" % (_printable(credit.get("title")) or _printable(credit.get("reset_type")).replace("_", " ")
+                            or "not stated by ChatGPT"))
+    if _printable(credit.get("description")):
+        print("          %s" % _printable(credit["description"], 300))
+    for window in parse_openai_windows(usage):
+        print("          %s: %g%% used now" % (window["label"], window["percent"]))
+    print("Expires:  %s" % ("%s (in %s)" % (local_time(expires), left) if left else "no date given"))
+    print("\nThis uses the reset up. It can't be undone.")
+    try:
+        answer = input("Type RESET to use it, or anything else to stop: ")
+    except (EOFError, KeyboardInterrupt):
+        answer = ""
+    if answer.strip() != "RESET":
+        print("Stopped. Nothing was sent now.")
+        return 0
+
+    if attempt is None:
+        attempt = {"credit": credit["id"], "request": str(uuid.uuid4())}
+        try:
+            save_reset_attempt(account, attempt)
+        except OSError:
+            print("meterkat: couldn't save the attempt, so nothing was sent.", file=sys.stderr)
+            return 1
+    try:
+        reply = http_get_json(OPENAI_RESETS_URL + "/consume", headers, OPENAI_EXPIRED, timeout=RESET_TIMEOUT,
+                              json_body={"redeem_request_id": attempt["request"], "credit_id": attempt["credit"]})
+    except ProviderError as e:
+        print("No clear answer from ChatGPT (%s). The reset may or may not have been used.\n"
+              "Check your usage, then run this again: it repeats the same request." % (
+                  "HTTP %d" % e.http_code if e.http_code else "no answer"), file=sys.stderr)
+        return 1
+    code = reply.get("code") if isinstance(reply, dict) else None
+    done = {
+        "reset": ("Done. Your limits were reset.", 0),
+        "already_redeemed": ("This reset was already used.", 0),
+        "nothing_to_reset": ("No limit would change, so ChatGPT didn't use the reset.", 0),
+        "no_credit": ("ChatGPT says this reset is no longer available.", 1),
+    }.get(code)
+    if done is None:
+        print("ChatGPT gave an answer Meterkat doesn't know. Check your usage, then run this again: "
+              "it repeats the same request.", file=sys.stderr)
+        return 1
+    try:
+        save_reset_attempt(account, None)
+    except OSError:
+        pass  # the next run sees that the credit is gone
+    print(done[0])
+    return done[1]
+
+
+# --------------------------------------------------------------------------
 # watch
 # --------------------------------------------------------------------------
 
@@ -5044,6 +5401,8 @@ def parse_rates(specs):
             points, minutes = float(m.group(1)), float(m.group(2))
             if m.group(3) == "h":
                 minutes *= 60
+            if not (math.isfinite(points) and math.isfinite(minutes)):
+                raise ValueError("bad rate %r: too large" % spec[:40])
             if points <= 0:
                 raise ValueError("bad rate %r: points must be above 0" % spec)
             if minutes <= 0:
@@ -5059,23 +5418,26 @@ def parse_rates(specs):
 
 def watch_rise(points, minutes, now):
     """Percent points gained in the last `minutes` of one window's history: the latest percent minus
-    the lowest within the span, counting only points after the most recent reset (a drop in percent).
-    None when fewer than two points qualify."""
+    the lowest within the span, counting only points after the most recent reset. When no point falls
+    on the start of the span, its percent is read off the line between the points on either side, so
+    neither slow polling nor an outage inflates the rise. None when fewer than two points qualify."""
     pts = []
     for p in points or []:
         try:
             pts.append((float(p[0]), float(p[1])))
         except (TypeError, ValueError, IndexError):
             continue
-    pts.sort()
-    start = 0
-    for i in range(1, len(pts)):
-        if pts[i][1] < pts[i - 1][1]:
-            start = i
-    span = [p for p in pts[start:] if now - minutes * 60 <= p[0] <= now + 60]
+    pts = without_dips(sorted(pts), low_is_refill=True)
+    cycle = [p for p in pts[last_reset_index(pts):] if p[0] <= now + 60]
+    start = now - minutes * 60
+    span = [p for p in cycle if p[0] >= start]
+    before = cycle[:len(cycle) - len(span)]
+    if span and before:
+        (t0, y0), (t1, y1) = before[-1], span[0]
+        span.insert(0, (start, y0 + (y1 - y0) * (start - t0) / (t1 - t0)))
     if len(span) < 2:
         return None
-    return span[-1][1] - min(y for _, y in span)
+    return round(span[-1][1] - min(y for _, y in span), 9)
 
 
 def watch_rate_check(snapshot, history, provider_id, rates, now=None):
@@ -5096,7 +5458,9 @@ def watch_rate_check(snapshot, history, provider_id, rates, now=None):
         if rate is None or (reset_epoch is not None and reset_epoch <= now) or wid not in series:
             continue
         points, minutes = rate
-        rise = watch_rise(series[wid].get("points"), minutes, now)
+        # A companion before 2.5.30 sends only the downsampled `points`.
+        recent = series[wid].get("recent")
+        rise = watch_rise(recent if isinstance(recent, list) else series[wid].get("points"), minutes, now)
         if rise is None:
             continue
         over = rise >= points
@@ -5297,6 +5661,7 @@ def _watch_loop(args, cfg):
     states = {}        # provider -> last state key printed
     tripped = set()    # providers that reached a threshold (continuous mode)
     max_age = WATCH_MAX_READING_AGE
+    history_query = "/v1/history?recent=%d" % math.ceil(max([v[1] for v in rates.values() if v is not None] or [0]))
 
     def emit(events):
         for ev in events:
@@ -5350,7 +5715,7 @@ def _watch_loop(args, cfg):
         any_rate = False
         if rate_on:
             history = None
-            code, body = local_get(port, "/v1/history", cfg["token"], timeout=HTTP_TIMEOUT + 5)
+            code, body = local_get(port, history_query, cfg["token"], timeout=HTTP_TIMEOUT + 5)
             if code == 200 and isinstance(body, dict):
                 history, rate_failed = body, False
             elif not rate_failed or args.once:
@@ -6271,7 +6636,7 @@ def build_parser():
 
     parser = argparse.ArgumentParser(
         prog="meterkat", parents=[common],
-        description="Serve Claude, ChatGPT Codex, OpenCode Go, OpenRouter, GitHub Copilot, Gemini CLI, "
+        description="Serve Claude, ChatGPT, OpenCode Go, OpenRouter, GitHub Copilot, Gemini CLI, "
                     "Cursor, Z.ai and DeepSeek usage to the Meterkat apps.")
     parser.add_argument("--version", action="version", version="meterkat " + VERSION)
     parser.add_argument("--print-pairing", action="store_true", help=argparse.SUPPRESS)  # 1.0 flag
@@ -6298,6 +6663,8 @@ def build_parser():
                        help="print usage history and per-window rate projections")
     p.add_argument("--provider", choices=PROVIDER_IDS, help="include only this provider")
     p.add_argument("--window", help="include only this window id, such as five_hour or weekly")
+    if internal_build():
+        sub.add_parser("reset", help="use one saved Codex limit reset, after you confirm it")
     p = sub.add_parser("watch", parents=[common],
                        help="wait until a provider's usage crosses a threshold (exit 3), for agent runs")
     p.add_argument("--provider", action="append", type=watch_provider_list, metavar="ID",
@@ -6376,6 +6743,7 @@ def main(argv=None):
         "once": cmd_once,
         "usage": cmd_usage,
         "history": cmd_history,
+        "reset": cmd_reset,
         "watch": cmd_watch,
         "status": cmd_status,
         "detect": cmd_detect,

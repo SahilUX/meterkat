@@ -15,11 +15,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import com.sahil.meterkat.domain.ChartHaptics
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import com.sahil.meterkat.domain.Projection
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -42,72 +38,15 @@ import com.sahil.meterkat.model.*
 import java.time.Instant
 
 /**
- * Legacy: only the widget configuration preview still draws this. The app has no bars (2026
- * design). The pace bar: an 8dp bar (a tint track, a tint fill) with a marker for how far through the window
- * time is, and a shaded stretch where the projection says the limit will be used up before reset.
- */
-@Composable
-fun PaceBar(
-    window: UsageWindow,
-    remaining: Boolean,
-    tint: Color,
-    now: Instant,
-    projection: Projection? = null,
-) {
-    val used = window.effectivePercent(now)
-    val fill = if (remaining) 100 - used else used
-    val marker = window.elapsed(now)?.let { if (remaining) 1 - it else it }
-    val track = tint.copy(alpha = .22f)
-    val ink = MaterialTheme.colorScheme.onSurface
-    val edge = MaterialTheme.colorScheme.surface
-    val shade = tint.copy(alpha = .3f)
-    // The stretch the projection says will be used before the reset, as fractions of the bar.
-    val shaded: ClosedFloatingPointRange<Float>? =
-        projection?.takeIf { it.runsOutAt != null }?.let {
-            val projected = it.projectedAtReset.coerceIn(0.0, 100.0)
-            val range = if (remaining) (100 - projected)..fill else used..maxOf(projected, used)
-            (range.start / 100).toFloat()..(range.endInclusive / 100).toFloat()
-        }
-    Canvas(
-        Modifier.fillMaxWidth().height(18.dp).semantics {
-            contentDescription =
-                "${percent(fill)} ${if(remaining)"remaining" else "used"}${marker?.let {", even pace ${percent(it*100)}"}.orEmpty()}${if (shaded != null) ", projected to run out before reset" else ""}"
-        }
-    ) {
-        val barHeight = 8.dp.toPx()
-        val top = (size.height - barHeight) / 2
-        val corner = CornerRadius(barHeight / 2)
-        fun bar(color: Color, from: Float, to: Float) =
-            drawRoundRect(
-                color,
-                topLeft = Offset(size.width * from, top),
-                size = Size(size.width * (to - from).coerceAtLeast(0f), barHeight),
-                cornerRadius = corner,
-            )
-        bar(track, 0f, 1f)
-        shaded?.let { bar(shade, it.start, it.endInclusive) }
-        if (fill > 0) bar(tint, 0f, (maxOf(fill, 2.0) / 100).toFloat())
-        marker?.let {
-            val x = (size.width * it.toFloat()).coerceIn(1.5.dp.toPx(), size.width - 1.5.dp.toPx())
-            val round = CornerRadius(2.5.dp.toPx())
-            drawRoundRect(edge, Offset(x - 2.5.dp.toPx(), 0f), Size(5.dp.toPx(), size.height), round)
-            drawRoundRect(ink, Offset(x - 1.5.dp.toPx(), 1.dp.toPx()), Size(3.dp.toPx(), size.height - 2.dp.toPx()), CornerRadius(1.5.dp.toPx()))
-        }
-    }
-}
-
-/**
  * The usage graph, the instrument for every window (`docs/design-system.md`): an ink actual line
  * over an amber area, a dashed ink projection, a dotted even-pace line and an amber "now" point.
- * It has no container. Provider tints no longer colour it, so [tint] is ignored (it stays so the
- * widget configuration preview keeps compiling until the widgets are redesigned).
+ * It has no container.
  */
 @Composable
 fun UsageChart(
     window: UsageWindow,
     points: List<List<Double>>,
     remaining: Boolean,
-    @Suppress("UNUSED_PARAMETER") tint: Color = Color.Unspecified,
     now: Instant,
     modifier: Modifier = Modifier,
     allowProjection: Boolean = true,

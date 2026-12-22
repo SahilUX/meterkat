@@ -184,10 +184,46 @@ enum WidgetText {
         return "Cached · \(hours / 24) d ago"
     }
 
-    /// The line under a leading value: "Resets in 2h 10m", or "Reset" once it has, and the
-    /// cache age instead when the reading is cached and has no reset to name.
-    static func resetOrCache(_ window: UsageWindow, generatedAt: Date?, isStale: Bool, now: Date) -> String {
-        if window.resetsAt != nil { return UsageFormat.resetText(window, now: now) }
+    /// When the oldest cached reading among `ids` was taken, or nil when each of them is fresh.
+    /// `isStale` marks the whole snapshot as cached; otherwise only a provider that says so counts,
+    /// so one with an expired sign-in doesn't mark the others.
+    static func cachedAt(_ ids: [ProviderID], snapshot: UsageSnapshot?, isStale: Bool) -> Date? {
+        ids.compactMap { readingDate($0, snapshot: snapshot, cachedOnly: !isStale) }.min()
+    }
+
+    /// When a provider's reading was taken; nil without one, or when only cached ones are asked for and it's fresh.
+    private static func readingDate(_ id: ProviderID, snapshot: UsageSnapshot?, cachedOnly: Bool) -> Date? {
+        guard let snapshot, let usage = snapshot.provider(id), !usage.windows.isEmpty,
+              usage.isStale || !cachedOnly else { return nil }
+        return usage.fetchedAt ?? snapshot.generatedAt
+    }
+
+    /// Longer provider names don't fit beside the age in the medium widget.
+    private static let longestCacheLineName = 14
+
+    /// The multi-provider widgets' cache line. Every reading cached: "Cached · 12 min ago", or
+    /// "Cached · up to 3 d ago" when their ages differ. Only some: "Gemini cached · 3 d ago" or
+    /// "2 cached · up to 3 d ago". Nil when none is.
+    static func cacheLine(_ ids: [ProviderID], snapshot: UsageSnapshot?, isStale: Bool, now: Date) -> String? {
+        let cached = ids.compactMap { id in
+            readingDate(id, snapshot: snapshot, cachedOnly: !isStale).map { (id: id, date: $0) }
+        }
+        guard let oldest = cached.map(\.date).min(), let newest = cached.map(\.date).max() else { return nil }
+        var line = cacheAge(since: oldest, now: now)
+        if line != cacheAge(since: newest, now: now) {
+            line = line.replacingOccurrences(of: " · ", with: " · up to ")
+        }
+        let all = ids.filter { readingDate($0, snapshot: snapshot, cachedOnly: false) != nil }.count
+        if cached.count == all { return line }
+        let name = cached[0].id.displayName
+        let who = cached.count == 1 && name.count <= longestCacheLineName ? name : String(cached.count)
+        return who + " c" + line.dropFirst()
+    }
+
+    /// The one line under a Lock Screen value: "Resets in 2h 10m", with " · cached" for a cached
+    /// reading, or the cache age when there is no reset to name.
+    static func resetAndCache(_ window: UsageWindow, generatedAt: Date?, isStale: Bool, now: Date) -> String {
+        if window.resetsAt != nil { return UsageFormat.resetText(window, now: now) + (isStale ? " · cached" : "") }
         if isStale, let generatedAt { return cacheAge(since: generatedAt, now: now) }
         return "No reset time"
     }

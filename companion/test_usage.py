@@ -5,6 +5,7 @@ import os
 import tempfile
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 import meterkat
@@ -341,15 +342,101 @@ class OpenAIWindowTests(unittest.TestCase):
         self.assertEqual(meterkat.parse_openai_details(data), [])
         self.log.assert_not_called()
 
-    def test_reset_credits_prefer_applicable_count(self):
+    @staticmethod
+    def in_(**delta):
+        return (datetime.now(timezone.utc) + timedelta(minutes=1, **delta)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def test_banked_resets_count(self):
         def shown(resets):
-            return meterkat.parse_openai_details({"rate_limit_reset_credits": resets})
-        self.assertEqual(shown({"available_count": 2, "applicable_available_count": 1}),
-                         [("Limit resets available", "1 available")])
-        self.assertEqual(shown({"available_count": 2}), [("Limit resets available", "2 available")])
-        self.assertEqual(shown({"available_count": 2, "applicable_available_count": None}),
-                         [("Limit resets available", "2 available")])
-        self.assertEqual(shown("junk"), [])
+            banked = meterkat.parse_openai_resets({"rate_limit_reset_credits": resets})
+            return banked and (banked["available"], meterkat.banked_resets_text(banked))
+        self.assertEqual(shown({"available_count": 2, "applicable_available_count": 1}), (2, "2 available, 1 usable now"))
+        self.assertEqual(shown({"available_count": 2, "applicable_available_count": 0}), (2, "2 available, 0 usable now"))
+        self.assertEqual(shown({"available_count": 2}), (2, "2 available"))
+        self.assertEqual(shown({"applicable_available_count": 1}), (1, "1 available"))
+        for nothing in ("junk", None, {}, {"available_count": 0}, {"available_count": "x"}, {"available_count": -1},
+                        {"available_count": float("nan")}):
+            self.assertIsNone(shown(nothing), nothing)
+
+    def test_banked_resets_list_the_soonest_to_expire_first_without_ids(self):
+        soon, late = self.in_(days=5, hours=3), self.in_(days=20)
+        listing = {"available_count": 3, "credits": [
+            {"id": "credit-secret-1", "status": "available", "expires_at": None},
+            {"id": "credit-secret-2", "status": "available", "expires_at": late, "title": " Full reset (Weekly + 5 hr) "},
+            {"id": "credit-secret-3", "status": "redeemed", "expires_at": self.in_(days=1)},
+            {"id": "credit-secret-4", "status": "available", "expires_at": soon, "profile_user_id": "@friend"},
+            "junk"]}
+        banked = meterkat.parse_openai_resets({"rate_limit_reset_credits": {"available_count": 3}}, listing)
+        self.assertEqual(banked, {"available": 3, "credits": [
+            {"expiresAt": soon}, {"expiresAt": late, "title": "Full reset (Weekly + 5 hr)"}, {"expiresAt": None}]})
+        self.assertEqual(meterkat.banked_resets_text(banked), "3 available · next expires in 5d 3h")
+        self.assertNotIn("secret", json.dumps(banked))
+
+    def test_banked_resets_list_is_read_at_most_hourly(self):
+        data = {"rate_limit_reset_credits": {"available_count": 1}}
+        answer = {"credits": [{"id": "x", "status": "available", "expires_at": self.in_(days=2)}]}
+        with mock.patch.object(meterkat, "http_get_json", return_value=answer) as get, \
+                mock.patch.dict(meterkat._openai_resets_cache, clear=True):
+            self.assertIsNone(meterkat.openai_resets_listing({}, {}, "a"))
+            get.assert_not_called()  # nothing banked, no second request
+            for _ in range(3):
+                self.assertEqual(meterkat.openai_resets_listing(data, {}, "a"), answer)
+            self.assertEqual(get.call_count, 1)
+            self.assertEqual(get.call_args[0][0], meterkat.OPENAI_RESETS_URL)
+            meterkat.openai_resets_listing({"rate_limit_reset_credits": {"available_count": 2}}, {}, "a")
+            self.assertEqual(get.call_count, 2)  # the count changed
+
+    def test_a_failed_list_keeps_the_count(self):
+        data = {"rate_limit_reset_credits": {"available_count": 1}}
+        with mock.patch.object(meterkat, "http_get_json", side_effect=meterkat.ProviderError("no", http_code=404)), \
+                mock.patch.dict(meterkat._openai_resets_cache, clear=True):
+            listing = meterkat.openai_resets_listing(data, {}, "a")
+        self.assertEqual(meterkat.parse_openai_resets(data, listing), {"available": 1, "credits": []})
+
+    def test_an_expired_reset_is_left_out(self):
+        past, soon, late = self.in_(hours=-1), self.in_(days=5, hours=3), self.in_(days=20)
+        rows = {"credits": [{"status": "available", "expires_at": at} for at in (late, past, soon)]}
+        for count, listed in ((1, [soon]), (2, [soon, late])):
+            banked = meterkat.parse_openai_resets({"rate_limit_reset_credits": {"available_count": count}}, rows)
+            self.assertEqual([c["expiresAt"] for c in banked["credits"]], listed)
+            self.assertEqual(meterkat.banked_resets_text(banked), "%d available · next expires in 5d 3h" % count)
+
+    def test_a_reset_that_expires_while_the_list_is_cached_is_left_out(self):
+        data = {"rate_limit_reset_credits": {"available_count": 1}}
+        first, second = self.in_(seconds=500), self.in_(days=2)
+        answer = {"credits": [{"status": "available", "expires_at": at} for at in (first, second)]}
+        with mock.patch.object(meterkat, "http_get_json", return_value=answer) as get, \
+                mock.patch.dict(meterkat._openai_resets_cache, clear=True):
+            def listed():
+                return meterkat.parse_openai_resets(data, meterkat.openai_resets_listing(data, {}, "a"))["credits"]
+            self.assertEqual(listed(), [{"expiresAt": first}])
+            with mock.patch.object(meterkat, "now_iso", return_value=self.in_(hours=1)):
+                self.assertEqual(listed(), [{"expiresAt": second}])
+            self.assertEqual(get.call_count, 1)
+
+    def test_a_failed_list_is_retried_sooner_unless_rate_limited(self):
+        data = {"rate_limit_reset_credits": {"available_count": 1}}
+        for code, calls in ((500, 2), (429, 1)):
+            with mock.patch.object(meterkat, "http_get_json",
+                                   side_effect=meterkat.ProviderError("no", http_code=code)) as get, \
+                    mock.patch.object(meterkat.time, "monotonic", side_effect=[1000.0, 1000.0 + 700]), \
+                    mock.patch.dict(meterkat._openai_resets_cache, clear=True):
+                meterkat.openai_resets_listing(data, {}, "a")
+                meterkat.openai_resets_listing(data, {}, "a")
+                self.assertEqual(get.call_count, calls, code)
+
+    def test_odd_banked_resets_stay_small_and_printable(self):
+        rows = {"credits": [{"status": "available", "expires_at": self.in_(days=1), "title": "Full\u202e\x07 reset\ud800"}] * 500}
+        summary = {"available_count": 10 ** 400, "applicable_available_count": 3}
+        self.assertIsNone(meterkat.to_float(10 ** 400))
+        banked = meterkat.parse_openai_resets({"rate_limit_reset_credits": summary}, rows)
+        self.assertEqual(banked["available"], 3)
+        banked = meterkat.parse_openai_resets({"rate_limit_reset_credits": {"available_count": 1e300}}, rows)
+        self.assertEqual((banked["available"], len(banked["credits"])), (9999, 20))
+        self.assertEqual(banked["credits"][0]["title"], "Full reset")
+        banked = meterkat.parse_openai_resets(
+            {"rate_limit_reset_credits": {"available_count": 1, "applicable_available_count": 3}})
+        self.assertEqual(banked["usableNow"], 1)
 
     def test_individual_spend_limit_window(self):
         limit = {"limit": 50, "used": 10, "remaining": 40, "used_percent": 20.0, "reset_at": self.RESET_EPOCH}
@@ -430,6 +517,89 @@ class OpenAIWindowTests(unittest.TestCase):
                 prediction = meterkat.usage_prediction(window, [], now)
                 self.assertEqual(prediction["basis"], "window_average")
                 self.assertGreater(prediction["ratePerHour"], 0)
+
+
+class RefillPredictionTests(unittest.TestCase):
+    """The allowance is refilled mid-cycle while the reset time stays the same."""
+    NOW = 1_800_000_000
+    WEEK = 7 * 86400
+    RESETS_IN = 45.4 * 3600
+
+    def predict(self, percent, readings, resets_in=RESETS_IN):
+        """readings: [(hours before now, percent)], oldest first."""
+        window = {"percent": percent, "resetsAt": meterkat.normalize_time(self.NOW + resets_in),
+                  "windowSeconds": self.WEEK}
+        points = [[self.NOW - h * 3600, y] for h, y in readings] + [[self.NOW, percent]]
+        return meterkat.usage_prediction(window, points, self.NOW)
+
+    def refilled(self, hours, percent):
+        """100% until `hours` ago, then a steady climb from 0 to `percent`, a reading every 6 minutes."""
+        steps = int(round(hours * 10))
+        before = [(hours + 0.1 * i, 100.0) for i in range(60, 0, -1)]
+        return before + [(hours - i / 10.0, percent * i / steps) for i in range(steps)]
+
+    def test_trend_counts_from_the_refill(self):
+        p = self.predict(13.0, self.refilled(3.6, 13.0))
+        self.assertEqual(p["basis"], "recent_trend")
+        self.assertAlmostEqual(p["ratePerHour"], 13 / 3.6, delta=0.01)
+        self.assertAlmostEqual(p["trendMinutes"], 3.7 * 60, delta=0.1)
+        runs_out = meterkat.epoch_seconds(p["runsOutAt"])
+        self.assertAlmostEqual((runs_out - self.NOW) / 3600, 87 / (13 / 3.6), delta=0.1)
+        self.assertEqual(p["cycleStartedAt"], meterkat.normalize_time(self.NOW - 3.7 * 3600))
+
+    def test_average_counts_from_the_refill_while_the_trend_is_short(self):
+        p = self.predict(13.0, self.refilled(1.0, 13.0))
+        self.assertEqual(p["basis"], "window_average")
+        self.assertAlmostEqual(p["ratePerHour"], 13 / 1.1, delta=0.01)
+        self.assertIsNotNone(p["runsOutAt"])
+
+    def test_a_reading_just_after_the_refill_still_gives_a_rate(self):
+        p = self.predict(0.0, [(3, 90.0), (0.1, 100.0)])
+        self.assertEqual((p["basis"], p["ratePerHour"], p["runsOutAt"]), ("window_average", 0.0, None))
+
+    def test_what_a_partial_refill_left_is_not_use(self):
+        p = self.predict(41.0, [(1.1, 100.0), (1, 40.0)])
+        self.assertAlmostEqual(p["ratePerHour"], 1 / 1.1, delta=0.01)
+
+    def test_an_outage_around_the_refill_does_not_overstate_the_rate(self):
+        p = self.predict(20.0, [(10, 90.0), (0.1, 20.0)])
+        self.assertEqual(p["ratePerHour"], 0.0)
+
+    def test_a_small_correction_is_not_a_refill(self):
+        readings = [(8 - i * 0.1, 20 + i * 0.25) for i in range(80)]
+        readings[40] = (readings[40][0], readings[39][1] - 4.9)
+        p = self.predict(40.0, readings)
+        self.assertIsNone(p["cycleStartedAt"])
+        self.assertAlmostEqual(p["trendMinutes"], self.WEEK * 0.05 / 60)
+        self.assertAlmostEqual(p["ratePerHour"], 2.5, delta=0.2)
+
+    def test_another_account_for_an_hour_is_not_a_refill(self):
+        a = [(8 - i * 0.1, 56 + i * 0.05) for i in range(60)]
+        b = [(2 - i * 0.1, 12 + i * 0.1) for i in range(10)]
+        for lower in (0, 1):  # back at the percent it left, or a correction below it
+            back = [(1 - i * 0.1, 59 - lower + i * 0.1) for i in range(10)]
+            p = self.predict(60.0 - lower, a + b + back)
+            self.assertIsNone(p["cycleStartedAt"], lower)
+            self.assertAlmostEqual(p["ratePerHour"], 0.5, delta=0.05 + lower * 0.1)
+            self.assertIsNone(p["runsOutAt"], lower)
+
+    def test_one_bad_reading_is_not_a_refill(self):
+        for level in (60.0, 3.0):
+            readings = [(8 - i * 0.1, level) for i in range(80)]
+            readings[-1] = (readings[-1][0], 0.0)
+            p = self.predict(level, readings)
+            self.assertIsNone(p["cycleStartedAt"], level)
+            self.assertAlmostEqual(p["ratePerHour"], 0.0)
+
+    def test_heavy_use_after_a_refill_is_not_a_dip(self):
+        for readings, percent in (([(2, 40.0), (1.9, 0.0), (1, 12.0), (0.5, 26.0)], 41.0),  # in steps
+                                  ([(2, 40.0), (1.9, 0.0)], 70.0)):  # past the old level
+            self.assertIsNotNone(self.predict(percent, readings)["cycleStartedAt"], percent)
+
+    def test_a_fall_before_the_window_started_is_ignored(self):
+        p = self.predict(10.0, [(8, 100.0), (6, 0.0), (3, 5.0)], resets_in=self.WEEK - 4 * 3600)
+        self.assertIsNone(p["cycleStartedAt"])
+        self.assertAlmostEqual(p["ratePerHour"], 5 / 3, delta=0.01)
 
 
 class IdleHistoryTests(unittest.TestCase):

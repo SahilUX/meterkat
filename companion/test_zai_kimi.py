@@ -245,7 +245,7 @@ class KimiTests(unittest.TestCase):
         self.assertEqual([w["id"] for w in meterkat.parse_kimi({"usage": {"limit": 100, "used": 10}})], ["weekly"])
 
     def test_limits_keep_mains_five_hour_cutoff(self):
-        # Up to exactly 5 hours is five_hour; 6 hours is a model window, as on main.
+        # Up to exactly 5 hours is five_hour; 6 hours is a model window.
         payload = {"limits": [
             {"window": {"duration": 6, "timeUnit": "TIME_UNIT_HOUR"}, "detail": {"limit": 10, "used": 1}},
             {"window": {"duration": 5, "timeUnit": "TIME_UNIT_HOUR"}, "detail": {"limit": 10, "used": 2}},

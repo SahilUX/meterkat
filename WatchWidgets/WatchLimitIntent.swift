@@ -24,7 +24,7 @@ enum WatchProviderChoice: String, AppEnum {
     static var caseDisplayRepresentations: [WatchProviderChoice: DisplayRepresentation] = [
         .mostUsed: "Most used",
         .claude: "Claude",
-        .openai: "OpenAI",
+        .openai: "ChatGPT",
         .opencode: "OpenCode",
         .openrouter: "OpenRouter",
         .copilot: "Copilot",

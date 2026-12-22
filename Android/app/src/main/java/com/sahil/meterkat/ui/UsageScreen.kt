@@ -372,7 +372,6 @@ internal fun WindowGraph(
             window,
             series?.points.orEmpty(),
             prefs.remaining,
-            Color.Unspecified,
             now,
             Modifier.fillMaxWidth().height(160.dp),
             allowProjection = provider.status == "ok" && !provider.stale && !provider.sourceIsStale,

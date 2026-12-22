@@ -1,5 +1,17 @@
 import Foundation
 
+/// Seconds on a clock that never goes back, for measuring gaps between events in the app.
+/// `ContinuousClock` rather than the system uptime: Apple wants a declared reason for that
+/// one (ITMS-91053), and nothing here needs the time since boot.
+enum MonotonicTime {
+    private static let start = ContinuousClock.now
+
+    static var now: TimeInterval {
+        let elapsed = start.duration(to: .now).components
+        return TimeInterval(elapsed.seconds) + TimeInterval(elapsed.attoseconds) / 1e18
+    }
+}
+
 /// Pure selection policy. A step is a sample, landmark, or 1% of the plot width.
 /// Suppressed steps are consumed too: holding still never produces a delayed tick.
 struct ChartHaptics {

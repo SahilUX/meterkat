@@ -162,6 +162,8 @@ struct DevicesView: View {
 
     private func revoke(_ device: DeviceEntry) async {
         guard let token else { return }
+        // Read with the token: a pairing that finishes during the Face ID prompt changes both.
+        let routes = routes
         notice = nil
         isRevoking = true
         defer { isRevoking = false }

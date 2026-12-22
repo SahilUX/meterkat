@@ -153,31 +153,73 @@ object UsageProjection {
     fun from(data: com.sahil.meterkat.model.UsagePredictionData, window: UsageWindow, now: Instant): Projection? {
         if (instant(window.resetsAt)?.let { it > now } != true) return null
         return Projection(data.ratePerHour, data.projectedAtReset, data.runsOutAt?.let(::instant),
-            if (data.basis == "recent_trend") "Recent ${data.trendMinutes.toInt()} min trend" else "Average since this window started")
+            basisText(data.trendMinutes.takeIf { data.basis == "recent_trend" }, data.cycleStartedAt != null))
+    }
+
+    private fun basisText(trendMinutes: Double?, refilled: Boolean): String =
+        when {
+            trendMinutes != null -> "Recent ${trendMinutes.toInt()} min trend"
+            refilled -> "Average since the limit was refilled"
+            else -> "Average since this window started"
+        }
+
+    /**
+     * Percent points: a fall this big between two readings is a refill, a smaller one a provider's
+     * correction. A fall to 0 always is. The companion's `last_reset_index` has the same rule.
+     */
+    private const val REFILL_DROP = 5.0
+
+    private fun isRefill(before: Double, after: Double) =
+        before > after && (after <= 0 || before - after >= REFILL_DROP)
+
+    /**
+     * The readings without the falls that one later step takes back: the CLI switched to another
+     * account and back, or one bad reading. The companion's `without_dips` has the same rule.
+     */
+    private fun withoutDips(points: List<List<Double>>): List<List<Double>> {
+        val kept = mutableListOf<List<Double>>()
+        var index = 0
+        while (index < points.size) {
+            val level = kept.lastOrNull()?.get(1)
+            if (level != null && isRefill(level, points[index][1])) {
+                val fall = level - points[index][1]
+                index =
+                    (index + 1..points.lastIndex).firstOrNull {
+                        val percent = points[it][1]
+                        kotlin.math.abs(percent - level) < REFILL_DROP && (percent - points[it - 1][1]) * 2 >= fall
+                    } ?: index
+            }
+            kept += points[index]
+            index++
+        }
+        return kept
     }
 
     fun make(window: UsageWindow, points: List<List<Double>>, now: Instant): Projection? {
         val reset = instant(window.resetsAt)?.takeIf { it > now } ?: return null
         val seconds = window.windowSeconds?.takeIf { it > 0 } ?: return null
         val start = reset.minusSeconds(seconds)
-        val elapsed = now.epochSecond - start.epochSecond
-        if (elapsed <= 0) return null
         val trendMinutes = seconds / 60.0 * 0.05
         val minSpan = trendMinutes * 60 * 0.25
-        val recent =
+        val cycle =
             points
                 .filter {
                     it.size >= 2 &&
                         it[0].isFinite() &&
                         it[1].isFinite() &&
-                        it[0] >=
-                            max(
-                                start.epochSecond.toDouble(),
-                                now.epochSecond - trendMinutes * 60,
-                            ) &&
+                        it[0] >= start.epochSecond &&
                         it[0] <= now.epochSecond
                 }
                 .sortedBy { it[0] }
+                .let(::withoutDips)
+        val first = (1..cycle.lastIndex).lastOrNull { isRefill(cycle[it - 1][1], cycle[it][1]) }
+        // The refill came after the last reading before the fall. A refill can be partial, or go
+        // unseen for hours, so what the first reading after it shows isn't counted as use.
+        val refilledAt = first?.let { cycle[it - 1][0] }
+        val base = first?.let { cycle[it][1] } ?: 0.0
+        val elapsed = now.epochSecond - (refilledAt ?: start.epochSecond.toDouble())
+        if (elapsed <= 0) return null
+        val recent = cycle.drop(first ?: 0).filter { it[0] >= now.epochSecond - trendMinutes * 60 }
         val useTrend = recent.size >= 2 && recent.last()[0] - recent.first()[0] >= minSpan
         val current = window.effectivePercent(now)
         val rate =
@@ -186,7 +228,7 @@ object UsageProjection {
                 val my = recent.map { it[1] }.average()
                 val variance = recent.sumOf { (it[0] - mx) * (it[0] - mx) }
                 if (variance > 0) recent.sumOf { (it[0] - mx) * (it[1] - my) } / variance else 0.0
-            } else current / elapsed
+            } else (current - base) / elapsed
         val positive = max(0.0, rate)
         val remaining = reset.epochSecond - now.epochSecond
         val exhaustion =
@@ -197,8 +239,11 @@ object UsageProjection {
             positive * 3600,
             current + positive * remaining,
             exhaustion,
-            if (useTrend) "Recent ${trendMinutes.toInt()} min trend"
-            else "Average since this window started",
+            basisText(
+                minOf(trendMinutes, if (refilledAt == null) trendMinutes else elapsed / 60)
+                    .takeIf { useTrend },
+                refilledAt != null,
+            ),
         )
     }
 }

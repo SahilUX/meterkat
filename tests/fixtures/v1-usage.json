@@ -164,7 +164,7 @@
     },
     {
       "id": "openai",
-      "name": "ChatGPT Codex",
+      "name": "ChatGPT",
       "plan": "plus",
       "account": "codex@example.com",
       "status": "ok",
@@ -194,6 +194,16 @@
           "value": "$4.20"
         }
       ],
+      "bankedResets": {
+        "available": 1,
+        "usableNow": 1,
+        "credits": [
+          {
+            "title": "Full reset (Weekly + 5 hr)",
+            "expiresAt": "2026-11-20T00:00:00Z"
+          }
+        ]
+      },
       "stale": false,
       "apiCost": {
         "weekUSD": 0.0305,

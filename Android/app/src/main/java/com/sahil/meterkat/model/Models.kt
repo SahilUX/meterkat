@@ -20,6 +20,8 @@ data class UsageSnapshot(
     val host: String? = null,
     val companionVersion: String? = null,
     val providers: List<ProviderUsage>,
+    /** Stays the same when the computer's addresses change. */
+    val companionId: String? = null,
 )
 
 @Serializable
@@ -176,6 +178,11 @@ data class UsagePredictionData(
     val runsOutAt: String? = null,
     val basis: String,
     val trendMinutes: Double,
+    /**
+     * Set when the provider refilled the allowance before the reset time (companion 2.5.31 and
+     * later): the rate counts from here.
+     */
+    val cycleStartedAt: String? = null,
 )
 
 @Serializable data class CompanionRoute(val kind: String, val baseURL: String)
@@ -322,7 +329,7 @@ object PairingLinks {
 val providerNames =
     linkedMapOf(
         "claude" to "Claude",
-        "openai" to "OpenAI",
+        "openai" to "ChatGPT",
         "opencode" to "OpenCode",
         "openrouter" to "OpenRouter",
         "copilot" to "Copilot",
@@ -344,9 +351,9 @@ val providerSlots =
         "openrouter" to listOf("daily"),
         "copilot" to listOf("monthly"),
         "gemini" to listOf("daily"),
-        "cursor" to listOf("monthly"),
-        "zai" to listOf("five_hour", "monthly"),
-        "kimi" to listOf("five_hour", "weekly"),
+        "cursor" to listOf("weekly", "monthly"),
+        "zai" to listOf("five_hour", "weekly", "monthly"),
+        "kimi" to listOf("five_hour", "weekly", "monthly"),
         "minimax" to listOf("five_hour", "weekly"),
         "bailian" to listOf("five_hour", "weekly", "monthly"),
         "deepseek" to emptyList(),

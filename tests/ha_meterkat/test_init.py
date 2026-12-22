@@ -78,8 +78,8 @@ async def test_entities(hass: HomeAssistant, config_entry, aioclient_mock, snaps
     assert hass.states.get("sensor.claude_weekly_resets").state == "2026-10-29T17:00:00+00:00"
     assert hass.states.get("sensor.claude_fable_used").state == "0.0"
     # Rounded to the minute: 18:32:02 -> 18:32, so a 1 s jitter changes nothing.
-    assert hass.states.get("sensor.chatgpt_codex_weekly_resets").state == "2026-10-30T18:32:00+00:00"
-    assert hass.states.get("sensor.chatgpt_codex_weekly_used").state == "59.0"
+    assert hass.states.get("sensor.chatgpt_weekly_resets").state == "2026-10-30T18:32:00+00:00"
+    assert hass.states.get("sensor.chatgpt_weekly_used").state == "59.0"
     assert hass.states.get("sensor.github_copilot_premium_requests_used").state == "55.5"
     assert hass.states.get("sensor.claude_status").state == "ok"
     assert hass.states.get("sensor.github_copilot_status").state == "error"
@@ -120,7 +120,7 @@ async def test_plan_name(hass: HomeAssistant, config_entry, aioclient_mock, snap
     status = hass.states.get("sensor.claude_status")
     assert status.attributes["plan"] == "max"
     assert status.attributes["plan_name"] == "Ultra"
-    assert hass.states.get("sensor.chatgpt_codex_status").attributes["plan_name"] is None
+    assert hass.states.get("sensor.chatgpt_status").attributes["plan_name"] is None
 
 
 async def test_untested_attribute(hass: HomeAssistant, config_entry, aioclient_mock, snapshot) -> None:
@@ -129,7 +129,7 @@ async def test_untested_attribute(hass: HomeAssistant, config_entry, aioclient_m
     snapshot["providers"][0]["untested"] = True
     await _setup(hass, config_entry, aioclient_mock, snapshot)
     assert hass.states.get("sensor.claude_status").attributes["untested"] is True
-    assert hass.states.get("sensor.chatgpt_codex_status").attributes["untested"] is False
+    assert hass.states.get("sensor.chatgpt_status").attributes["untested"] is False
 
 
 async def test_plan_change_updates_the_device_model(hass: HomeAssistant, config_entry, aioclient_mock, snapshot) -> None:
@@ -206,11 +206,11 @@ async def test_entities_survive_restart(hass: HomeAssistant, config_entry, aiocl
     with patch("custom_components.meterkat.coordinator.MeterkatCoordinator.async_watch", AsyncMock()):
         assert await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
-    problem = hass.states.get("binary_sensor.chatgpt_codex_problem")
+    problem = hass.states.get("binary_sensor.chatgpt_problem")
     assert problem.state == STATE_ON
     assert problem.attributes["reasons"] == ["not_signed_in"]
-    assert hass.states.get("sensor.chatgpt_codex_status").state == "not_signed_in"
-    assert hass.states.get("sensor.chatgpt_codex_weekly_used").state == STATE_UNAVAILABLE
+    assert hass.states.get("sensor.chatgpt_status").state == "not_signed_in"
+    assert hass.states.get("sensor.chatgpt_weekly_used").state == STATE_UNAVAILABLE
 
 
 async def test_watch_connection_error(hass: HomeAssistant, config_entry, aioclient_mock, snapshot) -> None:

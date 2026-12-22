@@ -316,7 +316,7 @@ struct ClientRenameSheet: View {
         guard let client, !trimmed.isEmpty else { return }
         let newName = trimmed
         // `updateClient` renames at once, then refetches with the unchanged config.
-        Task { _ = await store.updateClient(client.id, name: newName, config: client.config) }
+        Task { _ = await store.updateClient(client.id, name: newName, config: client.config, fromLink: false) }
         dismiss()
     }
 }
@@ -407,7 +407,6 @@ struct CompanionSettingsView: View {
     @State private var localText = ""
     @State private var remoteText = ""
     @State private var tokenText = ""
-    @State private var pairingCode: String?
     @State private var revealToken = false
     @State private var isTesting = false
     @State private var routeChecks: [RouteCheck] = []
@@ -459,6 +458,11 @@ struct CompanionSettingsView: View {
                 }
             }
             connectionSection
+            if isPairing {
+                BrandSection("Get the companion") {
+                    GetCompanion("Open this page on your computer to install it:")
+                }
+            }
             if !isPairing {
                 // A rotated or revoked token: pair this same client again, keeping its name
                 // and history (saveAndTest updates it in place rather than adding a client).
@@ -516,8 +520,7 @@ struct CompanionSettingsView: View {
                 text: $remoteText
             )
             if isPairing {
-                // Once a first try has saved the client, its token is kept and not asked again.
-                if client == nil { tokenField }
+                tokenField
                 Button("Connect") {
                     Task { await saveAndTest() }
                 }
@@ -582,56 +585,61 @@ struct CompanionSettingsView: View {
         nameText = client.name
         localText = client.config.localURL ?? ""
         remoteText = client.config.remoteURL ?? ""
-        tokenText = ""
+        // Typed on the pairing page: kept, so a wrong token can be corrected after a failed try.
+        if !isPairing { tokenText = "" }
         // Drop results for routes that are no longer configured.
         let routes = client.config.routes
         routeChecks.removeAll { !routes.contains($0.route) }
     }
 
     private var canSave: Bool {
-        (client != nil || pairingCode != nil || !trimmed(tokenText).isEmpty) && !(trimmed(localText).isEmpty && trimmed(remoteText).isEmpty)
+        (client != nil || !trimmed(tokenText).isEmpty) && !(trimmed(localText).isEmpty && trimmed(remoteText).isEmpty)
     }
 
-    private func saveAndTest() async {
+    /// Saves the fields, or `link` when one was scanned or pasted. The fields can be reset meanwhile, so
+    /// a link's addresses and code never come from them.
+    private func saveAndTest(link: CompanionConfig? = nil) async {
         message = nil
         isTesting = true
-        var resolvedToken = client?.config.token ?? trimmed(tokenText)
+        var resolvedToken = PairedClient.pairingToken(link: link?.token, saved: client?.config.token, typed: trimmed(tokenText))
         var grant: OwnerGrant?
-        if let pairingCode {
-            let link = CompanionConfig(localURL: localText, remoteURL: remoteText, token: "", pairingCode: pairingCode)
+        // Read before the first await: a background refresh can reset the fields.
+        let localURL = link?.localURL ?? (link == nil ? localText : ""), clientName = nameText
+        let remoteURL = link?.remoteURL ?? (link == nil ? remoteText : "")
+        if let link, link.pairingCode != nil {
             do {
-                switch try await store.redeemPairing(link) {
+                switch try await store.redeemPairing(link, editing: effectiveClientID) {
                 case .ready(let paired, let owner):
                     resolvedToken = paired.token
                     grant = owner
-                case .upgraded(let name):
-                    self.pairingCode = nil
+                case .updated(let change):
                     message = nil
                     isTesting = false
-                    store.pairingMessage = "Owner access added to \(name)."
+                    store.pairingMessage = change
                     if clientID == nil { dismiss() }
                     return
                 }
             } catch {
                 message = error.localizedDescription
                 isTesting = false
+                clearLink()
                 return
             }
-            self.pairingCode = nil
         }
-        let config = CompanionConfig(localURL: localText, remoteURL: remoteText, token: resolvedToken)
+        let config = CompanionConfig(localURL: localURL, remoteURL: remoteURL, token: resolvedToken)
         guard config.isComplete else {
             message = "Enter the token and at least one URL."
             isTesting = false
+            if link != nil { clearLink() }
             return
         }
         routeChecks = config.routes.map { RouteCheck(route: $0) }
 
         // Save + fetch (which updates the dashboard) while each route is probed on its own.
         let editingID = effectiveClientID
-        let clientName = nameText
+        let known = Set(store.clients.map(\.id))
         async let connecting: String? = {
-            if let editingID { return await store.updateClient(editingID, name: clientName, config: config, owner: grant) }
+            if let editingID { return await store.updateClient(editingID, name: clientName, config: config, owner: grant, fromLink: link != nil) }
             let error = await store.addClient(config, name: clientName, owner: grant)
             return error
         }()
@@ -653,7 +661,8 @@ struct CompanionSettingsView: View {
             }
         }
         if let error = await connecting { message = error }
-        if clientID == nil, addedClientID == nil { addedClientID = store.clients.last?.id }
+        if clientID == nil, addedClientID == nil, let added = store.clients.last, added.config == config,
+           !known.contains(added.id) { addedClientID = added.id }
         isTesting = false
         if clientID == nil && message == nil { dismiss() }
     }
@@ -664,8 +673,15 @@ struct CompanionSettingsView: View {
         localText = config.localURL ?? ""
         remoteText = config.remoteURL ?? ""
         tokenText = config.token
-        pairingCode = config.pairingCode
-        Task { await saveAndTest() }
+        Task { await saveAndTest(link: config) }
+    }
+
+    /// After a link fails, its addresses mustn't stay in the fields: the saved token would go to them.
+    private func clearLink() {
+        localText = ""
+        remoteText = ""
+        tokenText = ""
+        loadConfig()
     }
 
     private func pastePairingLink() {

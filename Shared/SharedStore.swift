@@ -163,6 +163,56 @@ struct PairedClient: Codable, Equatable, Identifiable {
         self.usageDeviceID = usageDeviceID
     }
 
+    /// The client a pairing link's companion is already saved as: an exact id match first, then
+    /// `isSameCompanion`. `preferring` wins when a computer was saved twice.
+    static func paired(in clients: [PairedClient], routes: [CompanionRoute], companionID: String?,
+                       preferring preferred: UUID? = nil) -> PairedClient? {
+        let ordered = clients.filter { $0.id == preferred } + clients.filter { $0.id != preferred }
+        if let companionID, let exact = ordered.first(where: { $0.snapshot?.companionId == companionID }) { return exact }
+        return ordered.first { $0.isSameCompanion(routes: routes, companionID: companionID) }
+    }
+
+    /// Whether this is the companion behind a pairing link. Its id decides when
+    /// both are known. Otherwise they need a shared address, and a shared remote one if
+    /// either has any: two networks can each have a computer at the same local address,
+    /// and a wrong match would send one computer's token to the other.
+    func isSameCompanion(routes: [CompanionRoute], companionID: String?) -> Bool {
+        if let known = snapshot?.companionId, let companionID { return known == companionID }
+        func overlap(_ a: [CompanionRoute], _ b: [CompanionRoute]) -> Bool {
+            !Set(a.map(\.baseURL)).isDisjoint(with: b.map(\.baseURL))
+        }
+        guard overlap(config.routes, routes) else { return false }
+        let before = config.routes.filter { $0.kind == .remote }, after = routes.filter { $0.kind == .remote }
+        return (before.isEmpty && after.isEmpty) || overlap(before, after)
+    }
+
+    /// Owner requests go to the client's addresses, so its owner token may stay only when a new
+    /// pairing adds none. A matching companion id isn't enough: it's announced on the network, and
+    /// another machine can claim it.
+    func keepsOwnerAccess(movingTo routes: [CompanionRoute]) -> Bool {
+        Set(routes).isSubset(of: config.routes)
+    }
+
+    /// Whether the owner token may stay when `new` replaces the saved pairing. Only the user, typing an
+    /// address for the token already saved, can add one.
+    func keepsOwnerAccess(replacedBy new: CompanionConfig, fromLink: Bool) -> Bool {
+        (!fromLink && config.token == new.token) || keepsOwnerAccess(movingTo: new.routes)
+    }
+
+    /// The token to use with the addresses being saved. A link's addresses only ever get the link's own
+    /// token: the saved one may be another machine's. A typed token replaces a saved one that was rejected.
+    static func pairingToken(link: String?, saved: String?, typed: String) -> String {
+        link ?? (typed.isEmpty ? saved ?? "" : typed)
+    }
+
+    /// How to remove a device a link left behind. Real ids are hex. Anything else came from a server
+    /// that isn't a companion, and mustn't end up in a command.
+    static func removalHint(deviceID: String) -> String {
+        let isHex = !deviceID.isEmpty && deviceID.count <= 32 && deviceID.allSatisfy { "0123456789abcdef".contains($0) }
+        return isHex ? "run `meterkat devices revoke \(deviceID)` on that machine"
+            : "run `meterkat devices` on that machine and revoke the newest one"
+    }
+
     /// The name used when a client is added without one.
     static let defaultName = "Default companion"
 
@@ -501,7 +551,7 @@ enum SharedStore {
     /// The "Try with sample data" demo is on. Only this flag is saved: the sample
     /// data itself is rebuilt from `DemoData` each time and never written to the
     /// snapshot, history or client keys above, so widgets never see it. Read it
-    /// through `DemoMode.isActive`, which ignores the flag next to a real client.
+    /// through `DemoMode.isActive`, which ignores the flag next to a client that has answered.
     static var demoMode: Bool {
         get { defaults.bool(forKey: demoKey) }
         set { defaults.set(newValue, forKey: demoKey) }

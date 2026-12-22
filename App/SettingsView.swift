@@ -60,12 +60,17 @@ struct SettingsView: View {
                 helpSection
             }
             .brandList()
+            .clearsWindowControls()
             .toolbar(.hidden, for: .navigationBar)
             .task {
                 // Runs again when the root reappears, e.g. back from the Alerts page.
                 await refreshNotificationStatus()
             }
             .navigationTitle("Settings")
+            // With a large title, the hidden bar still reserves its height and the list bounces back
+            // too low. An inline title makes the grouped list add its own top margin, so remove that.
+            .navigationBarTitleDisplayMode(.inline)
+            .contentMargins(.top, 0, for: .scrollContent)
             // Settings opens on its home page after another tab or the background, and when
             // its tab is tapped again. Deliberate exception: on the Pair a client and client
             // pages the typed name, addresses, token, pairing code and route checks live in
@@ -123,6 +128,8 @@ struct SettingsView: View {
         HStack(alignment: .center, spacing: 12) {
             Text("Settings")
                 .brandFont(.title)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
                 .foregroundStyle(Brand.ink)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)

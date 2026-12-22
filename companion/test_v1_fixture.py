@@ -78,10 +78,12 @@ def fake_providers():
 
     def openai():
         return meterkat.provider_result(
-            "openai", "ChatGPT Codex", plan="plus", account="codex@example.com",
+            "openai", "ChatGPT", plan="plus", account="codex@example.com",
             windows=[window("five_hour", "session", "5-hour", 12.0, "2026-10-25T02:10:00Z", 18000),
                      window("weekly", "weekly", "Weekly", 61.5, "2026-10-28T09:00:00Z", 604800)],
-            details=[("Credits", "$4.20")])
+            details=[("Credits", "$4.20")],
+            banked_resets={"available": 1, "usableNow": 1,
+                           "credits": [{"title": "Full reset (Weekly + 5 hr)", "expiresAt": "2026-11-20T00:00:00Z"}]})
 
     def openrouter():
         return meterkat.provider_result(
@@ -101,7 +103,7 @@ def fake_providers():
     def zai():
         raise meterkat.ProviderError("Z.ai returned HTTP 500")
 
-    return [("claude", "Claude", claude), ("openai", "ChatGPT Codex", openai),
+    return [("claude", "Claude", claude), ("openai", "ChatGPT", openai),
             ("openrouter", "OpenRouter", openrouter), ("cursor", "Cursor", cursor),
             ("copilot", "GitHub Copilot", copilot), ("zai", "Z.ai GLM", zai)]
 

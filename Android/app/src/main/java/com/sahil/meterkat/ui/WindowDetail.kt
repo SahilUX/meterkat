@@ -6,7 +6,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -78,7 +77,6 @@ fun ColumnScope.WindowDetails(
                 window,
                 series?.points.orEmpty(),
                 prefs.remaining,
-                Color.Unspecified,
                 now,
                 Modifier.fillMaxWidth().height(220.dp),
                 allowProjection = provider.status == "ok" && !provider.stale && !provider.sourceIsStale,
