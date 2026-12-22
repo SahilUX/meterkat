@@ -637,6 +637,7 @@ struct CompanionSettingsView: View {
 
         // Save + fetch (which updates the dashboard) while each route is probed on its own.
         let editingID = effectiveClientID
+        let known = Set(store.clients.map(\.id))
         async let connecting: String? = {
             if let editingID { return await store.updateClient(editingID, name: clientName, config: config, owner: grant, fromLink: link != nil) }
             let error = await store.addClient(config, name: clientName, owner: grant)
@@ -660,7 +661,8 @@ struct CompanionSettingsView: View {
             }
         }
         if let error = await connecting { message = error }
-        if clientID == nil, addedClientID == nil, let added = store.clients.last, added.config == config { addedClientID = added.id }
+        if clientID == nil, addedClientID == nil, let added = store.clients.last, added.config == config,
+           !known.contains(added.id) { addedClientID = added.id }
         isTesting = false
         if clientID == nil && message == nil { dismiss() }
     }

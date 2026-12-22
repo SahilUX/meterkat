@@ -305,6 +305,8 @@ final class PairingModel: ObservableObject {
     @Published var token = ""
 
     private var probeTask: Task<Void, Never>?
+    /// A one-time code is on its way. A second link would cancel it after the companion may have used it.
+    private var isRedeeming = false
     /// Owner access that came with the pairing link being adopted.
     private var pendingOwner: OwnerGrant?
 
@@ -322,6 +324,7 @@ final class PairingModel: ObservableObject {
             message = "Add a token and at least one address."
             return
         }
+        guard !isRedeeming else { return }
         if newConfig.pairingCode != nil {
             config = newConfig
             localURL = newConfig.localURL ?? ""
@@ -330,11 +333,14 @@ final class PairingModel: ObservableObject {
             token = ""
             message = "Redeeming one-time pairing code…"
             probeTask?.cancel()
+            isRedeeming = true
             probeTask = Task {
+                defer { isRedeeming = false }
                 do {
                     switch try await store.redeemPairing(newConfig) {
                     case .ready(let paired, let owner):
                         guard !Task.isCancelled else { return }
+                        isRedeeming = false
                         self.pendingOwner = owner
                         self.adopt(paired, store: store)
                     case .updated(let change):
