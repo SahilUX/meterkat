@@ -486,6 +486,10 @@ private struct PairStep: View {
     @EnvironmentObject private var store: UsageStore
     @ObservedObject var pairing: PairingModel
     @State private var showManual = false
+    @FocusState private var field: Field?
+
+    /// The fields for pairing by hand, in the order the keyboard's Next key follows.
+    private enum Field { case local, remote, token }
 
     var body: some View {
         StepScroll {
@@ -554,8 +558,16 @@ private struct PairStep: View {
     private var manualEntry: some View {
         VStack(spacing: 12) {
             InputField(title: "Local URL", placeholder: "http://192.168.1.20:47300", text: $pairing.localURL)
+                .focused($field, equals: .local)
+                .submitLabel(.next)
+                .onSubmit { field = .remote }
             InputField(title: "Remote URL", placeholder: "http://100.x.y.z:47300", text: $pairing.remoteURL)
+                .focused($field, equals: .remote)
+                .submitLabel(.next)
+                .onSubmit { field = .token }
             InputField(title: "Token", placeholder: "Pairing token", text: $pairing.token, secure: true)
+                .focused($field, equals: .token)
+                .submitLabel(.done)
             Button("Connect") { pairing.connectManually(store: store) }
                 .buttonStyle(PlainActionStyle())
                 .underline()

@@ -55,7 +55,7 @@ struct SingleLimitView: View {
                                 slot: entry.slot, date: entry.date, settings: entry.settings,
                                 isStale: entry.isStale, isPaired: entry.isPaired)
             .usageWidgetBackground(family)
-            .widgetURL(openURL)
+            .widgetURL(entry.provider?.appURL ?? openURL)
     }
 }
 
@@ -69,7 +69,7 @@ struct ProviderLimitsView: View {
                                    date: entry.date, settings: entry.settings,
                                    isStale: entry.isStale, isPaired: entry.isPaired)
             .usageWidgetBackground(family)
-            .widgetURL(openURL)
+            .widgetURL(entry.provider?.appURL ?? openURL)
     }
 }
 

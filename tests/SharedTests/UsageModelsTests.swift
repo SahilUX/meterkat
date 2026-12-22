@@ -380,4 +380,13 @@ final class UsageModelsTests: XCTestCase {
         XCTAssertEqual(APICostRange.allCases.map(\.label), ["24h", "7d", "30d", "All"])
         XCTAssertEqual(APICostRange.week.longLabel, "last 7 days")
     }
+
+    func testAWidgetLinkNamesItsProvider() throws {
+        let key = "openai|a+b&c@example.com"
+        let url = try XCTUnwrap(ProviderUsage.appURL(identityKey: key))
+        XCTAssertEqual(url.host, "open")
+        XCTAssertEqual(ProviderUsage.identityKey(inAppURL: url), key)
+        XCTAssertNil(ProviderUsage.identityKey(inAppURL: try XCTUnwrap(URL(string: "meterkat://open"))))
+        XCTAssertNil(ProviderUsage.identityKey(inAppURL: try XCTUnwrap(URL(string: "meterkat://pair?provider=x"))))
+    }
 }
