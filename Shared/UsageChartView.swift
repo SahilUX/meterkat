@@ -208,7 +208,7 @@ struct UsageChartView: View {
                               samples: plot.actual.map(\.elapsed), notable: notable)
         }
         if let tick = haptics.update(step: step, notable: step.map { notable.contains($0) } ?? false,
-                                     time: ProcessInfo.processInfo.systemUptime) {
+                                     time: MonotonicTime.now) {
             feedback.perform(tick)
         }
     }
@@ -308,7 +308,7 @@ struct UsageChartView: View {
                 feedback.prepare()
                 tickIfScrubbing(plot)
             } else {
-                _ = haptics.update(step: nil, time: ProcessInfo.processInfo.systemUptime)
+                _ = haptics.update(step: nil, time: MonotonicTime.now)
             }
         }
         .overlay(alignment: .topLeading) {

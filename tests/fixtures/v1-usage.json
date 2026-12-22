@@ -164,7 +164,7 @@
     },
     {
       "id": "openai",
-      "name": "ChatGPT Codex",
+      "name": "ChatGPT",
       "plan": "plus",
       "account": "codex@example.com",
       "status": "ok",

@@ -459,6 +459,11 @@ struct CompanionSettingsView: View {
                 }
             }
             connectionSection
+            if isPairing {
+                BrandSection("Get the companion") {
+                    GetCompanion("Open this page on your computer to install it:")
+                }
+            }
             if !isPairing {
                 // A rotated or revoked token: pair this same client again, keeping its name
                 // and history (saveAndTest updates it in place rather than adding a client).

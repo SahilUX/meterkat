@@ -188,6 +188,30 @@ class UsageMathTest {
     }
 
     @Test
+    fun anotherAccountForAnHourIsNotARefill() {
+        for (lower in listOf(0.0, 1.0)) { // back at the percent it left, or a correction below it
+            val readings =
+                (0 until 60).map { reading(8 - it / 10.0, 56 + it * 0.05) } +
+                    (0 until 10).map { reading(2 - it / 10.0, 12 + it * 0.1) } +
+                    (0..10).map { reading(1 - it / 10.0, 59 - lower + it * 0.1) }
+            val projection = UsageProjection.make(weekly.copy(percent = 60 - lower), readings, now)!!
+            assertEquals("Recent 504 min trend", projection.basis)
+            assertEquals(0.5, projection.ratePerHour, 0.05 + lower * 0.1)
+            assertNull(projection.runsOutAt)
+        }
+    }
+
+    @Test
+    fun oneBadReadingIsNotARefill() {
+        for (level in listOf(60.0, 3.0)) {
+            val readings = (0..80).map { reading((80 - it) / 10.0, if (it == 79) 0.0 else level) }
+            val projection = UsageProjection.make(weekly.copy(percent = level), readings, now)!!
+            assertEquals("Recent 504 min trend", projection.basis)
+            assertEquals(0.0, projection.ratePerHour, 1e-9)
+        }
+    }
+
+    @Test
     fun aSmallCorrectionIsNotARefill() {
         val readings =
             (0..80).map { reading((80 - it) / 10.0, if (it == 40) 24.85 else 20 + it * 0.25) }

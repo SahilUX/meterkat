@@ -573,6 +573,29 @@ class RefillPredictionTests(unittest.TestCase):
         self.assertAlmostEqual(p["trendMinutes"], self.WEEK * 0.05 / 60)
         self.assertAlmostEqual(p["ratePerHour"], 2.5, delta=0.2)
 
+    def test_another_account_for_an_hour_is_not_a_refill(self):
+        a = [(8 - i * 0.1, 56 + i * 0.05) for i in range(60)]
+        b = [(2 - i * 0.1, 12 + i * 0.1) for i in range(10)]
+        for lower in (0, 1):  # back at the percent it left, or a correction below it
+            back = [(1 - i * 0.1, 59 - lower + i * 0.1) for i in range(10)]
+            p = self.predict(60.0 - lower, a + b + back)
+            self.assertIsNone(p["cycleStartedAt"], lower)
+            self.assertAlmostEqual(p["ratePerHour"], 0.5, delta=0.05 + lower * 0.1)
+            self.assertIsNone(p["runsOutAt"], lower)
+
+    def test_one_bad_reading_is_not_a_refill(self):
+        for level in (60.0, 3.0):
+            readings = [(8 - i * 0.1, level) for i in range(80)]
+            readings[-1] = (readings[-1][0], 0.0)
+            p = self.predict(level, readings)
+            self.assertIsNone(p["cycleStartedAt"], level)
+            self.assertAlmostEqual(p["ratePerHour"], 0.0)
+
+    def test_heavy_use_after_a_refill_is_not_a_dip(self):
+        for readings, percent in (([(2, 40.0), (1.9, 0.0), (1, 12.0), (0.5, 26.0)], 41.0),  # in steps
+                                  ([(2, 40.0), (1.9, 0.0)], 70.0)):  # past the old level
+            self.assertIsNotNone(self.predict(percent, readings)["cycleStartedAt"], percent)
+
     def test_a_fall_before_the_window_started_is_ignored(self):
         p = self.predict(10.0, [(8, 100.0), (6, 0.0), (3, 5.0)], resets_in=self.WEEK - 4 * 3600)
         self.assertIsNone(p["cycleStartedAt"])

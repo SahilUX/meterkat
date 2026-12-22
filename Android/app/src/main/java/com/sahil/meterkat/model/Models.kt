@@ -327,7 +327,7 @@ object PairingLinks {
 val providerNames =
     linkedMapOf(
         "claude" to "Claude",
-        "openai" to "OpenAI",
+        "openai" to "ChatGPT",
         "opencode" to "OpenCode",
         "openrouter" to "OpenRouter",
         "copilot" to "Copilot",
@@ -349,9 +349,9 @@ val providerSlots =
         "openrouter" to listOf("daily"),
         "copilot" to listOf("monthly"),
         "gemini" to listOf("daily"),
-        "cursor" to listOf("monthly"),
-        "zai" to listOf("five_hour", "monthly"),
-        "kimi" to listOf("five_hour", "weekly"),
+        "cursor" to listOf("weekly", "monthly"),
+        "zai" to listOf("five_hour", "weekly", "monthly"),
+        "kimi" to listOf("five_hour", "weekly", "monthly"),
         "minimax" to listOf("five_hour", "weekly"),
         "bailian" to listOf("five_hour", "weekly", "monthly"),
         "deepseek" to emptyList(),

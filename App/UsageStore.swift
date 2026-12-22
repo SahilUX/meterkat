@@ -58,7 +58,7 @@ final class UsageStore: ObservableObject {
     /// There is something to show on the Usage tab: a real client or the sample.
     var showsUsage: Bool { isPaired || isDemo }
 
-    /// "Try with sample data" may be offered: nothing is paired and the demo isn't running.
+    /// "Try with sample data" may be offered: no client has ever answered and the demo isn't running.
     var canStartDemo: Bool { !isDemo && DemoMode.isAvailable(clients: clients) }
 
     /// Providers from the latest snapshot that are turned on, in `ProviderID` order.
@@ -89,9 +89,17 @@ final class UsageStore: ObservableObject {
     /// Fetches from the companion unless a fetch is already running.
     func refresh() async {
         if isDemo {
-            // No network: the sample is rebuilt so its reset times stay ahead of now.
-            loadDemoData()
-            return
+            let saved = SharedStore.clients
+            if DemoMode.isAvailable(clients: saved) {
+                // The sample is rebuilt so its reset times stay ahead of now.
+                loadDemoData()
+            } else {
+                // A widget or background refresh reached a client while the app was suspended.
+                clients = saved
+                endDemo(returningToSetup: false)
+                publishMerged()
+            }
+            // A saved client that never answered is still tried: its first real numbers end the demo.
         }
         guard isPaired, !isLoading else { return }
         _ = await fetchClients()
@@ -165,7 +173,8 @@ final class UsageStore: ObservableObject {
         clients.removeAll { $0.id == id }
         clientErrors.removeValue(forKey: id)
         machineInfo.removeValue(forKey: id)
-        if clients.isEmpty { stopAutoRefresh() }
+        // The demo keeps the loop: it rebuilds the sample.
+        if clients.isEmpty, !isDemo { stopAutoRefresh() }
         persistClients()
         publishMerged()
         if clients.isEmpty { Task { await NotificationManager.clearAlerts() } }
@@ -309,18 +318,24 @@ final class UsageStore: ObservableObject {
     }
 
     private func publishMerged() {
-        snapshot = ClientMerge.snapshot(clients, unavailable: Set(clientErrors.keys))
-        history = ClientMerge.history(clients, snapshot: snapshot)
-        SharedStore.lastSnapshot = snapshot
-        SharedStore.lastHistory = history
-        WatchSync.shared.publish(snapshot)
+        let merged = ClientMerge.snapshot(clients, unavailable: Set(clientErrors.keys))
+        let mergedHistory = ClientMerge.history(clients, snapshot: merged)
+        SharedStore.lastSnapshot = merged
+        SharedStore.lastHistory = mergedHistory
+        // The sample stays on screen and on the watch until the demo ends.
+        if !isDemo {
+            snapshot = merged
+            history = mergedHistory
+            WatchSync.shared.publish(merged)
+        }
         WidgetCenter.shared.reloadAllTimelines()
     }
 
     // MARK: Demo mode
 
     /// Shows the sample data in place of a companion, for App Review and for trying the app
-    /// before pairing. Does nothing when a client is paired.
+    /// before pairing or when the first pairing can't be reached. Does nothing once a client
+    /// has answered.
     func startDemo() {
         guard canStartDemo else { return }
         SharedStore.demoMode = true
@@ -346,6 +361,8 @@ final class UsageStore: ObservableObject {
         history = SharedStore.lastHistory
         settings = SharedStore.usageSettings
         if returningToSetup, !SharedStore.hasCompletedOnboarding { showOnboarding = true }
+        // A client that hadn't answered is tried again now, not on the next tick.
+        if returningToSetup, isPaired { Task { await refresh() } }
         // The Usage tab remembers the page it was on; don't keep a sample provider's key.
         if let key = UserDefaults.standard.string(forKey: "dashboardProvider"), DemoData.isSampleProviderKey(key) {
             UserDefaults.standard.removeObject(forKey: "dashboardProvider")
@@ -473,9 +490,11 @@ final class UsageStore: ObservableObject {
             return client
         }
         clientErrors = result.errors
+        // The demo began while this was in flight, and real numbers arrived: they win.
+        if result.didFetch { endDemo(returningToSetup: false) }
         persistClients()
         publishMerged()
-        if let snapshot {
+        if !isDemo, let snapshot {
             if let adopted = settings.addingNewProviders(from: snapshot) { updateSettings(adopted) }
             if result.didFetch { await processAlerts(snapshot).value }
         }

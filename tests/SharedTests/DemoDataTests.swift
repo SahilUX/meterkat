@@ -157,13 +157,17 @@ final class DemoDataTests: XCTestCase {
 
     // MARK: - Demo mode rules
 
-    private func client() -> PairedClient {
-        PairedClient(name: "Mac", config: CompanionConfig(localURL: "http://192.168.1.20:47300", remoteURL: nil, token: "fake-token"))
+    private func client(answered: Bool = true) -> PairedClient {
+        PairedClient(name: "Mac", config: CompanionConfig(localURL: "http://192.168.1.20:47300", remoteURL: nil, token: "fake-token"),
+                     snapshot: answered ? DemoData.snapshot(now: now) : nil)
     }
 
     func testDemoIsOfferedOnlyWithoutRealClients() {
         XCTAssertTrue(DemoMode.isAvailable(clients: []))
         XCTAssertFalse(DemoMode.isAvailable(clients: [client()]))
+        // A pairing that never answered has nothing real to hide; one that did always wins.
+        XCTAssertTrue(DemoMode.isAvailable(clients: [client(answered: false)]))
+        XCTAssertFalse(DemoMode.isAvailable(clients: [client(answered: false), client()]))
     }
 
     func testDemoIsActiveOnlyWhenFlaggedAndUnpaired() {
@@ -171,6 +175,8 @@ final class DemoDataTests: XCTestCase {
         XCTAssertFalse(DemoMode.isActive(flag: false, clients: []))
         // A flag left over next to a real client never shows sample data.
         XCTAssertFalse(DemoMode.isActive(flag: true, clients: [client()]))
+        XCTAssertTrue(DemoMode.isActive(flag: true, clients: [client(answered: false)]))
+        XCTAssertFalse(DemoMode.isActive(flag: false, clients: [client(answered: false)]))
     }
 
     func testSampleProviderKeys() {

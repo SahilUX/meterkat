@@ -60,6 +60,7 @@ struct OnboardingView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
         }
+        .clearsWindowControls()
         .background(Brand.ground)
         .brandContext(.phone)
         .tint(Brand.ink)
@@ -193,13 +194,14 @@ struct OnboardingView: View {
         VStack(spacing: 0) {
             switch step {
             case .welcome:
-                if store.canStartDemo {
+                if store.canStartDemo, !pairing.isChecking {
                     Button("Try with sample data") { store.startDemo() }
                         .buttonStyle(PlainActionStyle())
                 }
             case .pair:
                 if !pairing.isConnected {
-                    if store.canStartDemo {
+                    // Not mid-check: the answer decides whether there are real numbers to show.
+                    if store.canStartDemo, !pairing.isChecking {
                         Button("Try with sample data") { store.startDemo() }
                             .buttonStyle(PlainActionStyle())
                     }
@@ -442,7 +444,7 @@ private struct WelcomeStep: View {
             }
             .frame(maxWidth: .infinity)
 
-            Text("Meterkat tracks Claude, ChatGPT Codex, Copilot, Gemini, Cursor and more, and forecasts when each limit will run out.")
+            Text("Meterkat tracks Claude, ChatGPT, Copilot, Gemini, Cursor and more, and forecasts when each limit will run out.")
                 .brandFont(.body)
                 .foregroundStyle(Brand.ink)
 
@@ -462,15 +464,17 @@ private struct CompanionStep: View {
                 .brandFont(.body)
                 .foregroundStyle(Brand.ink)
 
+            StepSection("Get it") {
+                GetCompanion("It's free. Open this page on your computer:")
+            }
+
             StepSection("On a Mac") {
-                Text("Install the Meterkat app. Its menu bar icon shows your pairing QR code.")
+                Text("Install the Meterkat app from that page. Its menu bar icon shows your pairing QR code.")
             }
 
             StepSection("On Linux") {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("From the Meterkat project folder, run:")
-                    CommandRow(command: "./companion/install.sh")
-                    Text("Then show the pairing code:")
+                    Text("Follow the Linux install notes on that page, then show the pairing code:")
                     CommandRow(command: "meterkat pair")
                 }
             }

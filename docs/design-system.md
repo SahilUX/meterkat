@@ -138,7 +138,7 @@ Clients, the reference page: Settings > Clients lists one row per client with + 
 8. "Source code on GitHub ↗", linking to `https://github.com/SahilUX/meterkat`.
 9. Android and Wear only: a tip link to `https://pay.ziina.com/sahil`. Android shows it as "Support my work ↗"; Wear keeps "Leave a tip ↗". Never in iOS, watchOS or Mac builds (the Mac's was removed in 2.8.3).
 
-Below the list goes one body paragraph: "Your provider sign-ins stay on the computer running the companion. Meterkat's apps only read usage numbers from it."
+Below the list goes one body paragraph: "Your provider sign-ins stay on the computer running the companion. Meterkat's apps only read usage numbers from it." On the Apple platforms a `meta` line follows it: "Meterkat is not affiliated with or endorsed by the AI providers it shows. Their names and logos belong to them."
 
 ## Settings order
 

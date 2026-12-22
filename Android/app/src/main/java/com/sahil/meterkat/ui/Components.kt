@@ -120,11 +120,10 @@ internal fun ProviderMark(id: String, size: Int = 36) {
 
 /**
  * A message. A warning is an amber block with ink text (12dp corner, no stripe); a plain note is
- * ink text with an icon and no box. [onCard] is kept for old call sites and does nothing.
+ * ink text with an icon and no box.
  */
 @Composable
-@Suppress("UNUSED_PARAMETER")
-fun Notice(text: String, warning: Boolean = false, onCard: Boolean = false, modifier: Modifier = Modifier) {
+fun Notice(text: String, warning: Boolean = false, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.meterkat
     if (warning)
         Row(
