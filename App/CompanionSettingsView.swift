@@ -520,8 +520,7 @@ struct CompanionSettingsView: View {
                 text: $remoteText
             )
             if isPairing {
-                // Once a first try has saved the client, its token is kept and not asked again.
-                if client == nil { tokenField }
+                tokenField
                 Button("Connect") {
                     Task { await saveAndTest() }
                 }
@@ -586,7 +585,8 @@ struct CompanionSettingsView: View {
         nameText = client.name
         localText = client.config.localURL ?? ""
         remoteText = client.config.remoteURL ?? ""
-        tokenText = ""
+        // Typed on the pairing page: kept, so a wrong token can be corrected after a failed try.
+        if !isPairing { tokenText = "" }
         // Drop results for routes that are no longer configured.
         let routes = client.config.routes
         routeChecks.removeAll { !routes.contains($0.route) }
