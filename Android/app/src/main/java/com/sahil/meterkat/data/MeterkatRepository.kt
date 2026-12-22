@@ -359,6 +359,8 @@ class MeterkatRepository(private val context: Context) {
     suspend fun probe(id: String, route: CompanionRoute): String =
         withContext(Dispatchers.IO) {
             val row = dao.all().first { it.id == id }
+            // Pairing may have replaced the addresses and the token since the screen listed this route.
+            require(route in usageJson.decodeFromString<ClientRecord>(row.payload).routes) { "This address was replaced." }
             transport.probe(route, vault.decrypt(row.encryptedToken))
             "Connected"
         }

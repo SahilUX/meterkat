@@ -351,7 +351,8 @@ fun BrandSheet(
         )
     val scope = rememberCoroutineScope()
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        // Back hides the sheet without asking confirmValueChange first.
+        onDismissRequest = { if (canDismiss) onDismiss() else scope.launch { sheetState.show() } },
         sheetState = sheetState,
         containerColor = colors.raised,
         contentColor = colors.ink,
