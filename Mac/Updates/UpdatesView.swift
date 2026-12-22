@@ -6,7 +6,7 @@ import SwiftUI
 // as the "ready" block's fill, ink buttons, no outlines.
 
 /// Settings > Platform: where Meterkat stands, Check now, and the automatic
-/// check toggle. Replaces the old "Update to …" companion button.
+/// check toggle.
 struct UpdatesSettingsSection: View {
     @EnvironmentObject private var updates: UpdateController
 

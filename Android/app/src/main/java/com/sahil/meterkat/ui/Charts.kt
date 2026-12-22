@@ -99,8 +99,7 @@ fun PaceBar(
 /**
  * The usage graph, the instrument for every window (`docs/design-system.md`): an ink actual line
  * over an amber area, a dashed ink projection, a dotted even-pace line and an amber "now" point.
- * It has no container. Provider tints no longer colour it, so [tint] is ignored (it stays so the
- * widget configuration preview keeps compiling until the widgets are redesigned).
+ * It has no container. [tint] is ignored.
  */
 @Composable
 fun UsageChart(

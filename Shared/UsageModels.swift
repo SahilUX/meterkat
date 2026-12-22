@@ -402,8 +402,7 @@ struct UsageWindow: Codable, Equatable, Identifiable {
     }
 }
 
-/// The three windows the widgets surface.
-/// The windows the widgets and settings surface.
+/// The limit windows the widgets and settings offer.
 enum WindowSlot: String, CaseIterable, Codable, Identifiable {
     case fiveHour
     case weekly

@@ -257,9 +257,8 @@ final class UpdateController: NSObject, ObservableObject {
                                 bundledVersion: CompanionCLI.bundledVersion)
     }
 
-    /// Reinstalls the companion from the copy in this app (what the old
-    /// "Update to …" button did), waits until it answers with that version,
-    /// then refreshes the usage model.
+    /// Reinstalls the companion from the copy in this app, waits
+    /// until it answers with that version, then refreshes the usage model.
     private func runHelperStep() {
         guard helperTask == nil else { return }
         dismissHeldOffer()
