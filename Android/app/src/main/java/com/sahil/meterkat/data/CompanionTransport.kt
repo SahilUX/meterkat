@@ -88,27 +88,31 @@ class CompanionTransport {
     suspend fun probe(route: CompanionRoute, token: String): UsageSnapshot =
         usageJson.decodeFromString(get(route, token, "/v1/usage", 6))
 
+    /** The companion's stable id, or null when it can't be read. */
+    suspend fun companionId(routes: List<CompanionRoute>, token: String): String? {
+        for (route in routes) {
+            try {
+                return probe(route, token).companionId
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Try the next address.
+            }
+        }
+        return null
+    }
+
     /**
-     * Redeems a pairing code. It first sends no name, which is what viewer links have always done
-     * (the companion answers with its shared token). An owner link answers 400 `name_required`
-     * without using the code up, so the retry names this phone and gets its own owner token.
+     * Redeems a pairing code and names this phone, so the companion gives it a token of its own that
+     * can be revoked alone. A companion older than 2.5.0 ignores the name and answers with its
+     * shared token, without a device id.
      */
     suspend fun redeemPairingCode(config: PairingConfig, deviceName: String): PairResult {
         val code = requireNotNull(config.pairingCode)
+        val name = deviceName.trim().ifEmpty { "Android" }
         for (route in config.routes) {
             try {
-                var response = send("POST", route, null, "/v1/pair", pairBody(code, null), 12)
-                if (response.code == 400 && errorOf(response.body) == "name_required") {
-                    response =
-                        send(
-                            "POST",
-                            route,
-                            null,
-                            "/v1/pair",
-                            pairBody(code, deviceName.trim().ifEmpty { "Android" }),
-                            12,
-                        )
-                }
+                val response = send("POST", route, null, "/v1/pair", pairBody(code, name), 12)
                 when (response.code) {
                     200 ->
                         return runCatching { usageJson.decodeFromString<PairResult>(response.body) }
@@ -119,6 +123,10 @@ class CompanionTransport {
                     401 ->
                         throw PairingFailed(
                             "Pairing code expired or was already used. Show a fresh code and try again."
+                        )
+                    409 ->
+                        throw PairingFailed(
+                            "This client has too many paired devices. Revoke some of them, then try again."
                         )
                     429 -> throw rateLimited(response)
                     else -> throw CompanionHttpError(response.code)
@@ -140,10 +148,10 @@ class CompanionTransport {
 
     private class PairingFailed(message: String) : IOException(message)
 
-    private fun pairBody(code: String, name: String?): String =
+    private fun pairBody(code: String, name: String): String =
         buildJsonObject {
                 put("code", code)
-                name?.let { put("name", it) }
+                put("name", name)
             }
             .toString()
 

@@ -8,8 +8,10 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.room.Room
 import com.sahil.meterkat.domain.ClientMerge
+import com.sahil.meterkat.domain.PairingPlan
 import com.sahil.meterkat.domain.isSameComputer
-import com.sahil.meterkat.domain.routesOverlap
+import com.sahil.meterkat.domain.planPairing
+import com.sahil.meterkat.domain.removalHint
 import com.sahil.meterkat.model.*
 import java.util.UUID
 import kotlinx.coroutines.*
@@ -141,10 +143,9 @@ class MeterkatRepository(private val context: Context) {
     }
 
     /**
-     * Pairs from a link. An owner link (the companion answers `name_required`) gives this phone its
-     * own owner token, which also serves as the usage token. It upgrades the computer it matches
-     * instead of adding a duplicate; [ownerFor] names that computer when the user asked for owner
-     * access on it.
+     * Pairs from a link, which gives this phone its own token on that computer. A computer already
+     * listed gets the new token instead of a second entry; [ownerFor] names it when the user asked
+     * for owner access on it.
      */
     suspend fun pair(raw: String, replaceId: String? = null, ownerFor: String? = null) {
         val candidate = PairingLinks.parse(raw)
@@ -157,26 +158,21 @@ class MeterkatRepository(private val context: Context) {
         val redeemed = candidate.pairingCode?.let { transport.redeemPairingCode(candidate, deviceName()) }
         val token = redeemed?.token ?: candidate.token
         val role = redeemed?.takeIf { it.deviceId != null }?.role
-        if (ownerFor != null) {
-            require(role == "owner") {
-                "That is a viewer link. Run meterkat pair --owner on the client to make an owner link."
-            }
-        }
+        val companionId = if (role == null) null else transport.companionId(candidate.routes, token)
+        var refused: PairingPlan.Refuse? = null
+        var replaced: ClientRecord? = null
         mutex.withLock {
             val rows = dao.all()
-            val clients = clientRows()
-            val upgradeId =
-                when {
-                    replaceId != null -> null
-                    ownerFor != null -> ownerFor
-                    role == "owner" ->
-                        clients.firstOrNull { routesOverlap(it.first.routes, candidate.routes) }?.first?.id
-                    else -> null
-                }
-            val targetId = replaceId ?: upgradeId
+            val plan =
+                planPairing(clientRows().map { it.first }, candidate.routes, companionId, role, replaceId, ownerFor)
+            if (plan is PairingPlan.Refuse) {
+                refused = plan
+                return@withLock
+            }
+            val update = plan as? PairingPlan.Update
             require(
                 rows.none { row ->
-                    row.id != targetId &&
+                    row.id != update?.id &&
                         runCatching {
                                 vault.decrypt(row.encryptedToken) == token &&
                                     usageJson.decodeFromString<ClientRecord>(row.payload).routes ==
@@ -187,17 +183,22 @@ class MeterkatRepository(private val context: Context) {
             ) {
                 "This client is already paired."
             }
-            val id = targetId ?: UUID.randomUUID().toString()
+            val id = update?.id ?: UUID.randomUUID().toString()
             val old = rows.firstOrNull { it.id == id }
-            val previous = if (upgradeId != null) clients.firstOrNull { it.first.id == id }?.first else null
+            replaced = update?.previous
             val client =
-                previous?.copy(
-                    routes = (previous.routes + candidate.routes).distinctBy { it.baseURL },
-                    error = null,
-                    authRejected = false,
-                    role = role,
-                    deviceId = redeemed?.deviceId,
-                )
+                update?.previous?.takeIf { replaceId == null }?.let { previous ->
+                    // An address the link leaves out may be another computer's, left by an earlier
+                    // link, and mustn't get the new token.
+                    previous.copy(
+                        routes = candidate.routes,
+                        lastRoute = previous.lastRoute?.takeIf { it in candidate.routes },
+                        error = null,
+                        authRejected = false,
+                        role = role,
+                        deviceId = redeemed?.deviceId,
+                    )
+                }
                     ?: ClientRecord(
                         id,
                         candidate.name?.takeIf { it.isNotBlank() } ?: "Client ${rows.size+1}",
@@ -215,9 +216,35 @@ class MeterkatRepository(private val context: Context) {
             )
             publish()
         }
+        val link = ClientRecord("", "", candidate.routes)
+        refused?.let { plan ->
+            val spare = redeemed?.deviceId ?: throw IllegalArgumentException(plan.message)
+            // The new device can only remove itself, with its own token: its id comes from the link's
+            // server, so it never goes into a revoke made with a saved owner token.
+            if (role == "owner" && revokeQuietly(link, token, spare)) throw IllegalArgumentException(plan.message)
+            throw IllegalArgumentException(
+                "${plan.message} That computer now lists this phone as ${if (role == "owner") "an owner" else "a viewer"}. " +
+                    "To remove it, ${removalHint(spare)}."
+            )
+        }
+        // This phone's earlier device on the same computer has no use any more. Only an owner can
+        // revoke, and an id saved under an address the link doesn't have may be another computer's.
+        replaced?.takeIf { role == "owner" && candidate.routes.containsAll(it.routes) }
+            ?.deviceId?.takeIf { it != redeemed?.deviceId }?.let { revokeQuietly(link, token, it) }
         com.sahil.meterkat.background.RefreshWorker.schedule(context)
         refresh()
     }
+
+    /** When this fails, the device stays in the computer's list, where an owner can revoke it. */
+    private suspend fun revokeQuietly(client: ClientRecord, token: String, deviceId: String): Boolean =
+        try {
+            transport.revoke(client, token, deviceId)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
 
     private suspend fun clientRows(): List<Pair<ClientRecord, ClientEntity>> =
         withContext(Dispatchers.IO) {
@@ -332,6 +359,8 @@ class MeterkatRepository(private val context: Context) {
     suspend fun probe(id: String, route: CompanionRoute): String =
         withContext(Dispatchers.IO) {
             val row = dao.all().first { it.id == id }
+            // Pairing may have replaced the addresses and the token since the screen listed this route.
+            require(route in usageJson.decodeFromString<ClientRecord>(row.payload).routes) { "This address was replaced." }
             transport.probe(route, vault.decrypt(row.encryptedToken))
             "Connected"
         }
