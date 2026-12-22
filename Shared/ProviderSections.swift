@@ -38,7 +38,7 @@ struct ProviderBar: View {
     @GestureState private var touching = false
     @State private var gestureStarted = false
     @State private var overflowTouching = false
-    @State private var holdStart: CGPoint?
+    @State private var slideStart: CGPoint?
     @Environment(\.scenePhase) private var scenePhase
     private var isSliding: Bool { (touching || overflowTouching) && dragX != nil && !cancelled && scenePhase == .active }
 
@@ -78,14 +78,12 @@ struct ProviderBar: View {
             .task(id: isSliding) {
                 guard isSliding else { return }
                 while !Task.isCancelled {
-                    do { try await Task.sleep(for: .milliseconds(120)) }
+                    do { try await Task.sleep(for: .milliseconds(250)) }
                     catch { return }
                     guard isSliding, let x = dragX else { return }
-                    let edge = BarSlide.edge(at: x, width: viewport, active: true)
+                    let edge = BarSlide.edge(at: x, width: viewport)
                     guard edge != 0 else { continue }
-                    guard let current = index(at: x) ?? frames.min(by: {
-                        abs($0.value.midX - x) < abs($1.value.midX - x)
-                    })?.key else { continue }
+                    guard let current = index(at: x) else { continue }
                     let next = BarSlide.nextItem(current: current, count: providers.count,
                                                  physicalEdge: edge, rightToLeft: direction == .rightToLeft)
                     // UnitPoint leading/trailing mirror in RTL; these edge coordinates do not.
@@ -132,7 +130,6 @@ struct ProviderBar: View {
                         reset()
                         overflowTouching = true
                         gestureStarted = true
-                        holdStart = start
                     }
                     update(start: start, point: point)
                 }, onEnd: { point in
@@ -152,7 +149,7 @@ struct ProviderBar: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(Brand.amber)
                 .frame(width: itemSize, height: itemSize)
-                .offset(x: CGFloat(index) * (itemSize + spacing) * (direction == .rightToLeft ? -1 : 1))
+                .padding(.leading, CGFloat(index) * (itemSize + spacing))
                 .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: index)
         }
     }
@@ -174,12 +171,13 @@ struct ProviderBar: View {
             reset()
             gestureStarted = true
         }
+        slideStart = start
         if BarSlide.cancelled(y: point.y, height: itemSize) { cancelled = true }
         guard !cancelled else { dragX = nil; return }
         if dragX == nil {
-            guard BarSlide.activates(overflow: false, held: 0, dx: point.x - start.x, dy: point.y - start.y) else { return }
+            guard BarSlide.activates(dx: point.x - start.x, dy: point.y - start.y) else { return }
             feedback.prepare()
-            _ = haptics.update(step: index(at: start.x).map(Double.init), time: ProcessInfo.processInfo.systemUptime)
+            _ = haptics.update(step: index(at: start.x).map(Double.init), time: MonotonicTime.now)
         }
         dragX = point.x
         tick()
@@ -187,7 +185,7 @@ struct ProviderBar: View {
 
     private func tick() {
         guard let index = dragX.flatMap(index(at:)) else { return }
-        if let tick = haptics.update(step: Double(index), time: ProcessInfo.processInfo.systemUptime) {
+        if let tick = haptics.update(step: Double(index), time: MonotonicTime.now) {
             feedback.perform(tick)
         }
     }
@@ -195,10 +193,12 @@ struct ProviderBar: View {
     private func finish(_ value: DragGesture.Value) { finish(at: value.location) }
 
     private func finish(at point: CGPoint) {
-        // The hold recognizer cancels the logo's own tap, so a slow press that never moved selects here.
-        let slowTap = holdStart.map { hypot(point.x - $0.x, point.y - $0.y) < 8 } ?? false
-        if dragX != nil || slowTap, !cancelled, !BarSlide.cancelled(y: point.y, height: itemSize),
-           let index = index(at: point.x) { select(index) }
+        // Both recognizers cancel the logo's own tap, so a slow or drifting tap that ends on the logo
+        // it started on selects here.
+        let target = index(at: point.x)
+        let tapped = target == slideStart.flatMap { index(at: $0.x) }
+        if dragX != nil || tapped, !cancelled, !BarSlide.cancelled(y: point.y, height: itemSize),
+           let target { select(target) }
         reset()
     }
 
@@ -206,14 +206,14 @@ struct ProviderBar: View {
         dragX = nil
         gestureStarted = false
         overflowTouching = false
-        holdStart = nil
+        slideStart = nil
         cancelled = false
         haptics = ChartHaptics()
     }
 
     private func index(at x: CGFloat) -> Int? {
         let ordered = frames.sorted { $0.key < $1.key }
-        return BarSlide.item(at: x, frames: ordered.map { Double($0.value.minX)...Double($0.value.maxX) })
+        return BarSlide.item(at: x, width: viewport, frames: ordered.map { Double($0.value.minX)...Double($0.value.maxX) })
             .map { ordered[$0].key }
     }
 

@@ -3,17 +3,22 @@ import Foundation
 /// Geometry and arbitration shared by horizontal selection bars. Coordinates are physical,
 /// so callers supply item frames in their displayed order, including in right-to-left layouts.
 enum BarSlide {
-    static func item(at x: Double, frames: [ClosedRange<Double>]) -> Int? {
-        guard x.isFinite else { return nil }
-        return frames.firstIndex { $0.contains(x) }
+    /// The item nearest the finger. `x` is held inside the bar, so gaps and the margins around the bar
+    /// pick a neighbour, never an item scrolled out of view.
+    static func item(at x: Double, width: Double, frames: [ClosedRange<Double>]) -> Int? {
+        guard x.isFinite, width > 0 else { return nil }
+        let x = min(max(x, 0), width)
+        func distance(_ frame: ClosedRange<Double>) -> Double { max(frame.lowerBound - x, x - frame.upperBound, 0) }
+        return frames.indices.min { distance(frames[$0]) < distance(frames[$1]) }
     }
 
-    static func activates(overflow: Bool, held: Double, dx: Double, dy: Double) -> Bool {
-        abs(dx) >= 8 && abs(dx) > abs(dy) && (!overflow || held >= 0.35)
+    static func activates(dx: Double, dy: Double) -> Bool {
+        abs(dx) >= 8 && abs(dx) > abs(dy)
     }
 
-    static func edge(at x: Double, width: Double, active: Bool) -> Int {
-        guard active, width > 0, x >= 0, x <= width else { return 0 }
+    /// -1 or 1 near or past the left or right end of the bar, else 0.
+    static func edge(at x: Double, width: Double) -> Int {
+        guard x.isFinite, width > 0 else { return 0 }
         let margin = min(32, width / 4)
         return x < margin ? -1 : (x > width - margin ? 1 : 0)
     }

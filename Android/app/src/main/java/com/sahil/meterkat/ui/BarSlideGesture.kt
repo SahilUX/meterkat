@@ -53,6 +53,8 @@ internal fun Modifier.barSlide(
                             cancelled = true
                     }
                     if (active) {
+                        // Compose reports a gesture the system took away as an already consumed release.
+                        if (change.isConsumed) cancelled = true
                         change.consume()
                         currentMove.value(if (cancelled || !change.pressed) null else change.position.x)
                         val index = if (cancelled) null else currentItem.value(change.position.x)

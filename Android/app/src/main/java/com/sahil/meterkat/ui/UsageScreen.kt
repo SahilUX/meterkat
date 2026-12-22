@@ -95,15 +95,20 @@ fun ProviderSelector(
     var barWidth by remember { mutableStateOf(0) }
     val density = androidx.compose.ui.platform.LocalDensity.current.density
     val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
-    LaunchedEffect(finger, barWidth) {
-        val x = finger ?: return@LaunchedEffect
-        val edge = BarSlide.edge(x / density, barWidth / density, true)
-        if (edge != 0) while (true) {
-            listState.scrollBy(edge * (if (rtl) -1 else 1) * 8f * density)
-            hover = listState.layoutInfo.visibleItemsInfo.firstOrNull {
-                val physical = if (rtl) barWidth - it.offset - it.size else it.offset
-                x >= physical && x <= physical + it.size
-            }?.index
+    fun itemAt(x: Float): Int? {
+        val visible = listState.layoutInfo.visibleItemsInfo
+        return BarSlide.item(x, barWidth.toFloat(), visible.map {
+            val physical = if (rtl) barWidth - it.offset - it.size else it.offset
+            physical.toFloat()..(physical + it.size).toFloat()
+        })?.let { visible[it].index }
+    }
+    val edge = finger?.let { BarSlide.edge(it / density, barWidth / density) } ?: 0
+    LaunchedEffect(edge, rtl) {
+        if (edge == 0) return@LaunchedEffect
+        kotlinx.coroutines.delay(250)
+        while (true) {
+            listState.scrollBy(edge * (if (rtl) -1 else 1) * 3f * density)
+            hover = itemAt(finger ?: break)
             hover?.let { slideHaptics.update(it.toDouble(), time = System.nanoTime() / 1e9) }?.let {
                 ChartFeedback.perform(feedbackView, it)
             }
@@ -122,13 +127,7 @@ fun ProviderSelector(
             horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
             modifier = Modifier.fillMaxWidth().onSizeChanged { barWidth = it.width }.barSlide(
                 overflow = { listState.canScrollForward || listState.canScrollBackward },
-                item = { x ->
-                    val visible = listState.layoutInfo.visibleItemsInfo
-                    BarSlide.item(x, visible.map {
-                        val physical = if (rtl) barWidth - it.offset - it.size else it.offset
-                        physical.toFloat()..(physical + it.size).toFloat()
-                    })?.let { visible[it].index }
-                },
+                item = ::itemAt,
                 preview = { hover = it },
                 move = { finger = it },
                 hapticPolicy = slideHaptics,
