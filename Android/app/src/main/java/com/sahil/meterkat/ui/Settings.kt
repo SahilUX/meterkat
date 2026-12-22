@@ -1,14 +1,19 @@
 package com.sahil.meterkat.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material3.*
@@ -17,15 +22,22 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.sahil.meterkat.BuildConfig
 import com.sahil.meterkat.domain.About
 import com.sahil.meterkat.domain.AlertSummary
+import com.sahil.meterkat.domain.ProviderList
 import com.sahil.meterkat.domain.Reachability
 import com.sahil.meterkat.domain.UpdateCopy
 import com.sahil.meterkat.domain.reachability
@@ -68,7 +80,7 @@ fun SettingsScreen(
 
         // Providers and alerts
         item { Section("Providers and alerts") }
-        item { NavRow("Providers", AlertSummary.providers(state.preferences)) { navigate("providers") } }
+        item { NavRow("Providers", AlertSummary.providers(state.preferences, state.providers)) { navigate("providers") } }
         item { NavRow("Alerts", AlertSummary.alerts(state.preferences, state.providers)) { navigate("alerts") } }
 
         // Appearance
@@ -170,19 +182,12 @@ private fun SettingsRow(title: String, subtitle: String?, click: (() -> Unit)?, 
 
 /** A provider with its status line and a switch that shows or hides it. */
 @Composable
-private fun ProviderRow(
-    id: String,
-    name: String,
-    state: MeterkatState,
-    open: () -> Unit,
-    update: (UsagePreferences) -> Unit,
-) {
+private fun ProviderRow(id: String, state: MeterkatState, open: () -> Unit) {
     val prefs = state.preferences.providers[id] ?: ProviderPreferences()
     val provider = state.providers.firstOrNull { it.id == id }
-    val problem = prefs.enabled && provider != null && provider.status != "ok" && provider.status != "no_plan"
+    val problem = provider != null && provider.status != "ok" && provider.status != "no_plan"
     val status =
         when {
-            !prefs.enabled -> "Off"
             provider == null -> "No usage reported"
             provider.status == "not_signed_in" -> "Not signed in on the companion machine"
             provider.status != "ok" && provider.status != "no_plan" ->
@@ -394,13 +399,135 @@ private fun MachineSummary(c: ClientRecord) {
 }
 
 
-/** Providers: every provider with the switch that shows or hides it. Each opens its own page. */
+/**
+ * Providers: the added ones, one row each, like Clients. The top bar has the plus and the sort.
+ * Long-press a row and drag it to reorder.
+ */
 @Composable
 fun ProvidersScreen(state: MeterkatState, navigate: (String) -> Unit, update: (UsagePreferences) -> Unit) {
-    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp)) {
-        item { Note("Turn providers on or off. Turned-off providers are hidden from the app, widgets and alerts.") }
-        providerNames.entries.forEach { (id, name) ->
-            item(key = "provider-$id") { ProviderRow(id, name, state, { navigate("provider:$id") }, update) }
+    val saved = ProviderList.added(state.preferences, state.providers)
+    if (saved.isEmpty()) {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("No providers yet", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.meterkat.ink)
+            MetaText("Add one with the plus at the top.")
+        }
+        return
+    }
+    var ids by remember(saved) { mutableStateOf(saved) }
+    var dragged by remember { mutableStateOf<String?>(null) }
+    var offset by remember { mutableFloatStateOf(0f) }
+    val list = rememberLazyListState()
+    val save by rememberUpdatedState { order: List<String> ->
+        if (order != saved) update(ProviderList.reorder(order, state.preferences))
+    }
+    LazyColumn(
+        Modifier.fillMaxSize().pointerInput(Unit) {
+            detectDragGesturesAfterLongPress(
+                onDragStart = { start ->
+                    dragged = list.layoutInfo.visibleItemsInfo
+                        .firstOrNull { start.y.toInt() - list.layoutInfo.beforeContentPadding in it.offset..(it.offset + it.size) }?.key as? String
+                    offset = 0f
+                },
+                onDrag = { change, amount ->
+                    change.consume()
+                    val rows = list.layoutInfo.visibleItemsInfo
+                    val row = rows.firstOrNull { it.key == dragged } ?: return@detectDragGesturesAfterLongPress
+                    offset += amount.y
+                    val middle = row.offset + offset + row.size / 2f
+                    val over = rows.firstOrNull { it.key != row.key && middle.toInt() in it.offset..(it.offset + it.size) }
+                    if (over != null) {
+                        ids = ProviderList.moved(ids, ids.indexOf(row.key), ids.indexOf(over.key))
+                        offset += row.offset - over.offset
+                    }
+                },
+                onDragEnd = { if (dragged != null) save(ids); dragged = null; offset = 0f },
+                onDragCancel = { ids = saved; dragged = null; offset = 0f },
+            )
+        },
+        list,
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 32.dp),
+    ) {
+        items(ids, key = { it }) { id ->
+            val index = ids.indexOf(id)
+            val lifted = dragged == id
+            Box(
+                (if (lifted) Modifier.zIndex(1f).graphicsLayer { translationY = offset } else Modifier.animateItem())
+                    .background(if (lifted) MaterialTheme.meterkat.raised else MaterialTheme.meterkat.ground)
+                    .semantics {
+                        customActions = listOfNotNull(
+                            if (index > 0) CustomAccessibilityAction("Move up") { save(ProviderList.moved(ids, index, index - 1)); true } else null,
+                            if (index < ids.lastIndex) CustomAccessibilityAction("Move down") { save(ProviderList.moved(ids, index, index + 1)); true } else null,
+                        )
+                    }
+            ) {
+                ProviderRow(id, state) { navigate("provider:$id") }
+            }
+        }
+    }
+}
+
+/** The top bar's sort for Providers. "My order" is the one dragged in the list. */
+@Composable
+fun ProviderSortMenu(prefs: UsagePreferences, update: (UsagePreferences) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val sort = prefs.providerSort
+    val keys = listOf(
+        ProviderSort.MANUAL to "My order",
+        ProviderSort.NAME to "Name",
+        ProviderSort.USAGE_LEFT to "Usage left",
+        ProviderSort.NEXT_RESET to "Next reset",
+    )
+    val directions = when (sort.key) {
+        ProviderSort.NAME -> listOf("A to Z", "Z to A")
+        ProviderSort.USAGE_LEFT -> listOf("Least left first", "Most left first")
+        ProviderSort.NEXT_RESET -> listOf("Soonest first", "Latest first")
+        else -> emptyList()
+    }
+    fun choose(new: ProviderSort) {
+        open = false
+        update(prefs.copy(providerSort = new))
+    }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.Default.SwapVert, "Sort providers") }
+        DropdownMenu(open, { open = false }, containerColor = MaterialTheme.meterkat.raised) {
+            keys.forEach { (key, label) -> Choice(label, key == sort.key || (key == ProviderSort.MANUAL && directions.isEmpty())) { choose(sort.copy(key = key)) } }
+            if (directions.isNotEmpty()) HorizontalDivider()
+            directions.forEachIndexed { index, label ->
+                Choice(label, sort.descending == (index == 1)) { choose(sort.copy(descending = index == 1)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Choice(label: String, chosen: Boolean, choose: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(label, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.meterkat.ink) },
+        onClick = choose,
+        modifier = Modifier.semantics { selected = chosen },
+        trailingIcon = { if (chosen) Icon(Icons.Default.Check, null, tint = MaterialTheme.meterkat.ink) },
+    )
+}
+
+/** The providers not added yet. One tap adds one and closes the sheet. */
+@Composable
+fun ColumnScope.AddProviderSheet(state: MeterkatState, close: () -> Unit, add: (String) -> Unit) {
+    val rest = ProviderList.toAdd(state.preferences, state.providers)
+    Text(
+        "Add a provider",
+        Modifier.padding(horizontal = 20.dp, vertical = 12.dp).semantics { heading() },
+        style = MaterialTheme.typography.headlineLarge,
+        color = MaterialTheme.meterkat.ink,
+    )
+    LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 32.dp)) {
+        if (rest.isEmpty()) item { MetaText("Every provider Meterkat supports is already added.") }
+        items(rest, key = { it }) { id ->
+            BrandListRow(
+                providerNames[id] ?: id,
+                ProviderList.hint(id, state.providers),
+                onClick = { add(id); close() },
+                leading = { ProviderMark(id, 40) },
+            )
         }
     }
 }
@@ -421,7 +548,7 @@ private fun ProviderHeader(id: String, state: MeterkatState) {
     }
 }
 
-/** One provider: whether it shows, and while it does, the way to its alerts. */
+/** One provider: its account, the way to its alerts, and turning it off. */
 @Composable
 fun ProviderSettingsScreen(
     id: String,
@@ -429,36 +556,39 @@ fun ProviderSettingsScreen(
     navigate: (String) -> Unit,
     update: (UsagePreferences) -> Unit,
 ) {
-    val prefs = AlertSummary.preferences(state.preferences, id)
+    val name = providerNames[id] ?: id
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item { ProviderHeader(id, state) }
-        item {
-            SwitchRow(
-                "Show ${providerNames[id] ?: id}",
-                "Visible in the dashboard and widgets. Alerts are disabled when hidden.",
-                prefs.enabled,
-            ) { update(state.preferences.copy(providers = state.preferences.providers + (id to prefs.copy(enabled = it)))) }
-        }
-        if (prefs.enabled)
+        if (ProviderList.isAdded(id, state.preferences, state.providers)) {
             item {
                 NavRow("Alerts", AlertSummary.provider(id, state.preferences, state.providers)) { navigate("provider-alerts:$id") }
             }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    PlainAction("Turn off $name", {
+                        update(ProviderList.set(id, false, state.preferences))
+                        navigate("providers")
+                    })
+                    MetaText("Takes $name out of the app, widgets and alerts. Nothing is deleted, and you can add it again with the plus.")
+                }
+            }
+        } else item { PlainAction("Add $name", { update(ProviderList.set(id, true, state.preferences)) }) }
     }
 }
 
 /** Alerts: Android's notification permission, then the alerts of every provider that is on. */
 @Composable
 fun AlertsScreen(state: MeterkatState, navigate: (String) -> Unit, onNotifications: () -> Unit) {
-    val on = AlertSummary.enabled(state.preferences)
+    val on = ProviderList.added(state.preferences, state.providers)
     LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp)) {
         item {
             SettingsRow("Notifications", "Allow warnings and reset reminders in Android", onNotifications, chevron = false)
         }
         if (on.isEmpty())
-            item { MetaText("No providers are on, so none send alerts. Turn them on under Providers.", Modifier.padding(top = 8.dp)) }
+            item { MetaText("No providers are added, so none send alerts. Add them under Providers.", Modifier.padding(top = 8.dp)) }
         else {
             on.forEach { id ->
                 item(key = "alerts-$id") {
@@ -472,9 +602,6 @@ fun AlertsScreen(state: MeterkatState, navigate: (String) -> Unit, onNotificatio
                         },
                     )
                 }
-            }
-            item {
-                MetaText("Turned-off providers send no alerts. Turn them on under Providers.", Modifier.padding(top = 8.dp))
             }
         }
     }
@@ -502,7 +629,7 @@ fun ProviderAlertsScreen(
     ) {
         item { ProviderHeader(id, state) }
         if (!prefs.enabled)
-            item { MetaText("Alerts are off because ${providerNames[id] ?: id} is hidden. Turn it on under Providers.") }
+            item { MetaText("Alerts are off because ${providerNames[id] ?: id} isn't added. Add it under Providers.") }
         else {
             item {
                 SwitchRow(

@@ -12,12 +12,15 @@ object AlertSummary {
     fun preferences(prefs: UsagePreferences, id: String): ProviderPreferences =
         prefs.providers[id] ?: ProviderPreferences()
 
-    /** The providers that are on, in the app's provider order. */
-    fun enabled(prefs: UsagePreferences): List<String> =
-        providerNames.keys.filter { preferences(prefs, it).enabled }
-
-    /** "9 of 14 on". */
-    fun providers(prefs: UsagePreferences): String = "${enabled(prefs).size} of ${providerNames.size} on"
+    /** "Claude, OpenAI and 3 more". */
+    fun providers(prefs: UsagePreferences, reported: List<ProviderUsage>): String {
+        val names = ProviderList.added(prefs, reported).map { providerNames[it] ?: it }
+        return when (names.size) {
+            0 -> "None added"
+            1, 2 -> names.joinToString(" and ")
+            else -> "${names[0]}, ${names[1]} and ${names.size - 2} more"
+        }
+    }
 
     /** The limits a provider can remind about: its known slots, then any others it reports. */
     fun windows(id: String, reported: List<ProviderUsage>): List<String> =
@@ -31,7 +34,7 @@ object AlertSummary {
 
     /** The Alerts row on the Settings root: "Limit warnings on for 3 providers" or "No alerts on". */
     fun alerts(prefs: UsagePreferences, reported: List<ProviderUsage>): String {
-        val on = enabled(prefs)
+        val on = ProviderList.added(prefs, reported)
         val warnings = on.count { preferences(prefs, it).limitAlerts }
         val reminders = on.count { reminders(it, prefs, reported) > 0 }
         return when {

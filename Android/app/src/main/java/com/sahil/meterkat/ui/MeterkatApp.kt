@@ -67,6 +67,7 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.sahil.meterkat.R
 import com.sahil.meterkat.data.MeterkatRepository
+import com.sahil.meterkat.domain.ProviderList
 import com.sahil.meterkat.domain.StartScreen
 import com.sahil.meterkat.domain.UsageOutlook
 import com.sahil.meterkat.domain.startScreen
@@ -242,7 +243,8 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
             throw e
         }
     }
-    val visible = state.providers.filter { state.preferences.providers[it.id]?.enabled != false }
+    var addingProvider by rememberSaveable { mutableStateOf(false) }
+    val visible = ProviderList.sorted(state.providers, state.preferences).filter { state.preferences.providers[it.id]?.enabled != false }
     val selected =
         if (selection.isEmpty()) visible.firstOrNull()
         else visible.firstOrNull { it.identityKey == selection }
@@ -281,8 +283,16 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                         // A client page's hero is the client's own name with its rename pen, so the bar shows only Back.
                         if (page.startsWith("client:")) "" else pageTitle(page),
                         if (topLevel) null else ({ if (page.startsWith("devices:") && deviceSelection != null) deviceSelection = null else page = previousPage(page) }),
-                        if (page == "clients") ({ pairLink = ""; replaceId = null; ownerFor = null }) else null,
-                    )
+                        when (page) {
+                            "clients" -> ({ pairLink = ""; replaceId = null; ownerFor = null })
+                            "providers" -> ({ addingProvider = true })
+                            else -> null
+                        },
+                        if (page == "providers") "Add a provider" else "Pair a client",
+                    ) {
+                        if (page == "providers" && ProviderList.added(state.preferences, state.providers).size > 1)
+                            ProviderSortMenu(state.preferences) { model.savePreferences(it) }
+                    }
                 },
                 bottomBar = { if (!wide) MainNavigation(page) { page = it } },
             ) { padding ->
@@ -564,6 +574,10 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                     },
                 )
             }
+        if (addingProvider)
+            BrandSheet(onDismiss = { addingProvider = false }) { close ->
+                AddProviderSheet(state, close) { model.savePreferences(ProviderList.set(it, true, state.preferences)) }
+            }
         if (selected != null && detailWindow != null)
             selected.windows
                 .firstOrNull { it.id == detailWindow }
@@ -633,7 +647,13 @@ private fun MainNavigation(page: String, select: (String) -> Unit) {
 /** Native Material top app bar keeps platform navigation and accessibility. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PageHeader(title: String, back: (() -> Unit)?, add: (() -> Unit)? = null) {
+private fun PageHeader(
+    title: String,
+    back: (() -> Unit)?,
+    add: (() -> Unit)? = null,
+    addLabel: String = "",
+    actions: @Composable () -> Unit = {},
+) {
     TopAppBar(
         title = { Text(title, Modifier.semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = {
@@ -642,8 +662,9 @@ private fun PageHeader(title: String, back: (() -> Unit)?, add: (() -> Unit)? = 
             }
         },
         actions = {
+            actions()
             if (add != null) IconButton(onClick = add) {
-                Icon(Icons.Default.Add, "Pair a client")
+                Icon(Icons.Default.Add, addLabel)
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(

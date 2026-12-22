@@ -241,7 +241,21 @@ data class UsagePreferences(
     /** 1 once the move to the 2026 design has run (see `DesignMigration`). */
     val designMigration2026: Int = 0,
     val providers: Map<String, ProviderPreferences> = emptyMap(),
+    /** Provider ids in the order the user dragged them to. Ids left out follow in [providerNames] order. */
+    val providerOrder: List<String> = emptyList(),
+    val providerSort: ProviderSort = ProviderSort(),
 )
+
+/** How providers are ordered. A [key] from a newer build reads as the user's own order. */
+@Serializable
+data class ProviderSort(val key: String = MANUAL, val descending: Boolean = false) {
+    companion object {
+        const val MANUAL = "manual"
+        const val NAME = "name"
+        const val USAGE_LEFT = "usageLeft"
+        const val NEXT_RESET = "nextReset"
+    }
+}
 
 data class MeterkatState(
     val clients: List<ClientRecord> = emptyList(),
@@ -341,6 +355,8 @@ val providerNames =
         "tokenharbor" to "Token Harbor",
         "antigravity" to "Antigravity",
     )
+/** Providers the companion reads an API key or token for, rather than an app's login. */
+val keyUsesApiKey = setOf("openrouter", "zai", "deepseek", "tokenharbor")
 val providerSlots =
     mapOf(
         "claude" to listOf("five_hour", "weekly", "weekly_fable"),
