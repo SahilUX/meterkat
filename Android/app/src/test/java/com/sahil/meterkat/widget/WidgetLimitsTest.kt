@@ -106,6 +106,15 @@ class WidgetLimitsTest {
         assertEquals(3, plan(160, 130, claude, stale = true).shown)
     }
 
+    @Test fun aLeadingNumberAlwaysKeepsItsName() {
+        for (scale in listOf(1f, 1.5f, 1.8f)) for ((width, height) in listOf(130 to 102, 160 to 130, 160 to 180)) {
+            val plan = plan(width, height, five, scale = scale)
+            val header = width - (if (width < 130) 16f else 24f) - 48 - "Claude".length * plan.body * scale * 0.6f
+            if (plan.value != null && plan.meta == null && plan.shown > 1)
+                assertTrue("$scale at ${width}x$height", " · 5h".length * plan.body * scale * 0.6f <= header)
+        }
+    }
+
     @Test fun cacheAge() {
         assertEquals("Cached · just now", widgetCacheAge(now, now))
         assertEquals("Cached · 5 min ago", widgetCacheAge(now.minusSeconds(300), now))

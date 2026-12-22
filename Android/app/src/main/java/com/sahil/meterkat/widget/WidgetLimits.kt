@@ -183,7 +183,10 @@ internal fun widgetPlan(
                         resets(rows, label, words = false), place, false, 0f),
                     line(label) + line(body) + 5 + line(value) + line(body) +
                         if (count > 0) 6 + count * (line(label) + 2) else 0f)
-                for (meta in listOf(short, null)) add(
+                // Without the line under the number, the header has to name the limit in full.
+                val counter = if (count + 1 < limits.size) 4 + textWidth("+9", body, false) else 0f
+                val named = textWidth(" · " + limits.first().label, body, true) + counter + 3 <= headerWidth(body)
+                for (meta in if (named || count == 0) listOf(short, null) else listOf(short)) add(
                     WidgetPlan(WidgetStyle.COMPACT, value, body, body, meta, count + 1,
                         resets(rows, body, words = false), place, false, 0f),
                     line(body) + line(value) + (if (meta == null) 0f else line(body)) + count * line(body))
