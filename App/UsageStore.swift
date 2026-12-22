@@ -232,12 +232,14 @@ final class UsageStore: ObservableObject {
             return .ready(paired, nil)
         }
         guard known.id != editing else { return .ready(paired, nil) }
-        // An address alone can belong to another machine, which mustn't get this one's owner token.
+        // Only this machine's saved addresses may get its owner token. The link's server could be
+        // another one: every viewer can read a companion's id and claim it.
+        let saved = known.config.routes
         let confirmed = companionID != nil && known.snapshot?.companionId == companionID
         let ownerToken = confirmed ? OwnerKeychain.token(for: known.id) : nil
         if editing != nil {
             let reason = "This machine is already paired, as \(known.name)."
-            if let ownerToken, (try? await OwnerAPI.revoke(deviceID, routes: routes, token: ownerToken)) != nil {
+            if let ownerToken, (try? await OwnerAPI.revoke(deviceID, routes: saved, token: ownerToken)) != nil {
                 throw OwnerError.http(0, reason)
             }
             throw OwnerError.http(0, "\(reason) \(Self.strayDevice(deviceID, role: "a viewer"))")
@@ -245,14 +247,19 @@ final class UsageStore: ObservableObject {
         guard let index = clients.firstIndex(where: { $0.id == known.id }) else { return .ready(paired, nil) }
         let replaced = clients[index].usageDeviceID
         updateAddresses(at: index, from: config, token: reply.token)
+        // Later owner requests go to the client's addresses, so a viewer link that adds one ends owner access.
+        let keepsOwner = Set(clients[index].config.routes).isSubset(of: saved)
+        let losesOwner = !keepsOwner && known.ownerDeviceID != nil
+        if losesOwner { forgetOwnerAccess(known.id) }
         clients[index].usageDeviceID = deviceID
         persistClients()
         if let ownerToken, let replaced, replaced != deviceID {
             // Its own task: saving the clients can make onboarding cancel the one running this.
-            Task { try? await OwnerAPI.revoke(replaced, routes: routes, token: ownerToken) }
+            Task { try? await OwnerAPI.revoke(replaced, routes: saved, token: ownerToken) }
         }
         _ = await fetchClients()
-        return .updated("\(known.name) was already paired. Its pairing is updated.")
+        return .updated("\(known.name) was already paired. Its pairing is updated."
+            + (losesOwner ? " Its address changed, so get owner access again to manage its devices." : ""))
     }
 
     /// Takes a link's addresses for a client that is already paired, keeping any the link leaves out.
