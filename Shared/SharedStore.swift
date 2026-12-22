@@ -163,10 +163,19 @@ struct PairedClient: Codable, Equatable, Identifiable {
         self.usageDeviceID = usageDeviceID
     }
 
+    /// The client a pairing link's companion is already saved as: an exact id match first, then
+    /// `isSameCompanion`. `preferring` wins when a computer was saved twice.
+    static func paired(in clients: [PairedClient], routes: [CompanionRoute], companionID: String?,
+                       preferring preferred: UUID? = nil) -> PairedClient? {
+        let ordered = clients.filter { $0.id == preferred } + clients.filter { $0.id != preferred }
+        if let companionID, let exact = ordered.first(where: { $0.snapshot?.companionId == companionID }) { return exact }
+        return ordered.first { $0.isSameCompanion(routes: routes, companionID: companionID) }
+    }
+
     /// Whether this is the companion behind a pairing link. Its id decides when
-    /// both are known. Otherwise a shared address does, unless both also have
-    /// remote addresses that differ: two networks can each have a computer at
-    /// the same local address.
+    /// both are known. Otherwise they need a shared address, and a shared remote one if
+    /// either has any: two networks can each have a computer at the same local address,
+    /// and a wrong match would send one computer's token to the other.
     func isSameCompanion(routes: [CompanionRoute], companionID: String?) -> Bool {
         if let known = snapshot?.companionId, let companionID { return known == companionID }
         func overlap(_ a: [CompanionRoute], _ b: [CompanionRoute]) -> Bool {
@@ -174,7 +183,7 @@ struct PairedClient: Codable, Equatable, Identifiable {
         }
         guard overlap(config.routes, routes) else { return false }
         let before = config.routes.filter { $0.kind == .remote }, after = routes.filter { $0.kind == .remote }
-        return before.isEmpty || after.isEmpty || overlap(before, after)
+        return (before.isEmpty && after.isEmpty) || overlap(before, after)
     }
 
     /// The name used when a client is added without one.

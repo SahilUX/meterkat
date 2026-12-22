@@ -602,8 +602,10 @@ struct CompanionSettingsView: View {
         isTesting = true
         var resolvedToken = client?.config.token ?? trimmed(tokenText)
         var grant: OwnerGrant?
+        // Read before the first await: a background refresh can reset the fields.
+        let localURL = localText, remoteURL = remoteText, clientName = nameText
         if let pairingCode {
-            let link = CompanionConfig(localURL: localText, remoteURL: remoteText, token: "", pairingCode: pairingCode)
+            let link = CompanionConfig(localURL: localURL, remoteURL: remoteURL, token: "", pairingCode: pairingCode)
             do {
                 switch try await store.redeemPairing(link, editing: effectiveClientID) {
                 case .ready(let paired, let owner):
@@ -624,7 +626,7 @@ struct CompanionSettingsView: View {
             }
             self.pairingCode = nil
         }
-        let config = CompanionConfig(localURL: localText, remoteURL: remoteText, token: resolvedToken)
+        let config = CompanionConfig(localURL: localURL, remoteURL: remoteURL, token: resolvedToken)
         guard config.isComplete else {
             message = "Enter the token and at least one URL."
             isTesting = false
@@ -634,7 +636,6 @@ struct CompanionSettingsView: View {
 
         // Save + fetch (which updates the dashboard) while each route is probed on its own.
         let editingID = effectiveClientID
-        let clientName = nameText
         async let connecting: String? = {
             if let editingID { return await store.updateClient(editingID, name: clientName, config: config, owner: grant) }
             let error = await store.addClient(config, name: clientName, owner: grant)

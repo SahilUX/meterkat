@@ -120,6 +120,8 @@ final class UsageStore: ObservableObject {
                 clients = [PairedClient(name: newConfig.name ?? PairedClient.defaultName, config: newConfig)]
             } else {
                 if clients[0].config != newConfig {
+                    // A new token here means another machine, which mustn't get this one's owner token.
+                    if owner == nil, clients[0].config.token != newConfig.token { forgetOwnerAccess(clients[0].id) }
                     clients[0].snapshot = nil
                     clients[0].history = nil
                 }
@@ -215,32 +217,50 @@ final class UsageStore: ObservableObject {
         let reply = try await OwnerAPI.pair(code: code, name: Self.deviceName, routes: routes)
         var paired = CompanionConfig(localURL: config.localURL, remoteURL: config.remoteURL, token: reply.token)
         paired.name = config.name
-        guard let deviceID = reply.deviceId else { return .ready(paired, nil) }
+        guard let deviceID = reply.deviceId else {
+            if let editing { forgetOwnerAccess(editing) }
+            return .ready(paired, nil)
+        }
         let companionID = await Self.companionID(routes: routes, token: reply.token)
-        let known = clients.first { $0.isSameCompanion(routes: routes, companionID: companionID) }
+        let known = PairedClient.paired(in: clients, routes: routes, companionID: companionID, preferring: editing)
         if reply.role == "owner" {
             return try await finishOwnerLink(config, token: reply.token, deviceID: deviceID, known: known)
         }
-        guard let known, known.id != editing else { return .ready(paired, nil) }
+        guard let known else {
+            // The link replaces the pairing with another machine's, which mustn't get the old one's owner token.
+            if let editing { forgetOwnerAccess(editing) }
+            return .ready(paired, nil)
+        }
+        guard known.id != editing else { return .ready(paired, nil) }
         // An address alone can belong to another machine, which mustn't get this one's owner token.
         let confirmed = companionID != nil && known.snapshot?.companionId == companionID
         let ownerToken = confirmed ? OwnerKeychain.token(for: known.id) : nil
         if editing != nil {
-            if let ownerToken { try? await OwnerAPI.revoke(deviceID, routes: routes, token: ownerToken) }
-            throw OwnerError.http(0, "This machine is already paired, as \(known.name).")
+            let reason = "This machine is already paired, as \(known.name)."
+            if let ownerToken, (try? await OwnerAPI.revoke(deviceID, routes: routes, token: ownerToken)) != nil {
+                throw OwnerError.http(0, reason)
+            }
+            throw OwnerError.http(0, "\(reason) \(Self.strayDevice(deviceID, role: "a viewer"))")
         }
         guard let index = clients.firstIndex(where: { $0.id == known.id }) else { return .ready(paired, nil) }
         let replaced = clients[index].usageDeviceID
-        clients[index].config = CompanionConfig(localURL: config.localURL ?? known.config.localURL,
-                                                remoteURL: config.remoteURL ?? known.config.remoteURL, token: reply.token)
-        if let last = clients[index].lastRoute, !clients[index].config.routes.contains(last) { clients[index].lastRoute = nil }
+        updateAddresses(at: index, from: config, token: reply.token)
         clients[index].usageDeviceID = deviceID
         persistClients()
         if let ownerToken, let replaced, replaced != deviceID {
-            try? await OwnerAPI.revoke(replaced, routes: routes, token: ownerToken)
+            // Its own task: saving the clients can make onboarding cancel the one running this.
+            Task { try? await OwnerAPI.revoke(replaced, routes: routes, token: ownerToken) }
         }
         _ = await fetchClients()
         return .updated("\(known.name) was already paired. Its pairing is updated.")
+    }
+
+    /// Takes a link's addresses for a client that is already paired, keeping any the link leaves out.
+    private func updateAddresses(at index: Int, from link: CompanionConfig, token: String) {
+        let current = clients[index].config
+        clients[index].config = CompanionConfig(localURL: link.localURL ?? current.localURL,
+                                                remoteURL: link.remoteURL ?? current.remoteURL, token: token)
+        if let last = clients[index].lastRoute, !clients[index].config.routes.contains(last) { clients[index].lastRoute = nil }
     }
 
     private static func companionID(routes: [CompanionRoute], token: String) async -> String? {
@@ -261,10 +281,14 @@ final class UsageStore: ObservableObject {
             guard attach(grant, to: known.id) else {
                 throw await Self.discard(grant, routes: routes, because: "Couldn't save the owner token in the Keychain.")
             }
+            if let index = clients.firstIndex(where: { $0.id == known.id }) {
+                updateAddresses(at: index, from: config, token: clients[index].config.token)
+            }
             persistClients()
             if let old = known.ownerDeviceID, old != deviceID {
-                try? await OwnerAPI.revoke(old, routes: routes, token: token)
+                Task { try? await OwnerAPI.revoke(old, routes: routes, token: token) }
             }
+            _ = await fetchClients()
             return .updated("Owner access added to \(known.name).")
         }
         do {
@@ -286,9 +310,12 @@ final class UsageStore: ObservableObject {
             try await OwnerAPI.revoke(grant.deviceID, routes: routes, token: grant.token)
             return .http(0, reason)
         } catch {
-            return .http(0, "\(reason) The machine still lists \(deviceName) as an owner. To remove it, run "
-                + "`meterkat devices revoke \(grant.deviceID)` on the machine.")
+            return .http(0, "\(reason) \(strayDevice(grant.deviceID, role: "an owner"))")
         }
+    }
+
+    private static func strayDevice(_ id: String, role: String) -> String {
+        "The machine still lists \(deviceName) as \(role). To remove it, run `meterkat devices revoke \(id)` on the machine."
     }
 
     @discardableResult
@@ -308,7 +335,11 @@ final class UsageStore: ObservableObject {
             throw OwnerError.http(0, "Couldn't use the Keychain on this iPhone, so owner access can't be saved. The link wasn't used.")
         }
         let reply = try await OwnerAPI.pair(code: code, name: Self.deviceName, routes: routes)
-        guard reply.role == "owner", let deviceID = reply.deviceId else { throw OwnerError.notOwnerLink }
+        guard let deviceID = reply.deviceId else { throw OwnerError.notOwnerLink }
+        guard reply.role == "owner" else {
+            // The code is used up, and a viewer can't revoke itself.
+            throw OwnerError.http(0, "\(OwnerError.notOwnerLink.localizedDescription) \(Self.strayDevice(deviceID, role: "a viewer"))")
+        }
         let grant = OwnerGrant(token: reply.token, deviceID: deviceID, usageDeviceID: nil)
         guard attach(grant, to: id) else {
             throw await Self.discard(grant, routes: routes, because: "Couldn't save the owner token in the Keychain.")
@@ -328,22 +359,24 @@ final class UsageStore: ObservableObject {
     /// Asks each machine who it is (OS, version). Companions before 2.5.0 have no /v1/me.
     func refreshMachineInfo(missingOnly: Bool = false) async {
         let current = clients.filter { !missingOnly || machineInfo[$0.id] == nil }
-        await withTaskGroup(of: (UUID, MachineMe?).self) { group in
+        await withTaskGroup(of: (UUID, String, MachineMe?).self) { group in
             for client in current {
                 group.addTask {
                     var routes = client.config.routes
                     if let last = client.lastRoute, let index = routes.firstIndex(of: last) {
                         routes.insert(routes.remove(at: index), at: 0)
                     }
-                    return (client.id, try? await OwnerAPI.me(routes: routes, token: client.config.token))
+                    return (client.id, client.config.token, try? await OwnerAPI.me(routes: routes, token: client.config.token))
                 }
             }
-            for await (id, me) in group {
+            for await (id, token, me) in group {
                 guard let me else { continue }
                 machineInfo[id] = me
                 // The device behind this client's usage token, marked as this iPhone's in the device list.
                 if me.role == "viewer", let device = me.deviceId,
-                   let index = clients.firstIndex(where: { $0.id == id }), clients[index].usageDeviceID != device {
+                   let index = clients.firstIndex(where: { $0.id == id }),
+                   // The answer is about the token asked with, which a new pairing may have replaced.
+                   clients[index].config.token == token, clients[index].usageDeviceID != device {
                     clients[index].usageDeviceID = device
                     persistClients()
                 }
@@ -456,8 +489,8 @@ final class UsageStore: ObservableObject {
         Task {
             do {
                 switch try await redeemPairing(newConfig) {
-                case .upgraded(let name):
-                    pairingMessage = "Owner access added to \(name)."
+                case .updated(let change):
+                    pairingMessage = change
                 case .ready(let paired, let owner):
                     let error: String?
                     if clients.isEmpty { error = await connect(paired, owner: owner) }

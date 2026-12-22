@@ -111,6 +111,15 @@ final class SharedStoreModelsTests: XCTestCase {
         XCTAssertFalse(client(home, nil, id: "aaa").isSameCompanion(routes: routes(home, nil), companionID: "bbb"))
         XCTAssertTrue(client(home, nil, id: "aaa").isSameCompanion(routes: routes("http://192.168.1.77:47300", nil), companionID: "aaa"),
                       "The id outlives a change of address")
+        XCTAssertFalse(client(home, tail).isSameCompanion(routes: routes(home, nil), companionID: "bbb"),
+                       "Only one side has a remote address, so the local one proves nothing")
+
+        let byAddress = client(home, nil), byID = client("http://192.168.1.77:47300", nil, id: "aaa")
+        XCTAssertEqual(PairedClient.paired(in: [byAddress, byID], routes: routes(home, nil), companionID: "aaa")?.id, byID.id,
+                       "An exact id beats an earlier shared address")
+        let twice = [client(home, nil, id: "aaa"), client(nil, tail, id: "aaa")]
+        XCTAssertEqual(PairedClient.paired(in: twice, routes: routes(nil, tail), companionID: "aaa", preferring: twice[1].id)?.id, twice[1].id)
+        XCTAssertNil(PairedClient.paired(in: twice, routes: routes(home, nil), companionID: "bbb"))
     }
 
     // MARK: - Settings
