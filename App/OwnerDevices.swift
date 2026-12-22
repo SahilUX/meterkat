@@ -60,7 +60,6 @@ enum OwnerError: LocalizedError, Equatable {
     case unreachable
     case unauthorized
     case forbidden
-    case nameRequired
     case pairingFailed
     case notOwnerLink
     case lastOwner(String)
@@ -77,8 +76,6 @@ enum OwnerError: LocalizedError, Equatable {
             return "The machine no longer accepts this iPhone. Pair it again."
         case .forbidden:
             return "This iPhone doesn't have owner access to that machine."
-        case .nameRequired:
-            return "This owner link needs a newer Meterkat app."
         case .pairingFailed:
             return "The pairing code has expired or was already used. Show a fresh one and try again."
         case .notOwnerLink:
@@ -182,19 +179,17 @@ enum OwnerAPI {
         guard http.statusCode == 200 else { throw failure(http, data) }
     }
 
-    /// Redeems a pairing code. Without a name, an older or viewer code returns the shared token,
-    /// and an owner code answers 400 `name_required` (the code is not used up).
-    static func pair(code: String, name: String?, routes: [CompanionRoute]) async throws -> PairReply {
-        var payload: [String: String] = ["code": code]
-        if let name { payload["name"] = name }
-        let body = try JSONSerialization.data(withJSONObject: payload)
+    /// Redeems a pairing code for a token of `name`'s own. A companion before 2.5.0 ignores the name
+    /// and returns its shared token, without a device id.
+    static func pair(code: String, name: String, routes: [CompanionRoute]) async throws -> PairReply {
+        let body = try JSONSerialization.data(withJSONObject: ["code": code, "name": name])
         let (data, http) = try await send("POST", "/v1/pair", routes: routes, token: nil, body: body)
         switch http.statusCode {
-        case 200: return try decode(PairReply.self, data)
-        case 400:
-            let reply = try? JSONDecoder().decode(ErrorBody.self, from: data)
-            throw reply?.error == "name_required" ? OwnerError.nameRequired : OwnerError.pairingFailed
-        case 401: throw OwnerError.pairingFailed
+        case 200:
+            let reply = try decode(PairReply.self, data)
+            guard !reply.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw OwnerError.decoding }
+            return reply
+        case 400, 401: throw OwnerError.pairingFailed
         default: throw failure(http, data)
         }
     }
@@ -235,13 +230,14 @@ enum OwnerKeychain {
         return String(data: data, encoding: .utf8)
     }
 
+    /// A failed write leaves the token that was there.
     @discardableResult
     static func set(_ token: String, for id: UUID) -> Bool {
-        delete(id)
-        var query = base(id)
-        query[kSecValueData as String] = Data(token.utf8)
-        query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        return SecItemAdd(query as CFDictionary, nil) == errSecSuccess
+        let values: [String: Any] = [kSecValueData as String: Data(token.utf8),
+                                     kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+        let updated = SecItemUpdate(base(id) as CFDictionary, values as CFDictionary)
+        guard updated == errSecItemNotFound else { return updated == errSecSuccess }
+        return SecItemAdd(base(id).merging(values) { $1 } as CFDictionary, nil) == errSecSuccess
     }
 
     static func delete(_ id: UUID) {

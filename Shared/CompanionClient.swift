@@ -25,33 +25,6 @@ enum CompanionClient {
     /// rather than failing fast, so it gets a short leash.
     static let localTimeout: TimeInterval = 3
 
-    /// Exchanges a one-use pairing code for the companion's saved bearer token.
-    static func redeemPairingCode(_ code: String, routes: [CompanionRoute]) async throws -> String {
-        for route in routes {
-            guard let url = URL(string: route.baseURL + "/v1/pair") else { continue }
-            var request = URLRequest(url: url, timeoutInterval: 8)
-            request.httpMethod = "POST"
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONSerialization.data(withJSONObject: ["code": code])
-            do {
-                let (data, response) = try await URLSession.shared.data(for: request)
-                guard let http = response as? HTTPURLResponse else { continue }
-                guard (200..<300).contains(http.statusCode) else {
-                    if http.statusCode == 401 { throw CompanionError.unauthorized }
-                    throw CompanionError.http(http.statusCode)
-                }
-                return try JSONDecoder.usage.decode(PairingToken.self, from: data).token
-            } catch let error as CompanionError {
-                throw error
-            } catch {
-                continue
-            }
-        }
-        throw CompanionError.unreachable(["Could not redeem the pairing code. Check the address and try again."])
-    }
-
-    private struct PairingToken: Decodable { var token: String }
-
     /// Fetch one client without changing the shared widget cache. Routes are
     /// fallback addresses for this client, never another client's address.
     static func fetchClient(_ client: PairedClient, timeout: TimeInterval = 12) async throws -> PairedClient {
