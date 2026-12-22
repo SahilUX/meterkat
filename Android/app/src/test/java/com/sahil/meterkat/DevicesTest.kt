@@ -143,36 +143,78 @@ class DevicesTest {
     }
 
     @Test
-    fun viewerLinkRedeemsWithoutANameAndKeepsTheSharedToken() = runTest {
+    fun everyLinkNamesThePhoneAndGetsItsOwnToken() = runTest {
+        for (role in listOf("viewer", "owner")) {
+            MockWebServer().use { server ->
+                server.enqueue(
+                    MockResponse()
+                        .setBody("""{"token":"mkd_ab_secret","deviceId":"ab","role":"$role","name":"Pixel"}""")
+                )
+                val result = CompanionTransport().redeemPairingCode(link(server), " Pixel ")
+                assertEquals(role, result.role)
+                assertEquals("ab", result.deviceId)
+                assertFalse(result.toString().contains("secret"))
+                val request = server.takeRequest()
+                assertEquals("/v1/pair", request.path)
+                val body = request.body.readUtf8()
+                assertTrue(body, body.contains(""""name":"Pixel""""))
+                assertTrue(body, body.contains(""""code":"one-time""""))
+                assertEquals(1, server.requestCount)
+            }
+        }
+    }
+
+    @Test
+    fun aPhoneWithoutANameIsStillNamed() = runTest {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"token":"t","deviceId":"ab","role":"viewer"}"""))
+            CompanionTransport().redeemPairingCode(link(server), "  ")
+            assertTrue(server.takeRequest().body.readUtf8().contains(""""name":"Android""""))
+        }
+    }
+
+    @Test
+    fun anOldCompanionStillPairsWithItsSharedToken() = runTest {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody("""{"token":"shared-secret"}"""))
             val result = CompanionTransport().redeemPairingCode(link(server), "Pixel")
             assertEquals("shared-secret", result.token)
             assertNull(result.deviceId)
-            val request = server.takeRequest()
-            assertEquals("/v1/pair", request.path)
-            assertFalse(request.body.readUtf8().contains("name"))
-            assertEquals(1, server.requestCount)
-            assertFalse(result.toString().contains("shared-secret"))
+            assertNull(result.role)
         }
     }
 
     @Test
-    fun ownerLinkRetriesWithTheDeviceNameOnNameRequired() = runTest {
+    fun aFullDeviceListIsExplained() = runTest {
         MockWebServer().use { server ->
-            server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"name_required","message":"x"}"""))
-            server.enqueue(
-                MockResponse()
-                    .setBody("""{"token":"mkd_ab_secret","deviceId":"ab","role":"owner","name":"Pixel"}""")
-            )
-            val result = CompanionTransport().redeemPairingCode(link(server), " Pixel ")
-            assertEquals("owner", result.role)
-            assertEquals("ab", result.deviceId)
-            assertFalse(server.takeRequest().body.readUtf8().contains("name"))
-            val second = server.takeRequest().body.readUtf8()
-            assertTrue(second, second.contains(""""name":"Pixel""""))
-            assertTrue(second, second.contains(""""code":"one-time""""))
+            server.enqueue(MockResponse().setResponseCode(409).setBody("""{"error":"too_many","message":"x"}"""))
+            try {
+                CompanionTransport().redeemPairingCode(link(server), "Pixel")
+                fail("Expected IOException")
+            } catch (e: IOException) {
+                assertTrue(e.message!!, e.message!!.contains("too many paired devices"))
+            }
         }
+    }
+
+    @Test
+    fun pairingAgainUpdatesTheSameComputer() {
+        val routes = listOf(CompanionRoute("local", "http://192.168.1.40:47300"))
+        val box = ClientRecord("c", "devbox", routes)
+        val other = ClientRecord("d", "mac", listOf(CompanionRoute("local", "http://192.168.1.41:47300")))
+        assertEquals("c", pairedAlready(listOf(other, box), routes, "viewer")?.id)
+        assertEquals("c", pairedAlready(listOf(other, box), routes, "owner")?.id)
+        assertNull(pairedAlready(listOf(other), routes, "viewer"))
+        assertNull(pairedAlready(listOf(box), routes, null))
+    }
+
+    @Test
+    fun aViewerLinkNeverTakesOwnerAccessAway() {
+        val owner = ClientRecord("c", "devbox", emptyList(), role = "owner")
+        assertTrue(losesOwnerAccess(owner, "viewer"))
+        assertFalse(losesOwnerAccess(owner, "owner"))
+        assertFalse(losesOwnerAccess(owner.copy(authRejected = true), "viewer"))
+        assertFalse(losesOwnerAccess(owner.copy(role = null), "viewer"))
     }
 
     @Test

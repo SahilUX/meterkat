@@ -9,7 +9,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import androidx.room.Room
 import com.sahil.meterkat.domain.ClientMerge
 import com.sahil.meterkat.domain.isSameComputer
-import com.sahil.meterkat.domain.routesOverlap
+import com.sahil.meterkat.domain.losesOwnerAccess
+import com.sahil.meterkat.domain.pairedAlready
 import com.sahil.meterkat.model.*
 import java.util.UUID
 import kotlinx.coroutines.*
@@ -141,10 +142,9 @@ class MeterkatRepository(private val context: Context) {
     }
 
     /**
-     * Pairs from a link. An owner link (the companion answers `name_required`) gives this phone its
-     * own owner token, which also serves as the usage token. It upgrades the computer it matches
-     * instead of adding a duplicate; [ownerFor] names that computer when the user asked for owner
-     * access on it.
+     * Pairs from a link, which gives this phone its own token on that computer. A computer already
+     * listed gets the new token instead of a second entry; [ownerFor] names it when the user asked
+     * for owner access on it.
      */
     suspend fun pair(raw: String, replaceId: String? = null, ownerFor: String? = null) {
         val candidate = PairingLinks.parse(raw)
@@ -162,6 +162,23 @@ class MeterkatRepository(private val context: Context) {
                 "That is a viewer link. Run meterkat pair --owner on the client to make an owner link."
             }
         }
+        if (replaceId == null && ownerFor == null) {
+            val known = mutex.withLock { clientRows() }
+            val match = pairedAlready(known.map { it.first }, candidate.routes, role)
+            val owned = known.firstOrNull { it.first === match }
+            if (owned != null && losesOwnerAccess(owned.first, role)) {
+                redeemed?.deviceId?.let { spare ->
+                    try {
+                        transport.revoke(owned.first, vault.decrypt(owned.second.encryptedToken), spare)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // The spare viewer stays in that computer's device list, where it can be revoked.
+                    }
+                }
+                throw IllegalArgumentException("This client is already paired, with owner access.")
+            }
+        }
         mutex.withLock {
             val rows = dao.all()
             val clients = clientRows()
@@ -169,9 +186,7 @@ class MeterkatRepository(private val context: Context) {
                 when {
                     replaceId != null -> null
                     ownerFor != null -> ownerFor
-                    role == "owner" ->
-                        clients.firstOrNull { routesOverlap(it.first.routes, candidate.routes) }?.first?.id
-                    else -> null
+                    else -> pairedAlready(clients.map { it.first }, candidate.routes, role)?.id
                 }
             val targetId = replaceId ?: upgradeId
             require(

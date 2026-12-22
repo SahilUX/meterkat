@@ -72,6 +72,18 @@ fun routesOverlap(a: List<CompanionRoute>, b: List<CompanionRoute>): Boolean {
     return b.any { key(it) in known }
 }
 
+/**
+ * The computer already on this phone that a redeemed link belongs to. The phone's new token takes
+ * the old one's place there, so pairing twice doesn't list the computer twice. Null when it's new,
+ * or when the companion gave its shared token (no [role]).
+ */
+fun pairedAlready(clients: List<ClientRecord>, routes: List<CompanionRoute>, role: String?): ClientRecord? =
+    if (role == null) null else clients.firstOrNull { routesOverlap(it.routes, routes) }
+
+/** A viewer link must not take owner access away from a phone that has it. */
+fun losesOwnerAccess(existing: ClientRecord, role: String?): Boolean =
+    existing.isOwner && !existing.authRejected && role != "owner"
+
 /** An owner link is for the computer the user chose when it shares an address or has the same name. */
 fun isSameComputer(existing: ClientRecord, link: PairingConfig): Boolean =
     routesOverlap(existing.routes, link.routes) ||
