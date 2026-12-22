@@ -186,7 +186,7 @@ object UsageProjection {
                 index =
                     (index + 1..points.lastIndex).firstOrNull {
                         val percent = points[it][1]
-                        percent >= level && percent < level + REFILL_DROP && (percent - points[it - 1][1]) * 2 >= fall
+                        kotlin.math.abs(percent - level) < REFILL_DROP && (percent - points[it - 1][1]) * 2 >= fall
                     } ?: index
             }
             kept += points[index]

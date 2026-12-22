@@ -189,14 +189,16 @@ class UsageMathTest {
 
     @Test
     fun anotherAccountForAnHourIsNotARefill() {
-        val readings =
-            (0 until 60).map { reading(8 - it / 10.0, 56 + it * 0.05) } +
-                (0 until 10).map { reading(2 - it / 10.0, 12 + it * 0.1) } +
-                (0..10).map { reading(1 - it / 10.0, 59 + it * 0.1) }
-        val projection = UsageProjection.make(weekly.copy(percent = 60.0), readings, now)!!
-        assertEquals("Recent 504 min trend", projection.basis)
-        assertEquals(0.5, projection.ratePerHour, 0.05)
-        assertNull(projection.runsOutAt)
+        for (lower in listOf(0.0, 1.0)) { // back at the percent it left, or a correction below it
+            val readings =
+                (0 until 60).map { reading(8 - it / 10.0, 56 + it * 0.05) } +
+                    (0 until 10).map { reading(2 - it / 10.0, 12 + it * 0.1) } +
+                    (0..10).map { reading(1 - it / 10.0, 59 - lower + it * 0.1) }
+            val projection = UsageProjection.make(weekly.copy(percent = 60 - lower), readings, now)!!
+            assertEquals("Recent 504 min trend", projection.basis)
+            assertEquals(0.5, projection.ratePerHour, 0.05 + lower * 0.1)
+            assertNull(projection.runsOutAt)
+        }
     }
 
     @Test

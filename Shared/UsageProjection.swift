@@ -90,7 +90,7 @@ struct UsageProjection: Equatable {
                 let fall = level - samples[index].percent
                 index = samples.indices[(index + 1)...].first {
                     let percent = samples[$0].percent
-                    return percent >= level && percent < level + refillDrop
+                    return abs(percent - level) < refillDrop
                         && (percent - samples[$0 - 1].percent) * 2 >= fall
                 } ?? index
             }

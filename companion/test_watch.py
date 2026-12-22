@@ -668,8 +668,12 @@ class RiseTests(unittest.TestCase):
                                               [NOW - 120, 60], [NOW, 61]], 10, NOW),
                          round(61 - (59 + 100 / 220), 9))
 
-    def test_heavy_use_after_a_refill_to_zero_is_a_rise(self):
-        for readings, rise in (((8, 0, 8, 14), 14), ((8, 0, 4, 8, 12), 12), ((40, 0, 20, 41), 41)):
+    def test_returning_a_point_lower_is_not_a_rise(self):
+        self.assertEqual(meterkat.watch_rise([[NOW - 480, 60], [NOW - 360, 12], [NOW - 240, 12], [NOW, 59]], 10, NOW), 0)
+
+    def test_heavy_use_after_a_refill_is_a_rise(self):
+        for readings, rise in (((8, 0, 8, 14), 14), ((8, 0, 4, 8, 12), 12), ((40, 0, 20, 41), 41),
+                               ((20, 1, 11, 21), 20), ((20, 1, 11, 21, 31), 30), ((6, 1, 4, 7, 10, 13), 12)):
             pts = [[NOW - 120 * (len(readings) - 1 - i), y] for i, y in enumerate(readings)]
             self.assertEqual(meterkat.watch_rise(pts, 10, NOW), rise, readings)
 

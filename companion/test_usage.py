@@ -576,11 +576,12 @@ class RefillPredictionTests(unittest.TestCase):
     def test_another_account_for_an_hour_is_not_a_refill(self):
         a = [(8 - i * 0.1, 56 + i * 0.05) for i in range(60)]
         b = [(2 - i * 0.1, 12 + i * 0.1) for i in range(10)]
-        back = [(1 - i * 0.1, 59 + i * 0.1) for i in range(10)]
-        p = self.predict(60.0, a + b + back)
-        self.assertIsNone(p["cycleStartedAt"])
-        self.assertAlmostEqual(p["ratePerHour"], 0.5, delta=0.05)
-        self.assertIsNone(p["runsOutAt"])
+        for lower in (0, 1):  # back at the percent it left, or a correction below it
+            back = [(1 - i * 0.1, 59 - lower + i * 0.1) for i in range(10)]
+            p = self.predict(60.0 - lower, a + b + back)
+            self.assertIsNone(p["cycleStartedAt"], lower)
+            self.assertAlmostEqual(p["ratePerHour"], 0.5, delta=0.05 + lower * 0.1)
+            self.assertIsNone(p["runsOutAt"], lower)
 
     def test_one_bad_reading_is_not_a_refill(self):
         for level in (60.0, 3.0):
