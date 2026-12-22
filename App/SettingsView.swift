@@ -67,6 +67,10 @@ struct SettingsView: View {
                 await refreshNotificationStatus()
             }
             .navigationTitle("Settings")
+            // With a large title, the hidden bar still reserves its height and the list bounces back
+            // too low. An inline title makes the grouped list add its own top margin, so remove that.
+            .navigationBarTitleDisplayMode(.inline)
+            .contentMargins(.top, 0, for: .scrollContent)
             // Settings opens on its home page after another tab or the background, and when
             // its tab is tapped again. Deliberate exception: on the Pair a client and client
             // pages the typed name, addresses, token, pairing code and route checks live in
