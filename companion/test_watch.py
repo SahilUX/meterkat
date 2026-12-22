@@ -663,6 +663,20 @@ class RiseTests(unittest.TestCase):
     def test_the_percent_before_a_reset_is_not_a_baseline(self):
         self.assertEqual(meterkat.watch_rise([[NOW - 700, 1], [NOW - 650, 90], [NOW - 300, 2], [NOW, 6]], 10, NOW), 4)
 
+    def test_switching_account_and_back_is_not_a_rise(self):
+        self.assertEqual(meterkat.watch_rise([[NOW - 700, 59], [NOW - 480, 60], [NOW - 360, 12], [NOW - 240, 13],
+                                              [NOW - 120, 60], [NOW, 61]], 10, NOW),
+                         round(61 - (59 + 100 / 220), 9))
+
+    def test_returning_a_point_lower_is_not_a_rise(self):
+        self.assertEqual(meterkat.watch_rise([[NOW - 480, 60], [NOW - 360, 12], [NOW - 240, 12], [NOW, 59]], 10, NOW), 0)
+
+    def test_heavy_use_after_a_refill_is_a_rise(self):
+        for readings, rise in (((8, 0, 8, 14), 14), ((8, 0, 4, 8, 12), 12), ((40, 0, 20, 41), 41),
+                               ((20, 1, 11, 21), 20), ((20, 1, 11, 21, 31), 30), ((6, 1, 4, 7, 10, 13), 12)):
+            pts = [[NOW - 120 * (len(readings) - 1 - i), y] for i, y in enumerate(readings)]
+            self.assertEqual(meterkat.watch_rise(pts, 10, NOW), rise, readings)
+
     def test_a_small_correction_is_not_a_reset(self):
         self.assertEqual(meterkat.watch_rise([[NOW - 480, 40], [NOW - 360, 48], [NOW - 240, 47], [NOW, 55]], 10, NOW), 15)
 
@@ -670,10 +684,10 @@ class RiseTests(unittest.TestCase):
 class RecordedRateTests(unittest.TestCase):
     """Polls go through the real History.record, history_payload and watch_rate_check."""
 
-    def trips(self, readings, rate, window_seconds=18000):
+    def trips(self, readings, rate, window_seconds=18000, resets_at=False):
         """readings: [(epoch, percent)]; returns the RATE events at the last one."""
         now = readings[-1][0]
-        resets = meterkat.normalize_time(now + 3600)
+        resets = meterkat.normalize_time(now + 3600 if resets_at is False else resets_at) if resets_at is not None else None
         with tempfile.TemporaryDirectory() as folder:
             history = meterkat.History(os.path.join(folder, "history.json"))
             with mock.patch.object(history, "_save"):
@@ -697,6 +711,12 @@ class RecordedRateTests(unittest.TestCase):
                         readings = [(NOW + i * poll, 40) for i in range(flat)] + [(NOW + flat * poll, 60)]
                         events, _ = self.trips(readings, rate)
                         self.assertEqual([e["rise"] for e in events], [20])
+
+    def test_an_hour_on_another_account_is_not_a_rise(self):
+        readings = [(NOW - 4320, 60)] + [(NOW - 4200 + 120 * i, 12 + i / 34) for i in range(34)] + [(NOW - 120, 60), (NOW, 61)]
+        for reset in (NOW + 3600, None):
+            with self.subTest(reset=reset):
+                self.assertEqual(self.trips(readings, "10/10m", resets_at=reset)[0], [])
 
     def test_a_long_series_keeps_its_recent_low(self):
         start = NOW - 1200 * 600

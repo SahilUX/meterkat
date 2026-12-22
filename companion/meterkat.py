@@ -51,7 +51,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.32"
+VERSION = "2.5.33"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -3625,14 +3625,36 @@ class History:
 HISTORY_RESET_DROP = 5.0  # percent points: a fall this big between two readings is a reset
 
 
+def _is_reset(before, after):
+    return before > after and (after <= 0 or before - after >= HISTORY_RESET_DROP)
+
+
+def without_dips(points, low_is_refill=False):
+    """Time-ordered [epoch, percent] points without the falls that one later step takes back: the CLI
+    switched to another account and back, or one bad reading. A refilled allowance is used up again in
+    smaller steps, so only a step of at least half the fall, back to within HISTORY_RESET_DROP points
+    of the percent before it, counts. Swift's and Kotlin's `withoutDips` have the same rule.
+    `low_is_refill` keeps every fall to under HISTORY_RESET_DROP, where a refill's first reading lands:
+    the rate guard would rather trip on one bad 0 than miss heavy use after a real refill."""
+    out, i = [], 0
+    while i < len(points):
+        if out and _is_reset(out[-1][1], points[i][1]) and not (low_is_refill and points[i][1] < HISTORY_RESET_DROP):
+            level, fall = out[-1][1], out[-1][1] - points[i][1]
+            i = next((j for j in range(i + 1, len(points))
+                      if abs(points[j][1] - level) < HISTORY_RESET_DROP
+                      and (points[j][1] - points[j - 1][1]) * 2 >= fall), i)
+        out.append(points[i])
+        i += 1
+    return out
+
+
 def last_reset_index(points):
     """Index of the first point of the latest cycle in time-ordered [epoch, percent] points.
     A reset is a fall to 0 from above 0, or a fall of HISTORY_RESET_DROP points or more; a smaller
     fall (a provider's one- or two-point correction) is not. 0 when there is none."""
     start = 0
     for i in range(1, len(points)):
-        before, after = points[i - 1][1], points[i][1]
-        if before > after and (after <= 0 or before - after >= HISTORY_RESET_DROP):
+        if _is_reset(points[i - 1][1], points[i][1]):
             start = i
     return start
 
@@ -3645,7 +3667,7 @@ def recent_points(points, minutes, now):
 
 def history_payload(history, snapshot, provider=None, window=None, recent_minutes=None):
     """GET /v1/history: the current cycle of every window in the snapshot, ending at now.
-    `recent_minutes` adds `recent` to each series: that span without downsampling."""
+    `recent_minutes` adds `recent` to each series: that span without downsampling or dips."""
     now = int(time.time())
     series = []
     for p in snapshot.get("providers") or []:
@@ -3667,7 +3689,9 @@ def history_payload(history, snapshot, provider=None, window=None, recent_minute
             if end is None and secs and secs > 0:
                 # No reset time (an idle window): the 24 hours may hold several finished windows;
                 # serve only the latest one.
-                points = points[last_reset_index(points):]
+                cycle = without_dips(points)
+                since = cycle[last_reset_index(cycle)][0] if cycle else now
+                points = [p for p in points if p[0] >= since]
             prediction = usage_prediction(w, points, now) if p.get("status") == "ok" and not p.get("stale") and pct is not None else None
             entry = {
                 "provider": p.get("id"),
@@ -3678,7 +3702,8 @@ def history_payload(history, snapshot, provider=None, window=None, recent_minute
                 "prediction": prediction,
             }
             if recent_minutes is not None:
-                entry["recent"] = recent_points(points, recent_minutes, now)
+                # Dips go first: one that began before the span would hide the level it came from.
+                entry["recent"] = recent_points(without_dips(points, low_is_refill=True), recent_minutes, now)
             series.append(entry)
     return {"generatedAt": now_iso(), "series": series}
 
@@ -3694,7 +3719,7 @@ def usage_prediction(window, points, now):
         return None
     start = resets - seconds
     span = seconds * 0.05
-    cycle = sorted((float(x), float(y)) for x, y in points if start <= x <= now)
+    cycle = without_dips(sorted((float(x), float(y)) for x, y in points if start <= x <= now))
     trend_start, refilled, base = max(start, now - span), None, 0.0
     first = last_reset_index(cycle)
     if first:
@@ -5185,7 +5210,7 @@ def watch_rise(points, minutes, now):
             pts.append((float(p[0]), float(p[1])))
         except (TypeError, ValueError, IndexError):
             continue
-    pts.sort()
+    pts = without_dips(sorted(pts), low_is_refill=True)
     cycle = [p for p in pts[last_reset_index(pts):] if p[0] <= now + 60]
     start = now - minutes * 60
     span = [p for p in cycle if p[0] >= start]

@@ -75,12 +75,36 @@ struct UsageProjection: Equatable {
     /// companion's `last_reset_index` has the same rule.
     private static let refillDrop = 5.0
 
+    private static func isRefill(from before: Double, to after: Double) -> Bool {
+        before > after && (after <= 0 || before - after >= refillDrop)
+    }
+
+    /// The samples without the falls that one later step takes back: the CLI
+    /// switched to another account and back, or one bad reading. The
+    /// companion's `without_dips` has the same rule.
+    private static func withoutDips(_ samples: [UsageSample]) -> [UsageSample] {
+        var kept: [UsageSample] = []
+        var index = 0
+        while index < samples.count {
+            if let level = kept.last?.percent, isRefill(from: level, to: samples[index].percent) {
+                let fall = level - samples[index].percent
+                index = samples.indices[(index + 1)...].first {
+                    let percent = samples[$0].percent
+                    return abs(percent - level) < refillDrop
+                        && (percent - samples[$0 - 1].percent) * 2 >= fall
+                } ?? index
+            }
+            kept.append(samples[index])
+            index += 1
+        }
+        return kept
+    }
+
     /// The samples since the latest refill, and the time of the last sample
     /// before it.
     private static func sinceRefill(_ samples: [UsageSample]) -> (samples: [UsageSample], refilledAt: Date?) {
         let first = samples.indices.dropFirst().last {
-            let before = samples[$0 - 1].percent, after = samples[$0].percent
-            return before > after && (after <= 0 || before - after >= refillDrop)
+            isRefill(from: samples[$0 - 1].percent, to: samples[$0].percent)
         }
         guard let first else { return (samples, nil) }
         return (Array(samples[first...]), samples[first - 1].date)
@@ -104,9 +128,9 @@ struct UsageProjection: Equatable {
         let minimumTrendSpan = trendMinutes * 60 * 0.25
 
         let trendStart = max(start, now.addingTimeInterval(-trendMinutes * 60))
-        let cycle = sinceRefill(samples
+        let cycle = sinceRefill(withoutDips(samples
             .filter { $0.date >= start && $0.date <= now }
-            .sorted { $0.date < $1.date })
+            .sorted { $0.date < $1.date }))
         let recent = cycle.samples.filter { $0.date >= trendStart }
 
         let perSecond: Double
