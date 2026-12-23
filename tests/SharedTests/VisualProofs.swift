@@ -147,8 +147,10 @@ final class VisualProofs: XCTestCase {
         OverviewWidgetLayout(snapshot: snapshot ?? self.snapshot, date: now, settings: settings(mode), isStale: stale)
     }
 
-    private func allLimits(_ snapshot: UsageSnapshot? = nil, mode: BarMode = .used, stale: Bool = false) -> some View {
-        AllLimitsWidgetLayout(snapshot: snapshot ?? self.snapshot, date: now, settings: settings(mode), isStale: stale)
+    private func allLimits(_ snapshot: UsageSnapshot? = nil, mode: BarMode = .used, stale: Bool = false,
+                           tall: Bool = false) -> some View {
+        AllLimitsWidgetLayout(snapshot: snapshot ?? self.snapshot, date: now, settings: settings(mode), isStale: stale,
+                              isTall: tall)
     }
 
     /// All 14 providers, the ones the sample leaves out with Claude's limits.
@@ -228,10 +230,10 @@ final class VisualProofs: XCTestCase {
             try draw("large-all-limits-one", .large, allLimits(only(["claude"])))
             // The extra-large portrait size: a large widget with two more rows of icons.
             let tall = CGSize(width: WidgetLayoutFamily.large.size.width, height: WidgetLayoutFamily.large.size.height + 212)
-            try draw("extra-large-all-limits", .large, allLimits(), size: tall)
-            try draw("extra-large-all-limits-cached", .large, allLimits(cached, stale: true), size: tall)
-            try draw("extra-large-all-limits-every-provider", .large, allLimits(everyProvider), size: tall)
-            try draw("extra-large-all-limits-three", .large, allLimits(only(["claude", "openai", "opencode"])), size: tall)
+            try draw("extra-large-all-limits", .large, allLimits(tall: true), size: tall)
+            try draw("extra-large-all-limits-cached", .large, allLimits(cached, stale: true, tall: true), size: tall)
+            try draw("extra-large-all-limits-every-provider", .large, allLimits(everyProvider, tall: true), size: tall)
+            try draw("extra-large-all-limits-three", .large, allLimits(only(["claude", "openai", "opencode"]), tall: true), size: tall)
         }
     }
 

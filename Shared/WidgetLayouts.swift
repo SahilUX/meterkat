@@ -829,6 +829,9 @@ struct AllLimitsWidgetLayout: View {
     let isStale: Bool
     var isPaired = true
 
+    /// The extra-large portrait size: as wide as large, with room for every provider.
+    var isTall = false
+
     /// Provider lines that fit in the large size in the one-line-per-provider mode.
     static let maxSummaryRows = 8
 
@@ -847,8 +850,6 @@ struct AllLimitsWidgetLayout: View {
                     page(providers, lead: lead, style: .sections(dense: false))
                     page(providers, lead: lead, style: .sections(dense: true))
                     page(providers, lead: lead, style: .summary(resets: true))
-                    // Every provider on a line of its own, when the extra-large size has the room.
-                    page(providers, lead: lead, style: .summary(resets: false), rows: providers.count)
                     page(providers, lead: lead, style: .summary(resets: false))
                 }
             }
@@ -863,12 +864,11 @@ struct AllLimitsWidgetLayout: View {
     }
 
     private func page(_ providers: [ProviderID],
-                      lead: (id: ProviderID, usage: ProviderUsage, window: UsageWindow)?, style: Style,
-                      rows: Int = maxSummaryRows) -> some View {
+                      lead: (id: ProviderID, usage: ProviderUsage, window: UsageWindow)?, style: Style) -> some View {
         let shown: [ProviderID]
         switch style {
         case .sections: shown = providers
-        case .summary: shown = Array(providers.prefix(rows))
+        case .summary: shown = isTall ? providers : Array(providers.prefix(Self.maxSummaryRows))
         }
         return VStack(alignment: .leading, spacing: 10) {
             if let lead {
@@ -876,6 +876,8 @@ struct AllLimitsWidgetLayout: View {
                 WidgetLeadBlock(id: lead.id, usage: lead.usage, window: lead.window, mode: settings.barMode,
                                 date: date, generatedAt: cachedAt, isStale: cachedAt != nil,
                                 prominent: true, showsCache: false, isLeading: true)
+                    // Spare height goes under the list, not inside this block.
+                    .fixedSize(horizontal: false, vertical: isTall)
             }
             VStack(alignment: .leading, spacing: sectionSpacing(style)) {
                 ForEach(shown) { id in
@@ -898,7 +900,7 @@ struct AllLimitsWidgetLayout: View {
 
     private func sectionSpacing(_ style: Style) -> CGFloat {
         switch style {
-        case .sections(let dense): return dense ? 5 : 8
+        case .sections(let dense): return dense ? 5 : isTall ? 14 : 8
         case .summary(let resets): return resets ? 5 : 6
         }
     }
