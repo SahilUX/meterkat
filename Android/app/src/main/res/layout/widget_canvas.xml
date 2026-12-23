@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher picks these colours and visibilities, so the widget follows light and dark without an update. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:importantForAccessibility="noHideDescendants" android:layoutDirection="ltr">
+    <ImageView android:id="@+id/widget_art_day" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="matrix" android:visibility="@integer/widget_day" />
+    <ImageView android:id="@+id/widget_art_night" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="matrix" android:visibility="@integer/widget_night" />
+    <ImageView android:id="@+id/widget_secondary" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="matrix" android:tint="@color/widget_secondary" />
+    <ImageView android:id="@+id/widget_ink" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="matrix" android:tint="@color/widget_ink" />
+</FrameLayout>

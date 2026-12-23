@@ -1,0 +1,5 @@
+<resources>
+    <!-- android:visibility: 0 is visible, 2 is gone. -->
+    <integer name="widget_day">0</integer>
+    <integer name="widget_night">2</integer>
+</resources>

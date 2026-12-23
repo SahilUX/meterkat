@@ -6,13 +6,12 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Rect
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.SizeF
 import android.view.View
 import android.view.ViewGroup
-import android.widget.TextView
+import android.widget.ImageView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.sahil.meterkat.model.*
@@ -20,7 +19,8 @@ import com.sahil.meterkat.widget.*
 import java.io.File
 import java.net.URLEncoder
 import java.time.Instant
-import java.util.concurrent.atomic.AtomicBoolean
+import java.time.LocalTime
+import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.*
@@ -37,48 +37,53 @@ class WidgetHostTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext
     private val now = Instant.now()
-    private val sessionPercent = AtomicReference(25.0)
-    private val claudeWindows = AtomicReference<List<UsageWindow>?>(null)
-    private val others = AtomicReference<List<ProviderUsage>>(emptyList())
-    private val failures = mutableListOf<String>()
+    private val served = AtomicReference<UsageSnapshot>()
 
-    private fun window(id: String, kind: String, label: String, percent: Double, seconds: Long) =
-        UsageWindow(id, kind, label, percent, now.plusSeconds(seconds).toString(), 604800)
+    private fun window(id: String, kind: String, label: String, percent: Int, hours: Double?, days: Int = 0) =
+        UsageWindow(id, kind, label, percent.toDouble(),
+            // Half a minute more, so that the countdowns stay as they are while the test runs.
+            hours?.let { now.plusSeconds(days * 86400L + (it * 3600).toLong() + 40).toString() }, 604800)
 
-    private val snapshot get() = UsageSnapshot(now.toString(), providers = listOf(
-        ProviderUsage("claude", "Claude", account = "alpha@example.test", status = "ok", fetchedAt = now.toString(),
-            windows = claudeWindows.get() ?: listOf(
-                window("weekly_fable", "model", "Fable", 13.0, 238000),
-                window("weekly", "weekly", "Weekly", 40.0, 238000),
-                window("five_hour", "session", "5-hour", sessionPercent.get(), 13100))),
-        ProviderUsage("openai", "ChatGPT", account = "beta@example.test", status = "ok", fetchedAt = now.toString(),
-            windows = listOf(
-                window("weekly", "weekly", "Weekly", 50.0, 432000),
-                window("five_hour", "session", "5-hour", 35.0, 10800)))) + others.get())
+    private fun provider(id: String, name: String, plan: String, vararg windows: UsageWindow) =
+        ProviderUsage(id, name, plan = plan, account = "$id@example.test", status = "ok", fetchedAt = now.toString(), windows = windows.toList())
 
-    private fun other(id: String, name: String, vararg windows: UsageWindow, status: String = "ok") =
-        ProviderUsage(id, name, account = "$id@example.test", status = status, fetchedAt = now.toString(), windows = windows.toList())
+    /** `WidgetSampleData` in Shared/WidgetLayouts.swift, which the iPhone's pictures are drawn from. */
+    private val sample = listOf(
+        provider("claude", "Claude", "max", window("five_hour", "session", "5-hour", 42, 2 + 1 / 6.0),
+            window("weekly", "weekly", "Weekly", 18, 4.0, 3), window("weekly_fable", "model", "Fable", 7, 4.0, 3)),
+        provider("openai", "ChatGPT", "plus", window("five_hour", "session", "5-hour", 12, 1 + 25 / 60.0),
+            window("weekly", "weekly", "Weekly", 45, 0.0, 5)),
+        provider("opencode", "OpenCode Go", "go", window("five_hour", "session", "5-hour", 8, 4.0),
+            window("weekly", "weekly", "Weekly", 22, 2.0, 4), window("monthly", "monthly", "Monthly", 35, 0.0, 18)),
+        provider("openrouter", "OpenRouter", "free", window("daily", "daily", "Free requests", 30, 9.0),
+            window("key_limit", "credit", "Key credit limit", 64, null)),
+        provider("copilot", "Copilot", "pro", window("monthly", "monthly", "Premium requests", 27, 0.0, 12)),
+        provider("gemini", "Gemini", "free", window("daily", "daily", "Daily", 15, 7.0),
+            window("daily_gemini-2.5-pro", "model", "Gemini 2.5 Pro", 52, 7.0),
+            window("daily_gemini-2.5-flash", "model", "Gemini 2.5 Flash", 9, 7.0),
+            window("daily_gemini-2.5-flash-lite", "model", "Gemini 2.5 Flash-Lite", 3, 7.0)),
+        provider("cursor", "Cursor", "pro", window("monthly", "monthly", "Included requests", 61, 0.0, 20)),
+        provider("zai", "Z.ai", "lite", window("five_hour", "session", "5-hour", 33, 3.0), window("monthly", "monthly", "Monthly", 11, 0.0, 25)))
 
-    private val manyProviders = listOf(
-        other("copilot", "GitHub Copilot", window("monthly", "monthly", "Monthly", 62.0, 700000)),
-        other("opencode", "OpenCode Go", window("five_hour", "session", "5-hour", 8.0, 9000),
-            window("weekly", "weekly", "Weekly", 21.0, 300000), window("monthly", "monthly", "Monthly", 44.0, 900000)),
-        other("openrouter", "OpenRouter", window("key_limit", "credit", "Key limit", 12.0, 500000)),
-        other("gemini", "Gemini CLI", window("daily_gemini-2.5-pro", "model", "Gemini 2.5 Pro", 71.0, 40000),
-            window("daily_gemini-2.5-flash", "model", "Gemini 2.5 Flash", 5.0, 40000)),
-        other("deepseek", "DeepSeek"),
-        other("zai", "Z.ai", window("five_hour", "session", "5-hour", 30.0, 9000), window("weekly", "weekly", "Weekly", 100.0, 300000)),
-        other("cursor", "Cursor", window("monthly", "monthly", "Monthly", 18.0, 900000)),
-        other("kimi", "Kimi Code", window("five_hour", "session", "5-hour", 2.0, 9000), window("weekly", "weekly", "Weekly", 3.0, 300000)))
+    /** Five limits, the last one used up. */
+    private val full = sample.map { provider ->
+        if (provider.id != "claude") provider else provider.copy(windows = provider.windows +
+            window("weekly_opus", "model", "Opus", 31, 0.0, 3) + window("monthly", "monthly", "Monthly", 100, 0.0, 12))
+    }
 
-    @Test fun providerWidgetShowsEveryLimitThatFits() {
+    /** Updated at 9:50 PM, like the iPhone's pictures. */
+    private val clock = now.atZone(ZoneId.systemDefault()).with(LocalTime.of(21, 50)).toInstant()
+
+    private fun snapshot(providers: List<ProviderUsage>, old: Boolean = false) = UsageSnapshot(clock.toString(), host = "sample",
+        providers = if (old) providers.map { it.copy(fetchedAt = now.minusSeconds(12 * 60 + 10).toString(), stale = true) } else providers)
+
+    @Test fun widgetsAreTheIphonesAtEverySize() {
         val repository = (context.applicationContext as MeterkatApplication).repository
         val server = MockWebServer()
-        val failing = AtomicBoolean(false)
+        served.set(snapshot(sample))
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
-                if (failing.get()) return MockResponse().setResponseCode(503)
-                val body = if (request.path == "/v1/usage") usageJson.encodeToString(snapshot)
+                val body = if (request.path == "/v1/usage") usageJson.encodeToString(served.get())
                     else """{"generatedAt":"$now","series":[]}"""
                 return MockResponse().setHeader("Content-Type", "application/json").setBody(body)
             }
@@ -87,100 +92,71 @@ class WidgetHostTest {
         val host = AppWidgetHost(context, 8127)
         val selections = context.getSharedPreferences("widget_selections", 0)
         val ids = mutableListOf<Int>()
+        fun serve(providers: List<ProviderUsage>, old: Boolean = false) {
+            served.set(snapshot(providers, old))
+            runBlocking { repository.refresh() }
+        }
         try {
             runBlocking {
                 repository.initialize()
                 repository.state.value.clients.toList().forEach { repository.remove(it.id) }
                 repository.updatePreferences(UsagePreferences())
-                val address = URLEncoder.encode(server.url("/").toString().trimEnd('/'), "UTF-8")
-                repository.pair("meterkat://pair?local=$address&token=widget-test-token&name=Widget%20fixture")
             }
             instrumentation.runOnMainSync { host.startListening() }
-            fun place(receiver: Class<*>): Pair<Int, AppWidgetHostView> {
+            fun place(receiver: Class<*>): AppWidgetHostView {
                 val manager = AppWidgetManager.getInstance(context)
                 val id = host.allocateAppWidgetId()
                 ids += id
                 assertTrue("Run `adb shell appwidget grantbind --package ${context.packageName}` first",
                     manager.bindAppWidgetIdIfAllowed(id, ComponentName(context, receiver), sizeOptions(160, 180)))
-                assertTrue(selections.edit().putString("$id.account", "claude|alpha@example.test")
+                assertTrue(selections.edit().putString("$id.account", "claude|claude@example.test")
                     .putString("$id.window", "weekly").commit())
                 lateinit var view: AppWidgetHostView
-                instrumentation.runOnMainSync {
-                    view = host.createView(context, id, manager.getAppWidgetInfo(id))
-                }
-                return id to view
+                instrumentation.runOnMainSync { view = host.createView(context, id, manager.getAppWidgetInfo(id)) }
+                return view
             }
-            val (_, provider) = place(ProviderLimitsReceiver::class.java)
-            val (_, single) = place(SingleLimitReceiver::class.java)
-            val (_, all) = place(AllLimitsReceiver::class.java)
+            val provider = place(ProviderLimitsReceiver::class.java)
+            val single = place(SingleLimitReceiver::class.java)
+            val overview = place(UsageOverviewReceiver::class.java)
+            val all = place(AllLimitsReceiver::class.java)
 
-            val large = context.resources.configuration.fontScale > 1.1f
-            val every = if (large) arrayOf("25%") else arrayOf("25%", "Week", "40%", "Fable", "13%")
-            show(provider, 160, 180, "provider-small", *every)
-            show(provider, 160, 130, "provider-short", *every)
-            show(provider, 300, 220, "provider-large", *every)
-            show(provider, 276, 102, "provider-one-row", *every)
-            show(provider, 130, 130, "provider-narrow", *every)
-            show(provider, 130, 102, "provider-narrow-short", *every)
-            val smallest = show(provider, 110, 72, "provider-smallest", "25%")
-            assertTrue("A limit that can't fit is counted: $smallest", smallest.any { "+1" in it } || hasDescription(provider, "more limit"))
-            val more = listOf(
-                window("five_hour", "session", "5-hour", 25.0, 13100),
-                window("weekly", "weekly", "Weekly", 40.0, 238000),
-                window("weekly_fable", "model", "Fable", 13.0, 238000),
-                window("weekly_long", "model", "Opus Extended Thinking Preview", 100.0, 238000),
-                window("monthly", "monthly", "Monthly", 31.0, 900000))
-            for (count in listOf(1, 2, 5)) {
-                claudeWindows.set(more.take(count))
-                runBlocking { repository.refresh() }
-                for ((width, height) in listOf(160 to 130, 160 to 180, 110 to 72, 300 to 220)) {
-                    // With five limits the used-up one shows even where others are only counted.
-                    val last = if (large || height == 72) "25%" else listOf("25%", "40%", "", "", "100%")[count - 1]
-                    show(provider, width, height, "provider-$count-limits-${width}x$height", "25%", last)
-                }
-            }
-            claudeWindows.set(null)
-            runBlocking { repository.refresh() }
-            show(single, 160, 160, "single-already-placed", "40%")
-            val (_, overview) = place(UsageOverviewReceiver::class.java)
-            for (count in listOf(0, 2, 4, 8)) {
-                others.set(manyProviders.take(count))
-                runBlocking { repository.refresh() }
-                for ((width, height) in listOf(300 to 120, 330 to 160, 340 to 220, 200 to 160))
-                    show(overview, width, height, "overview-${count + 2}-${width}x$height", "25%")
-                for ((width, height) in listOf(320 to 480, 330 to 360, 320 to 240, 160 to 180, 180 to 360))
-                    {
-                    val name = "all-${count + 2}-${width}x$height"
-                    val texts = show(all, width, height, name, "Claude")
-                    if (!large && texts.any { "+${count + 2} more" in it }) failures += "$name lists no provider: $texts"
-                }
-            }
-            others.set(manyProviders.take(2))
-            runBlocking { repository.refresh() }
-
-            failing.set(true)
+            show(provider, 158, 158, "small-not-paired", "Open Meterkat to pair with your computer")
             runBlocking {
-                repository.refresh()
-                repository.updatePreferences(repository.state.value.preferences.copy(remaining = true))
+                val address = URLEncoder.encode(server.url("/").toString().trimEnd('/'), "UTF-8")
+                repository.pair("meterkat://pair?local=$address&token=widget-test-token&name=Widget%20fixture")
             }
-            val stale = show(provider, 160, 180, "provider-small-stale", "75%", "left")
-            assertTrue("A cached reading says so: $stale", stale.any { "Cached" in it } || hasDescription(provider, "Cached reading"))
-            for ((width, height) in listOf(110 to 72, 130 to 102, 160 to 130, 276 to 102)) {
-                val texts = show(provider, width, height, "provider-stale-${width}x$height", "75%")
-                assertTrue("A cached reading at ${width}x$height is marked: $texts",
-                    texts.any { "Cached" in it } || hasDescription(provider, "Cached reading"))
-            }
-            for ((view, name, size) in listOf(Triple(overview, "overview", 330 to 160), Triple(all, "all", 330 to 360),
-                Triple(all, "all", 320 to 240), Triple(all, "all", 160 to 180))) {
-                val texts = show(view, size.first, size.second, "$name-stale-${size.first}x${size.second}", "75%")
-                assertTrue("$name marks cached readings: $texts", texts.any { "Cached" in it || " old" in it } || hasDescription(view, "Cached"))
-            }
-            sessionPercent.set(0.0)
-            failing.set(false)
-            runBlocking { repository.refresh() }
-            for ((width, height) in listOf(110 to 72, 110 to 130, 130 to 102, 130 to 130, 276 to 102))
-                show(provider, width, height, "provider-full-${width}x$height", "100%")
-            assertTrue(failures.joinToString("\n"), failures.isEmpty())
+            // The iPhone's own sizes, for pictures side by side.
+            show(provider, 158, 158, "small-normal", "Claude, 5-hour limit, 42% used, Resets in 2h 10m", "Fable weekly, 7% used")
+            show(single, 158, 158, "small-single", "Claude, Weekly limit, 18% used")
+            show(overview, 338, 158, "medium-many", "Cursor, Monthly limit, 61% used", "Copilot, Monthly limit, 27% used", "2 more")
+            show(all, 338, 354, "large-many", "Cursor, Monthly limit, 61% used", "Z.ai, 5-hour limit, 33% used", "Updated ")
+            show(all, 338, 566, "extra-large", "Resets in 25d 0h")
+            // Sizes launchers give, larger and smaller than an iPhone's.
+            for ((width, height) in listOf(110 to 72, 130 to 102, 141 to 141, 180 to 200, 276 to 102, 300 to 220))
+                show(provider, width, height, "provider-${width}x$height", "Claude, 5-hour limit, 42% used")
+            for ((width, height) in listOf(180 to 100, 200 to 160, 276 to 125, 380 to 200))
+                show(overview, width, height, "overview-${width}x$height", "Cursor, Monthly limit, 61% used")
+            for ((width, height) in listOf(160 to 180, 320 to 240, 320 to 480, 380 to 420))
+                show(all, width, height, "all-${width}x$height", "Cursor, Monthly limit, 61% used")
+            serve(sample.take(2))
+            show(overview, 338, 158, "medium-normal", "Claude, 5-hour limit, 42% used", "ChatGPT, 5-hour limit, 12% used")
+            serve(sample.take(3))
+            show(all, 338, 354, "large-normal", "OpenCode Go, Go", "Monthly limit, 35% used")
+            serve(full)
+            show(provider, 158, 158, "small-many", "Monthly limit, 100% used, Resets in 12d 0h", "2 more")
+            show(provider, 110, 72, "provider-full-110x72", "100% used")
+            show(overview, 338, 158, "medium-full", "Claude, Monthly limit, 100% used")
+            serve(sample, old = true)
+            show(provider, 158, 158, "small-old", "Claude, 5-hour limit, 42% used", "Cached · 12 min ago")
+            show(provider, 110, 72, "provider-old-110x72", "Cached · 12 min ago")
+            show(overview, 338, 158, "medium-old", "Cached · 12 min ago", "3 more")
+            show(all, 338, 354, "large-old", "Cached · 12 min ago")
+            serve(sample)
+            runBlocking { repository.updatePreferences(repository.state.value.preferences.copy(remaining = true)) }
+            show(overview, 338, 158, "medium-left", "Cursor, Monthly limit, 39% left")
+            runBlocking { repository.updatePreferences(repository.state.value.preferences.copy(
+                providers = mapOf("claude" to ProviderPreferences(enabled = false)))) }
+            show(provider, 158, 158, "small-off", "Claude, Turned off in Meterkat")
         } finally {
             instrumentation.runOnMainSync { host.stopListening() }
             ids.forEach { host.deleteAppWidgetId(it) }
@@ -194,9 +170,15 @@ class WidgetHostTest {
         }
     }
 
-    private fun hasDescription(node: View, text: String): Boolean =
-        node.visibility == View.VISIBLE && node.contentDescription?.contains(text, ignoreCase = true) == true ||
-            node is ViewGroup && (0 until node.childCount).any { hasDescription(node.getChildAt(it), text) }
+    /** What TalkBack reads, in order. */
+    private fun spoken(node: View): List<String> = listOfNotNull(node.contentDescription?.toString()?.takeIf { it.isNotEmpty() }) +
+        if (node is ViewGroup) (0 until node.childCount).flatMap { spoken(node.getChildAt(it)) } else emptyList()
+
+    private fun pictures(node: View): Int = when (node) {
+        is ImageView -> if (node.drawable != null && node.width > 0) 1 else 0
+        is ViewGroup -> (0 until node.childCount).sumOf { pictures(node.getChildAt(it)) }
+        else -> 0
+    }
 
     private fun sizeOptions(width: Int, height: Int) = Bundle().apply {
         putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, width)
@@ -207,45 +189,38 @@ class WidgetHostTest {
             arrayListOf(SizeF(width.toFloat(), height.toFloat())))
     }
 
-    /** Resizes the widget, waits until every [expected] text is drawn in full, and saves a picture. */
-    private fun show(view: AppWidgetHostView, width: Int, height: Int, name: String, vararg expected: String): List<String> {
+    /** Resizes the widget, waits until it says every one of [expected], and saves a picture. */
+    private fun show(view: AppWidgetHostView, width: Int, height: Int, name: String, vararg expected: String) {
         instrumentation.runOnMainSync { view.updateAppWidgetOptions(sizeOptions(width, height)) }
         runBlocking { updateAllWidgets(context) }
         val density = context.resources.displayMetrics.density
-        val w = (width * density).toInt()
-        val h = (height * density).toInt()
-        val deadline = SystemClock.elapsedRealtime() + 20_000
+        val w = Math.round(width * density)
+        val h = Math.round(height * density)
+        fun layout() {
+            // A launcher reports the size inside the host view's padding, so draw at that size.
+            // Android puts its default padding back when the app is reinstalled.
+            view.setPadding(0, 0, 0, 0)
+            view.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
+            view.layout(0, 0, w, h)
+        }
+        val deadline = SystemClock.elapsedRealtime() + 15_000
         var seen = emptyList<String>()
         while (SystemClock.elapsedRealtime() < deadline) {
-            instrumentation.runOnMainSync {
-                // A launcher reports the size inside the host view's padding, so draw at that size.
-                // Android puts its default padding back when the app is reinstalled.
-                view.setPadding(0, 0, 0, 0)
-                view.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
-                view.layout(0, 0, w, h)
-                seen = texts(view, view)
-            }
-            if (seen.containsAll(expected.toList())) {
+            instrumentation.runOnMainSync { layout(); seen = spoken(view) }
+            if (expected.all { text -> seen.any { text in it } }) {
                 // The host applies a resize in two steps; let the last one land before the picture.
-                SystemClock.sleep(500)
+                SystemClock.sleep(400)
                 instrumentation.runOnMainSync {
-                    view.setPadding(0, 0, 0, 0)
-                    view.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
-                        View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
-                    view.layout(0, 0, w, h)
-                    seen = texts(view, view)
+                    layout()
+                    assertTrue("$name has pictures", pictures(view) >= 2)
                     save(view, w, h, name)
                 }
-                val cut = cutTexts(view, view, wholeNames = !name.startsWith("provider"))
-                if (cut.isNotEmpty()) failures += "$name at ${width}x$height cuts $cut"
-                return seen
+                return
             }
             SystemClock.sleep(50)
         }
         instrumentation.runOnMainSync { save(view, w, h, "failed-$name") }
-        fail("$name did not show ${expected.toList()} at ${width}x$height. Texts: $seen. Cut: ${cutTexts(view, view)}")
-        return seen
+        fail("$name did not say ${expected.toList()} at ${width}x$height. It said: $seen")
     }
 
     private fun save(view: View, w: Int, h: Int, name: String) {
@@ -253,43 +228,5 @@ class WidgetHostTest {
         view.draw(Canvas(picture))
         val folder = File(context.getExternalFilesDir(null), "widget-proofs").apply { mkdirs() }
         File(folder, "$name.png").outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
-    }
-
-    /** The texts that are drawn whole: not cut by [root] or by any container on the way up to it. */
-    private fun texts(node: View, root: AppWidgetHostView): List<String> = when (node) {
-        is TextView -> if (cutBy(node, root) == null) listOf(node.text.toString()) else emptyList()
-        is ViewGroup -> (0 until node.childCount).flatMap { texts(node.getChildAt(it), root) }
-        else -> emptyList()
-    }
-
-    /** Percentages, short provider names and how old a reading is. */
-    private fun mustBeWhole(text: String, names: Boolean) = text.endsWith("%") && text.length <= 4 || " old" in text || "ago" in text ||
-        names && text in setOf("Claude", "ChatGPT", "OpenCode", "OpenRouter", "Copilot", "Gemini", "Cursor", "Z.ai", "DeepSeek API")
-
-    private fun cutTexts(node: View, root: AppWidgetHostView, wholeNames: Boolean = true): List<String> = when (node) {
-        is TextView -> listOfNotNull(cutBy(node, root)?.let { "\"${node.text}\" by $it px" },
-            "\"${node.text}\" with an ellipsis".takeIf {
-                mustBeWhole(node.text.toString(), wholeNames) && (node.layout?.getEllipsisCount(0) ?: 0) > 0 })
-        is ViewGroup -> (0 until node.childCount).flatMap { cutTexts(node.getChildAt(it), root, wholeNames) }
-        else -> emptyList()
-    }
-
-    /** How many pixels of [text]'s glyphs are outside a container's padding box, or null. */
-    private fun cutBy(text: TextView, root: AppWidgetHostView): Int? {
-        val glyphs = text.layout ?: return 0
-        // The font's own padding below the last line may be cut; the letters may not.
-        val metrics = text.paint.fontMetricsInt
-        val bottom = text.paddingTop + glyphs.getLineBaseline(glyphs.lineCount - 1) + metrics.descent
-        var worst = bottom - text.height
-        var parent = text.parent
-        while (parent is ViewGroup) {
-            val spot = Rect(0, 0, text.width, bottom)
-            parent.offsetDescendantRectToMyCoords(text, spot)
-            worst = maxOf(worst, spot.bottom - (parent.height - parent.paddingBottom),
-                spot.right - (parent.width - parent.paddingRight))
-            if (parent === root) break
-            parent = parent.parent
-        }
-        return worst.takeIf { it > 1 || text.width == 0 }
     }
 }
