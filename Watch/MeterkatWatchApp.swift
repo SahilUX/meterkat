@@ -16,7 +16,7 @@ struct MeterkatWatchApp: App {
     var body: some Scene {
         WindowGroup { NavigationStack { WatchHomeView() }.environmentObject(store).brandContext(.watch) }
             // Completes the system's background task for a payload delivered while the app wasn't open.
-            .backgroundTask(.watchConnectivity) { }
+            .backgroundTask(.watchConnectivity) { await store.finishDelivery() }
     }
 }
 
@@ -31,12 +31,24 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
     private override init() {
         super.init()
         if let data = WCSession.default.receivedApplicationContext["usage"] as? Data {
-            usage = try? JSONDecoder().decode(WatchUsage.self, from: data)
+            usage = WatchUsage.latest(context: try? JSONDecoder().decode(WatchUsage.self, from: data),
+                                      saved: complicationStore.load())
             shareWithComplications(usage)
         }
         guard WCSession.isSupported() else { return }
         WCSession.default.delegate = self
         WCSession.default.activate()
+    }
+
+    /// Holds the background task until the session has handed over everything it has: watchOS may
+    /// suspend the app as soon as the task ends. Gives up after about ten seconds.
+    func finishDelivery() async {
+        let session = WCSession.default
+        for _ in 0..<50 where session.activationState != .activated || session.hasContentPending {
+            guard (try? await Task.sleep(for: .milliseconds(200))) != nil else { return }
+        }
+        // The delegate saves on the main actor, after the session has reported nothing pending.
+        try? await Task.sleep(for: .milliseconds(200))
     }
 
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {

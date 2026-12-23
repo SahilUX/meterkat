@@ -20,14 +20,12 @@ final class WatchSync: NSObject, WCSessionDelegate {
         if !isSample { pushToComplications(data) }
     }
 
-    /// watchOS wakes the Watch app for a limited number of these a day, so they go out at
-    /// most every half hour.
-    /// The application context above still brings every reading.
+    /// Only at `ComplicationPush` intervals; the application context above brings every reading.
     private func pushToComplications(_ data: Data) {
         let session = WCSession.default
         let now = Date()
         guard session.isComplicationEnabled, session.remainingComplicationUserInfoTransfers > 0,
-              lastPush.map({ now.timeIntervalSince($0) >= 30 * 60 || now < $0 }) ?? true else { return }
+              ComplicationPush.isDue(last: lastPush, now: now) else { return }
         lastPush = now
         cancelPushes()
         session.transferCurrentComplicationUserInfo(["usage": data])
