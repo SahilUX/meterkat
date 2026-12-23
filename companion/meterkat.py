@@ -4272,24 +4272,28 @@ def load_config():
     if not cfg.get("companionId"):
         cfg["companionId"] = secrets.token_hex(6)  # stable name for Home Assistant and discovery
         changed = True
-    if not cfg.get("localKey"):
-        cfg["localKey"] = secrets.token_urlsafe(24)  # never leaves this machine; see is_local_request()
-        changed = True
     if changed:
         save_config(cfg)
+    if not cfg.get("localKey"):
+        try:
+            # Never leaves this machine; see is_local_request().
+            save_config(dict(cfg, localKey=secrets.token_urlsafe(24)))
+            cfg["localKey"] = devices.read_config(CONFIG_PATH).get("localKey")
+        except OSError as e:
+            log("can't save a local key: %s" % e)  # a read-only config from before 2.5.36 still works
     return cfg
 
 
-def save_config(cfg, new_token=False):
+def save_config(cfg, changing=()):
     os.makedirs(CONFIG_DIR, exist_ok=True)
     try:
         os.chmod(CONFIG_DIR, 0o700)
     except OSError:
         pass
     # The running service adds paired devices to this file, and another command may have changed
-    # the token since `cfg` was read; keep both.
+    # the token since `cfg` was read; keep both. `changing` names the kept keys this command sets.
     with devices.file_lock(CONFIG_PATH):
-        devices.write_config(CONFIG_PATH, devices.keep_disk_keys(CONFIG_PATH, cfg, new_token))
+        devices.write_config(CONFIG_PATH, devices.keep_disk_keys(CONFIG_PATH, cfg, changing))
 
 
 # --------------------------------------------------------------------------
@@ -4609,13 +4613,12 @@ def behind_proxy(cfg):
                               for key in URL_KEYS.values())
 
 
-def is_local_request(handler, config_path):
+def is_local_request(handler, cfg):
     """True for a request from this machine itself. Anything that arrived through a reverse proxy
     comes from 127.0.0.1 too. Most proxies (`tailscale serve`, Caddy) name the real source in a
     header; for one that may not, the caller has to show the local key from config.json."""
     if handler.client_address[0] not in LOOPBACK or any(h in handler.headers for h in PROXY_HEADERS):
         return False
-    cfg = devices.read_config(config_path)
     key = cfg.get("localKey")
     shown = handler.headers.get(LOCAL_HEADER) or ""
     if isinstance(key, str) and key and hmac.compare_digest(shown.encode(), key.encode()):
@@ -4623,11 +4626,13 @@ def is_local_request(handler, config_path):
     return not behind_proxy(cfg)
 
 
-def source_address(handler):
+def source_address(handler, cfg):
     """The client's address for lockouts and audit lines: behind a local reverse proxy, the last
-    X-Forwarded-For hop, which the proxy added itself. The client can write the earlier ones."""
+    X-Forwarded-For hop, which the proxy added itself. The client can write the earlier ones, and
+    all of them when `behind-proxy on` says that the proxy adds none."""
     ip = handler.client_address[0]
-    forwarded = handler.headers.get_all("X-Forwarded-For") if ip in LOOPBACK else None
+    trusted = ip in LOOPBACK and cfg.get("behindProxy") is not True
+    forwarded = handler.headers.get_all("X-Forwarded-For") if trusted else None
     return forwarded[-1].split(",")[-1].strip() or ip if forwarded else ip
 
 
@@ -4656,9 +4661,9 @@ class Principal:
 
 
 def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, guard=None):
-    expected = ("Bearer " + cfg["token"]).encode()
     pairing_codes = pairing_codes or PairingCodes()
     store = store or devices.DeviceStore(CONFIG_PATH)
+    live = devices.LiveConfig(store.path, cfg)
     guard = guard or devices.AuthGuard()
 
     class Handler(BaseHTTPRequestHandler):
@@ -4684,8 +4689,8 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
         def _principal(self):
             """The caller, or None. Marks the shared token or device as active."""
             header = (self.headers.get("Authorization") or "").strip()
-            local = is_local_request(self, store.path)
-            if hmac.compare_digest(header.encode(), expected):
+            local = is_local_request(self, live.get())
+            if hmac.compare_digest(header.encode(), ("Bearer " + live.get()["token"]).encode()):
                 store.touch("shared")
                 return Principal("shared", local=local)
             if header[:7].lower() == "bearer ":
@@ -4697,8 +4702,8 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
 
         def _authenticate(self):
             """The caller, or None after sending 401 (or 429 while this address is locked out)."""
-            ip = source_address(self)
-            exempt = is_local_request(self, store.path)
+            ip = source_address(self, live.get())
+            exempt = is_local_request(self, live.get())
             wait = 0 if exempt else guard.retry_after(ip)
             if wait:
                 self._send_json(429, {"error": "too_many_attempts"}, {"Retry-After": str(wait)})
@@ -4799,7 +4804,7 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
                 return self._send_json(200, self._device_list(principal))
             if path == "/v1/pairing":
                 # The link carries a pairing code, so only this machine (the Mac app, the CLI) gets it.
-                if not is_local_request(self, store.path):
+                if not is_local_request(self, live.get()):
                     return self._send_json(403, {"error": "forbidden"})
                 principal = self._authenticate()
                 if principal is None:
@@ -4836,7 +4841,7 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
                 code = {"not_found": 404, "last_owner": 409}.get(e.code, 400)
                 return self._send_json(code, {"error": e.code, "message": e.message})
             self._audit("revoked device %s \"%s\" (%s) by %s from %s"
-                        % (gone["id"], gone["name"], gone["role"], principal.label, source_address(self)))
+                        % (gone["id"], gone["name"], gone["role"], principal.label, source_address(self, live.get())))
             self._send_json(200, {"revoked": devices.public(gone),
                                   "selfRevoked": bool(principal.device and principal.device["id"] == gone["id"])})
 
@@ -4871,12 +4876,12 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
             merged = dict(cfg, localURL=current.get("localURL"), remoteURL=current.get("remoteURL"))
             info = pairing_info(merged, port, bind_host, pairing_codes, role="viewer")
             info["expiresInSeconds"] = PAIRING_CODE_TTL
-            self._audit("issued a viewer pairing code for %s from %s" % (principal.label, source_address(self)))
+            self._audit("issued a viewer pairing code for %s from %s" % (principal.label, source_address(self, live.get())))
             self._send_json(200, info)
 
         def _redeem(self, body):
-            ip = source_address(self)
-            exempt = is_local_request(self, store.path)
+            ip = source_address(self, live.get())
+            exempt = is_local_request(self, live.get())
             wait = 0 if exempt else guard.retry_after(ip)
             if wait:
                 return self._send_json(429, {"error": "too_many_attempts"}, {"Retry-After": str(wait)})
@@ -4895,10 +4900,10 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
                 if not exempt:
                     guard.fail(ip)
                 return self._send_json(401, {"error": "pairing code expired or already used"})
-            shared, role = redeemed
+            role = redeemed[1]
             if not name:
                 # Older clients send no name and keep getting the shared token.
-                return self._send_json(200, {"token": shared})
+                return self._send_json(200, {"token": live.get()["token"]})
             try:
                 token, record = store.mint(name, role)
             except devices.DeviceError as e:
@@ -6054,6 +6059,16 @@ def cmd_update(args, cfg):
     return 0
 
 
+def token_still_works(port, token, tries=6):
+    """True when the companion on this machine goes on accepting `token` for a few seconds."""
+    for i in range(tries):
+        if local_get(port, "/v1/me", token)[0] != 200:
+            return False
+        if i < tries - 1:
+            time.sleep(0.5)
+    return True
+
+
 def cmd_config(args, cfg):
     action = getattr(args, "config_action", None) or "show"
     if action in ("enable", "disable"):
@@ -6130,22 +6145,27 @@ def cmd_config(args, cfg):
             cfg.pop("behindProxy", None)
         else:
             cfg["behindProxy"] = args.state == "on"
-        save_config(cfg)
+        save_config(cfg, changing=("behindProxy",))
         print("behind-proxy is %s%s." % (args.state, "" if args.state != "auto" else
                                          ": %s for now" % ("on" if behind_proxy(cfg) else "off")))
         return 0
     if action == "rotate-token":
         old_token = cfg["token"]
         cfg["token"] = secrets.token_urlsafe(24)
-        save_config(cfg, new_token=True)
+        save_config(cfg, changing=("token",))
         print("New token %s saved to %s" % (mask_token(cfg["token"]), CONFIG_PATH))
-        if restart_service():
+        restarted = restart_service()
+        if restarted:
             print("Restarted the background service with the new token.")
-        elif (os.path.exists(LAUNCHD_PLIST if IS_MAC else SYSTEMD_UNIT)
-              or local_get(cfg["port"], "/v1/me", old_token)[0] == 200):
-            print("The companion did not restart, so the OLD token still works.")
-            print("Run `meterkat restart`, or stop and start `meterkat serve`, then check `meterkat status`.")
+        if token_still_works(cfg["port"], old_token):
+            print("The OLD token still works: a companion on port %d is still using it." % cfg["port"])
+            print("Stop it (a `meterkat serve` in a terminal, for example), then run `meterkat restart`.")
             return 1
+        if not restarted and os.path.exists(LAUNCHD_PLIST if IS_MAC else SYSTEMD_UNIT):
+            print("The background service did not restart; run `meterkat restart`, then `meterkat status`.")
+            return 1
+        if not restarted:
+            print("A running `meterkat serve` from 2.5.36 or later uses the new token by itself; restart an older one.")
         print("Re-pair the phone: meterkat pair (or open the Meterkat Mac app).")
         return 0
     info = pairing_info(cfg, args.port or cfg["port"], args.host)
