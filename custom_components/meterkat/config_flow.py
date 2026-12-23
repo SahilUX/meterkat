@@ -97,6 +97,8 @@ def split_secret(text: str, fallback_urls: list[str]) -> tuple[str, list[str]]:
     if text.startswith("meterkat:"):
         link = parse_pairing_link(text)
         return link.code, fallback_urls + [u for u in link.urls if u not in fallback_urls]
+    if "meterkat:" in text:  # a link with something around it isn't a code to send anywhere
+        raise MeterkatInvalidLink
     return text, fallback_urls
 
 
@@ -113,7 +115,8 @@ class MeterkatConfigFlow(ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         self._discovered_url: str | None = None
-        self._moved_entry: ConfigEntry | None = None
+        self._moved_entry_id: str | None = None
+        self._moved_from = ""
         self._result: ConfigFlowResult | None = None
 
     # -- shared steps of work --
@@ -290,28 +293,44 @@ class MeterkatConfigFlow(ConfigFlow, domain=DOMAIN):
         """Offer an announced address for a companion that is set up and no longer answers at its own.
 
         Announcements aren't authenticated, so the token goes to the new address only after the
-        user confirms it. An HTTPS URL is one the user chose, and is never replaced."""
-        current = entry.data.get(CONF_URL, "")
-        if not current.startswith("http://") or current == url:
-            return self.async_abort(reason="already_configured")
-        try:
-            await async_health(async_get_clientsession(self.hass), current)
-        except (MeterkatConnectionError, MeterkatNotACompanion):
-            pass
-        else:
+        user confirms it."""
+        self._moved_entry_id = entry.entry_id
+        self._moved_from = entry.data.get(CONF_URL, "")
+        self._discovered_url = url
+        if await self._async_moved_entry() is None:
             return self.async_abort(reason="already_configured")
         # One flow per address, so that one announcement can't hide another.
         await self.async_set_unique_id("%s %s" % (entry.unique_id, url))
         self._abort_if_unique_id_configured()
-        self._moved_entry = entry
-        self._discovered_url = url
-        self.context["title_placeholders"] = {"name": entry.title}
+        self.context["title_placeholders"] = {
+            "name": "%s, %s" % (display_host(self._moved_from), display_host(url)),
+        }
         return await self.async_step_address_confirm()
+
+    async def _async_moved_entry(self) -> ConfigEntry | None:
+        """The entry the announced address is for, while it still needs one: it exists, has the address
+        this flow started from, and doesn't answer there. An HTTPS URL is one the user chose, and is
+        never replaced."""
+        entry = self.hass.config_entries.async_get_entry(self._moved_entry_id or "")
+        if entry is None or entry.data.get(CONF_URL) != self._moved_from:
+            return None
+        if not self._moved_from.startswith("http://") or self._moved_from == self._discovered_url:
+            return None
+        try:
+            await async_health(async_get_clientsession(self.hass), self._moved_from)
+        except (MeterkatConnectionError, MeterkatNotACompanion):
+            # The probe takes a while; the entry may have changed or gone meanwhile.
+            current = self.hass.config_entries.async_get_entry(entry.entry_id)
+            return current if current and current.data.get(CONF_URL) == self._moved_from else None
+        return None
 
     async def async_step_address_confirm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
-        entry, url = self._moved_entry, self._discovered_url
-        assert entry and url
+        # The form can stay open for days, so check again each time it is shown or submitted.
+        entry, url = await self._async_moved_entry(), self._discovered_url
+        assert url
+        if entry is None:
+            return self.async_abort(reason="address_not_needed")
         if user_input is not None:
             snapshot, error = await self._async_check(url, entry.data[CONF_TOKEN], True)
             if snapshot is not None:
@@ -323,7 +342,7 @@ class MeterkatConfigFlow(ConfigFlow, domain=DOMAIN):
             errors["base"] = error
         return self.async_show_form(
             step_id="address_confirm",
-            description_placeholders={"name": entry.title, "old_url": entry.data[CONF_URL], "url": url},
+            description_placeholders={"name": entry.title, "old_url": self._moved_from, "url": url},
             errors=errors,
         )
 

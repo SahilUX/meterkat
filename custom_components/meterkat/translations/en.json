@@ -93,7 +93,8 @@
       "reconfigure_successful": "The companion's settings were updated.",
       "wrong_companion": "That belongs to a different companion.",
       "companion_too_old": "This companion is older than 2.5.0. Update it with `meterkat update`, then add it again.",
-      "address_updated": "The companion's address was updated."
+      "address_updated": "The companion's address was updated.",
+      "address_not_needed": "This companion doesn't need a new address any more."
     }
   },
   "issues": {

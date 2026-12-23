@@ -394,6 +394,55 @@ async def test_zeroconf_offers_every_announced_address(hass: HomeAssistant, aioc
     assert (await _announce_at_new_address(hass))["reason"] == "already_in_progress"
 
 
+async def test_zeroconf_a_confirmed_address_closes_the_other_offers(
+    hass: HomeAssistant, aioclient_mock, snapshot, config_entry
+) -> None:
+    config_entry.add_to_hass(hass)
+    aioclient_mock.get(URL + "/health", exc=aiohttp.ClientConnectionError())
+    aioclient_mock.get(NEW_URL + "/v1/usage", json=snapshot)
+    other = await _announce_at_new_address(hass, "192.168.1.66")
+    result = await _announce_at_new_address(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["reason"] == "address_updated"
+    result = await hass.config_entries.flow.async_configure(other["flow_id"], {})
+    assert result["reason"] == "address_not_needed"
+    assert config_entry.data["url"] == NEW_URL
+    assert not _calls_to(aioclient_mock, "http://192.168.1.66")
+
+
+@pytest.mark.parametrize("change", ["answers_again", "https", "removed"])
+async def test_zeroconf_an_open_offer_is_checked_again(
+    hass: HomeAssistant, aioclient_mock, snapshot, config_entry, change
+) -> None:
+    config_entry.add_to_hass(hass)
+    aioclient_mock.get(URL + "/health", exc=aiohttp.ClientConnectionError())
+    result = await _announce_at_new_address(hass)
+    assert result["step_id"] == "address_confirm"
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(NEW_URL + "/v1/usage", json=snapshot)
+    if change == "answers_again":
+        aioclient_mock.get(URL + "/health", json=HEALTH)
+    else:
+        aioclient_mock.get(URL + "/health", exc=aiohttp.ClientConnectionError())
+    if change == "https":
+        hass.config_entries.async_update_entry(config_entry, data={**config_entry.data, "url": PROXY})
+    if change == "removed":
+        await hass.config_entries.async_remove(config_entry.entry_id)
+    before = dict(config_entry.data)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "address_not_needed"
+    assert dict(config_entry.data) == before
+    assert not _calls_to(aioclient_mock, NEW_URL)
+
+
+async def test_zeroconf_a_link_with_text_around_it_is_not_a_code(hass: HomeAssistant, aioclient_mock) -> None:
+    result = await _announce_at_new_address(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"pairing_code": "<%s>" % LINK})
+    assert result["errors"] == {"base": "invalid_link"}
+    assert not aioclient_mock.mock_calls
+
+
 async def test_zeroconf_new_address_of_another_companion(
     hass: HomeAssistant, aioclient_mock, snapshot, config_entry
 ) -> None:
