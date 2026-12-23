@@ -18,6 +18,11 @@ enum CompanionError: LocalizedError {
         case .unreachable(let failures): return "Couldn't reach the companion. " + failures.joined(separator: " ")
         }
     }
+
+    /// True for the stored text of `unauthorized`: the companion answered, but no longer accepts this device.
+    static func isRejection(_ message: String) -> Bool {
+        message.localizedCaseInsensitiveContains("rejected")
+    }
 }
 
 enum CompanionClient {

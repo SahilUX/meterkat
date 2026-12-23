@@ -99,6 +99,10 @@ fun DevicesScreen(
     }
 
     val selected = currentId?.let { id -> list?.devices?.firstOrNull { it.id == id } ?: initialDevice?.takeIf { it.id == id } }
+    LaunchedEffect(list, currentId) {
+        // Revoked from another device while its page was open.
+        if (list != null && currentId != null && selected == null) select(null)
+    }
     selected?.let { device ->
         androidx.activity.compose.BackHandler { select(null) }
         Column(Modifier.fillMaxSize().padding(16.dp)) {

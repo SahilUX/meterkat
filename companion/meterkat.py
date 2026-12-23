@@ -53,7 +53,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.36"
+VERSION = "2.5.37"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -1060,6 +1060,8 @@ def parse_openai_resets(data, listing=None):
         if not isinstance(row, dict) or row.get("status") != "available":
             continue
         expires = normalize_time(row.get("expires_at"))
+        if not expires and row.get("expires_at") is not None:
+            continue  # null means it doesn't expire, so an unreadable date can't be shown as one
         if expires and expires <= now:
             continue  # the list is cached, so a reset can expire while it's kept
         credit = {"expiresAt": expires}
@@ -1075,6 +1077,31 @@ def parse_openai_resets(data, listing=None):
     return banked
 
 
+def without_expired_resets(result):
+    """`result`, an earlier reading, less the banked resets that have expired since."""
+    banked = result.get("bankedResets")
+    if not banked:
+        return result
+    now = now_iso()
+    credits = [c for c in banked["credits"] if not c["expiresAt"] or c["expiresAt"] > now]
+    expired = len(banked["credits"]) - len(credits)
+    if not expired:
+        return result
+    left = dict(banked, credits=credits, available=max(banked["available"] - expired, 0))
+    if "usableNow" in left:
+        left["usableNow"] = min(left["usableNow"], left["available"])
+    result = dict(result, bankedResets=left)
+    details = [dict(d, value=banked_resets_text(left)) if d["label"] == BANKED_RESETS_LABEL else d
+               for d in result.get("details", [])]
+    if not left["available"]:
+        del result["bankedResets"]
+        details = [d for d in details if d["label"] != BANKED_RESETS_LABEL]
+    result["details"] = details
+    if not details:
+        del result["details"]
+    return result
+
+
 def banked_resets_text(banked):
     """"2 available, 1 usable now · next expires in 5d 3h"."""
     text = "%d available" % banked["available"]
@@ -1087,6 +1114,7 @@ def banked_resets_text(banked):
 # (account id, email) -> (monotonic time to read again, available count, reset-credits response). The list
 # only changes when a reset is granted, used or expires, so it's kept for an hour or until the count changes.
 _openai_resets_cache = {}
+BANKED_RESETS_LABEL = "Limit resets available"
 OPENAI_RESETS_TTL = 3600
 OPENAI_RESETS_RETRY = 600
 OPENAI_RESETS_TIMEOUT = 5
@@ -1097,6 +1125,7 @@ def openai_resets_listing(data, headers, account):
     usage response is still shown then."""
     summary = parse_openai_resets(data)
     if not summary:
+        _openai_resets_cache.pop(account, None)
         return None
     cached = _openai_resets_cache.get(account)
     now = time.monotonic()
@@ -1106,10 +1135,10 @@ def openai_resets_listing(data, headers, account):
     try:
         listing = http_get_json(OPENAI_RESETS_URL, headers, OPENAI_EXPIRED, timeout=OPENAI_RESETS_TIMEOUT)
     except ProviderError as e:
-        log("openai: banked resets list not read (%s)" % (("HTTP %d" % e.http_code) if e.http_code else "no answer"))
+        log("openai: banked resets list not read (%s)" % (
+            "rate limited" if e.rate_limited else "HTTP %d" % e.http_code if e.http_code else "no answer"))
         listing = cached[2] if cached and cached[1] == summary["available"] else None
-        if e.http_code != 429:
-            keep = OPENAI_RESETS_RETRY
+        keep = min(max(keep, e.retry_after or 0), 86400) if e.rate_limited else OPENAI_RESETS_RETRY
     _openai_resets_cache[account] = (now + keep, summary["available"], listing)
     return listing
 
@@ -1127,7 +1156,7 @@ def parse_openai_details(data, banked=None):
         elif credits.get("has_credits") or balance:
             details.append(("Credits", format_money(balance or 0.0)))
     if banked:
-        details.append(("Limit resets available", banked_resets_text(banked)))
+        details.append((BANKED_RESETS_LABEL, banked_resets_text(banked)))
     review = data.get("code_review_rate_limit")
     if isinstance(review, dict):
         parsed = openai_window_from(review.get("primary_window") or review, "weekly")
@@ -1193,9 +1222,10 @@ def fetch_openai():
     if not isinstance(data, dict):
         raise ProviderError("Unexpected response from ChatGPT usage endpoint", transient=True)
     plan = data.get("plan_type") or plan
-    banked = parse_openai_resets(data, openai_resets_listing(data, headers, (account_id, data.get("email") or account)))
+    account = next((email for email in (data.get("email"), account) if email and isinstance(email, str)), None)
+    banked = parse_openai_resets(data, openai_resets_listing(data, headers, (str(account_id), account)))
     return provider_result("openai", name, plan=plan, plan_name=openai_plan_name(plan), banked_resets=banked,
-                           account=data.get("email") or account, windows=parse_openai_windows(data),
+                           account=account, windows=parse_openai_windows(data),
                            details=parse_openai_details(data, banked))
 
 
@@ -4045,7 +4075,7 @@ class Poller:
         if self.backoff_until.get(pid, 0) > now:
             good = self.last_good.get(pid)
             if good and now - good[0] < LAST_GOOD_MAX_AGE:
-                return good[1]
+                return without_expired_resets(good[1])
             return provider_result(pid, name, status="error",
                                    error=self.backoff_message.get(pid) or "Rate limited by provider; retrying shortly.")
         try:
@@ -4060,7 +4090,7 @@ class Poller:
             good = self.last_good.get(pid)
             if e.transient and good and now - good[0] < LAST_GOOD_MAX_AGE:
                 log("%s: %s (serving last good data)" % (pid, e))
-                return good[1]
+                return without_expired_resets(good[1])
             log("%s: %s" % (pid, e))
             if e.transient and e.fallback_status:
                 return provider_result(pid, name, status=e.fallback_status, fetched=False,
@@ -4077,7 +4107,7 @@ class Poller:
             # old fetchedAt keeps them out of the history.
             good = self.last_good.get(pid)
             if good and now - good[0] < EXPIRED_LAST_GOOD_MAX_AGE:
-                return dict(good[1], stale=True, error=result["error"])
+                return dict(without_expired_resets(good[1]), stale=True, error=result["error"])
         return result
 
     def scan_costs_in_background(self):

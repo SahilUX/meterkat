@@ -331,7 +331,7 @@ struct Reachability {
 
     init(client: PairedClient, error: String?) {
         if let error {
-            let rejected = error.localizedCaseInsensitiveContains("rejected")
+            let rejected = CompanionError.isRejection(error)
             label = rejected ? "Token rejected" : "Unreachable"
             state = rejected ? .rejected : .unreachable
         } else if client.snapshot != nil {

@@ -286,6 +286,7 @@ targets:
       - path: Shared/BarSlide.swift
       - path: Shared/UsageModels.swift
       - path: Shared/UsageProjection.swift
+      - path: Shared/PaceHint.swift
       - path: Shared/Formatting.swift
       - path: Shared/SharedStore.swift
       - path: Shared/CompanionClient.swift
