@@ -951,6 +951,8 @@ private struct ProviderSummaryRow: View {
                     .widgetInk()
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
+                    // Shrinks for width only: in a full widget SwiftUI would shrink every name for height.
+                    .fixedSize(horizontal: false, vertical: true)
                 if isLeading { WidgetAmberDot() }
                 WidgetMoreBadge(count: allWindows.count - windows.count)
             }
