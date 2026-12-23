@@ -666,12 +666,12 @@ fun ProviderAlertsScreen(
                         color = if (prefs.limitAlerts) colors.ink else colors.inkSecondary,
                     )
                     val view = LocalView.current
-            Slider(
+                    Slider(
                         threshold,
                         {
-                    if (it != threshold) Haptics.play(view, Haptics.Event.SELECTION)
-                    threshold = it
-                },
+                            if (it != threshold) Haptics.play(view, Haptics.Event.SELECTION)
+                            threshold = it
+                        },
                         valueRange = 50f..100f,
                         steps = 9,
                         onValueChangeFinished = { save(prefs.copy(limitThreshold = threshold.toDouble())) },
