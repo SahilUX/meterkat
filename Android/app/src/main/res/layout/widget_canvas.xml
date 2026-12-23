@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The launcher picks these colours and visibilities, so the widget follows light and dark without an update. -->
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- The launcher picks these colours and visibilities, so the widget follows light and dark without an update.
+     `app:tint` needs AppCompat's inflater, which a launcher doesn't have. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools"
+    tools:ignore="UseAppTint"
     android:layout_width="match_parent" android:layout_height="match_parent"
     android:importantForAccessibility="noHideDescendants" android:layoutDirection="ltr">
     <ImageView android:id="@+id/widget_art_day" android:layout_width="match_parent" android:layout_height="match_parent"
