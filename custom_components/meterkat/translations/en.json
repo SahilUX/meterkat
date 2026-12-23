@@ -52,6 +52,10 @@
           "pairing_code": "Pairing code or link"
         }
       },
+      "address_confirm": {
+        "title": "New address for {name}",
+        "description": "{name} no longer answers at {old_url}. A companion with its name or id is now announced at {url}, but an announcement can come from any device on your network.\n\nContinue only if that is the current address of the companion's machine. Home Assistant then sends its access token there."
+      },
       "reauth_confirm": {
         "title": "Reconnect to the Meterkat companion",
         "description": "The companion at {host} no longer accepts Home Assistant's access, perhaps because it was revoked or the shared token was rotated. Run `meterkat pair` on it and paste the pairing link or code.",
@@ -74,7 +78,7 @@
     "error": {
       "cannot_connect": "Cannot reach the companion. Check the address and that `meterkat status` shows it running.",
       "invalid_auth": "The companion rejected the token.",
-      "invalid_link": "That is not a Meterkat pairing link. It starts with `meterkat://pair?`.",
+      "invalid_link": "That is not a Meterkat pairing link or code. A link starts with `meterkat://pair?`.",
       "invalid_url": "Enter an http:// or https:// address.",
       "pairing_failed": "The pairing code is wrong, has expired or was already used. Run `meterkat pair` again.",
       "not_meterkat": "Something answered, but it isn't a Meterkat companion.",
@@ -88,7 +92,9 @@
       "reauth_successful": "Reconnected to the companion.",
       "reconfigure_successful": "The companion's settings were updated.",
       "wrong_companion": "That belongs to a different companion.",
-      "companion_too_old": "This companion is older than 2.5.0. Update it with `meterkat update`, then add it again."
+      "companion_too_old": "This companion is older than 2.5.0. Update it with `meterkat update`, then add it again.",
+      "address_updated": "The companion's address was updated.",
+      "address_not_needed": "This companion doesn't need a new address any more."
     }
   },
   "issues": {

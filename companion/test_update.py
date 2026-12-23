@@ -66,7 +66,7 @@ class LaunchdPriorityTests(unittest.TestCase):
         return data
 
     def test_install_writes_standard_priority(self):
-        args = mock.Mock(port=None, host="0.0.0.0", no_menubar=True)
+        args = mock.Mock(port=None, host="0.0.0.0", no_menubar=True, defaulted=set())
         with mock.patch.object(meterkat, "remove_old_install"), \
                 mock.patch.object(meterkat, "LAUNCHD_LOG", os.path.join(self.tmp.name, "log")), \
                 mock.patch.object(meterkat, "_service_args", return_value=["x"]), \
