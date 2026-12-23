@@ -333,7 +333,8 @@ struct OwnerAccessSheet: View {
                     Button("Cancel", role: .cancel) {}
                 },
                 message: { link in
-                    Text("This link uses \(CompanionConfig.addressList(link.newRoutes(comparedTo: client?.config))), which isn't saved for \(client?.name ?? "this machine"). Continue only if you made it there with `meterkat pair --owner`.")
+                    let new = link.newRoutes(comparedTo: client?.config)
+                    Text("This link uses \(CompanionConfig.addressList(new)), which \(new.count == 1 ? "isn't" : "aren't") saved for \(client?.name ?? "this machine"). Continue only if you made it there with `meterkat pair --owner`.")
                 }
             )
         }

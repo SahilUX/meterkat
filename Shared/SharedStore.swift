@@ -59,7 +59,8 @@ struct CompanionConfig: Codable, Equatable {
         self.init(localURL: local, remoteURL: remote,
                   token: credential.name == "token" ? credentialValue : "",
                   pairingCode: credential.name == "code" ? credentialValue : nil)
-        guard isComplete else { return nil }
+        // "http://known-address@elsewhere" goes to elsewhere but reads like the known address.
+        guard isComplete, !routes.contains(where: { $0.baseURL.contains("@") }) else { return nil }
         if let host = value("name")?.trimmingCharacters(in: .whitespacesAndNewlines), !host.isEmpty { name = host }
     }
 

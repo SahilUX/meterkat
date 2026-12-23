@@ -103,6 +103,7 @@ final class SharedStoreModelsTests: XCTestCase {
         XCTAssertNil(CompanionConfig(pairingString: "meterkat://pair?local=10.0.0.1"))
         XCTAssertNil(CompanionConfig(pairingString: "meterkat://pair?code=&local=10.0.0.1"))
         XCTAssertNil(CompanionConfig(pairingString: "meterkat://pair?code=FAKE"))
+        XCTAssertNil(CompanionConfig(pairingString: "meterkat://pair?code=FAKE&local=http://192.168.1.20:47300@box.example.com"))
         XCTAssertNil(CompanionConfig(pairingString: "meterkat://pair?code=FAKE&token=fake-token&local=10.0.0.1"))
     }
 
