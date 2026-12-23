@@ -17,8 +17,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 
-/** Where pairing with a link stands. [error] can say how to remove a device the link left behind. */
-/** [reached] is false when the pairing was saved but the computer didn't give usage. */
+/**
+ * Where pairing with a link stands. [error] can say how to remove a device the link left behind.
+ * [reached] is false when the pairing was saved but the computer didn't give usage.
+ */
 data class PairingState(
     val busy: Boolean = false,
     val error: String? = null,
