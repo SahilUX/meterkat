@@ -613,7 +613,7 @@ struct ProviderLimitsWidgetLayout: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         } else {
             ViewThatFits(in: .vertical) {
-                lockScreen(others: Array(others.prefix(3)))
+                lockScreen(others: WidgetText.rows(others, count: 3, at: date))
                 lockScreen(others: [])
             }
         }
