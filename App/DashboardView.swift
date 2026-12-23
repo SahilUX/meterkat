@@ -100,7 +100,7 @@ struct DashboardView: View {
                     splitsAtFold: splitsAtFold
                 )
             } else {
-                NoProvidersView(allOff: store.settings.enabledProviders.isEmpty)
+                NoProvidersView(allOff: store.addedProviders.isEmpty)
             }
             footer(snapshot, now: now)
         } else if store.settings.enabledProviders.isEmpty {
@@ -381,12 +381,12 @@ struct NoProvidersView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(allOff ? "All providers are off" : "No providers to show")
+            Text(allOff ? "No providers added" : "No providers to show")
                 .brandFont(.section)
                 .foregroundStyle(Brand.ink)
                 .accessibilityAddTraits(.isHeader)
             Text(allOff
-                 ? "Turn a provider back on in Settings, under Providers and alerts."
+                 ? "Add one with the plus in Settings, under Providers."
                  : "The companion isn't reporting any of the providers turned on here. Check Providers and alerts in Settings.")
                 .brandFont(.body)
                 .foregroundStyle(Brand.ink)

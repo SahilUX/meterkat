@@ -2,42 +2,139 @@ import SwiftUI
 import UIKit
 import UserNotifications
 
-/// Every provider, each pushing its own page. Pushed from "Providers and
-/// alerts" on the Settings root.
+/// The added providers, one row each, like the Clients page. The plus at the top right adds
+/// one; the button beside it sorts and reorders. Pushed from "Providers and alerts".
 struct ProvidersSettingsView: View {
     @EnvironmentObject private var store: UsageStore
+    @State private var isAdding = false
+    @State private var editMode: EditMode = .inactive
 
     var body: some View {
+        let providers = store.addedProviders
         List {
-            BrandSection(footer: "Turn providers on or off. Turned-off providers are hidden from the app, widgets and alerts.") {
-                ForEach(ProviderID.signedInFirst(in: store.snapshot)) { provider in
-                    NavigationLink(value: SettingsPage.provider(provider)) {
-                        providerRow(provider)
+            PageHeader("Providers", subtitle: providers.isEmpty ? nil : "Shown in the app, widgets and alerts")
+            if providers.isEmpty {
+                BrandSection {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("No providers yet")
+                            .brandFont(.label)
+                            .foregroundStyle(Brand.ink)
+                        MetaText("Add one with the plus at the top.")
+                    }
+                    .padding(.vertical, 8)
+                }
+            } else {
+                BrandSection {
+                    ForEach(providers) { provider in
+                        NavigationLink(value: SettingsPage.provider(provider)) {
+                            SettingsRowLabel(title: provider.displayName, subtitle: provider.statusSummary(in: store.snapshot)) {
+                                ProviderLogo(providerID: provider.rawValue)
+                            }
+                        }
+                    }
+                    .onMove { source, destination in
+                        var moved = providers
+                        moved.move(fromOffsets: source, toOffset: destination)
+                        var settings = store.settings
+                        settings.reorder(to: moved)
+                        store.updateSettings(settings)
                     }
                 }
             }
         }
+        .environment(\.editMode, $editMode)
         .brandList(minRowHeight: 72)
-        .brandNavigationTitle("Providers")
+        .brandHeaderPage("Providers")
+        .toolbar {
+            if editMode.isEditing {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Done") { withAnimation { editMode = .inactive } }
+                }
+            } else {
+                if providers.count > 1 { ToolbarItem(placement: .topBarTrailing) { sortMenu } }
+                PhoneAddToolbar(accessibilityLabel: "Add a provider") { isAdding = true }
+            }
+        }
+        .sheet(isPresented: $isAdding) { AddProviderSheet() }
+        #if DEBUG
+        .onAppear { if DebugLaunch.screen == "settings.providers.add" { isAdding = true } }
+        #endif
     }
 
-    private func providerRow(_ provider: ProviderID) -> some View {
-        SettingsRowLabel(
-            title: provider.displayName,
-            subtitle: provider.statusSummary(in: store.snapshot),
-            trailing: store.settings[provider].enabled ? nil : "Off"
-        ) {
-            ProviderLogo(providerID: provider.rawValue)
+    private var sortMenu: some View {
+        Menu {
+            Picker("Sort by", selection: sort(\.key)) {
+                ForEach(ProviderSort.Key.allCases) { Text($0.label).tag($0) }
+            }
+            if store.settings.providerSort.key != .manual {
+                let labels = store.settings.providerSort.directionLabels
+                Picker("Direction", selection: sort(\.descending)) {
+                    Text(labels.ascending).tag(false)
+                    Text(labels.descending).tag(true)
+                }
+            }
+            Button("Reorder", systemImage: "line.3.horizontal") { withAnimation { editMode = .active } }
+        } label: {
+            Label("Sort providers", systemImage: "arrow.up.arrow.down").labelStyle(.iconOnly)
+        }
+        .tint(Brand.ink)
+        .accessibilityLabel("Sort providers")
+        .accessibilityValue(store.settings.providerSort.key.label)
+    }
+
+    private func sort<Value>(_ keyPath: WritableKeyPath<ProviderSort, Value>) -> Binding<Value> {
+        Binding {
+            store.settings.providerSort[keyPath: keyPath]
+        } set: { value in
+            var settings = store.settings
+            settings.providerSort[keyPath: keyPath] = value
+            withAnimation { store.updateSettings(settings) }
         }
     }
 }
 
-/// One provider's page: whether it's shown, and a way into its alerts.
+/// The providers not added yet, the ones ready on a paired computer first. One tap adds one.
+private struct AddProviderSheet: View {
+    @EnvironmentObject private var store: UsageStore
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let added = store.addedProviders
+        let providers = ProviderID.signedInFirst(in: store.snapshot).filter { !added.contains($0) }
+        NavigationStack {
+            List {
+                PageHeader("Add a provider")
+                BrandSection {
+                    if providers.isEmpty {
+                        MetaText("Every provider Meterkat supports is already added.")
+                    }
+                    ForEach(providers) { provider in
+                        Button {
+                            store.setAdded(true, provider)
+                            dismiss()
+                        } label: {
+                            SettingsRowLabel(title: provider.displayName, subtitle: provider.setupHint(in: store.snapshot)) {
+                                ProviderLogo(providerID: provider.rawValue)
+                            }
+                        }
+                        .accessibilityHint("Adds it to your providers")
+                    }
+                }
+            }
+            .brandList(minRowHeight: 72)
+            .brandHeaderPage("Add a provider")
+            .toolbar { PhoneDismissToolbar() }
+        }
+        .presentationDetents([.medium, .large])
+        .brandSheet()
+    }
+}
+
+/// One provider's page: its plan, a way into its alerts, and turning it off.
 struct ProviderSettingsView: View {
     @EnvironmentObject private var store: UsageStore
+    @Environment(\.dismiss) private var dismiss
     let provider: ProviderID
-
-    private var settings: ProviderSettings { store.settings[provider] }
 
     var body: some View {
         List {
@@ -54,15 +151,21 @@ struct ProviderSettingsView: View {
                 }
             }
 
-            BrandSection(footer: "Hidden from the app, widgets and alerts when off.") {
-                Toggle("Show \(provider.displayName)", isOn: store.binding(provider, \.enabled).animation())
-            }
-
-            if settings.enabled {
+            if store.addedProviders.contains(provider) {
                 BrandSection {
                     NavigationLink(value: SettingsPage.providerAlerts(provider)) {
                         SettingsRowLabel(title: "Alerts", subtitle: store.alertSummary(for: provider))
                     }
+                }
+                BrandSection(footer: "Takes \(provider.displayName) out of the app, widgets and alerts. Nothing is deleted, and you can add it again with the plus on the Providers page.") {
+                    Button("Turn off \(provider.displayName)") {
+                        dismiss()
+                        store.setAdded(false, provider)
+                    }
+                }
+            } else {
+                BrandSection {
+                    Button("Add \(provider.displayName)") { store.setAdded(true, provider) }
                 }
             }
         }
@@ -104,10 +207,6 @@ struct AlertsSettingsView: View {
     @EnvironmentObject private var store: UsageStore
     @Environment(\.scenePhase) private var scenePhase
     @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
-
-    private var enabledProviders: [ProviderID] {
-        ProviderID.signedInFirst(in: store.snapshot).filter { store.settings[$0].enabled }
-    }
 
     var body: some View {
         List {
@@ -154,13 +253,13 @@ struct AlertsSettingsView: View {
     }
 
     @ViewBuilder private var providersSection: some View {
-        let providers = enabledProviders
+        let providers = store.addedProviders
         if providers.isEmpty {
             BrandSection("Providers") {
-                MetaText("Every provider is turned off, so no alerts are sent. Turn providers on under Providers.")
+                MetaText("No providers are added, so no alerts are sent. Add them under Providers.")
             }
         } else {
-            BrandSection("Providers", footer: "Turned-off providers send no alerts. Turn them on under Providers.") {
+            BrandSection("Providers") {
                 ForEach(providers) { provider in
                     NavigationLink(value: SettingsPage.providerAlerts(provider)) {
                         SettingsRowLabel(title: provider.displayName, subtitle: store.alertSummary(for: provider)) {
@@ -195,7 +294,7 @@ struct ProviderAlertsView: View {
                 resetSection
             } else {
                 BrandSection {
-                    MetaText("\(provider.displayName) is turned off, so it sends no alerts. Turn it on under Providers to choose its alerts.")
+                    MetaText("\(provider.displayName) isn't added, so it sends no alerts. Add it under Providers to choose its alerts.")
                 }
             }
         }
@@ -276,6 +375,14 @@ struct ThresholdSlider: View {
 }
 
 extension UsageStore {
+    var addedProviders: [ProviderID] { settings.addedProviders(in: snapshot) }
+
+    func setAdded(_ added: Bool, _ provider: ProviderID) {
+        var newSettings = settings
+        newSettings.setAdded(added, provider, in: snapshot)
+        withAnimation { updateSettings(newSettings) }
+    }
+
     /// How many of the reset alerts offered for `provider` are on.
     func announcedResetCount(for provider: ProviderID) -> Int {
         provider.resetAlertOptions(in: snapshot).filter { settings[provider].announcesReset(of: $0.windowID) }.count
@@ -350,6 +457,17 @@ extension ProviderID {
     /// an app's login.
     var usesAPIKey: Bool {
         self == .openrouter || self == .zai || self == .deepseek || self == .tokenharbor
+    }
+
+    /// What the Add list says about a provider: what's still needed on the computer, or its plan.
+    func setupHint(in snapshot: UsageSnapshot?) -> String {
+        if let snapshot, !snapshot.providers.isEmpty, snapshot.provider(self) == nil {
+            return "Not reported by your computer. Check it's turned on there."
+        }
+        guard let snapshot, let usage = snapshot.provider(self), usage.status != "not_signed_in" else {
+            return usesAPIKey ? "Needs an API key on your computer" : "Needs a sign-in on your computer"
+        }
+        return statusSummary(in: snapshot)
     }
 
     /// One line for settings rows, e.g. "Max plan" or "Not signed in on companion".
