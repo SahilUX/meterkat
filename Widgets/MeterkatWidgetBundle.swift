@@ -30,6 +30,11 @@ enum WidgetFamilies {
         [.accessoryRectangular, .systemSmall]
         #endif
     }
+
+    static var allLimits: [WidgetFamily] {
+        if #available(iOS 27, macOS 27, *) { return [.systemLarge, .systemExtraLargePortrait] }
+        return [.systemLarge]
+    }
 }
 
 struct UsageSingleWidget: Widget {
@@ -80,6 +85,6 @@ struct UsageLargeWidget: Widget {
         }
         .configurationDisplayName("All Limits")
         .description("Every provider and limit with reset times.")
-        .supportedFamilies([.systemLarge])
+        .supportedFamilies(WidgetFamilies.allLimits)
     }
 }

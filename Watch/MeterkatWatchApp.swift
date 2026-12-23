@@ -16,7 +16,7 @@ struct MeterkatWatchApp: App {
     var body: some Scene {
         WindowGroup { NavigationStack { WatchHomeView() }.environmentObject(store).brandContext(.watch) }
             // Completes the system's background task for a payload delivered while the app wasn't open.
-            .backgroundTask(.watchConnectivity) { }
+            .backgroundTask(.watchConnectivity) { await store.finishDelivery() }
     }
 }
 
@@ -31,7 +31,8 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
     private override init() {
         super.init()
         if let data = WCSession.default.receivedApplicationContext["usage"] as? Data {
-            usage = try? JSONDecoder().decode(WatchUsage.self, from: data)
+            usage = WatchUsage.latest(context: try? JSONDecoder().decode(WatchUsage.self, from: data),
+                                      saved: complicationStore.load())
             shareWithComplications(usage)
         }
         guard WCSession.isSupported() else { return }
@@ -39,8 +40,26 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
         WCSession.default.activate()
     }
 
+    /// Holds the background task until the session has handed over everything it has: watchOS may
+    /// suspend the app as soon as the task ends. Gives up after about ten seconds.
+    func finishDelivery() async {
+        let session = WCSession.default
+        for _ in 0..<50 where session.activationState != .activated || session.hasContentPending {
+            guard (try? await Task.sleep(for: .milliseconds(200))) != nil else { return }
+        }
+        // The delegate saves on the main actor, after the session has reported nothing pending.
+        try? await Task.sleep(for: .milliseconds(200))
+    }
+
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
         receiveUsage(from: applicationContext)
+    }
+
+    /// A push for the complications. It can arrive after a newer application context.
+    nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+        // The iPhone has nothing to show any more: a push sent before that mustn't bring its numbers back.
+        guard (session.receivedApplicationContext["usage"] as? Data)?.isEmpty != true else { return }
+        receiveUsage(from: userInfo, onlyIfNewer: true)
     }
 
     nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
@@ -58,12 +77,13 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
         }, errorHandler: { _ in })
     }
 
-    private nonisolated func receiveUsage(from payload: [String: Any]) {
+    private nonisolated func receiveUsage(from payload: [String: Any], onlyIfNewer: Bool = false) {
         guard let data = payload["usage"] as? Data else { return }
         // Empty data is the iPhone saying it has nothing to show (the sample data ended).
         let decoded = data.isEmpty ? nil : try? JSONDecoder().decode(WatchUsage.self, from: data)
         guard decoded != nil || data.isEmpty else { return }
         Task { @MainActor in
+            if onlyIfNewer, let decoded, let usage, decoded.updatedAt <= usage.updatedAt { return }
             usage = decoded
             shareWithComplications(decoded)
         }

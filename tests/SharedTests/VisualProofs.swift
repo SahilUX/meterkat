@@ -147,8 +147,22 @@ final class VisualProofs: XCTestCase {
         OverviewWidgetLayout(snapshot: snapshot ?? self.snapshot, date: now, settings: settings(mode), isStale: stale)
     }
 
-    private func allLimits(_ snapshot: UsageSnapshot? = nil, mode: BarMode = .used, stale: Bool = false) -> some View {
-        AllLimitsWidgetLayout(snapshot: snapshot ?? self.snapshot, date: now, settings: settings(mode), isStale: stale)
+    private func allLimits(_ snapshot: UsageSnapshot? = nil, mode: BarMode = .used, stale: Bool = false,
+                           tall: Bool = false) -> some View {
+        AllLimitsWidgetLayout(snapshot: snapshot ?? self.snapshot, date: now, settings: settings(mode), isStale: stale,
+                              isTall: tall)
+    }
+
+    /// All 14 providers, the ones the sample leaves out with Claude's limits.
+    private var everyProvider: UsageSnapshot {
+        var snap = snapshot
+        for id in ProviderID.allCases where snap.provider(id) == nil {
+            var copy = snap.providers[0]
+            copy.id = id.rawValue
+            copy.name = id.displayName
+            snap.providers.append(copy)
+        }
+        return snap
     }
 
     /// A snapshot a quarter hour old, as a cached reading.
@@ -214,11 +228,32 @@ final class VisualProofs: XCTestCase {
             try draw("medium-usage-overview-one-expired", .medium, overview(geminiExpired))
             try draw("small-provider-limits-other-expired", .small, limits(.small, snapshot: geminiExpired))
             try draw("large-all-limits-one", .large, allLimits(only(["claude"])))
+            // The extra-large portrait size: a large widget with two more rows of icons.
+            let tall = CGSize(width: WidgetLayoutFamily.large.size.width, height: WidgetLayoutFamily.large.size.height + 212)
+            try draw("extra-large-all-limits", .large, allLimits(tall: true), size: tall)
+            try draw("extra-large-all-limits-cached", .large, allLimits(cached, stale: true, tall: true), size: tall)
+            try draw("extra-large-all-limits-every-provider", .large, allLimits(everyProvider, tall: true), size: tall)
+            try draw("extra-large-all-limits-three", .large, allLimits(only(["claude", "openai", "opencode"]), tall: true), size: tall)
         }
     }
 
     /// The largest text the widgets allow (xLarge). macOS ignores the text size when it draws these,
     /// so they look like the normal ones: check clipping at xLarge on an iOS simulator.
+    /// Five limits, the last one used up: the small widget shows it and counts another.
+    func testAFullLimitShowsOnTheSmallWidget() throws {
+        var full = snapshot
+        full.providers[0].windows += [
+            UsageWindow(id: "weekly_opus", kind: "model", label: "Opus", percent: 31,
+                        resetsAt: now.addingTimeInterval(3 * 86_400), windowSeconds: 604_800),
+            UsageWindow(id: "monthly", kind: "monthly", label: "Monthly", percent: 100,
+                        resetsAt: now.addingTimeInterval(12 * 86_400), windowSeconds: 2_592_000)
+        ]
+        for look in [Look.light, .dark] {
+            try png(home(limits(.small, snapshot: full), family: .small, look: look),
+                    size: CGSize(width: 182, height: 182), name: "full-limit-small-\(look.rawValue)")
+        }
+    }
+
     func testHomeWidgetsAtLargestText() throws {
         for look in [Look.light, .dark] {
             let l = look.rawValue

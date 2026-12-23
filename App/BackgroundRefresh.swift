@@ -44,6 +44,7 @@ enum BackgroundRefresh {
                 SharedStore.lastSnapshot = snapshot
                 await NotificationManager.process(snapshot)
                 WidgetCenter.shared.reloadAllTimelines()
+                await WatchSync.shared.publishWhenActive(snapshot)
                 task.setTaskCompleted(success: true)
             } else {
                 task.setTaskCompleted(success: false)

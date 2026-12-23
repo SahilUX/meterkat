@@ -109,6 +109,26 @@ final class WatchComplicationTests: XCTestCase {
 
     // MARK: - Choosing the limit
 
+    func testLaunchShowsTheNewerOfContextAndSavedPush() {
+        let older = WatchUsage(updatedAt: Date(timeIntervalSince1970: 1000), providers: [])
+        let newer = WatchUsage(updatedAt: Date(timeIntervalSince1970: 2000), providers: [])
+        var sample = newer
+        sample.isSample = true
+        XCTAssertEqual(WatchUsage.latest(context: older, saved: newer), newer)
+        XCTAssertEqual(WatchUsage.latest(context: newer, saved: older), newer)
+        XCTAssertEqual(WatchUsage.latest(context: older, saved: sample), older)
+        XCTAssertEqual(WatchUsage.latest(context: older, saved: nil), older)
+        XCTAssertNil(WatchUsage.latest(context: nil, saved: newer))
+    }
+
+    func testComplicationPushesAreHalfAnHourApart() {
+        let last = Date(timeIntervalSince1970: 1_000_000)
+        XCTAssertTrue(ComplicationPush.isDue(last: nil, now: last))
+        XCTAssertFalse(ComplicationPush.isDue(last: last, now: last.addingTimeInterval(29 * 60)))
+        XCTAssertTrue(ComplicationPush.isDue(last: last, now: last.addingTimeInterval(30 * 60)))
+        XCTAssertTrue(ComplicationPush.isDue(last: last, now: last.addingTimeInterval(-60)))
+    }
+
     func testMostUsedAcrossProviders() throws {
         let limit = try XCTUnwrap(resolve(.mostUsed, usage()))
         XCTAssertEqual(limit.provider.id, "copilot")
