@@ -247,6 +247,98 @@ struct BrandSidebar: View {
     }
 }
 
+// MARK: - Minute updates
+
+/// `TimelineView(.everyMinute)` that stops while its window is off screen and is current again as
+/// it comes back. SwiftUI keeps the views of a closed window or menu bar panel, timelines included.
+struct OnScreenMinutes<Content: View>: View {
+    @State private var isOnScreen = false
+    @ViewBuilder let content: (Date) -> Content
+
+    var body: some View {
+        TimelineView(Schedule(isRunning: isOnScreen)) { content($0.date) }
+            .environment(\.isWindowOnScreen, isOnScreen)
+            .background(WindowOnScreen { isOnScreen = $0 })
+    }
+
+    private struct Schedule: TimelineSchedule {
+        let isRunning: Bool
+
+        func entries(from start: Date, mode: TimelineScheduleMode) -> PrefixSequence<EveryMinuteTimelineSchedule.Entries> {
+            EveryMinuteTimelineSchedule().entries(from: start, mode: mode).prefix(isRunning ? .max : 1)
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// False inside `OnScreenMinutes` while its window is off screen.
+    @Entry var isWindowOnScreen = true
+}
+
+extension View {
+    /// Leaves the view as it is while its window is off screen, so a data refresh doesn't redraw
+    /// graphs nobody sees.
+    func redrawnOnlyOnScreen() -> some View { OnScreenRedraw(content: self) }
+}
+
+private struct OnScreenRedraw<Content: View>: View {
+    @Environment(\.isWindowOnScreen) private var isOnScreen
+    let content: Content
+
+    var body: some View { Gate(isOnScreen: isOnScreen, content: content).equatable() }
+
+    private struct Gate: View, Equatable {
+        let isOnScreen: Bool
+        let content: Content
+
+        var body: some View { content }
+
+        nonisolated static func == (old: Self, new: Self) -> Bool { !old.isOnScreen && !new.isOnScreen }
+    }
+}
+
+/// Reports whether the window this view is in is open, and not minimized or fully covered. One that
+/// opens fully covered counts as on screen until macOS next reports a change in what covers it.
+private struct WindowOnScreen: NSViewRepresentable {
+    let onChange: (Bool) -> Void
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) { view.onChange = onChange }
+
+    final class Probe: NSView {
+        var onChange: (Bool) -> Void = { _ in }
+        private var isOnScreen = false
+        private var visibility: NSKeyValueObservation?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self)
+            // The occlusion notice comes after the window is drawn. `isVisible` changes as it opens,
+            // so a reopened panel never shows its old "Now".
+            visibility = window?.observe(\.isVisible) { [weak self] window, _ in
+                MainActor.assumeIsolated { self?.report(window.isVisible) }
+            }
+            if let window {
+                center.addObserver(self, selector: #selector(occlusionChanged),
+                                   name: NSWindow.didChangeOcclusionStateNotification, object: window)
+            }
+            // SwiftUI may be mid-update here, when its state can't change.
+            DispatchQueue.main.async { [weak self] in self?.occlusionChanged() }
+        }
+
+        @objc private func occlusionChanged() {
+            report(window.map { $0.isVisible && $0.occlusionState.contains(.visible) } ?? false)
+        }
+
+        private func report(_ value: Bool) {
+            guard value != isOnScreen else { return }
+            isOnScreen = value
+            onChange(value)
+        }
+    }
+}
+
 // MARK: - Window header
 
 /// The header row at the top of the window's content: back (when a page is
@@ -282,7 +374,7 @@ struct WindowHeader<Leading: View, Accessory: View, Trailing: View>: View {
                     ConnectionStatus(now: now)
                 } else {
                     // Keeps "Cached · 12 min ago" current.
-                    TimelineView(.everyMinute) { ConnectionStatus(now: $0.date) }
+                    OnScreenMinutes { ConnectionStatus(now: $0) }
                 }
             }
             .padding(.trailing, 8)

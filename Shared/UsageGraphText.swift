@@ -82,4 +82,14 @@ enum UsageGraphText {
             ? date.formatted(date: .omitted, time: .shortened)
             : date.formatted(.dateTime.month(.abbreviated).day())
     }
+
+    /// Which ends of the time axis are labelled next to "Now", which sits at `nowFraction`
+    /// of the way. An end too close to "Now" is dropped so the two never overlap. With
+    /// `onlyNow` (accessibility text sizes) neither fits; the reset line says when it resets.
+    static func axisEdges(nowFraction: Double, onlyNow: Bool) -> (start: Bool, end: Bool) {
+        (start: !onlyNow && nowFraction > 0.28, end: !onlyNow && nowFraction < 0.72)
+    }
+
+    /// "Now" starts just after its point, or ends just before it near the reset.
+    static func nowLabelEndsAtPoint(nowFraction: Double) -> Bool { nowFraction > 0.94 }
 }
