@@ -530,15 +530,12 @@ struct CompanionSettingsView: View {
                 text: $remoteText
             )
             .focused($field, equals: .remote)
-            .submitLabel(isPairing && client == nil ? .next : .done)
-            .onSubmit { field = isPairing && client == nil ? .token : nil }
+            .submitLabel(isPairing ? .next : .done)
+            .onSubmit { field = isPairing ? .token : nil }
             if isPairing {
-                // Once a first try has saved the client, its token is kept and not asked again.
-                if client == nil {
-                    tokenField
-                        .focused($field, equals: .token)
-                        .submitLabel(.done)
-                }
+                tokenField
+                    .focused($field, equals: .token)
+                    .submitLabel(.done)
                 Button("Connect") {
                     Task { await saveAndTest() }
                 }
@@ -603,7 +600,8 @@ struct CompanionSettingsView: View {
         nameText = client.name
         localText = client.config.localURL ?? ""
         remoteText = client.config.remoteURL ?? ""
-        tokenText = ""
+        // Typed on the pairing page: kept, so a wrong token can be corrected after a failed try.
+        if !isPairing { tokenText = "" }
         // Drop results for routes that are no longer configured.
         let routes = client.config.routes
         routeChecks.removeAll { !routes.contains($0.route) }

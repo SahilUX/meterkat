@@ -152,7 +152,7 @@ extension RootView {
 /// Read once from the argument domain of `UserDefaults.standard`.
 enum DebugLaunch {
     /// dashboard, settings, settings.companion, settings.display,
-    /// settings.providers, settings.provider.<id>, settings.alerts, settings.alerts.<id>,
+    /// settings.providers, settings.providers.add (the plus list open), settings.provider.<id>, settings.alerts, settings.alerts.<id>,
     /// settings.client, settings.client.rename (its rename sheet open), settings.client.connection
     /// (its addresses page), settings.devices, settings.owner (the Get owner access sheet,
     /// for a viewer client), settings.widgets, settings.about,
@@ -205,7 +205,7 @@ enum DebugLaunch {
         case "settings.display": return [.display]
         case "settings.widgets": return [.widgets]
         case "settings.about": return [.about]
-        case "settings.providers": return [.providers]
+        case "settings.providers", "settings.providers.add": return [.providers]
         case "settings.alerts": return [.alerts]
         default:
             if let provider = provider(after: "settings.provider.") { return [.providers, .provider(provider)] }

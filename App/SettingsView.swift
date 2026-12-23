@@ -128,6 +128,8 @@ struct SettingsView: View {
         HStack(alignment: .center, spacing: 12) {
             Text("Settings")
                 .brandFont(.title)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
                 .foregroundStyle(Brand.ink)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
@@ -178,16 +180,20 @@ struct SettingsView: View {
         }
     }
 
-    /// "9 of 14 on".
+    /// "Claude, ChatGPT and 3 more".
     private var providersSummary: String {
-        let on = ProviderID.allCases.filter { store.settings[$0].enabled }.count
-        return "\(on) of \(ProviderID.allCases.count) on"
+        let names = store.addedProviders.map(\.displayName)
+        switch names.count {
+        case 0: return "None added"
+        case 1...2: return names.joined(separator: " and ")
+        default: return "\(names[0]), \(names[1]) and \(names.count - 2) more"
+        }
     }
 
     /// "Limit alerts on for 3 providers", "No alerts on", or why none can arrive.
     private var alertsSummary: String {
         if notificationStatus == .denied { return "Notifications are off in iOS Settings" }
-        let on = ProviderID.allCases.filter { store.settings[$0].enabled }
+        let on = store.addedProviders
         let limit = on.filter { store.settings[$0].limitAlerts }.count
         if limit > 0 { return "Limit alerts on for \(limit) \(limit == 1 ? "provider" : "providers")" }
         let reset = on.filter { store.announcedResetCount(for: $0) > 0 }.count

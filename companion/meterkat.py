@@ -43,6 +43,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -51,7 +52,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.34"
+VERSION = "2.5.35"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -1153,6 +1154,17 @@ def openai_plan_name(plan_type):
     return OPENAI_PLAN_NAMES.get(str(plan_type or "").strip().lower())
 
 
+def openai_headers(access, account_id):
+    headers = {
+        "Authorization": "Bearer " + access,
+        "User-Agent": "codex_cli_rs/0.50.0",
+        "Accept": "application/json",
+    }
+    if account_id:
+        headers["ChatGPT-Account-Id"] = account_id
+    return headers
+
+
 def fetch_openai():
     name = "ChatGPT"
     auth = read_json_file(os.path.join(codex_home(), "auth.json"))
@@ -1174,13 +1186,7 @@ def fetch_openai():
     if exp and exp < time.time():
         return provider_result("openai", name, status="error", plan=plan, account=account, error=OPENAI_EXPIRED,
                                plan_name=openai_plan_name(plan))
-    headers = {
-        "Authorization": "Bearer " + access,
-        "User-Agent": "codex_cli_rs/0.50.0",
-        "Accept": "application/json",
-    }
-    if account_id:
-        headers["ChatGPT-Account-Id"] = account_id
+    headers = openai_headers(access, account_id)
     data = http_get_json(OPENAI_USAGE_URL, headers, OPENAI_EXPIRED)
     if not isinstance(data, dict):
         raise ProviderError("Unexpected response from ChatGPT usage endpoint", transient=True)
@@ -5121,6 +5127,217 @@ def cmd_history(args, cfg):
 
 
 # --------------------------------------------------------------------------
+# reset (internal testing: only there with METERKAT_INTERNAL=1)
+# --------------------------------------------------------------------------
+
+RESET_ATTEMPTS_PATH = os.path.join(CONFIG_DIR, "reset-attempts.json")
+RESET_TIMEOUT = 25
+# What coding agents set in the shells they start. An agent can clear it, so this only stops accidents.
+AGENT_ENV = ("AI_AGENT", "AGENT", "CLAUDECODE", "CODEX_SANDBOX", "CODEX_THREAD_ID", "COPILOT_CLI", "CURSOR_AGENT",
+             "GEMINI_CLI", "OPENCODE")
+
+
+def internal_build():
+    return os.environ.get("METERKAT_INTERNAL") == "1"
+
+
+def load_reset_attempts():
+    """The attempts still without an answer. Raises OSError or ValueError when the file is there but can't
+    be read: taking that for "none" would send a second request for a reset that may be used already."""
+    try:
+        with open(RESET_ATTEMPTS_PATH, "r", encoding="utf-8") as f:
+            attempts = json.load(f)
+    except FileNotFoundError:
+        return {}
+    if not isinstance(attempts, dict) or not all(
+            isinstance(a, dict) and all(isinstance(a.get(k), str) and a[k] for k in ("credit", "request"))
+            for a in attempts.values()):
+        raise ValueError("not a list of attempts")
+    return attempts
+
+
+def save_reset_attempt(account, attempt):
+    """Keeps `attempt` for `account` (None forgets it). Raises OSError when it can't be saved."""
+    attempts = load_reset_attempts()
+    if attempt is None:
+        attempts.pop(account, None)
+    else:
+        attempts[account] = attempt
+    os.makedirs(CONFIG_DIR, mode=0o700, exist_ok=True)
+    tmp = RESET_ATTEMPTS_PATH + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(attempts, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, RESET_ATTEMPTS_PATH)
+
+
+def next_reset_credit(rows):
+    """The usable reset-credits row that expires first; one without an expiry comes last."""
+    usable = []
+    for row in rows:
+        if row.get("status") != "available" or not isinstance(row.get("id"), str) or not row["id"]:
+            continue
+        expires = normalize_time(row.get("expires_at"))
+        if expires is None or expires > now_iso():
+            usable.append((expires is None, expires or "", row))
+    return min(usable, key=lambda u: u[:2])[2] if usable else None
+
+
+def _printable(value, limit=120):
+    return "".join(c for c in value if c.isprintable()).strip()[:limit] if isinstance(value, str) else ""
+
+
+def cmd_reset(args, cfg):
+    """Uses one saved Codex limit reset, after the person at the terminal confirms it. A used reset
+    can't be given back, so nothing here retries by itself: an attempt without an answer keeps its
+    request id, and running the command again repeats that same request."""
+    if not (sys.stdin.isatty() and sys.stdout.isatty()) or any(os.environ.get(k) for k in AGENT_ENV):
+        print("meterkat: a person has to run this in their own terminal.", file=sys.stderr)
+        return 2
+    import fcntl  # not on Windows, where the rest of the CLI still loads
+    try:
+        os.makedirs(CONFIG_DIR, mode=0o700, exist_ok=True)
+        lock = open(os.path.join(CONFIG_DIR, "reset.lock"), "a")
+    except OSError:
+        print("meterkat: can't write to %s, so nothing was sent." % CONFIG_DIR, file=sys.stderr)
+        return 1
+    with lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            print("meterkat: `meterkat reset` is already open in another terminal.", file=sys.stderr)
+            return 1
+        return _reset_one()
+
+
+def _reset_one():
+    auth = read_json_file(os.path.join(codex_home(), "auth.json"))
+    tokens = auth.get("tokens") if isinstance(auth, dict) else None
+    if not isinstance(tokens, dict) or not tokens.get("access_token"):
+        print("meterkat: Codex isn't signed in with ChatGPT on this computer. Run `codex login`.", file=sys.stderr)
+        return 1
+    claims = jwt_claims(tokens.get("id_token") or "")
+    claims = claims if isinstance(claims, dict) else {}
+    auth_claims = claims.get("https://api.openai.com/auth")
+    account_id = tokens.get("account_id") or (
+        auth_claims.get("chatgpt_account_id") if isinstance(auth_claims, dict) else None)
+    headers = openai_headers(tokens["access_token"], account_id)
+    try:
+        usage = http_get_json(OPENAI_USAGE_URL, headers, OPENAI_EXPIRED)
+        listing = http_get_json(OPENAI_RESETS_URL, headers, OPENAI_EXPIRED)
+    except ProviderError as e:
+        print("meterkat: couldn't read your saved resets (%s). Nothing was sent now." % (
+            "HTTP %d" % e.http_code if e.http_code else "no answer"), file=sys.stderr)
+        return 1
+    usage = usage if isinstance(usage, dict) else {}
+    rows = listing.get("credits") if isinstance(listing, dict) else None
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        print("meterkat: couldn't read your saved resets. Nothing was sent.", file=sys.stderr)
+        return 1
+    email = _printable(usage.get("email") or claims.get("email"))
+    if not email:
+        print("meterkat: ChatGPT didn't say which account this is. Nothing was sent.", file=sys.stderr)
+        return 1
+    auth_claims = auth_claims if isinstance(auth_claims, dict) else {}
+    # Never the email instead: another key would hide an attempt that got no answer.
+    user = auth_claims.get("chatgpt_user_id") or auth_claims.get("user_id") or claims.get("sub")
+    if not user:
+        print("meterkat: couldn't read the Codex sign-in on this computer. Nothing was sent. Run `codex login`.",
+              file=sys.stderr)
+        return 1
+    account = hashlib.sha256(("%s %s" % (account_id, user)).encode("utf-8")).hexdigest()[:16]
+
+    try:
+        attempt = load_reset_attempts().get(account)
+    except (OSError, ValueError):
+        print("meterkat: couldn't read %s, which may hold an attempt that got no answer. Nothing was sent.\n"
+              "Check your usage before you fix or delete that file." % RESET_ATTEMPTS_PATH, file=sys.stderr)
+        return 1
+    if attempt is not None:
+        credit = next((row for row in rows if row.get("id") == attempt["credit"]), None)
+        if credit is not None and credit.get("status") == "redeeming":
+            print("Your last reset is still being applied. Check your usage in a few minutes.")
+            return 1
+        if credit is not None and credit.get("status") not in ("available", "redeemed", "expired"):
+            print("ChatGPT doesn't say yet what became of your last reset. Nothing was sent now. "
+                  "Check your usage, then run this again later.")
+            return 1
+        if credit is None or credit.get("status") != "available":
+            try:
+                save_reset_attempt(account, None)
+            except OSError:
+                pass  # the next run checks it again
+            print("The reset from your last attempt is no longer available, so it was used or it expired. "
+                  "Nothing was used now.")
+            return 0
+        print("Your last attempt got no answer. This repeats the same request, so it can't use a second reset.\n")
+    else:
+        credit = next_reset_credit(rows)
+        if credit is None:
+            print("There's no saved reset on %s." % email)
+            return 0
+        summary = usage.get("rate_limit_reset_credits")
+        if isinstance(summary, dict) and _count(summary.get("applicable_available_count")) == 0:
+            print("%s has a saved reset, but no limit would change now. Nothing was used." % email)
+            return 0
+
+    expires = normalize_time(credit.get("expires_at"))
+    left = _time_left(expires) if expires else None
+    print("Account:  %s" % email)
+    print("Plan:     %s" % (_printable(usage.get("plan_type")).replace("_", " ") or "not stated by ChatGPT"))
+    print("Resets:   %s" % (_printable(credit.get("title")) or _printable(credit.get("reset_type")).replace("_", " ")
+                            or "not stated by ChatGPT"))
+    if _printable(credit.get("description")):
+        print("          %s" % _printable(credit["description"], 300))
+    for window in parse_openai_windows(usage):
+        print("          %s: %g%% used now" % (window["label"], window["percent"]))
+    print("Expires:  %s" % ("%s (in %s)" % (local_time(expires), left) if left else "no date given"))
+    print("\nThis uses the reset up. It can't be undone.")
+    try:
+        answer = input("Type RESET to use it, or anything else to stop: ")
+    except (EOFError, KeyboardInterrupt):
+        answer = ""
+    if answer.strip() != "RESET":
+        print("Stopped. Nothing was sent now.")
+        return 0
+
+    if attempt is None:
+        attempt = {"credit": credit["id"], "request": str(uuid.uuid4())}
+        try:
+            save_reset_attempt(account, attempt)
+        except OSError:
+            print("meterkat: couldn't save the attempt, so nothing was sent.", file=sys.stderr)
+            return 1
+    try:
+        reply = http_get_json(OPENAI_RESETS_URL + "/consume", headers, OPENAI_EXPIRED, timeout=RESET_TIMEOUT,
+                              json_body={"redeem_request_id": attempt["request"], "credit_id": attempt["credit"]})
+    except ProviderError as e:
+        print("No clear answer from ChatGPT (%s). The reset may or may not have been used.\n"
+              "Check your usage, then run this again: it repeats the same request." % (
+                  "HTTP %d" % e.http_code if e.http_code else "no answer"), file=sys.stderr)
+        return 1
+    code = reply.get("code") if isinstance(reply, dict) else None
+    done = {
+        "reset": ("Done. Your limits were reset.", 0),
+        "already_redeemed": ("This reset was already used.", 0),
+        "nothing_to_reset": ("No limit would change, so ChatGPT didn't use the reset.", 0),
+        "no_credit": ("ChatGPT says this reset is no longer available.", 1),
+    }.get(code)
+    if done is None:
+        print("ChatGPT gave an answer Meterkat doesn't know. Check your usage, then run this again: "
+              "it repeats the same request.", file=sys.stderr)
+        return 1
+    try:
+        save_reset_attempt(account, None)
+    except OSError:
+        pass  # the next run sees that the credit is gone
+    print(done[0])
+    return done[1]
+
+
+# --------------------------------------------------------------------------
 # watch
 # --------------------------------------------------------------------------
 
@@ -6446,6 +6663,8 @@ def build_parser():
                        help="print usage history and per-window rate projections")
     p.add_argument("--provider", choices=PROVIDER_IDS, help="include only this provider")
     p.add_argument("--window", help="include only this window id, such as five_hour or weekly")
+    if internal_build():
+        sub.add_parser("reset", help="use one saved Codex limit reset, after you confirm it")
     p = sub.add_parser("watch", parents=[common],
                        help="wait until a provider's usage crosses a threshold (exit 3), for agent runs")
     p.add_argument("--provider", action="append", type=watch_provider_list, metavar="ID",
@@ -6524,6 +6743,7 @@ def main(argv=None):
         "once": cmd_once,
         "usage": cmd_usage,
         "history": cmd_history,
+        "reset": cmd_reset,
         "watch": cmd_watch,
         "status": cmd_status,
         "detect": cmd_detect,

@@ -453,55 +453,29 @@ struct DestructiveRow: View {
 }
 
 /// A list page's add action: a plus at the top right (in the side bar on the iPhone Duo),
-/// without the shared glass capsule on newer iOS.
+/// on the system's Liquid Glass from iOS 26.
 struct PhoneAddToolbar: ToolbarContent {
     let accessibilityLabel: String
     let action: () -> Void
 
     var body: some ToolbarContent {
-        if #available(iOS 26.0, *) {
-            item.sharedBackgroundVisibility(.hidden)
-        } else {
-            item
-        }
-    }
-
-    private var item: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
-            Button(action: action) {
-                Image(systemName: "plus")
-                    .font(.system(size: 18, weight: .semibold))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PlainActionStyle())
-            .accessibilityLabel(accessibilityLabel)
+            Button(accessibilityLabel, systemImage: "plus", action: action)
+                .labelStyle(.iconOnly)
+                .tint(Brand.ink)
         }
     }
 }
 
-/// A plain close target without the shared glass capsule on newer iOS.
+/// A sheet's close button, on the system's Liquid Glass from iOS 26.
 struct PhoneDismissToolbar: ToolbarContent {
     @Environment(\.dismiss) private var dismiss
 
     var body: some ToolbarContent {
-        if #available(iOS 26.0, *) {
-            item.sharedBackgroundVisibility(.hidden)
-        } else {
-            item
-        }
-    }
-
-    private var item: some ToolbarContent {
         ToolbarItem(placement: .cancellationAction) {
-            // The label itself is the 44 pt target, so the whole square takes the tap.
-            Button { dismiss() } label: {
-                Image(systemName: "xmark")
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PlainActionStyle())
-            .accessibilityLabel("Cancel")
+            Button("Cancel", systemImage: "xmark") { dismiss() }
+                .labelStyle(.iconOnly)
+                .tint(Brand.ink)
         }
     }
 }

@@ -61,13 +61,13 @@ final class UsageStore: ObservableObject {
     /// "Try with sample data" may be offered: no client has ever answered and the demo isn't running.
     var canStartDemo: Bool { !isDemo && DemoMode.isAvailable(clients: clients) }
 
-    /// Providers from the latest snapshot that are turned on, in `ProviderID` order.
+    /// Providers from the latest snapshot that are turned on, in the order chosen in Settings.
     var visibleProviders: [ProviderUsage] {
         guard let snapshot else { return [] }
+        let order = settings.ordered(ProviderID.allCases, in: snapshot).map(\.rawValue)
         return snapshot.providers.enumerated()
             .filter { settings.isEnabled($0.element.id) }
             .sorted { lhs, rhs in
-                let order = ProviderID.allCases.map(\.rawValue)
                 let lhsOrder = order.firstIndex(of: lhs.element.id) ?? .max
                 let rhsOrder = order.firstIndex(of: rhs.element.id) ?? .max
                 return lhsOrder == rhsOrder ? lhs.offset < rhs.offset : lhsOrder < rhsOrder

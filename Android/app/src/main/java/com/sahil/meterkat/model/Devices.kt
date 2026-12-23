@@ -44,7 +44,7 @@ data class DeviceList(
     val sharedToken: SharedTokenEntry? = null,
 )
 
-/** POST /v1/pair. Without a name the companion answers `{token}` only (the shared token). */
+/** POST /v1/pair. A companion older than 2.5.0 answers `{token}` only (its shared token). */
 @Serializable
 data class PairResult(
     val token: String,

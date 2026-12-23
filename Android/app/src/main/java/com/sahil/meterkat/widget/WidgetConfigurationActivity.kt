@@ -101,7 +101,7 @@ open class WidgetConfigurationActivity : ComponentActivity() {
                             Text(
                                 when (kind) {
                                     WidgetKind.SINGLE -> "One limit for a selected account."
-                                    WidgetKind.PROVIDER -> "Limits for a selected account."
+                                    WidgetKind.PROVIDER -> "Every limit of a selected account."
                                     WidgetKind.OVERVIEW -> "A compact summary of your visible accounts."
                                     WidgetKind.ALL ->
                                         "A resizable dashboard of your visible accounts and limits."
@@ -149,9 +149,7 @@ open class WidgetConfigurationActivity : ComponentActivity() {
                                     preview.take(3).forEach { provider ->
                                         val window =
                                             provider.windows.find { it.id == windowId }
-                                                ?: if (kind != WidgetKind.SINGLE)
-                                                    provider.windows.firstOrNull()
-                                                else null
+                                                ?: if (kind != WidgetKind.SINGLE) widgetHeadline(provider) else null
                                         window?.let {
                                             val used = it.effectivePercent(Instant.now())
                                             Text("${provider.name} · ${it.label}")
@@ -161,6 +159,17 @@ open class WidgetConfigurationActivity : ComponentActivity() {
                                             )
                                             Text(com.sahil.meterkat.ui.resetText(it, Instant.now()),
                                                 style = MaterialTheme.typography.bodySmall)
+                                            if (kind == WidgetKind.PROVIDER)
+                                                (widgetWindows(provider) - it).forEach { other ->
+                                                    val otherUsed = other.effectivePercent(Instant.now())
+                                                    Row(Modifier.fillMaxWidth()) {
+                                                        Text(widgetShortLabel(other), Modifier.weight(1f),
+                                                            style = MaterialTheme.typography.bodySmall)
+                                                        Text(com.sahil.meterkat.ui.percent(
+                                                            if (data.preferences.remaining) 100 - otherUsed else otherUsed),
+                                                            style = MaterialTheme.typography.bodySmall)
+                                                    }
+                                                }
                                         }
                                     }
                                     Text(

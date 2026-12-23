@@ -67,6 +67,7 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.sahil.meterkat.R
 import com.sahil.meterkat.data.MeterkatRepository
+import com.sahil.meterkat.domain.ProviderList
 import com.sahil.meterkat.domain.StartScreen
 import com.sahil.meterkat.domain.UsageOutlook
 import com.sahil.meterkat.domain.startScreen
@@ -101,7 +102,7 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
     var pairLink by rememberSaveable { mutableStateOf<String?>(null) }
     var replaceId by rememberSaveable { mutableStateOf<String?>(null) }
     var ownerFor by rememberSaveable { mutableStateOf<String?>(null) }
-    var pairing by remember { mutableStateOf(false) }
+    val pairing by model.pairing.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     var resumed by remember { mutableStateOf(false) }
     var now by remember { mutableStateOf(Instant.now()) }
@@ -187,6 +188,18 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
         if (pageState.currentState != page || pageState.targetState != page) pageState.animateTo(page)
     }
     LaunchedEffect(model) { model.events.collect { snackbar.showSnackbar(it) } }
+    LaunchedEffect(pairing.done) {
+        if (!pairing.done) return@LaunchedEffect
+        val message = if (ownerFor == null) "Client paired." else "Owner access added."
+        if (ownerFor == null) {
+            page = "usage"
+            selection = ""
+        }
+        pairLink = null
+        ownerFor = null
+        scope.launch { snackbar.showSnackbar(message) }
+        model.clearPairing()
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumed = true }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { resumed = false }
     LaunchedEffect(resumed) { model.foreground(resumed) }
@@ -216,10 +229,18 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
         incoming?.let { raw ->
             val uri = Uri.parse(raw)
             when {
+                uri.scheme == "meterkat" && uri.host == "pair" && pairing.busy ->
+                    android.widget.Toast.makeText(
+                            context,
+                            "Still pairing. Open the link again when it's done.",
+                            android.widget.Toast.LENGTH_LONG,
+                        )
+                        .show()
                 uri.scheme == "meterkat" && uri.host == "pair" -> {
                     pairLink = raw
                     replaceId = null
                     ownerFor = null
+                    model.clearPairing()
                 }
                 uri.scheme == "meterkat" && uri.host == "open" -> {
                     page = "usage"
@@ -242,7 +263,8 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
             throw e
         }
     }
-    val visible = state.providers.filter { state.preferences.providers[it.id]?.enabled != false }
+    var addingProvider by rememberSaveable { mutableStateOf(false) }
+    val visible = ProviderList.sorted(state.providers, state.preferences).filter { state.preferences.providers[it.id]?.enabled != false }
     val selected =
         if (selection.isEmpty()) visible.firstOrNull()
         else visible.firstOrNull { it.identityKey == selection }
@@ -281,8 +303,16 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                         // A client page's hero is the client's own name with its rename pen, so the bar shows only Back.
                         if (page.startsWith("client:")) "" else pageTitle(page),
                         if (topLevel) null else ({ if (page.startsWith("devices:") && deviceSelection != null) deviceSelection = null else page = previousPage(page) }),
-                        if (page == "clients") ({ pairLink = ""; replaceId = null; ownerFor = null }) else null,
-                    )
+                        when (page) {
+                            "clients" -> ({ pairLink = ""; replaceId = null; ownerFor = null })
+                            "providers" -> ({ addingProvider = true })
+                            else -> null
+                        },
+                        if (page == "providers") "Add a provider" else "Pair a client",
+                    ) {
+                        if (page == "providers" && ProviderList.added(state.preferences, state.providers).size > 1)
+                            ProviderSortMenu(state.preferences) { model.savePreferences(it) }
+                    }
                 },
                 bottomBar = { if (!wide) MainNavigation(page) { page = it } },
             ) { padding ->
@@ -511,37 +541,18 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
         pairLink?.let { initial ->
             PairingDialog(
                 initial,
-                pairing,
+                pairing.busy,
                 state.clients.firstOrNull { it.id == ownerFor },
                 {
-                    if (!pairing) {
+                    if (!pairing.busy) {
+                        model.clearPairing()
                         pairLink = null
                         ownerFor = null
                     }
                 },
-                { raw ->
-                    pairing = true
-                    scope.launch {
-                        try {
-                            repository.pair(raw, replaceId, ownerFor)
-                            pairLink = null
-                            if (ownerFor == null) {
-                                page = "usage"
-                                selection = ""
-                            }
-                            snackbar.showSnackbar(
-                                if (ownerFor == null) "Client paired." else "Owner access added."
-                            )
-                            ownerFor = null
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            snackbar.showSnackbar(e.message ?: "Could not pair.")
-                        } finally {
-                            pairing = false
-                        }
-                    }
-                },
+                { raw -> model.pair(raw, replaceId, ownerFor) },
+                pairing.error,
+                model::clearPairing,
             )
         }
         val offered = updates.available
@@ -563,6 +574,10 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                         close()
                     },
                 )
+            }
+        if (addingProvider)
+            BrandSheet(onDismiss = { addingProvider = false }) { close ->
+                AddProviderSheet(state, close) { model.savePreferences(ProviderList.set(it, true, state.preferences)) }
             }
         if (selected != null && detailWindow != null)
             selected.windows
@@ -633,7 +648,13 @@ private fun MainNavigation(page: String, select: (String) -> Unit) {
 /** Native Material top app bar keeps platform navigation and accessibility. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PageHeader(title: String, back: (() -> Unit)?, add: (() -> Unit)? = null) {
+private fun PageHeader(
+    title: String,
+    back: (() -> Unit)?,
+    add: (() -> Unit)? = null,
+    addLabel: String = "",
+    actions: @Composable () -> Unit = {},
+) {
     TopAppBar(
         title = { Text(title, Modifier.semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = {
@@ -642,8 +663,9 @@ private fun PageHeader(title: String, back: (() -> Unit)?, add: (() -> Unit)? = 
             }
         },
         actions = {
+            actions()
             if (add != null) IconButton(onClick = add) {
-                Icon(Icons.Default.Add, "Pair a client")
+                Icon(Icons.Default.Add, addLabel)
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(
@@ -796,17 +818,24 @@ internal fun PairingDialog(
     ownerFor: ClientRecord?,
     dismiss: () -> Unit,
     connect: (String) -> Unit,
+    failure: String? = null,
+    clearFailure: () -> Unit = {},
 ) {
     var draft by rememberSaveable(initial) { mutableStateOf(initial) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var invalid by remember { mutableStateOf<String?>(null) }
+    val error = invalid ?: failure
     val context = LocalContext.current
     val colors = MaterialTheme.meterkat
     val config = runCatching { PairingLinks.parse(draft) }.getOrNull()
-    BrandSheet(onDismiss = dismiss) { close ->
+    BrandSheet(onDismiss = dismiss, dismissible = !busy) { close ->
         SheetFrame(footer = {
             PrimaryButton(if (busy) "Connecting…" else if (ownerFor == null) "Pair" else "Add owner access", {
-                try { PairingLinks.parse(draft); connect(draft) }
-                catch (e: Exception) { error = e.message }
+                try {
+                    PairingLinks.parse(draft)
+                    invalid = null
+                    connect(draft)
+                }
+                catch (e: Exception) { invalid = e.message }
             }, enabled = !busy && draft.isNotBlank())
             PlainAction("Cancel", close, enabled = !busy)
         }) {
@@ -821,7 +850,8 @@ internal fun PairingDialog(
                     draft,
                     {
                         draft = it
-                        error = null
+                        invalid = null
+                        clearFailure()
                     },
                     "Meterkat pairing link",
                     isError = error != null,
@@ -836,7 +866,13 @@ internal fun PairingDialog(
                 }
                 PlainAction(
                     "Scan QR code",
-                    { scanPairingCode(context, { draft = it }) { error = it } },
+                    {
+                        scanPairingCode(context, {
+                            draft = it
+                            invalid = null
+                            clearFailure()
+                        }) { invalid = it }
+                    },
                     enabled = !busy,
                     modifier = Modifier.offset(x = (-12).dp),
                 )

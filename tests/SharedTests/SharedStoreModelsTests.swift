@@ -141,6 +141,8 @@ final class SharedStoreModelsTests: XCTestCase {
         XCTAssertEqual(PairedClient.pairingToken(link: "link", saved: "saved", typed: ""), "link")
         XCTAssertEqual(PairedClient.pairingToken(link: nil, saved: "saved", typed: ""), "saved")
         XCTAssertEqual(PairedClient.pairingToken(link: nil, saved: nil, typed: "typed"), "typed")
+        XCTAssertEqual(PairedClient.pairingToken(link: nil, saved: "wrong", typed: "typed"), "typed")
+        XCTAssertEqual(PairedClient.pairingToken(link: "link", saved: "wrong", typed: "typed"), "link")
 
         XCTAssertFalse(client.keepsOwnerAccess(replacedBy: config(moved, "saved"), fromLink: true),
                        "A link can carry the token this machine already uses")
@@ -191,5 +193,77 @@ final class SharedStoreModelsTests: XCTestCase {
         XCTAssertEqual(updated.providers["gemini"]?.enabled, false)
         XCTAssertNil(updated.providers["copilot"])
         XCTAssertNil(updated.addingNewProviders(from: snapshot))
+    }
+
+    // MARK: - The provider list
+
+    private var listed: UsageSnapshot {
+        func limit(_ percent: Double, hours: Double) -> UsageWindow {
+            window(percent: percent, resetsAt: referenceNow.addingTimeInterval(hours * 3_600))
+        }
+        return UsageSnapshot(generatedAt: referenceNow, host: nil, companionVersion: nil, providers: [
+            provider(id: "claude", windows: [limit(80, hours: 3)]),
+            provider(id: "openai", windows: [limit(20, hours: 1)]),
+            provider(id: "copilot", windows: [limit(50, hours: 2)]),
+            provider(id: "gemini", status: "not_signed_in"),
+        ])
+    }
+
+    func testAnUpdateKeepsTheProvidersShown() throws {
+        XCTAssertEqual(UsageSettings().addedProviders(in: nil), [], "A fresh install starts empty")
+        XCTAssertEqual(UsageSettings().addedProviders(in: listed, at: referenceNow),
+                       ProviderID.allCases.filter { [.claude, .openai, .copilot, .gemini].contains($0) })
+
+        let old = Data(#"{"providers":{},"usageStyle":"graph","barMode":"used"}"#.utf8)
+        let decoded = try JSONDecoder().decode(UsageSettings.self, from: old)
+        XCTAssertEqual(decoded, UsageSettings())
+        let newer = Data(#"{"providerSort":{"key":"fromTheFuture","descending":true}}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(UsageSettings.self, from: newer).providerSort, ProviderSort())
+    }
+
+    func testAnUpdateKeepsSavedSwitches() throws {
+        func shown(_ providers: String) throws -> [ProviderID] {
+            let old = Data("{\"providers\":{\(providers)}}".utf8)
+            return try JSONDecoder().decode(UsageSettings.self, from: old).addedProviders(in: listed, at: referenceNow)
+        }
+        XCTAssertEqual(Set(try shown(#""claude":{"enabled":false},"openai":{"enabled":true},"copilot":{"enabled":false}"#)),
+                       [.openai, .gemini])
+        XCTAssertEqual(try shown(#""claude":{"enabled":false},"openai":{"enabled":false},"copilot":{"enabled":false},"gemini":{"enabled":false}"#),
+                       [], "All off stays all off")
+        XCTAssertEqual(try shown(#""newprovider":{"enabled":true}"#),
+                       UsageSettings().addedProviders(in: listed, at: referenceNow), "An id from a newer build")
+    }
+
+    func testAddingAndRemovingLeavesTheOthersAlone() {
+        var settings = UsageSettings()
+        settings.setAdded(false, .claude, in: listed)
+        XCTAssertFalse(settings.isAdded(.claude, in: listed))
+        XCTAssertTrue(settings.isAdded(.gemini, in: listed))
+        XCTAssertNil(settings.addingNewProviders(from: listed), "Gemini isn't signed in, and stays because it was shown")
+        XCTAssertNil(settings.providers["cursor"], "A provider nobody reports is still picked up later")
+
+        settings[.claude].limitThreshold = 60
+        settings.reorder(to: [.gemini, .copilot, .openai])
+        settings.setAdded(true, .claude, in: listed)
+        XCTAssertEqual(settings.addedProviders(in: listed, at: referenceNow), [.gemini, .copilot, .openai, .claude])
+        XCTAssertEqual(settings[.claude].limitThreshold, 60, "Alert choices survive")
+    }
+
+    func testProviderSorts() {
+        var settings = UsageSettings()
+        func order(_ key: ProviderSort.Key, _ descending: Bool = false) -> [ProviderID] {
+            settings.providerSort = ProviderSort(key: key, descending: descending)
+            return settings.addedProviders(in: listed, at: referenceNow)
+        }
+        XCTAssertEqual(order(.usageLeft), [.claude, .copilot, .openai, .gemini])
+        XCTAssertEqual(order(.usageLeft, true), [.openai, .copilot, .claude, .gemini], "No limits comes last either way")
+        XCTAssertEqual(order(.nextReset), [.openai, .copilot, .claude, .gemini])
+        XCTAssertEqual(order(.nextReset, true), [.claude, .copilot, .openai, .gemini])
+        XCTAssertEqual(order(.name, true), order(.name).reversed())
+        let names = order(.name).map(\.displayName)
+        XCTAssertEqual(names, names.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending })
+        settings.reorder(to: [.copilot, .claude])
+        XCTAssertEqual(settings.providerSort.key, .manual, "Dragging switches back to the user's order")
+        XCTAssertEqual(Array(settings.addedProviders(in: listed, at: referenceNow).prefix(2)), [.copilot, .claude])
     }
 }

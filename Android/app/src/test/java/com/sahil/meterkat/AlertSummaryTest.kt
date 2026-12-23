@@ -15,9 +15,10 @@ class AlertSummaryTest {
         UsagePreferences(providers = providerNames.keys.associateWith { off } + on)
 
     @Test
-    fun providersCountsTheOnesThatAreOn() {
-        assertEquals("${providerNames.size} of ${providerNames.size} on", AlertSummary.providers(UsagePreferences()))
-        assertEquals("2 of ${providerNames.size} on", AlertSummary.providers(only("claude" to quiet, "openai" to quiet)))
+    fun providersNamesTheAddedOnes() {
+        assertEquals("None added", AlertSummary.providers(UsagePreferences(), emptyList()))
+        assertEquals("Claude and ChatGPT", AlertSummary.providers(only("claude" to quiet, "openai" to quiet), emptyList()))
+        assertEquals("Claude, ChatGPT and 1 more", AlertSummary.providers(only("claude" to quiet, "openai" to quiet, "copilot" to quiet), emptyList()))
     }
 
     @Test
