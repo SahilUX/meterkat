@@ -150,7 +150,9 @@ private fun Sheet.providerRow(data: WidgetData, provider: ProviderUsage, x: Floa
     val value = rowValue(data.value(window), Type.LABEL, x + width, top)
     val tiny = widgetTinyLabel(window)
     textEnd(tiny, Type.META, Tone.SECONDARY, value - 5, meta)
-    fitted(widgetShortName(provider), Type.META, Tone.INK, x + 17, meta, value - 5 - width(tiny, Type.META) - 12 - x - 17, 0.8f)
+    // Narrower than any iPhone's, the list shrinks a name further rather than cut it.
+    val least = if (column == 1 && this.width < LEAST_MEDIUM) 0.65f else 0.8f
+    fitted(widgetShortName(provider), Type.META, Tone.INK, x + 17, meta, value - 5 - width(tiny, Type.META) - 12 - x - 17, least)
     say(top, "${widgetShortName(provider)}, ${data.spoken(window, provider.id)}", column)
 }
 

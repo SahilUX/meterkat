@@ -76,7 +76,8 @@ class WidgetLayoutsTest {
         // From the top: the name's line, the bottom of the last row.
         val letters = sheet.marks.filterIsInstance<Mark.Letters>()
         assertEquals(14 * 0.878f, letters.first().baseline, 0.01f)
-        assertEquals(126 - 14 * 0.21f, letters.last().baseline, 0.01f)
+        // iOS rounds the 15.23 pt line up to a third of a point.
+        assertEquals(126 - 46 / 3f + 14 * 0.878f, letters.last().baseline, 0.01f)
         assertEquals(36f, letters[2].size, 0f)
     }
 
@@ -93,6 +94,12 @@ class WidgetLayoutsTest {
         assertTrue(texts(true).containsAll(listOf("+9 more", "Cached · 12 min ago")))
         // Antigravity is last and has a limit at 100%, so it leads.
         assertEquals("Antigravity", texts(false).first())
+    }
+
+    @Test fun aNarrowOverviewKeepsWholeNames() {
+        val providers = listOf("claude", "openai", "opencode", "openrouter").map { provider(it, window("daily", "Daily", 30, 4, "daily")) }
+        val texts = sheet(260f, 109f).apply { overview(data(providers), providers) }.texts()
+        assertTrue("$texts", texts.containsAll(listOf("ChatGPT", "OpenCode", "OpenRouter")))
     }
 
     @Test fun allLimitsPicksTheIphonesPages() {
