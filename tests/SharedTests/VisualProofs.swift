@@ -219,6 +219,21 @@ final class VisualProofs: XCTestCase {
 
     /// The largest text the widgets allow (xLarge). macOS ignores the text size when it draws these,
     /// so they look like the normal ones: check clipping at xLarge on an iOS simulator.
+    /// Five limits, the last one used up: the small widget shows it and counts another.
+    func testAFullLimitShowsOnTheSmallWidget() throws {
+        var full = snapshot
+        full.providers[0].windows += [
+            UsageWindow(id: "weekly_opus", kind: "model", label: "Opus", percent: 31,
+                        resetsAt: now.addingTimeInterval(3 * 86_400), windowSeconds: 604_800),
+            UsageWindow(id: "monthly", kind: "monthly", label: "Monthly", percent: 100,
+                        resetsAt: now.addingTimeInterval(12 * 86_400), windowSeconds: 2_592_000)
+        ]
+        for look in [Look.light, .dark] {
+            try png(home(limits(.small, snapshot: full), family: .small, look: look),
+                    size: CGSize(width: 182, height: 182), name: "full-limit-small-\(look.rawValue)")
+        }
+    }
+
     func testHomeWidgetsAtLargestText() throws {
         for look in [Look.light, .dark] {
             let l = look.rawValue
