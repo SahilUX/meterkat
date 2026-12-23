@@ -435,6 +435,153 @@ class DeviceApiTests(ServerCase):
         self.assertEqual(self.call("POST", "/v1/pair", body={"code": "nope"}, headers=REMOTE)[0], 429)
 
 
+class LocalRequestTests(ServerCase):
+    KEY = "local-key-for-tests"
+    PROOF = {"X-Meterkat-Local": KEY}
+
+    def configure(self, **values):
+        devices.write_config(self.path, dict(devices.read_config(self.path), localKey=self.KEY, **values))
+
+    def pairing(self, headers=None):
+        return self.call("GET", "/v1/pairing", SHARED, headers=headers)[0]
+
+    def test_without_a_proxy_no_key_is_needed(self):
+        self.configure()
+        self.assertEqual(self.pairing(), 200)
+
+    def test_behind_a_proxy_without_headers_only_the_local_key_is_local(self):
+        self.configure(behindProxy=True)
+        self.assertEqual(self.pairing(), 403)
+        self.assertEqual(self.call("GET", "/v1/devices", SHARED)[0], 403)
+        self.assertEqual(self.call("GET", "/v1/usage", SHARED)[0], 200)
+        self.assertEqual(self.pairing({"X-Meterkat-Local": "wrong"}), 403)
+        self.assertEqual(self.pairing({"X-Meterkat-Local": ""}), 403)
+        self.assertEqual(self.pairing(self.PROOF), 200)
+        self.assertEqual(self.call("GET", "/v1/devices", SHARED, headers=self.PROOF)[0], 200)
+        self.assertEqual(self.pairing(dict(REMOTE, **self.PROOF)), 403)
+
+    def test_behind_a_proxy_a_missing_key_never_matches(self):
+        devices.write_config(self.path, {"token": SHARED, "port": 47300, "behindProxy": True})
+        self.assertEqual(self.pairing(), 403)
+        self.assertEqual(self.pairing({"X-Meterkat-Local": ""}), 403)
+
+    def test_an_https_override_means_a_proxy_except_on_a_mac(self):
+        self.configure(remoteURL="https://meterkat.example.com")
+        with mock.patch.object(meterkat, "IS_MAC", False):
+            self.assertEqual(self.pairing(), 403)
+            self.assertEqual(self.pairing(self.PROOF), 200)
+        with mock.patch.object(meterkat, "IS_MAC", True):
+            self.assertEqual(self.pairing(), 200)
+        self.configure(behindProxy=False)
+        with mock.patch.object(meterkat, "IS_MAC", False):
+            self.assertEqual(self.pairing(), 200)
+
+    def test_behind_a_proxy_bad_tokens_are_locked_out(self):
+        self.configure(behindProxy=True)
+        for _ in range(5):
+            self.assertEqual(self.call("GET", "/v1/usage", "mkd_aa_wrong")[0], 401)
+        self.assertEqual(self.call("GET", "/v1/usage", "mkd_aa_wrong")[0], 429)
+        self.assertEqual(self.call("GET", "/v1/usage", SHARED, headers=self.PROOF)[0], 200)
+
+    def test_an_empty_forwarding_header_is_still_a_proxy(self):
+        for name in meterkat.PROXY_HEADERS:
+            self.assertEqual(self.pairing({name: ""}), 403, name)
+
+    def test_lockouts_use_the_address_the_proxy_added(self):
+        for i in range(5):  # the client changes the part it controls
+            self.call("GET", "/v1/usage", "mkd_aa_wrong", headers={"X-Forwarded-For": "1.1.1.%d, 10.0.0.5" % i})
+        self.assertEqual(self.call("GET", "/v1/usage", SHARED, headers={"X-Forwarded-For": "9.9.9.9, 10.0.0.5"})[0], 429)
+        self.assertEqual(self.call("GET", "/v1/usage", SHARED, headers={"X-Forwarded-For": "10.0.0.5, 10.0.0.6"})[0], 200)
+
+    def test_the_cli_shows_the_local_key(self):
+        self.configure(behindProxy=True)
+        self.assertEqual(meterkat.local_get(self.port, "/v1/pairing", SHARED)[0], 200)
+
+    def test_the_local_key_is_never_served(self):
+        self.configure()
+        owner = self.pair("Mac", "owner")["token"]
+        for path in ("/health", "/v1/me", "/v1/devices", "/v1/usage"):
+            self.assertNotIn(self.KEY, json.dumps(self.call("GET", path, owner)[1]), path)
+        self.assertNotIn(self.KEY, json.dumps(self.call("GET", "/v1/pairing", SHARED)[1]))
+
+
+class ConfigFileTests(unittest.TestCase):
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.dir = os.path.join(home.name, "meterkat")
+        self.path = os.path.join(self.dir, "config.json")
+        self.old = os.path.join(home.name, "ai-usage-companion")
+        for name, value in (("CONFIG_DIR", self.dir), ("CONFIG_PATH", self.path), ("OLD_CONFIG_DIR", self.old)):
+            patch = mock.patch.object(meterkat, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def rotate(self, restarted, unit=False, old_token_status=None):
+        out = io.StringIO()
+        unit_path = self.path if unit else self.path + ".missing"
+        with mock.patch.object(meterkat, "restart_service", return_value=restarted), \
+                mock.patch.object(meterkat, "SYSTEMD_UNIT", unit_path), \
+                mock.patch.object(meterkat, "LAUNCHD_PLIST", unit_path), \
+                mock.patch.object(meterkat, "local_get", return_value=(old_token_status, None)), \
+                contextlib.redirect_stdout(out):
+            code = meterkat.main(["config", "rotate-token"])
+        return code, out.getvalue()
+
+    def test_rotate_token(self):
+        old = meterkat.load_config()["token"]
+        code, out = self.rotate(restarted=True)
+        new = devices.read_config(self.path)["token"]
+        self.assertNotEqual(old, new)
+        self.assertEqual(code, 0)
+        self.assertIn("Restarted", out)
+        self.assertNotIn(new, out)
+
+    def test_rotate_token_says_when_the_old_one_still_works(self):
+        meterkat.load_config()
+        for case in ({"unit": True}, {"old_token_status": 200}):
+            code, out = self.rotate(restarted=False, **case)
+            self.assertEqual(code, 1, case)
+            self.assertIn("OLD token still works", out)
+
+    def test_rotate_token_without_a_service(self):
+        meterkat.load_config()
+        self.assertEqual(self.rotate(restarted=False)[0], 0)
+
+    def test_a_command_with_an_older_copy_keeps_the_new_token(self):
+        stale = meterkat.load_config()
+        self.rotate(restarted=True)
+        new = devices.read_config(self.path)["token"]
+        stale["announce"] = False
+        meterkat.save_config(stale)
+        saved = devices.read_config(self.path)
+        self.assertEqual((saved["token"], saved["announce"]), (new, False))
+
+    def test_the_old_folder_is_imported_once(self):
+        os.makedirs(self.old)
+        devices.write_config(os.path.join(self.old, "config.json"), {"token": "old-token", "port": 47311})
+        cfg = meterkat.load_config()
+        self.assertEqual((cfg["token"], cfg["port"]), ("old-token", 47311))
+        os.remove(self.path)
+        self.assertNotEqual(meterkat.load_config()["token"], "old-token")
+
+    def test_an_install_that_imported_before_does_not_import_again(self):
+        os.makedirs(self.old)
+        devices.write_config(os.path.join(self.old, "config.json"), {"token": "old-token"})
+        devices.write_config(self.path, {"token": "current", "port": 47300})
+        self.assertEqual(meterkat.load_config()["token"], "current")
+        os.remove(self.path)
+        self.assertNotIn(meterkat.load_config()["token"], ("old-token", "current"))
+
+    def test_behind_proxy_setting(self):
+        meterkat.load_config()
+        with contextlib.redirect_stdout(io.StringIO()):
+            meterkat.main(["config", "behind-proxy", "on"])
+            self.assertIs(devices.read_config(self.path)["behindProxy"], True)
+            meterkat.main(["config", "behind-proxy", "auto"])
+        self.assertNotIn("behindProxy", devices.read_config(self.path))
+
+
 class CliTests(StoreCase):
     def run_cli(self, *argv, stdin_tty=False):
         out, err = io.StringIO(), io.StringIO()

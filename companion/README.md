@@ -70,6 +70,7 @@ meterkat config enable opencode      # turn it back on
 meterkat config set-key openrouter   # save a key for the service (prompts, or reads stdin); also zai, copilot, deepseek, tokenharbor
 meterkat config unset-key openrouter # delete the saved key
 meterkat config rotate-token         # new shared token; restarts the service; every client holding it must pair again
+meterkat config behind-proxy on      # a reverse proxy on this machine adds no forwarding headers (see Safe remote access)
 meterkat config announce off         # stop announcing _meterkat._tcp on the local network (on turns it back on)
 meterkat restart                     # restart the background service
 meterkat update                      # git pull the install checkout, reinstall, restart; --from PATH, --no-pull, --force
@@ -419,7 +420,9 @@ For clients that manage another machine's devices (the Mac app's Machines page a
 
 ### Safe remote access
 
-The companion speaks plain HTTP and its tokens are bearer secrets. Never forward its port on a router. To reach it away from home, use Tailscale (the `remote` address in the pairing link), or put HTTPS in front of it with `tailscale serve` or a reverse proxy and pair through the HTTPS address. Requests through a local reverse proxy are treated as remote: they can't use the shared token's local rights, and the lockout and audit log use the `X-Forwarded-For` address.
+The companion speaks plain HTTP and its tokens are bearer secrets. Never forward its port on a router. To reach it away from home, use Tailscale (the `remote` address in the pairing link), or put HTTPS in front of it with `tailscale serve` or a reverse proxy and pair through the HTTPS address. Requests through a local reverse proxy are treated as remote: they can't use the shared token's local rights, and the lockout and audit log use the last `X-Forwarded-For` address, the one your proxy added.
+
+The companion recognizes a proxy by the headers it adds: `X-Forwarded-For`, `Forwarded`, `X-Real-IP` or `Tailscale-User-Login`. `tailscale serve` and Caddy add them. A plain nginx `proxy_pass` doesn't, so add `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`, or run `meterkat config behind-proxy on`. With that setting, only the `meterkat` command and the Mac app count as this machine, because they show a key from `config.json`. It is on by itself on Linux when `local-url` or `remote-url` is set to an `https://` address. On a Mac, update the Mac app before you turn it on; an older one can't show its pairing code or manage this Mac's devices while it is on.
 
 ### Discovery
 

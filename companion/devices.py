@@ -29,6 +29,9 @@ SHARED_LABEL = "Shared token (older app versions)"
 # config.json keys that the service writes while it runs. save_config() keeps the
 # on-disk values, so a CLI command holding an older copy can't undo a pairing.
 SERVICE_KEYS = ("devices", "sharedLastUsedAt")
+# Who this companion is. Once one of these is in the file, an older copy can't replace it;
+# only `meterkat config rotate-token` changes the token.
+IDENTITY_KEYS = ("token", "companionId", "localKey")
 
 
 class DeviceError(Exception):
@@ -127,14 +130,18 @@ def write_config(path, cfg):
     os.replace(tmp, path)
 
 
-def keep_service_keys(path, cfg):
-    """Copies the service-written keys from the file into `cfg` (called with the lock held)."""
+def keep_disk_keys(path, cfg, new_token=False):
+    """Copies the service-written and identity keys from the file into `cfg` (called with the lock
+    held). `new_token` keeps the token in `cfg` instead."""
     disk = read_config(path)
     for key in SERVICE_KEYS:
         if key in disk:
             cfg[key] = disk[key]
         else:
             cfg.pop(key, None)
+    for key in IDENTITY_KEYS:
+        if disk.get(key) and not (new_token and key == "token"):
+            cfg[key] = disk[key]
     return cfg
 
 
