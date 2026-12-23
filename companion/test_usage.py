@@ -416,7 +416,7 @@ class OpenAIWindowTests(unittest.TestCase):
 
     def test_a_failed_list_is_retried_sooner_unless_rate_limited(self):
         data = {"rate_limit_reset_credits": {"available_count": 1}}
-        limited = meterkat.ProviderError("no", transient=True, rate_limited=True)
+        limited = meterkat.ProviderError("no", transient=True, rate_limited=True, retry_after=float("nan"))
         for error, calls in ((meterkat.ProviderError("no", http_code=500), 2), (limited, 1)):
             with mock.patch.object(meterkat, "http_get_json", side_effect=error) as get, \
                     mock.patch.object(meterkat.time, "monotonic", side_effect=[1000.0, 1000.0 + 700]), \
@@ -424,6 +424,16 @@ class OpenAIWindowTests(unittest.TestCase):
                 meterkat.openai_resets_listing(data, {}, "a")
                 meterkat.openai_resets_listing(data, {}, "a")
                 self.assertEqual(get.call_count, calls, error.rate_limited)
+
+    def test_a_huge_retry_after_waits_a_day_at_most(self):
+        data = {"rate_limit_reset_credits": {"available_count": 1}}
+        error = meterkat.ProviderError("no", rate_limited=True, retry_after=float("inf"))
+        with mock.patch.object(meterkat, "http_get_json", side_effect=error) as get, \
+                mock.patch.object(meterkat.time, "monotonic", side_effect=[1000.0, 1000.0 + 86399, 1000.0 + 86401]), \
+                mock.patch.dict(meterkat._openai_resets_cache, clear=True):
+            for _ in range(3):
+                meterkat.openai_resets_listing(data, {}, "a")
+        self.assertEqual(get.call_count, 2)
 
     def test_a_used_reset_does_not_come_back_with_the_next_one(self):
         def listed(count, answer):

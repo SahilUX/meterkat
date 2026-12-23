@@ -1138,7 +1138,7 @@ def openai_resets_listing(data, headers, account):
         log("openai: banked resets list not read (%s)" % (
             "rate limited" if e.rate_limited else "HTTP %d" % e.http_code if e.http_code else "no answer"))
         listing = cached[2] if cached and cached[1] == summary["available"] else None
-        keep = max(keep, e.retry_after or 0) if e.rate_limited else OPENAI_RESETS_RETRY
+        keep = min(max(keep, e.retry_after or 0), 86400) if e.rate_limited else OPENAI_RESETS_RETRY
     _openai_resets_cache[account] = (now + keep, summary["available"], listing)
     return listing
 

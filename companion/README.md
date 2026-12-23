@@ -132,7 +132,7 @@ Each provider has `id`, `name`, `plan`, an optional `planName` (see [Plan names]
 - `usableNow`: how many ChatGPT would accept now, when it says so. It can be lower than `available`, because a reset is only accepted when it would change a limit.
 - `credits`: one entry per reset, the soonest to expire first, with `expiresAt` (UTC, or null when it doesn't expire) and an optional `title`. It can be empty or shorter than `available`.
 
-The same count and the next expiry are in `details` as "Limit resets available". The companion reads the list at most once an hour (again after 10 minutes when a read fails), and only while there is something to list. Reading usage never uses a reset. The list with expiry dates is untested against a real account with saved resets. Claude's banked resets aren't shown, because Anthropic gives their count only to Claude Code itself.
+The same count and the next expiry are in `details` as "Limit resets available". The companion reads the list at most once an hour (again after 10 minutes when a read fails, or an hour or more when it is rate limited), and only while there is something to list. Reading usage never uses a reset. The list with expiry dates is untested against a real account with saved resets. Claude's banked resets aren't shown, because Anthropic gives their count only to Claude Code itself.
 
 ### Plan names
 
