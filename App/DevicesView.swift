@@ -278,6 +278,9 @@ struct OwnerAccessSheet: View {
     @State private var showScanner = false
     @State private var isWorking = false
     @State private var message: String?
+    /// An owner link for this machine by name, at an address that isn't saved for it.
+    @State private var unknownAddressLink: CompanionConfig?
+    @State private var scannedLink: CompanionConfig?
 
     private var client: PairedClient? { store.clients.first { $0.id == clientID } }
 
@@ -313,9 +316,27 @@ struct OwnerAccessSheet: View {
                     .buttonStyle(PlainActionStyle())
                     .disabled(isWorking)
             }
-            .sheet(isPresented: $showScanner) {
-                QRScannerSheet { config in redeem(config) }
+            // Read the link once the scanner has closed: an alert can't open over a closing sheet.
+            .sheet(isPresented: $showScanner, onDismiss: {
+                guard let link = scannedLink else { return }
+                scannedLink = nil
+                redeem(link)
+            }) {
+                QRScannerSheet { scannedLink = $0 }
             }
+            .alert(
+                "Use a new address?",
+                isPresented: Binding(get: { unknownAddressLink != nil }, set: { if !$0 { unknownAddressLink = nil } }),
+                presenting: unknownAddressLink,
+                actions: { link in
+                    Button("Continue") { pair(link) }
+                    Button("Cancel", role: .cancel) {}
+                },
+                message: { link in
+                    let new = link.newRoutes(comparedTo: client?.config)
+                    Text("This link uses \(CompanionConfig.addressList(new)), which \(new.count == 1 ? "isn't" : "aren't") saved for \(client?.name ?? "this machine"). Continue only if you made it there with `meterkat pair --owner`.")
+                }
+            )
         }
         .brandSheet()
     }
@@ -333,13 +354,19 @@ struct OwnerAccessSheet: View {
             message = "That link has no one-time code. Run `meterkat pair --owner` for a new one."
             return
         }
-        // Same address, or the same host name (a link can carry only the other address).
-        let machine = Set(client?.config.routes.map(\.baseURL) ?? [])
-        let names = [client?.name, client?.snapshot?.host].compactMap { $0?.lowercased() }
-        guard !machine.isDisjoint(with: link.routes.map(\.baseURL)) || link.name.map({ names.contains($0.lowercased()) }) == true else {
+        let names = [client?.name, client?.snapshot?.host].compactMap { $0 }
+        switch link.match(saved: client?.config, names: names) {
+        case .saved:
+            pair(link)
+        case .newAddress:
+            message = nil
+            unknownAddressLink = link
+        case .otherMachine:
             message = "That link is for a different machine. Run `meterkat pair --owner` on \(client?.name ?? "this machine")."
-            return
         }
+    }
+
+    private func pair(_ link: CompanionConfig) {
         message = nil
         isWorking = true
         Task {

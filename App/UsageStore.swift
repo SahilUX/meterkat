@@ -23,7 +23,7 @@ final class UsageStore: ObservableObject {
     @Published var pairingMessage: String?
     @Published var pendingPairing: CompanionConfig?
     /// What the Mac handed over, until the Usage page has opened it.
-    @Published var handoff: HandoffTarget?
+    @Published var handoff: PendingHandoff?
     /// Drives the onboarding full-screen cover. Settings can set it back to true.
     @Published var showOnboarding = !SharedStore.hasCompletedOnboarding
     /// The route (local or remote) the last successful fetch used.
@@ -507,16 +507,13 @@ final class UsageStore: ObservableObject {
             pairingMessage = "That link isn't a valid Meterkat pairing link."
             return
         }
-        if isPaired, !clients.contains(where: { $0.config == newConfig }) {
-            pendingPairing = newConfig
-            return
-        }
-        acceptPairing(newConfig)
+        if clients.contains(where: { $0.config == newConfig }) { return acceptPairing(newConfig) }
+        pendingPairing = newConfig
     }
 
     func continueHandoff(_ activity: NSUserActivity) {
-        guard !showOnboarding, let target = HandoffTarget(activity) else { return }
-        handoff = target
+        guard !showOnboarding, !isDemo, let target = HandoffTarget(activity) else { return }
+        handoff = PendingHandoff(target: target)
         selectedTab = .dashboard
     }
 

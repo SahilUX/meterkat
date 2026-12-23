@@ -21,12 +21,12 @@ enum MainWindow {
 @MainActor
 final class HandoffInbox: ObservableObject {
     static let shared = HandoffInbox()
-    @Published var target: HandoffTarget?
+    @Published var pending: PendingHandoff?
 
     @discardableResult
     func receive(_ activity: NSUserActivity) -> Bool {
         guard let target = HandoffTarget(activity) else { return false }
-        self.target = target
+        pending = PendingHandoff(target: target)
         return true
     }
 }
@@ -151,7 +151,7 @@ struct DashboardView: View {
         .onChange(of: section) { if section != .usage { showUsageDetail(nil) } }
         .userActivity(HandoffTarget.activityType, element: handoffTarget) { $0.fill($1) }
         .onContinueUserActivity(HandoffTarget.activityType) { handoff.receive($0) }
-        .onChange(of: handoff.target, initial: true) { openHandoff() }
+        .onChange(of: handoff.pending, initial: true) { startHandoff() }
         .onChange(of: model.snapshot?.generatedAt) { openHandoff() }
         .onDisappear { showUsageDetail(nil) }
         .sheet(isPresented: $addingMachine) {
@@ -168,14 +168,20 @@ struct DashboardView: View {
         return HandoffTarget(providerKey: usageSelection?.providerKey, windowID: usageSelection?.windowID)
     }
 
+    private func startHandoff() {
+        guard let pending = handoff.pending, snapshotDate == nil else { return }
+        guard setupDone, pending.isCurrent() else { return handoff.pending = nil }
+        section = .usage
+        openHandoff()
+    }
+
     /// Opens what the iPhone was showing, or only the Usage page when that isn't here.
     private func openHandoff() {
-        guard let target = handoff.target, snapshotDate == nil else { return }
-        guard setupDone else { return handoff.target = nil }
-        section = .usage
-        guard model.snapshot != nil else { return }
-        handoff.target = nil
-        guard let found = target.match(in: model.providers) else { return showUsageDetail(nil) }
+        guard let pending = handoff.pending, snapshotDate == nil, model.snapshot != nil else { return }
+        handoff.pending = nil
+        // Whoever has moved to another section meanwhile stays there.
+        guard pending.isCurrent(), section == .usage else { return }
+        guard let found = pending.target.match(in: model.providers) else { return showUsageDetail(nil) }
         showUsageDetail(found.windowID.map { WindowSelection(providerKey: found.providerKey, windowID: $0) })
         usageFocus = found.providerKey
     }
@@ -304,6 +310,8 @@ struct UsagePage: View {
                 }
             }
         }
+        // A handoff scrolls to its provider and mustn't leave another one's sheet on top.
+        .onChange(of: focus) { if focus != nil { costs = nil } }
         .sheet(item: $costs) { costs in
             APICostSheet(providerKey: costs.providerKey) { self.costs = nil }
                 .frame(width: 560, height: 680)

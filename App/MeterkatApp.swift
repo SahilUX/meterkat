@@ -131,7 +131,7 @@ extension View {
                 Button("Cancel", role: .cancel) {}
             },
             message: { config in
-                Text("Pair with \(config.routes.first?.baseURL ?? "another computer")?")
+                Text("Pair with \(config.addressList)?")
             }
         )
     }

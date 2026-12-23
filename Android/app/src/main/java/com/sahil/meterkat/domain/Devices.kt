@@ -36,6 +36,11 @@ fun reachability(client: ClientRecord): Reachability =
         else -> Reachability.Checking
     }
 
+const val UNREACHABLE_ERROR = "Couldn't reach this client. Check the companion, pairing link, or Tailscale."
+
+/** [ClientRecord.authRejected] outlasts a later network failure; this is about the latest answer. */
+fun isRejectedNow(client: ClientRecord): Boolean = client.authRejected && client.error != UNREACHABLE_ERROR
+
 fun roleLabel(role: String?): String? =
     when (role) {
         "owner" -> "Owner access"

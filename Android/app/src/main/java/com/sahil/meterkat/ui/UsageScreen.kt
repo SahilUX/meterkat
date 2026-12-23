@@ -447,18 +447,22 @@ fun ConnectionStatus(state: MeterkatState, now: Instant, demo: Boolean) {
     }
 }
 
-/** The companion can't be reached. The last saved numbers (if any) stay on screen below. */
+/** The companion can't be reached, or no longer accepts this phone. The last saved numbers (if any) stay on screen below. */
 @Composable
-fun OfflineNote(message: String, savedAt: String?, now: Instant) {
+fun OfflineNote(message: String, savedAt: String?, now: Instant, rejected: Boolean = false) {
     val colors = MaterialTheme.meterkat
     Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Icon(Icons.Default.SignalWifiOff, null, Modifier.padding(top = 2.dp).size(20.dp), tint = colors.ink)
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("Can't reach the companion", style = MaterialTheme.typography.labelLarge, color = colors.ink)
+            Text(
+                if (rejected) "The companion no longer accepts this phone" else "Can't reach the companion",
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.ink,
+            )
             MetaText(
                 if (savedAt != null) "Showing the numbers saved ${age(savedAt, now)}." else "Showing the last saved numbers."
             )
-            MetaText(message)
+            MetaText(if (rejected) "Pair it again in Settings." else message)
         }
     }
 }

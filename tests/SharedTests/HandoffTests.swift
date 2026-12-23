@@ -42,6 +42,15 @@ final class HandoffTests: XCTestCase {
         XCTAssertNil(HandoffTarget(providerKey: "claude|unknown").match(in: [known, try provider("claude", account: "b@example.test")]))
     }
 
+    func testAWaitingHandoffLapses() {
+        let received = Date(timeIntervalSince1970: 1_000_000)
+        let pending = PendingHandoff(target: HandoffTarget(providerKey: "claude|unknown"), received: received)
+        XCTAssertTrue(pending.isCurrent(at: received))
+        XCTAssertTrue(pending.isCurrent(at: received.addingTimeInterval(29)))
+        XCTAssertFalse(pending.isCurrent(at: received.addingTimeInterval(31)))
+        XCTAssertFalse(pending.isCurrent(at: received.addingTimeInterval(-3600)))
+    }
+
     func testSendsOnlyIdentifiers() {
         let info = HandoffTarget(providerKey: "claude|a@example.test", windowID: "weekly").userInfo
         XCTAssertEqual(Set(info.keys), ["provider", "account", "window"])

@@ -1,6 +1,19 @@
 import CryptoKit
 import Foundation
 
+/// A handoff waiting for the first numbers. It lapses, so an app that couldn't load any doesn't
+/// jump to it once the connection is back.
+struct PendingHandoff: Equatable {
+    static let lifetime: TimeInterval = 30
+
+    let target: HandoffTarget
+    var received = Date()
+
+    func isCurrent(at now: Date = Date()) -> Bool {
+        abs(now.timeIntervalSince(received)) < Self.lifetime
+    }
+}
+
 /// What Handoff passes between the iPhone and the Mac: the provider and the limit on
 /// screen. The account is a digest, so no address or usage number leaves the app.
 struct HandoffTarget: Hashable {

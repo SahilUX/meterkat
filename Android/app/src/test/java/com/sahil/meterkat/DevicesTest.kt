@@ -83,6 +83,14 @@ class DevicesTest {
     }
 
     @Test
+    fun aLostConnectionAfterARejectionIsNotARejection() {
+        val rejected = ClientRecord("c", "Box", emptyList(), error = "x", authRejected = true)
+        assertTrue(isRejectedNow(rejected))
+        assertFalse(isRejectedNow(rejected.copy(error = UNREACHABLE_ERROR)))
+        assertFalse(isRejectedNow(rejected.copy(authRejected = false)))
+    }
+
+    @Test
     fun onlyOwnersGetTheDevicesScreen() {
         val base = ClientRecord("c", "Box", emptyList())
         assertTrue(base.copy(role = "owner").isOwner)

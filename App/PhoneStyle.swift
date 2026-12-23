@@ -268,6 +268,11 @@ extension UsageStore {
         snapshot != nil && lastError != nil && !isDemo
     }
 
+    /// Every client answered, and none accepts this iPhone any more.
+    var isRejectedEverywhere: Bool {
+        !clientErrors.isEmpty && clientErrors.values.allSatisfy(CompanionError.isRejection)
+    }
+
     func freshness(for provider: ProviderUsage, now: Date) -> ProviderFreshness {
         // The sample is made up each time it's drawn: there is no age to show.
         if isDemo { return ProviderFreshness(text: nil, isCached: false, updatedAt: nil) }
