@@ -9,6 +9,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import androidx.room.Room
 import com.sahil.meterkat.domain.ClientMerge
 import com.sahil.meterkat.domain.PairingPlan
+import com.sahil.meterkat.domain.UNREACHABLE_ERROR
 import com.sahil.meterkat.domain.isSameComputer
 import com.sahil.meterkat.domain.planPairing
 import com.sahil.meterkat.domain.removalHint
@@ -118,10 +119,7 @@ class MeterkatRepository(private val context: Context) {
                                                     authRejected = e.code == 401 || e.code == 403,
                                                 )
                                             } catch (_: Exception) {
-                                                client.copy(
-                                                    error =
-                                                        "Couldn't reach this client. Check the companion, pairing link, or Tailscale."
-                                                )
+                                                client.copy(error = UNREACHABLE_ERROR)
                                             }
                                         dao.save(
                                             row.copy(payload = usageJson.encodeToString(updated))
@@ -145,9 +143,9 @@ class MeterkatRepository(private val context: Context) {
     /**
      * Pairs from a link, which gives this phone its own token on that computer. A computer already
      * listed gets the new token instead of a second entry; [ownerFor] names it when the user asked
-     * for owner access on it.
+     * for owner access on it. Saves the pairing and refreshes. False when it was saved but the
+     * computer didn't give usage.
      */
-    /** Saves the pairing and refreshes. False when it was saved but the computer didn't give usage. */
     suspend fun pair(raw: String, replaceId: String? = null, ownerFor: String? = null): Boolean {
         val candidate = PairingLinks.parse(raw)
         if (ownerFor != null) {

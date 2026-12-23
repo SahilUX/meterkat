@@ -12,6 +12,56 @@ final class SharedStoreModelsTests: XCTestCase {
         XCTAssertNil(CompanionConfig.normalized(nil))
     }
 
+    func testNormalizedUsesHTTPSForAPublicAddressWithoutAPort() {
+        for typed in ["meterkat.example.com", "meterkat.example.com/usage", "8.8.8.8", "100.128.0.1"] {
+            XCTAssertEqual(CompanionConfig.normalized(typed), "https://" + typed)
+        }
+        for typed in ["meterkat.example.com:47300", "192.168.1.20", "100.64.0.10", "box.tailnet.ts.net", "devbox",
+                      "nas.lan", "nas.home.arpa", "my-mac.local"] {
+            XCTAssertEqual(CompanionConfig.normalized(typed), "http://" + typed)
+        }
+        XCTAssertEqual(CompanionConfig.normalized("http://meterkat.example.com"), "http://meterkat.example.com")
+    }
+
+    func testAddressListNamesEveryAddress() throws {
+        let link = try XCTUnwrap(CompanionConfig(pairingString:
+            "meterkat://pair?code=FAKE-CODE&local=192.168.1.20:47300&remote=100.64.0.10:47300"))
+        XCTAssertEqual(link.addressList, "http://192.168.1.20:47300 and http://100.64.0.10:47300")
+    }
+
+    func testAnyUnsavedAddressInALinkIsNew() throws {
+        let saved = CompanionConfig(localURL: "http://192.168.1.20:47300", remoteURL: "http://100.64.0.10:47300", token: "fake")
+        func link(_ query: String) throws -> CompanionConfig {
+            try XCTUnwrap(CompanionConfig(pairingString: "meterkat://pair?code=FAKE-CODE&" + query))
+        }
+        let both = try link("local=192.168.1.20:47300&remote=100.64.0.10:47300")
+        XCTAssertEqual(both.match(saved: saved, names: []), .saved)
+        XCTAssertEqual(try link("remote=100.64.0.10:47300").match(saved: saved, names: []), .saved)
+        let mixed = try link("local=192.168.1.66:47300&remote=100.64.0.10:47300")
+        XCTAssertEqual(mixed.match(saved: saved, names: []), .newAddress)
+        XCTAssertEqual(mixed.newRoutes(comparedTo: saved).map(\.baseURL), ["http://192.168.1.66:47300"])
+        let named = try link("local=192.168.1.66:47300&name=Box")
+        XCTAssertEqual(named.match(saved: saved, names: ["box"]), .newAddress)
+        XCTAssertEqual(named.match(saved: saved, names: ["other"]), .otherMachine)
+        XCTAssertEqual(both.match(saved: nil, names: []), .otherMachine)
+    }
+
+    func testIPv6AndRouterNamesGetTheRightScheme() {
+        for typed in ["[2001:db8::1]", "[2606:4700::1111]"] {
+            XCTAssertEqual(CompanionConfig.normalized(typed), "https://" + typed)
+        }
+        for typed in ["[::1]", "[fe80::1]", "[fd7a:115c:a1e0::1]", "[2001:db8::1]:47300", "nas.fritz.box"] {
+            XCTAssertEqual(CompanionConfig.normalized(typed), "http://" + typed)
+        }
+    }
+
+    func testOnlyARejectedTokenIsARejection() throws {
+        XCTAssertTrue(CompanionError.isRejection(try XCTUnwrap(CompanionError.unauthorized.errorDescription)))
+        for other: CompanionError in [.http(500), .unreachable(["Timed out."]), .notConfigured, .badURL] {
+            XCTAssertFalse(CompanionError.isRejection(try XCTUnwrap(other.errorDescription)))
+        }
+    }
+
     func testIsRemoteAddress() {
         for local in ["192.168.1.20:47300", "10.0.0.5", "172.16.0.1", "172.31.255.255", "127.0.0.1",
                       "169.254.1.1", "my-mac.local", "localhost", "http://devbox:47300"] {
@@ -53,6 +103,7 @@ final class SharedStoreModelsTests: XCTestCase {
         XCTAssertNil(CompanionConfig(pairingString: "meterkat://pair?local=10.0.0.1"))
         XCTAssertNil(CompanionConfig(pairingString: "meterkat://pair?code=&local=10.0.0.1"))
         XCTAssertNil(CompanionConfig(pairingString: "meterkat://pair?code=FAKE"))
+        XCTAssertNil(CompanionConfig(pairingString: "meterkat://pair?code=FAKE&local=http://192.168.1.20:47300@box.example.com"))
         XCTAssertNil(CompanionConfig(pairingString: "meterkat://pair?code=FAKE&token=fake-token&local=10.0.0.1"))
     }
 

@@ -204,11 +204,11 @@ Reach About from Settings on every app. Use the same contents in this order:
 3. One plain sentence: "Tracks your AI plan usage."
 4. "Made by Sahil Saleem", linked to `https://sahilsaleem.com`.
 5. Privacy policy, linked to the public `docs/privacy.md` in this repository.
-6. Send feedback, using `mailto:hello@sahilsaleem.com`, never a phone number.
+6. Send feedback, using `mailto:support@sahilsaleem.com`, never a phone number.
 7. Open-source licences.
 8. The GitHub mark and an outward arrow, linked to the public `SahilUX/meterkat` repository.
 
-Meterkat may also link to `https://pay.ziina.com/sahil` after these standard rows on non-iOS platforms. Never include Ziina in an iOS build. The prototype also omits it from Apple Watch. The Mac, Android, and Wear About proofs include it. Placement is a review decision; the iOS exclusion is a requirement.
+Meterkat may also link to `https://pay.ziina.com/sahil` after these standard rows on Android and Wear OS. Never include Ziina in an iPhone, Apple Watch or Mac build. The Android and Wear About proofs include it. Placement is a review decision; the iOS exclusion is a requirement.
 
 Keep the current explanation that provider credentials remain on the companion computer in help or below the standard About contents. Pairing credentials remain private. Never include them in diagnostic previews, screenshots, or support exports. Acknowledgements use Archivo for UI text; retain the approved icon artwork exactly.
 
@@ -278,7 +278,7 @@ Take the recommended default on each decision tag and improve the finish beyond 
 
 - Provider layout: all enabled providers together in both Mac popover and window, with no provider tabs. This is Sahil's hard requirement. Phone may keep its provider selector.
 - Usage and card treatment: graphs for limits, Used/Remaining in Settings, separate API costs and tokens drawer, and no containers on graph or image tiles. Choose the uncontained option on the card comparison.
-- About: the standard contents reached from Settings. Place Ziina after the standard rows on supported non-iOS platforms and omit it in iOS.
+- About: the standard contents reached from Settings. Place Ziina after the standard rows on Android and Wear OS and omit it on Apple platforms.
 - Android colours: keep the existing optional system-colour preference, with the brand palette as the default for new users.
 - Icon: use the approved amber master in both themes. Keep native optical adjustments small and prove their legibility instead of adding a new dark variant.
 - Platform exceptions: prefer native navigation, system chrome, widget tinting, complications, and HA controls where those improve usability.

@@ -20,6 +20,31 @@ final class AbsurdValueTests: XCTestCase {
 
     private let claude = WatchProvider(id: "claude", name: "Claude", status: "ok", windows: [])
 
+    // MARK: - Age and pace
+
+    func testAge() {
+        func age(_ seconds: TimeInterval) -> String { Freshness.age(since: in_(-seconds), now: now) }
+        XCTAssertEqual(age(-30), "just now")
+        XCTAssertEqual(age(59), "just now")
+        XCTAssertEqual(age(60), "1 min ago")
+        XCTAssertEqual(age(3_599), "59 min ago")
+        XCTAssertEqual(age(3_600), "1 hr ago")
+        XCTAssertEqual(age(47 * 3_600), "47 hr ago")
+        XCTAssertEqual(age(48 * 3_600), "2 days ago")
+        XCTAssertEqual(Freshness.age(since: hugePast, now: now), "3650 days ago")
+        XCTAssertEqual(Freshness.age(since: hugeFuture, now: now), "just now")
+        XCTAssertEqual(Freshness.age(since: notADate, now: now), "just now")
+    }
+
+    func testPaceHeadlineStopsWhereEveryOtherPercentageDoes() {
+        XCTAssertEqual(PaceHint.headline(delta: 12.4), "12 points ahead of even pace")
+        XCTAssertEqual(PaceHint.headline(delta: -12.4), "12 points under even pace")
+        XCTAssertEqual(PaceHint.headline(delta: 5), "On even pace")
+        XCTAssertEqual(PaceHint.headline(delta: 1e300), "9999 points ahead of even pace")
+        XCTAssertEqual(PaceHint.headline(delta: -.infinity), "9999 points under even pace")
+        XCTAssertEqual(PaceHint.headline(delta: .nan), "On even pace")
+    }
+
     // MARK: - Watch app text
 
     func testWatchStatusWithAbsurdSyncDates() {
