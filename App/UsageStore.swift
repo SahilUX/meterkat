@@ -426,7 +426,7 @@ final class UsageStore: ObservableObject {
         SharedStore.lastRoute = route
     }
 
-    private func publishMerged() {
+    private func publishMerged(isNew: Bool = false) {
         let merged = ClientMerge.snapshot(clients, unavailable: Set(clientErrors.keys))
         let mergedHistory = ClientMerge.history(clients, snapshot: merged)
         SharedStore.lastSnapshot = merged
@@ -435,7 +435,7 @@ final class UsageStore: ObservableObject {
         if !isDemo {
             snapshot = merged
             history = mergedHistory
-            WatchSync.shared.publish(merged)
+            WatchSync.shared.publish(merged, isNew: isNew)
         }
         WidgetCenter.shared.reloadAllTimelines()
     }
@@ -611,7 +611,7 @@ final class UsageStore: ObservableObject {
         // The demo began while this was in flight, and real numbers arrived: they win.
         if result.didFetch { endDemo(returningToSetup: false) }
         persistClients()
-        publishMerged()
+        publishMerged(isNew: result.didFetch)
         if !isDemo, let snapshot {
             if let adopted = settings.addingNewProviders(from: snapshot) { updateSettings(adopted) }
             // Not awaited: iOS may not answer before notifications are allowed, and pairing waits on this fetch.
