@@ -49,6 +49,7 @@ struct ProvidersSettingsView: View {
             if editMode.isEditing {
                 ToolbarItem(placement: .primaryAction) {
                     Button("Done") { withAnimation { editMode = .inactive } }
+                        .tint(Brand.ink)
                 }
             } else {
                 if providers.count > 1 { ToolbarItem(placement: .topBarTrailing) { sortMenu } }

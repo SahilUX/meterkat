@@ -350,12 +350,17 @@ private struct ProviderCompactList: View {
                     .dropDestination(for: String.self) { ids, _ in
                         guard let source = providers.firstIndex(where: { $0.id == ids.first }) else { return false }
                         move(from: source, to: index)
+<<<<<<< HEAD
                         Haptics.play(.commit)
                         return true
                     } isTargeted: { over in
                         if over { Haptics.play(.selection) }
                         target = over ? provider.id : (target == provider.id ? nil : target)
                     }
+=======
+                        return true
+                    } isTargeted: { target = $0 ? provider.id : (target == provider.id ? nil : target) }
+>>>>>>> origin/main
                     .contextMenu {
                         Button("Move Up") { move(from: index, to: index - 1) }.disabled(index == 0)
                         Button("Move Down") { move(from: index, to: index + 1) }.disabled(index == providers.count - 1)

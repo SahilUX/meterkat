@@ -418,7 +418,10 @@ fun ProvidersScreen(state: MeterkatState, navigate: (String) -> Unit, update: (U
     LaunchedEffect(saved) { if (dragged == null) ids = saved }
     var offset by remember { mutableFloatStateOf(0f) }
     val list = rememberLazyListState()
+<<<<<<< HEAD
     val view = LocalView.current
+=======
+>>>>>>> origin/main
     val save by rememberUpdatedState { order: List<String> ->
         if (order != saved) update(ProviderList.reorder(order, state.preferences))
     }
@@ -429,7 +432,10 @@ fun ProvidersScreen(state: MeterkatState, navigate: (String) -> Unit, update: (U
                     dragged = list.layoutInfo.visibleItemsInfo
                         .firstOrNull { start.y.toInt() - list.layoutInfo.beforeContentPadding in it.offset..(it.offset + it.size) }?.key as? String
                     offset = 0f
+<<<<<<< HEAD
                     if (dragged != null) Haptics.play(view, Haptics.Event.COMMIT)
+=======
+>>>>>>> origin/main
                 },
                 onDrag = { change, amount ->
                     change.consume()
@@ -441,16 +447,23 @@ fun ProvidersScreen(state: MeterkatState, navigate: (String) -> Unit, update: (U
                     if (over != null) {
                         ids = ProviderList.moved(ids, ids.indexOf(row.key), ids.indexOf(over.key))
                         offset += row.offset - over.offset
+<<<<<<< HEAD
                         Haptics.play(view, Haptics.Event.SELECTION)
+=======
+>>>>>>> origin/main
                     }
                 },
                 onDragEnd = {
                     // A refresh during the drag may have added or removed a provider.
                     ids = ids.filter { it in latest } + (latest - ids.toSet())
+<<<<<<< HEAD
                     if (dragged != null) {
                         save(ids)
                         Haptics.play(view, Haptics.Event.COMMIT)
                     }
+=======
+                    if (dragged != null) save(ids)
+>>>>>>> origin/main
                     dragged = null
                     offset = 0f
                 },
