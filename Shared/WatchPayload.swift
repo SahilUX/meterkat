@@ -11,6 +11,24 @@ struct WatchUsage: Codable, Equatable {
     /// The iPhone is showing its "Try with sample data" demo, not a companion's usage.
     /// Absent in payloads from earlier builds.
     var isSample: Bool? = nil
+
+    /// What to show at launch: the last application context, or the saved payload when a push brought
+    /// newer numbers. Saved sample numbers never win, and an empty context clears.
+    static func latest(context: WatchUsage?, saved: WatchUsage?) -> WatchUsage? {
+        guard let context, let saved, saved.isSample != true, saved.updatedAt > context.updatedAt else { return context }
+        return saved
+    }
+}
+
+/// When the iPhone may push to the complications: watchOS allows a limited number of pushes a day.
+enum ComplicationPush {
+    static let interval: TimeInterval = 30 * 60
+
+    /// `last` can be ahead of `now` once the clock has been set back.
+    static func isDue(last: Date?, now: Date) -> Bool {
+        guard let last else { return true }
+        return now < last || now.timeIntervalSince(last) >= interval
+    }
 }
 
 struct WatchProvider: Codable, Equatable, Identifiable {

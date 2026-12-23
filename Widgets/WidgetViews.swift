@@ -14,7 +14,7 @@ extension WidgetLayoutFamily {
         case .accessoryRectangular: self = .accessoryRectangular
         case .accessoryCircular: self = .accessoryCircular
         case .accessoryInline: self = .accessoryInline
-        // systemLarge, and the extra-large sizes this widget doesn't offer.
+        // systemLarge, and systemExtraLargePortrait, which is the same width and only taller.
         default: self = .large
         }
     }
@@ -85,11 +85,12 @@ struct OverviewView: View {
 }
 
 struct LargeUsageView: View {
+    @Environment(\.widgetFamily) private var widgetFamily
     let entry: UsageEntry
 
     var body: some View {
         AllLimitsWidgetLayout(snapshot: entry.snapshot, date: entry.date, settings: entry.settings,
-                              isStale: entry.isStale, isPaired: entry.isPaired)
+                              isStale: entry.isStale, isPaired: entry.isPaired, isTall: widgetFamily != .systemLarge)
             .usageWidgetBackground(.large)
             .widgetURL(openURL)
     }
