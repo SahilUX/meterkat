@@ -282,8 +282,7 @@ internal fun Sheet.allLimits(data: WidgetData, providers: List<ProviderUsage>, t
     }
     val top = if (lead == null) 0f else leadHeight(Type.LEAD_NUMBER, cached = false) + 10
     // Under the list: the spacing around an empty spacer, and the footer.
-    // As on the iPhone, a list a fraction of a point too tall still counts as fitting.
-    val room = height - top - 20 - meta + 1
+    val room = height - top - 20 - meta
     fun listed(page: Page) = if (tall || page == Page.SECTIONS || page == Page.DENSE) providers.size else minOf(providers.size, 8)
     fun listHeight(page: Page, shown: List<ProviderUsage>): Float =
         shown.sumOf { height(page, it).toDouble() }.toFloat() + (shown.size - 1).coerceAtLeast(0) * gap(page) +
@@ -295,13 +294,14 @@ internal fun Sheet.allLimits(data: WidgetData, providers: List<ProviderUsage>, t
         listHeight(page, shown) <= room + 0.01f
     } ?: Page.SUMMARY
     var count = shown.size
-    while (count > 0 && listHeight(page, shown) > room + 0.01f) shown = data.providerRows(providers, --count)
+    // The iPhone keeps its last choice even when that is a fraction of a point too tall.
+    while (count > 0 && listHeight(page, shown) > room + 1) shown = data.providerRows(providers, --count)
 
     val list = listHeight(page, shown)
     var y = 0f
     if (lead != null) {
         // Spare height goes inside the lead block, or under the list in the extra-large size.
-        val block = top - 10 + if (tall) 0f else (room - 1 - list).coerceAtLeast(0f)
+        val block = top - 10 + if (tall) 0f else (room - list).coerceAtLeast(0f)
         lead(data, lead.first, lead.second, Type.LEAD_NUMBER, width, block, dot = true)
         y = block + 10
     }
