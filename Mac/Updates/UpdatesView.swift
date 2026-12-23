@@ -73,7 +73,7 @@ struct UpdateStatus: View {
         switch updates.flow.phase {
         case .idle:
             // Ticks so "Last checked …" stays true while Settings is open.
-            TimelineView(.everyMinute) { _ in
+            OnScreenMinutes { _ in
                 statusLine(updates.lastChecked == nil ? "Meterkat hasn't checked for updates yet"
                                                       : "Meterkat is up to date",
                            meta: lastCheckedText)

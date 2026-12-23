@@ -325,7 +325,7 @@ struct UsagePage: View {
             if let snapshotDate {
                 page(now: snapshotDate)
             } else {
-                TimelineView(.everyMinute) { page(now: $0.date) }
+                OnScreenMinutes { page(now: $0) }
             }
         }
         .padding(.horizontal, 32)

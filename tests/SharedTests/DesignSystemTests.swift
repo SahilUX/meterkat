@@ -68,6 +68,25 @@ final class DesignSystemTests: XCTestCase {
         XCTAssertEqual(UsageGraphText.axisLabel(referenceNow, windowSeconds: 7 * 86_400), "Oct 24")
     }
 
+    func testAnAxisEndTooCloseToNowIsDropped() {
+        func ends(_ fraction: Double, onlyNow: Bool = false) -> [Bool] {
+            let edges = UsageGraphText.axisEdges(nowFraction: fraction, onlyNow: onlyNow)
+            return [edges.start, edges.end]
+        }
+        XCTAssertEqual(ends(0), [false, true])
+        XCTAssertEqual(ends(0.28), [false, true])
+        XCTAssertEqual(ends(0.29), [true, true])
+        XCTAssertEqual(ends(0.71), [true, true])
+        XCTAssertEqual(ends(0.72), [true, false])
+        XCTAssertEqual(ends(1), [true, false])
+        for fraction in [0, 0.5, 1] { XCTAssertEqual(ends(fraction, onlyNow: true), [false, false]) }
+    }
+
+    func testNowEndsAtItsPointOnlyNearTheReset() {
+        for fraction in [0, 0.06, 0.5, 0.94] { XCTAssertFalse(UsageGraphText.nowLabelEndsAtPoint(nowFraction: fraction)) }
+        for fraction in [0.95, 1] { XCTAssertTrue(UsageGraphText.nowLabelEndsAtPoint(nowFraction: fraction)) }
+    }
+
     // MARK: - Migration
 
     func testMigrationTurnsBarsIntoGraphsAndKeepsEverythingElse() throws {
