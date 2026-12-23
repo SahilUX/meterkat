@@ -37,6 +37,7 @@ struct MeterkatApp: App {
                 .onOpenURL { url in
                     store.handleOpenURL(url)
                 }
+                .onContinueUserActivity(HandoffTarget.activityType) { store.continueHandoff($0) }
                 .task {
                     // First run asks for permission on the onboarding Notifications
                     // step instead. Afterwards this is a no-op once decided.

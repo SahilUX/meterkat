@@ -22,6 +22,8 @@ final class UsageStore: ObservableObject {
     @Published private(set) var settingsHomeRequests = 0
     @Published var pairingMessage: String?
     @Published var pendingPairing: CompanionConfig?
+    /// What the Mac handed over, until the Usage page has opened it.
+    @Published var handoff: PendingHandoff?
     /// Drives the onboarding full-screen cover. Settings can set it back to true.
     @Published var showOnboarding = !SharedStore.hasCompletedOnboarding
     /// The route (local or remote) the last successful fetch used.
@@ -507,6 +509,12 @@ final class UsageStore: ObservableObject {
         }
         if clients.contains(where: { $0.config == newConfig }) { return acceptPairing(newConfig) }
         pendingPairing = newConfig
+    }
+
+    func continueHandoff(_ activity: NSUserActivity) {
+        guard !showOnboarding, !isDemo, let target = HandoffTarget(activity) else { return }
+        handoff = PendingHandoff(target: target)
+        selectedTab = .dashboard
     }
 
     /// Connects to a config from a pairing link and reports the outcome in `pairingMessage`.

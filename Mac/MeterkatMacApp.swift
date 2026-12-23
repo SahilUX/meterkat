@@ -303,6 +303,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    /// Handoff from an iPhone while the main window is closed.
+    @MainActor
+    func application(_ application: NSApplication, continue userActivity: NSUserActivity,
+                     restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
+        guard HandoffInbox.shared.receive(userActivity) else { return false }
+        if let open = Self.openMainWindow { Self.present(open) }
+        return true
+    }
+
     /// Opens the main window (any section, Settings included) or About from
     /// the menu bar panel or the app menu.
     ///

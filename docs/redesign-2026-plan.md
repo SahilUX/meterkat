@@ -6,7 +6,7 @@ The lead's plan for building `docs/redesign-2026.md` in every client. Task TASK-
 
 - Mac popover and Mac window show every enabled provider at once. Neither has provider tabs or an exclusive selector. This is Sahil's hard requirement. The iPhone and Android phone keep their pinned provider selector.
 - H brand: white `#FFFFFF` ground (`#111111` in dark mode), one accent (amber `#FFB000`, always with black text) and Archivo. No off-white or cream, eyebrows, handwritten words, thin outlines, white text on amber or coloured left stripes.
-- About uses the standard order and keeps the existing `support@sahilsaleem.com` feedback address and the privacy link. Ziina appears only on Mac, Android and Wear, never on iOS or watchOS.
+- About uses the standard order and keeps the existing `support@sahilsaleem.com` feedback address and the privacy link. Ziina appears only on Android and Wear, never in an Apple app.
 - One update flow for the app and the companion (00459).
 - Wire format: no `/v1/*` change is planned. If one turns up, it is additive only, the stage is beta, and the matching client changes go in the same PR.
 
