@@ -170,7 +170,7 @@ private fun LeadBlock(board: Board, width: Float, height: Float, rest: List<Usag
     // Very large text in a short widget leaves no room for every line. The reset goes first, then the limit's name.
     val small = ((height - board.line(14) - board.line(24)) / board.line(12)).toInt().coerceIn(0, 2)
     val base = board.line(14) + board.line(12) * small
-    val word = 4 + board.textWidth(board.mode, 12, false)
+    val word = 4 + board.textWidth(board.mode, 12, false) + if (small == 0 && rest.isNotEmpty()) 4 + board.textWidth("+${rest.size}", 12, false) else 0f
     val size = listOf(44, 36, 28).firstOrNull {
         base + board.line(it) <= height && board.textWidth(percent, it, true) + word <= width
     } ?: 24
@@ -204,6 +204,8 @@ private fun LeadBlock(board: Board, width: Float, height: Float, rest: List<Usag
             Text(percent, style = TextStyle(color = board.ink, fontSize = (if (rows.isEmpty()) size else rowSize).sp,
                 fontWeight = FontWeight.Bold, fontFamily = NumberFamily), maxLines = 1)
             Text(board.mode, GlanceModifier.padding(start = 4.dp), style = board.quiet(), maxLines = 1)
+            // The badge's own line gave way.
+            if (small == 0 && hidden > 0) Text("\u200E+$hidden", GlanceModifier.padding(start = 4.dp), style = board.quiet(), maxLines = 1)
         }
         if (small > 1) Text(reset, style = board.quiet(), maxLines = 1)
         if (rows.isNotEmpty()) Column(GlanceModifier.fillMaxWidth().padding(top = 2.dp)) {
