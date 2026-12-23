@@ -18,7 +18,13 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 
 /** Where pairing with a link stands. [error] can say how to remove a device the link left behind. */
-data class PairingState(val busy: Boolean = false, val error: String? = null, val done: Boolean = false)
+/** [reached] is false when the pairing was saved but the computer didn't give usage. */
+data class PairingState(
+    val busy: Boolean = false,
+    val error: String? = null,
+    val done: Boolean = false,
+    val reached: Boolean = true,
+)
 
 /** Keeps repository jobs alive through configuration changes, while polling only in foreground. */
 class MeterkatViewModel(val repository: MeterkatRepository) : ViewModel() {
@@ -98,8 +104,9 @@ class MeterkatViewModel(val repository: MeterkatRepository) : ViewModel() {
         viewModelScope.launch {
             _pairing.value =
                 try {
-                    outcomes.send(repository.pair(raw, replaceId, ownerFor))
-                    PairingState(done = true)
+                    val reached = repository.pair(raw, replaceId, ownerFor)
+                    outcomes.send(reached)
+                    PairingState(done = true, reached = reached)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

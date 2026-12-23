@@ -196,7 +196,10 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
     }
     LaunchedEffect(pairing.done) {
         if (!pairing.done) return@LaunchedEffect
-        val message = if (ownerFor == null) "Client paired." else "Owner access added."
+        val message =
+            if (!pairing.reached) "Pairing saved, but usage didn't load."
+            else if (ownerFor == null) "Client paired."
+            else "Owner access added."
         if (ownerFor == null) {
             page = "usage"
             selection = ""
