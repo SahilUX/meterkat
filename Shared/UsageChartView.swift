@@ -215,6 +215,15 @@ struct UsageChartView: View {
         let inspectedX = selectedElapsed.map { min(max($0, 0), limit) }
         let inspectedValue = inspectedX.map { value(at: $0, points: plot.actual + plot.projected.filter { $0.elapsed > plot.nowX }, fallback: plot.nowValue) }
         let baseline = plot.yDomain.lowerBound
+        let nowX = plot.nowX
+        let axisLabelGap = axisLabelGap
+        let edges = UsageGraphText.axisEdges(nowFraction: nowX / plot.length,
+                                             onlyNow: dynamicTypeSize.isAccessibilitySize)
+        let nowEndsAtPoint = UsageGraphText.nowLabelEndsAtPoint(nowFraction: nowX / plot.length)
+        let startLabel = UsageGraphText.axisLabel(plot.start, windowSeconds: plot.length)
+        let endLabel = UsageGraphText.axisLabel(plot.start.addingTimeInterval(plot.length), windowSeconds: plot.length)
+        let limitLabel = limitLabel(plot.yDomain)
+        let limitValue = plotted(used: 100)
 
         return Chart {
             ForEach(plot.actual) { point in
@@ -272,14 +281,41 @@ struct UsageChartView: View {
         }
         .chartXScale(domain: 0...plot.length)
         .chartYScale(domain: plot.yDomain)
+        // Only fixed values here: Swift Charts keeps the label of every axis value it is
+        // ever given for as long as the chart lives, so "Now" would add one a minute.
         .chartXAxis {
-            AxisMarks(values: xAxisValues(plot)) { value in
-                let elapsed = value.as(Double.self) ?? 0
-                AxisValueLabel(anchor: xLabelAnchor(elapsed, plot: plot), collisionResolution: .disabled) {
-                    Text(xLabel(elapsed, plot: plot))
+            AxisMarks(values: (edges.start ? [0] : []) + (edges.end ? [plot.length] : [])) { value in
+                let isStart = value.index == 0 && edges.start
+                AxisValueLabel(anchor: isStart ? .topLeading : .topTrailing, collisionResolution: .disabled) {
+                    Text(isStart ? startLabel : endLabel)
                 }
                 .font(.brand(.meta, context))
                 .foregroundStyle(Brand.inkSecondary)
+            }
+            if !edges.start && !edges.end {
+                // Unseen: keeps the line's height for "Now".
+                AxisMarks(values: [0]) { _ in
+                    AxisValueLabel(anchor: .topLeading, collisionResolution: .disabled) { Text("Now").hidden() }
+                        .font(.brand(.meta, context))
+                }
+            }
+        }
+        .chartBackground { proxy in
+            GeometryReader { geometry in
+                if let anchor = proxy.plotFrame, let x = proxy.position(forX: nowX) {
+                    let frame = geometry[anchor]
+                    Text("Now")
+                        .font(.brand(.meta, context))
+                        .foregroundStyle(Brand.inkSecondary)
+                        .fixedSize()
+                        // As Swift Charts does with its own labels: none rather than one cut off at the edge.
+                        .visualEffect { label, proxy in
+                            label.opacity(nowEndsAtPoint || x + axisLabelGap + proxy.size.width / 2 <= frame.width ? 1 : 0)
+                        }
+                        .alignmentGuide(.leading) { (nowEndsAtPoint ? $0.width + axisLabelGap : -axisLabelGap) - frame.minX - x }
+                        .alignmentGuide(.top) { _ in -frame.maxY - axisLabelGap }
+                        .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+                }
             }
         }
         .chartYAxis {
@@ -288,7 +324,8 @@ struct UsageChartView: View {
                     .foregroundStyle(Brand.inkFaint)
                 AxisValueLabel(collisionResolution: .disabled) {
                     // One width for "100%", "0%" and "Limit", so stacked graphs share a left edge.
-                    Text(yLabel(value.as(Double.self) ?? 0, plot: plot))
+                    let percent = value.as(Double.self) ?? 0
+                    Text(abs(percent - limitValue) < 0.5 ? limitLabel : UsageFormat.percent(percent))
                         .frame(minWidth: BrandRole.meta.size(in: context) * 2.6, alignment: .trailing)
                 }
                 .font(.brand(.meta, context))
@@ -339,45 +376,13 @@ struct UsageChartView: View {
 
     // MARK: Axes
 
-    /// The window start, "Now" and the reset. An edge label too close to
-    /// "Now" is dropped so the two never overlap.
-    private func xAxisValues(_ plot: Plot) -> [Double] {
-        let fraction = plot.nowX / plot.length
-        var values: [Double] = []
-        // At accessibility sizes only "Now" fits; the reset line says when it resets.
-        let edges = !dynamicTypeSize.isAccessibilitySize
-        if edges, fraction > 0.28 { values.append(0) }
-        values.append(plot.nowX)
-        if edges, fraction < 0.72 { values.append(plot.length) }
-        return values
-    }
+    /// The space Swift Charts leaves between an axis label and its point, both ways.
+    private var axisLabelGap: CGFloat { 4 }
 
-    private func isNow(_ elapsed: Double, plot: Plot) -> Bool {
-        abs(elapsed - plot.nowX) < 1
-    }
-
-    private func xLabel(_ elapsed: Double, plot: Plot) -> String {
-        if isNow(elapsed, plot: plot) { return "Now" }
-        return UsageGraphText.axisLabel(plot.start.addingTimeInterval(elapsed), windowSeconds: plot.length)
-    }
-
-    /// Edge labels sit inside the plot's width instead of hanging past it.
-    private func xLabelAnchor(_ elapsed: Double, plot: Plot) -> UnitPoint {
-        if isNow(elapsed, plot: plot) {
-            let fraction = plot.nowX / plot.length
-            if fraction < 0.06 { return .topLeading }
-            if fraction > 0.94 { return .topTrailing }
-            return .top
-        }
-        return elapsed <= 0 ? .topLeading : .topTrailing
-    }
-
-    /// "100%" and "0%"; the limit line reads "Limit" once the scale grows past it.
-    private func yLabel(_ value: Double, plot: Plot) -> String {
-        let limit = plotted(used: 100)
-        let pastLimit = mode == .used ? plot.yDomain.upperBound > 100 : plot.yDomain.lowerBound < 0
-        if pastLimit, abs(value - limit) < 0.5 { return "Limit" }
-        return UsageFormat.percent(value)
+    /// "Limit" once the scale grows past the limit, its percentage until then.
+    private func limitLabel(_ yDomain: ClosedRange<Double>) -> String {
+        let pastLimit = mode == .used ? yDomain.upperBound > 100 : yDomain.lowerBound < 0
+        return pastLimit ? "Limit" : UsageFormat.percent(plotted(used: 100))
     }
 
     // MARK: Header and text

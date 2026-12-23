@@ -424,7 +424,7 @@ struct WindowDetailView: View {
             if let snapshotDate {
                 body(now: snapshotDate)
             } else {
-                TimelineView(.everyMinute) { body(now: $0.date) }
+                OnScreenMinutes { body(now: $0) }
             }
         }
         .padding([.horizontal, .top], margin)

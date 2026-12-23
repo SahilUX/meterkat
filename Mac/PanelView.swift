@@ -113,7 +113,7 @@ struct PanelView: View {
         if let snapshotDate {
             providerList(now: snapshotDate)
         } else {
-            TimelineView(.everyMinute) { providerList(now: $0.date) }
+            OnScreenMinutes { providerList(now: $0) }
         }
     }
 
