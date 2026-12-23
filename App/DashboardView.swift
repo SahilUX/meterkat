@@ -84,7 +84,7 @@ struct DashboardView: View {
             sampleLine
         }
         if store.snapshot != nil, store.lastError != nil, !store.isDemo {
-            OfflineNote(snapshotDate: store.snapshot?.generatedAt, now: now)
+            OfflineNote(snapshotDate: store.snapshot?.generatedAt, now: now, isRejected: store.isRejectedEverywhere)
         }
         if let snapshot = store.snapshot {
             if let notice = nextLimit(in: providers, now: now) {
@@ -111,7 +111,7 @@ struct DashboardView: View {
         } else if store.settings.enabledProviders.isEmpty {
             NoProvidersView(allOff: true)
         } else if let error = store.lastError {
-            UnreachableNote(message: error)
+            UnreachableNote(message: error, isRejected: store.isRejectedEverywhere)
             if store.canStartDemo {
                 Button("Try with sample data") { store.startDemo() }
                     .buttonStyle(PlainActionStyle())
@@ -331,20 +331,26 @@ struct NextLimitNotice: View {
 
 // MARK: - States
 
-/// The companion can't be reached, but the last numbers are still shown.
+/// The companion can't be reached or no longer accepts this iPhone, but the last numbers are still shown.
 private struct OfflineNote: View {
     let snapshotDate: Date?
     let now: Date
+    let isRejected: Bool
+
+    private var saved: String {
+        let numbers = snapshotDate.map { "Showing the numbers saved \(Freshness.age(since: $0, now: now))." }
+            ?? "Showing the last saved numbers."
+        return isRejected ? "Pair it again in Settings. \(numbers)" : numbers
+    }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: "bolt.horizontal.circle")
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Can't reach the companion")
+                Text(isRejected ? "The companion no longer accepts this iPhone" : "Can't reach the companion")
                     .brandFont(.label)
-                Text(snapshotDate.map { "Showing the numbers saved \(Freshness.age(since: $0, now: now))." }
-                     ?? "Showing the last saved numbers.")
+                Text(saved)
                     .brandFont(.meta)
                     .foregroundStyle(Brand.inkSecondary)
             }
@@ -358,20 +364,21 @@ private struct OfflineNote: View {
 /// Nothing has loaded yet and the companion didn't answer: words, never a zero.
 private struct UnreachableNote: View {
     let message: String
+    let isRejected: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: "bolt.horizontal.circle")
                     .accessibilityHidden(true)
-                Text("Can't reach the companion")
+                Text(isRejected ? "The companion no longer accepts this iPhone" : "Can't reach the companion")
                     .brandFont(.label)
             }
             Text(message)
                 .brandFont(.body)
                 .foregroundStyle(Brand.ink)
                 .fixedSize(horizontal: false, vertical: true)
-            MetaText("Pull down to try again, or check the addresses in Settings.")
+            MetaText(isRejected ? "Pair it again in Settings." : "Pull down to try again, or check the addresses in Settings.")
         }
         .foregroundStyle(Brand.ink)
         .accessibilityElement(children: .combine)

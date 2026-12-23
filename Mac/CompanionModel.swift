@@ -8,14 +8,18 @@ import CoreImage.CIFilterBuiltins
 struct CompanionSettings {
     var token: String
     var port: Int
+    /// Proves to the companion that a request comes from this Mac, also behind a reverse proxy.
+    var localKey: String?
 
+    static let localKeyHeader = "X-Meterkat-Local"
     static let path = NSHomeDirectory() + "/.config/meterkat/config.json"
 
     static func load() -> CompanionSettings? {
         guard let data = FileManager.default.contents(atPath: path),
               let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let token = json["token"] as? String, !token.isEmpty else { return nil }
-        return CompanionSettings(token: token, port: (json["port"] as? Int) ?? AppConstants.defaultPort)
+        return CompanionSettings(token: token, port: (json["port"] as? Int) ?? AppConstants.defaultPort,
+                                 localKey: json["localKey"] as? String)
     }
 }
 
@@ -317,6 +321,7 @@ final class CompanionModel: ObservableObject {
     private func get(_ path: String, _ settings: CompanionSettings, timeout: TimeInterval) async throws -> (Data, Int) {
         var request = URLRequest(url: URL(string: "http://127.0.0.1:\(settings.port)\(path)")!, timeoutInterval: timeout)
         request.setValue("Bearer \(settings.token)", forHTTPHeaderField: "Authorization")
+        request.setValue(settings.localKey, forHTTPHeaderField: CompanionSettings.localKeyHeader)
         let (data, response) = try await session.data(for: request)
         return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
     }

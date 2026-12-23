@@ -72,6 +72,7 @@ import com.sahil.meterkat.data.MeterkatRepository
 import com.sahil.meterkat.domain.ProviderList
 import com.sahil.meterkat.domain.StartScreen
 import com.sahil.meterkat.domain.UsageOutlook
+import com.sahil.meterkat.domain.isRejectedNow
 import com.sahil.meterkat.domain.startScreen
 import com.sahil.meterkat.model.*
 import com.sahil.meterkat.update.AppUpdater
@@ -728,7 +729,14 @@ internal fun UsagePage(
             if (demo) item { SampleDataLine(exitDemo) }
             banner?.let { item { UpdateBanner(it, updatePhase, openUpdate) } }
             if (state.error != null && !demo)
-                item { OfflineNote(state.error.orEmpty(), state.generatedAt, now) }
+                item {
+                    OfflineNote(
+                        state.error.orEmpty(),
+                        state.generatedAt,
+                        now,
+                        rejected = state.clients.isNotEmpty() && state.clients.all { isRejectedNow(it) },
+                    )
+                }
             next?.let { n ->
                 item { NextLimitNotice(n, now) { onOpenWindow(n.provider.identityKey, n.window.id) } }
             }

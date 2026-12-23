@@ -59,7 +59,8 @@ struct CompanionConfig: Codable, Equatable {
         self.init(localURL: local, remoteURL: remote,
                   token: credential.name == "token" ? credentialValue : "",
                   pairingCode: credential.name == "code" ? credentialValue : nil)
-        guard isComplete else { return nil }
+        // "http://known-address@elsewhere" goes to elsewhere but reads like the known address.
+        guard isComplete, !routes.contains(where: { $0.baseURL.contains("@") }) else { return nil }
         if let host = value("name")?.trimmingCharacters(in: .whitespacesAndNewlines), !host.isEmpty { name = host }
     }
 
@@ -76,14 +77,55 @@ struct CompanionConfig: Codable, Equatable {
         return result
     }
 
+    /// Every address in words, for a question about a link: a link can carry two, and either can be used.
+    var addressList: String { Self.addressList(routes) }
+
+    static func addressList(_ routes: [CompanionRoute]) -> String {
+        routes.map(\.baseURL).joined(separator: " and ")
+    }
+
+    enum LinkMatch: Equatable { case saved, newAddress, otherMachine }
+
+    /// Whether this link is for a machine already paired as `saved`. Any address that isn't saved needs a
+    /// yes first: anyone can put a known address or name in a link next to their own address.
+    func match(saved: CompanionConfig?, names: [String]) -> LinkMatch {
+        let new = newRoutes(comparedTo: saved)
+        if new.isEmpty { return .saved }
+        let sameName = name.map { name in names.contains { $0.lowercased() == name.lowercased() } } ?? false
+        return new.count < routes.count || sameName ? .newAddress : .otherMachine
+    }
+
+    func newRoutes(comparedTo saved: CompanionConfig?) -> [CompanionRoute] {
+        let known = Set(saved?.routes.map(\.baseURL) ?? [])
+        return routes.filter { !known.contains($0.baseURL) }
+    }
+
     var isComplete: Bool { (!token.isEmpty || pairingCode != nil) && !routes.isEmpty }
 
-    /// Adds a scheme and strips trailing slashes; empty input becomes nil.
+    /// Adds a scheme and strips trailing slashes; empty input becomes nil. A public address without a
+    /// port gets https, so a token doesn't cross the internet in the clear. With a port it is taken as
+    /// the companion's own, which speaks plain HTTP.
     static func normalized(_ raw: String?) -> String? {
         guard var value = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
-        if !value.contains("://") { value = "http://" + value }
+        if !value.contains("://") {
+            let url = URL(string: "http://" + value)
+            value = (url?.port == nil && isPublicHost(url?.host) ? "https://" : "http://") + value
+        }
         while value.hasSuffix("/") { value.removeLast() }
         return value
+    }
+
+    /// False for a private, Tailscale or bare host, and for the domains home networks use.
+    private static func isPublicHost(_ host: String?) -> Bool {
+        guard let host = host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]")) else { return false }
+        if host.contains(":") {
+            // Loopback, unique local (Tailscale's too) and link-local; the rest is routed on the internet.
+            return host != "::1" && !["fc", "fd", "fe8", "fe9", "fea", "feb"].contains(where: host.hasPrefix)
+        }
+        guard isRemoteAddress("http://" + host) else { return false }
+        if [".ts.net", ".fritz.box", ".lan", ".home", ".internal", ".home.arpa", ".localdomain"].contains(where: host.hasSuffix) { return false }
+        let octets = host.split(separator: ".").compactMap { Int($0) }
+        return !(octets.count == 4 && octets[0] == 100 && (64...127).contains(octets[1]))
     }
 
     /// Tailscale (100.64.0.0/10, *.ts.net) and public hosts count as remote;

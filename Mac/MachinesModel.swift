@@ -102,6 +102,8 @@ enum MachineError: LocalizedError, Equatable {
 struct MachineEndpoint: Equatable {
     var routes: [CompanionRoute]
     var token: String
+    /// Set for this Mac's own companion only.
+    var localKey: String?
 }
 
 enum MachineAPI {
@@ -130,6 +132,7 @@ enum MachineAPI {
             if let token = token ?? (endpoint.token.isEmpty ? nil : endpoint.token) {
                 request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             }
+            request.setValue(endpoint.localKey, forHTTPHeaderField: CompanionSettings.localKeyHeader)
             if let body {
                 request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                 request.httpBody = body
@@ -310,7 +313,7 @@ final class MachinesModel: ObservableObject {
             guard let settings = CompanionSettings.load() else { return nil }
             return MachineEndpoint(
                 routes: [CompanionRoute(kind: .local, baseURL: "http://127.0.0.1:\(settings.port)")],
-                token: settings.token)
+                token: settings.token, localKey: settings.localKey)
         }
         guard let uuid = UUID(uuidString: id), let machine = machines.first(where: { $0.id == uuid }),
               let token = MachineKeychain.token(for: uuid) else { return nil }

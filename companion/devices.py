@@ -29,6 +29,11 @@ SHARED_LABEL = "Shared token (older app versions)"
 # config.json keys that the service writes while it runs. save_config() keeps the
 # on-disk values, so a CLI command holding an older copy can't undo a pairing.
 SERVICE_KEYS = ("devices", "sharedLastUsedAt")
+# Who this companion is. Once one of these is in the file, an older copy can't replace it;
+# only a command that says it changes one (save_config's `changing`) does.
+IDENTITY_KEYS = ("token", "companionId", "localKey")
+# Kept from the file the same way, but may be absent there.
+SECURITY_KEYS = ("behindProxy",)
 
 
 class DeviceError(Exception):
@@ -108,13 +113,55 @@ def file_lock(path):
         os.close(fd)  # releases the lock
 
 
-def read_config(path):
+class ConfigUnreadable(OSError):
+    """config.json exists but can't be read or isn't a JSON object."""
+
+
+def read_config_strict(path):
+    """config.json, or {} when there is none. A file that can't be read is an error, not empty:
+    saving over it would drop the paired devices."""
     try:
         with open(path) as f:
             data = json.load(f)
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {}
-    return data if isinstance(data, dict) else {}
+    except (OSError, ValueError) as e:
+        raise ConfigUnreadable("%s can't be read (%s)" % (path, e.__class__.__name__)) from None
+    if not isinstance(data, dict):
+        raise ConfigUnreadable("%s is not a JSON object" % path)
+    return data
+
+
+def read_config(path):
+    """config.json, or {} when it can't be read."""
+    try:
+        return read_config_strict(path)
+    except ConfigUnreadable:
+        return {}
+
+
+class LiveConfig:
+    """config.json as a running service sees it: changes apply without a restart, and while the file
+    is missing or unreadable, the last good copy stays in force."""
+
+    def __init__(self, path, cfg):
+        self.path = path
+        self._good = dict(cfg)
+        self._stamp = None
+        self._lock = threading.Lock()
+
+    def get(self):
+        with self._lock:
+            stamp = _stamp(self.path)
+            if stamp is not None and stamp != self._stamp:
+                try:
+                    cfg = read_config_strict(self.path)
+                except ConfigUnreadable:
+                    return self._good
+                if cfg.get("token"):
+                    self._good = cfg
+                self._stamp = stamp
+            return self._good
 
 
 def write_config(path, cfg):
@@ -127,14 +174,20 @@ def write_config(path, cfg):
     os.replace(tmp, path)
 
 
-def keep_service_keys(path, cfg):
-    """Copies the service-written keys from the file into `cfg` (called with the lock held)."""
-    disk = read_config(path)
-    for key in SERVICE_KEYS:
+def keep_disk_keys(path, cfg, changing=()):
+    """Copies the service-written, identity and security keys from the file into `cfg` (called with
+    the lock held), except the ones in `changing`."""
+    disk = read_config_strict(path)
+    for key in SERVICE_KEYS + SECURITY_KEYS:
+        if key in changing:
+            continue
         if key in disk:
             cfg[key] = disk[key]
         else:
             cfg.pop(key, None)
+    for key in IDENTITY_KEYS:
+        if disk.get(key) and key not in changing:
+            cfg[key] = disk[key]
     return cfg
 
 
@@ -185,7 +238,10 @@ class DeviceStore:
     def _refresh(self):
         stamp = _stamp(self.path)
         if stamp != self._stamp:
-            self._load(read_config(self.path))
+            try:
+                self._load(read_config_strict(self.path))
+            except ConfigUnreadable:
+                return  # keep the devices we know until the file is fixed
             self._stamp = stamp
 
     def records(self):
@@ -248,7 +304,7 @@ class DeviceStore:
         dirty, self._dirty = self._dirty, set()
         try:
             with file_lock(self.path):
-                cfg = read_config(self.path)
+                cfg = read_config_strict(self.path)
                 changed = False
                 for record in cfg.get("devices") or []:
                     mine = self._devices.get(record.get("id")) if record.get("id") in dirty else None
@@ -271,13 +327,23 @@ class DeviceStore:
 
     # -- changing --
 
-    def mint(self, name, role="viewer"):
+    def _read_for_change(self):
+        try:
+            return read_config_strict(self.path)
+        except ConfigUnreadable as e:
+            raise DeviceError("config_unreadable", "%s. Fix it first." % e)
+
+    def mint(self, name, role="viewer", issuer=None, shared=None):
         """Creates a device and returns (token, record). The token is shown once and never stored."""
         if role not in ROLES:
             raise DeviceError("bad_role", "Unknown role.")
         with self._lock, file_lock(self.path):
-            cfg = read_config(self.path)
+            cfg = self._read_for_change()
             devices = [d for d in cfg.get("devices") or [] if _valid(d)]
+            if shared is not None and cfg.get("token") != shared:
+                raise DeviceError("token_changed", "The token changed after this pairing code was made.")
+            if issuer and not any(d["id"] == issuer for d in devices):
+                raise DeviceError("issuer_revoked", "The device that made this pairing code was revoked.")
             if len(devices) >= MAX_DEVICES:
                 raise DeviceError("too_many", "Too many paired devices; revoke some first.")
             taken = {d["id"] for d in devices}
@@ -300,7 +366,7 @@ class DeviceStore:
         `ident` is an id, a unique id prefix, or (for `host`) a name. Without `host`, the
         last owner can't be revoked: only the machine's own CLI may do that."""
         with self._lock, file_lock(self.path):
-            cfg = read_config(self.path)
+            cfg = self._read_for_change()
             devices = [d for d in cfg.get("devices") or [] if _valid(d)]
             target = resolve(devices, ident, by_name=host)
             if target["role"] == "owner" and not host:
@@ -336,6 +402,11 @@ def public(record, current=False):
     return {"id": record["id"], "name": record.get("name") or DEFAULT_NAME, "role": record["role"],
             "createdAt": record.get("createdAt"), "lastUsedAt": record.get("lastUsedAt"),
             "hint": record.get("hint"), "current": bool(current)}
+
+
+def printable(text):
+    """`text` with control characters written out, so a request can't forge or hide log lines."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in text)
 
 
 def append_audit(config_dir, message):
