@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.text.format.DateFormat
+import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -205,8 +206,11 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
         val split = sheet.split
         if (split == null) SpokenColumn(sheet, 0, y, open, GlanceModifier.fillMaxSize())
         else Row(GlanceModifier.fillMaxSize()) {
+            // The picture never mirrors, but a Row does.
+            val mirrored = context.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+            if (mirrored) SpokenColumn(sheet, 1, y, open, GlanceModifier.defaultWeight().fillMaxHeight())
             SpokenColumn(sheet, 0, y, open, GlanceModifier.width((x + split).dp).fillMaxHeight())
-            SpokenColumn(sheet, 1, y, open, GlanceModifier.defaultWeight().fillMaxHeight())
+            if (!mirrored) SpokenColumn(sheet, 1, y, open, GlanceModifier.defaultWeight().fillMaxHeight())
         }
     }
 }
@@ -250,16 +254,18 @@ private fun Sheet.draw(context: Context, state: MeterkatState, selection: Widget
         { WidgetReading(widgetShortName(it), providerTimestamp(state, it), !providerFresh(state, it, now)) }, updated)
 
     if (kind == WidgetKind.SINGLE || kind == WidgetKind.PROVIDER) {
+        fun name(provider: ProviderUsage) = if (kind == WidgetKind.PROVIDER) null
+            else provider.widgetWindow(selection.window)?.let { widgetWindowName(it, provider.id) } ?: selection.window?.let(::widgetFixedName)
         val provider = enabled.find { it.identityKey == selection.account }
         if (provider == null) {
             val turnedOff = state.providers.find { it.identityKey == selection.account }
             if (turnedOff == null) message("Choose an account in widget settings.")
-            else unavailable(family, turnedOff, "Off", WIDGET_TURNED_OFF)
+            else unavailable(family, turnedOff, name(turnedOff), "Off", WIDGET_TURNED_OFF)
             return null
         }
         val window = if (kind == WidgetKind.SINGLE) provider.widgetWindow(selection.window) else widgetHeadline(provider)
         when {
-            window == null -> unavailable(family, provider, "N/A", widgetUnavailable(provider))
+            window == null -> unavailable(family, provider, name(provider), "N/A", widgetUnavailable(provider))
             family == Family.RECTANGULAR -> rectangular(data, provider, window,
                 if (kind == WidgetKind.SINGLE) emptyList() else data.rows(widgetWindows(provider) - window, 3).map { widgetTinyLabel(it) to it })
             kind == WidgetKind.SINGLE -> usageLimit(data, provider, window)
@@ -287,8 +293,8 @@ private fun Sheet.draw(context: Context, state: MeterkatState, selection: Widget
     return null
 }
 
-private fun Sheet.unavailable(family: Family, provider: ProviderUsage, value: String, reason: String) {
-    if (family == Family.RECTANGULAR) message("${provider.name}: $reason") else unavailable(provider, null, value, reason)
+private fun Sheet.unavailable(family: Family, provider: ProviderUsage, windowName: String?, value: String, reason: String) {
+    if (family == Family.RECTANGULAR) message("${provider.name}: $reason") else unavailable(provider, windowName, value, reason)
 }
 
 private fun providerTimestamp(state: MeterkatState, provider: ProviderUsage) =

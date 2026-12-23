@@ -1,17 +1,23 @@
 package com.sahil.meterkat
 
+import android.app.LocaleManager
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Rect
+import android.graphics.drawable.BitmapDrawable
+import android.os.Build
 import android.os.Bundle
+import android.os.LocaleList
 import android.os.SystemClock
 import android.util.SizeF
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
+import androidx.core.view.isVisible
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.sahil.meterkat.model.*
@@ -120,43 +126,54 @@ class WidgetHostTest {
             val overview = place(UsageOverviewReceiver::class.java)
             val all = place(AllLimitsReceiver::class.java)
 
-            show(provider, 158, 158, "small-not-paired", "Open Meterkat to pair with your computer")
+            show(provider, 158, 158, "small-not-paired", "Open Meterkat to pair with your computer", layers = 1)
             runBlocking {
                 val address = URLEncoder.encode(server.url("/").toString().trimEnd('/'), "UTF-8")
                 repository.pair("meterkat://pair?local=$address&token=widget-test-token&name=Widget%20fixture")
             }
             // The iPhone's own sizes, for pictures side by side.
-            show(provider, 158, 158, "small-normal", "Claude, 5-hour limit, 42% used, Resets in 2h 10m", "Fable weekly, 7% used")
-            show(single, 158, 158, "small-single", "Claude, Weekly limit, 18% used")
-            show(overview, 338, 158, "medium-many", "Cursor, Monthly limit, 61% used", "Copilot, Monthly limit, 27% used", "2 more")
-            show(all, 338, 354, "large-many", "Cursor, Monthly limit, 61% used", "Z.ai, 5-hour limit, 33% used", "Updated ")
-            show(all, 338, 566, "extra-large", "Resets in 25d 0h")
+            show(provider, 158, 158, "small-normal", "Claude, 5-hour limit, 42 percent used, resets in 2 hours 10 minutes", "Fable weekly, 7 percent used")
+            show(single, 158, 158, "small-single", "Claude, weekly limit, 18 percent used")
+            show(overview, 338, 158, "medium-many", "Cursor, monthly limit, 61 percent used", "Copilot, monthly limit, 27 percent used", "2 more")
+            show(all, 338, 354, "large-many", "Cursor, monthly limit, 61 percent used", "Z.ai, 5-hour limit, 33 percent used", "Updated ")
+            show(all, 338, 566, "extra-large", "resets in 25 days")
             // Sizes launchers give, larger and smaller than an iPhone's.
             for ((width, height) in listOf(110 to 72, 130 to 102, 141 to 141, 180 to 200, 276 to 102, 300 to 220))
-                show(provider, width, height, "provider-${width}x$height", "Claude, 5-hour limit, 42% used")
+                show(provider, width, height, "provider-${width}x$height", "Claude, 5-hour limit, 42 percent used")
             for ((width, height) in listOf(180 to 100, 200 to 160, 276 to 125, 380 to 200))
-                show(overview, width, height, "overview-${width}x$height", "Cursor, Monthly limit, 61% used")
+                show(overview, width, height, "overview-${width}x$height", "Cursor, monthly limit, 61 percent used")
             for ((width, height) in listOf(160 to 180, 320 to 240, 320 to 480, 380 to 420))
-                show(all, width, height, "all-${width}x$height", "Cursor, Monthly limit, 61% used")
+                show(all, width, height, "all-${width}x$height", "Cursor, monthly limit, 61 percent used")
+            readsLeftToRight(overview)
             serve(sample.take(2))
-            show(overview, 338, 158, "medium-normal", "Claude, 5-hour limit, 42% used", "ChatGPT, 5-hour limit, 12% used")
+            show(overview, 338, 158, "medium-normal", "Claude, 5-hour limit, 42 percent used", "ChatGPT, 5-hour limit, 12 percent used")
             serve(sample.take(3))
-            show(all, 338, 354, "large-normal", "OpenCode Go, Go", "Monthly limit, 35% used")
+            show(all, 338, 354, "large-normal", "OpenCode Go, Go", "monthly limit, 35 percent used")
             serve(full)
-            show(provider, 158, 158, "small-many", "Monthly limit, 100% used, Resets in 12d 0h", "2 more")
-            show(provider, 110, 72, "provider-full-110x72", "100% used")
-            show(overview, 338, 158, "medium-full", "Claude, Monthly limit, 100% used")
+            show(provider, 158, 158, "small-many", "monthly limit, 100 percent used, resets in 12 days", "2 more")
+            show(provider, 110, 72, "provider-full-110x72", "100 percent used")
+            show(overview, 338, 158, "medium-full", "Claude, monthly limit, 100 percent used")
             serve(sample, old = true)
-            show(provider, 158, 158, "small-old", "Claude, 5-hour limit, 42% used", "Cached · 12 min ago")
+            show(provider, 158, 158, "small-old", "Claude, 5-hour limit, 42 percent used", "Cached · 12 min ago")
             show(provider, 110, 72, "provider-old-110x72", "Cached · 12 min ago")
             show(overview, 338, 158, "medium-old", "Cached · 12 min ago", "3 more")
             show(all, 338, 354, "large-old", "Cached · 12 min ago")
             serve(sample)
             runBlocking { repository.updatePreferences(repository.state.value.preferences.copy(remaining = true)) }
-            show(overview, 338, 158, "medium-left", "Cursor, Monthly limit, 39% left")
+            show(overview, 338, 158, "medium-left", "Cursor, monthly limit, 39 percent remaining")
             runBlocking { repository.updatePreferences(repository.state.value.preferences.copy(
                 providers = mapOf("claude" to ProviderPreferences(enabled = false)))) }
             show(provider, 158, 158, "small-off", "Claude, Turned off in Meterkat")
+            show(single, 158, 158, "small-single-off", "Claude, Weekly limit, Turned off in Meterkat")
+            // A message replaces the usage drawn before it. It has one colour, so one picture.
+            runBlocking { repository.updatePreferences(UsagePreferences()) }
+            show(single, 158, 158, "small-single-again", "Claude, weekly limit, 18 percent used", layers = 3)
+            serve(sample.drop(1))
+            show(single, 158, 158, "small-single-gone", "Choose an account in widget settings.", layers = 1)
+            serve(sample)
+            show(single, 158, 158, "small-single-back", "Claude, weekly limit, 18 percent used", layers = 3)
+            runBlocking { repository.state.value.clients.toList().forEach { repository.remove(it.id) } }
+            show(single, 158, 158, "small-single-unpaired", "Open Meterkat to pair with your computer", layers = 1)
         } finally {
             instrumentation.runOnMainSync { host.stopListening() }
             ids.forEach { host.deleteAppWidgetId(it) }
@@ -170,12 +187,38 @@ class WidgetHostTest {
         }
     }
 
+    /** The picture never mirrors, so in a right-to-left language the leading provider is still read on the left. */
+    private fun readsLeftToRight(overview: AppWidgetHostView) {
+        if (Build.VERSION.SDK_INT < 33) return
+        val locales = context.getSystemService(LocaleManager::class.java)
+        fun use(tags: String, direction: Int) {
+            locales.applicationLocales = LocaleList.forLanguageTags(tags)
+            val deadline = SystemClock.elapsedRealtime() + 10_000
+            while (context.resources.configuration.layoutDirection != direction && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(50)
+            assertEquals(direction, context.resources.configuration.layoutDirection)
+            instrumentation.runOnMainSync { overview.layoutDirection = direction }
+        }
+        try {
+            use("ar", View.LAYOUT_DIRECTION_RTL)
+            show(overview, 338, 158, "medium-rtl", "Cursor, monthly limit, 61 percent used")
+            instrumentation.runOnMainSync {
+                val lead = checkNotNull(find(overview, "Cursor, monthly limit"))
+                assertEquals(0, Rect().also { lead.getDrawingRect(it); overview.offsetDescendantRectToMyCoords(lead, it) }.left)
+            }
+        } finally {
+            use("", View.LAYOUT_DIRECTION_LTR)
+        }
+    }
+
+    private fun find(node: View, text: String): View? = if (node.contentDescription?.startsWith(text) == true) node
+        else (node as? ViewGroup)?.let { group -> (0 until group.childCount).firstNotNullOfOrNull { find(group.getChildAt(it), text) } }
+
     /** What TalkBack reads, in order. */
     private fun spoken(node: View): List<String> = listOfNotNull(node.contentDescription?.toString()?.takeIf { it.isNotEmpty() }) +
         if (node is ViewGroup) (0 until node.childCount).flatMap { spoken(node.getChildAt(it)) } else emptyList()
 
     private fun pictures(node: View): Int = when (node) {
-        is ImageView -> if (node.drawable != null && node.width > 0) 1 else 0
+        is ImageView -> if ((node.drawable as? BitmapDrawable)?.bitmap != null && node.isVisible && node.width > 0) 1 else 0
         is ViewGroup -> (0 until node.childCount).sumOf { pictures(node.getChildAt(it)) }
         else -> 0
     }
@@ -190,7 +233,7 @@ class WidgetHostTest {
     }
 
     /** Resizes the widget, waits until it says every one of [expected], and saves a picture. */
-    private fun show(view: AppWidgetHostView, width: Int, height: Int, name: String, vararg expected: String) {
+    private fun show(view: AppWidgetHostView, width: Int, height: Int, name: String, vararg expected: String, layers: Int? = null) {
         instrumentation.runOnMainSync { view.updateAppWidgetOptions(sizeOptions(width, height)) }
         runBlocking { updateAllWidgets(context) }
         val density = context.resources.displayMetrics.density
@@ -212,8 +255,9 @@ class WidgetHostTest {
                 SystemClock.sleep(400)
                 instrumentation.runOnMainSync {
                     layout()
-                    assertTrue("$name has pictures", pictures(view) >= 2)
                     save(view, w, h, name)
+                    if (layers == null) assertTrue("$name has pictures", pictures(view) >= 2)
+                    else assertEquals("$name's pictures", layers, pictures(view))
                 }
                 return
             }

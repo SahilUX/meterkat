@@ -1,7 +1,10 @@
 package com.sahil.meterkat.widget
 
+import com.sahil.meterkat.domain.ChartSummary
 import com.sahil.meterkat.model.ProviderUsage
 import com.sahil.meterkat.model.UsageWindow
+import com.sahil.meterkat.model.instant
+import java.time.Duration
 import java.time.Instant
 
 // The iPhone's Home Screen widgets, from `Shared/WidgetLayouts.swift`: small, medium, large and extra
@@ -32,7 +35,9 @@ internal data class WidgetData(
         widgetRows(providers, count) { provider -> provider.windows.any { widgetUrgent(it, now) } }
 
     fun spoken(window: UsageWindow, providerId: String?) =
-        "${widgetWindowName(window, providerId)}, ${value(window)} $mode, ${widgetReset(window, now)}"
+        ChartSummary.spoken(null, widgetWindowName(window, providerId),
+            window.reportedPercent(now).let { if (remaining) 100 - it else it }, remaining,
+            instant(window.resetsAt)?.let { Duration.between(now, it).seconds }, null)
 }
 
 /** The iPhone widget to draw. Its content is as large as on iPhones; what an Android widget has more or less is padding. */

@@ -100,5 +100,6 @@ master `Icon/meterkat.svg`: the gauge and "S." sit inside the central 66 dp safe
 area of the 108 dp adaptive-icon canvas, on a solid amber background. Edit those
 XML files by hand when the master changes.
 
-Widget picker previews are XML layouts in `res/layout/*_widget_preview.xml`.
-Keep them in step with the Glance layouts in `widget/MeterkatWidgets.kt`.
+Widget picker previews are pictures, `widget_preview_*.webp` in `res/drawable-nodpi`
+and `res/drawable-night-nodpi`, taken from the ones `WidgetHostTest` saves. Replace
+them when a widget's layout changes.

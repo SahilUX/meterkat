@@ -16,6 +16,7 @@ import com.sahil.meterkat.brand.providerLogoArgb
 import com.sahil.meterkat.ui.providerLogoResource
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
@@ -57,9 +58,9 @@ internal class WidgetPainter(private val context: Context) {
             layers = layers(sheet, density)
         }
         for (layer in layers) {
-            if (layer.bitmap == null) continue
+            // An empty layer is set too: launchers draw an update into the views that are already there.
             views.setImageViewBitmap(layer.view, layer.bitmap)
-            views.setViewPadding(layer.view, ((left + layer.x) * metrics.density).toInt(), ((top + layer.y) * metrics.density).toInt(), 0, 0)
+            views.setViewPadding(layer.view, ((left + layer.x) * metrics.density).roundToInt(), ((top + layer.y) * metrics.density).roundToInt(), 0, 0)
         }
         return views
     }
@@ -69,12 +70,14 @@ internal class WidgetPainter(private val context: Context) {
 
     private fun layers(sheet: Sheet, density: Float): List<Layer> {
         val letters = sheet.marks.filterIsInstance<Mark.Letters>()
-        val art = sheet.marks.filter { it is Mark.Logo || it is Mark.Dot }
+        val logos = sheet.marks.filterIsInstance<Mark.Logo>()
         return listOf(
             layer(R.id.widget_ink, letters.filter { it.tone == Tone.INK } + sheet.marks.filterIsInstance<Mark.Link>(), density, Bitmap.Config.ALPHA_8, false),
             layer(R.id.widget_secondary, letters.filter { it.tone == Tone.SECONDARY }, density, Bitmap.Config.ALPHA_8, false),
-            layer(R.id.widget_art_day, art, density, Bitmap.Config.ARGB_8888, false),
-            layer(R.id.widget_art_night, art, density, Bitmap.Config.ARGB_8888, true),
+            layer(R.id.widget_logos_day, logos, density, Bitmap.Config.ARGB_8888, false),
+            layer(R.id.widget_logos_night, logos, density, Bitmap.Config.ARGB_8888, true),
+            // Apart from the logos, which would make both of their pictures as wide as the widget.
+            layer(R.id.widget_dot, sheet.marks.filterIsInstance<Mark.Dot>(), density, Bitmap.Config.ARGB_8888, false),
         )
     }
 

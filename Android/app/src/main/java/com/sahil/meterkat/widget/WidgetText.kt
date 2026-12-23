@@ -68,26 +68,30 @@ internal fun <T> widgetRows(items: List<T>, count: Int, urgent: (T) -> Boolean):
 /** "5-hour limit", "Weekly limit", "Fable weekly": the limit's name without its provider. */
 internal fun widgetWindowName(window: UsageWindow, providerId: String?): String {
     val label = window.label
-    return when (window.id) {
+    return widgetFixedName(window.id) ?: when {
+        window.id.startsWith("five_hour_") -> "$label session"
+        window.kind == "model" || window.id.startsWith("weekly_") -> when {
+            window.id.startsWith("daily_") -> "$label daily"
+            window.id.startsWith("monthly_") -> "$label monthly"
+            window.id.startsWith("window_") -> label
+            else -> "$label weekly"
+        }
+        window.id.startsWith("window_") && label.isNotEmpty() -> "$label limit"
+        else -> label
+    }.ifBlank { widgetShortLabel(window) }
+}
+
+/** The name of a limit whose id alone says what it is, or null. */
+internal fun widgetFixedName(id: String): String? =
+    when (id) {
         "five_hour" -> "5-hour limit"
         "weekly" -> "Weekly limit"
         "weekly_fable" -> "Fable weekly"
         "monthly" -> "Monthly limit"
         "daily" -> "Daily limit"
         "key_limit" -> "Key credit limit"
-        else -> when {
-            window.id.startsWith("five_hour_") -> "$label session"
-            window.kind == "model" || window.id.startsWith("weekly_") -> when {
-                window.id.startsWith("daily_") -> "$label daily"
-                window.id.startsWith("monthly_") -> "$label monthly"
-                window.id.startsWith("window_") -> label
-                else -> "$label weekly"
-            }
-            window.id.startsWith("window_") && label.isNotEmpty() -> "$label limit"
-            else -> label
-        }
-    }.ifBlank { widgetShortLabel(window) }
-}
+        else -> null
+    }
 
 /** "Week", "Fable" or "2.5 Pro": a row's label, without the words its widget already implies. */
 internal fun widgetShortLabel(window: UsageWindow): String =
@@ -127,13 +131,16 @@ private val length = Regex("""(\d+(?:\.\d+)?)-(second|minute|hour|day)""")
 /** "2d 18h", "Reset" once it has passed, or "—" when the provider names no reset. */
 internal fun widgetCountdown(window: UsageWindow, now: Instant): String {
     val reset = instant(window.resetsAt) ?: return "—"
-    return if (reset <= now) "Reset" else countdown(reset, now)
+    return if (reset <= now) "Reset" else widgetTime(reset, now)
 }
+
+/** "2d 18h", and "1m" for the last minute: the app's "less than a minute" is too wide here. */
+private fun widgetTime(reset: Instant, now: Instant) = countdown(maxOf(reset, now.plusSeconds(60)), now)
 
 /** "Resets in 2d 18h", "Reset" or "No reset time". */
 internal fun widgetReset(window: UsageWindow, now: Instant): String {
     val reset = instant(window.resetsAt) ?: return "No reset time"
-    return if (reset <= now) "Reset" else "Resets in ${countdown(reset, now)}"
+    return if (reset <= now) "Reset" else "Resets in ${widgetTime(reset, now)}"
 }
 
 /** "42%" used, which can pass 100, or "58%" left, which never drops below 0. */
