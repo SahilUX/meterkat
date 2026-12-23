@@ -72,6 +72,7 @@ import com.sahil.meterkat.data.MeterkatRepository
 import com.sahil.meterkat.domain.ProviderList
 import com.sahil.meterkat.domain.StartScreen
 import com.sahil.meterkat.domain.UsageOutlook
+import com.sahil.meterkat.domain.isRejectedNow
 import com.sahil.meterkat.domain.startScreen
 import com.sahil.meterkat.model.*
 import com.sahil.meterkat.update.AppUpdater
@@ -733,7 +734,7 @@ internal fun UsagePage(
                         state.error.orEmpty(),
                         state.generatedAt,
                         now,
-                        rejected = state.clients.isNotEmpty() && state.clients.all { it.authRejected },
+                        rejected = state.clients.isNotEmpty() && state.clients.all { isRejectedNow(it) },
                     )
                 }
             next?.let { n ->

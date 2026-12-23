@@ -77,7 +77,27 @@ struct CompanionConfig: Codable, Equatable {
     }
 
     /// Every address in words, for a question about a link: a link can carry two, and either can be used.
-    var addressList: String { routes.map(\.baseURL).joined(separator: " and ") }
+    var addressList: String { Self.addressList(routes) }
+
+    static func addressList(_ routes: [CompanionRoute]) -> String {
+        routes.map(\.baseURL).joined(separator: " and ")
+    }
+
+    enum LinkMatch: Equatable { case saved, newAddress, otherMachine }
+
+    /// Whether this link is for a machine already paired as `saved`. Any address that isn't saved needs a
+    /// yes first: anyone can put a known address or name in a link next to their own address.
+    func match(saved: CompanionConfig?, names: [String]) -> LinkMatch {
+        let new = newRoutes(comparedTo: saved)
+        if new.isEmpty { return .saved }
+        let sameName = name.map { name in names.contains { $0.lowercased() == name.lowercased() } } ?? false
+        return new.count < routes.count || sameName ? .newAddress : .otherMachine
+    }
+
+    func newRoutes(comparedTo saved: CompanionConfig?) -> [CompanionRoute] {
+        let known = Set(saved?.routes.map(\.baseURL) ?? [])
+        return routes.filter { !known.contains($0.baseURL) }
+    }
 
     var isComplete: Bool { (!token.isEmpty || pairingCode != nil) && !routes.isEmpty }
 
@@ -96,8 +116,13 @@ struct CompanionConfig: Codable, Equatable {
 
     /// False for a private, Tailscale or bare host, and for the domains home networks use.
     private static func isPublicHost(_ host: String?) -> Bool {
-        guard let host = host?.lowercased(), isRemoteAddress("http://" + host) else { return false }
-        if [".ts.net", ".lan", ".home", ".internal", ".home.arpa", ".localdomain"].contains(where: host.hasSuffix) { return false }
+        guard let host = host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]")) else { return false }
+        if host.contains(":") {
+            // Loopback, unique local (Tailscale's too) and link-local; the rest is routed on the internet.
+            return host != "::1" && !["fc", "fd", "fe8", "fe9", "fea", "feb"].contains(where: host.hasPrefix)
+        }
+        guard isRemoteAddress("http://" + host) else { return false }
+        if [".ts.net", ".fritz.box", ".lan", ".home", ".internal", ".home.arpa", ".localdomain"].contains(where: host.hasSuffix) { return false }
         let octets = host.split(separator: ".").compactMap { Int($0) }
         return !(octets.count == 4 && octets[0] == 100 && (64...127).contains(octets[1]))
     }

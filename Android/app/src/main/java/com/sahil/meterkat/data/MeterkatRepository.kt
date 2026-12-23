@@ -9,6 +9,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import androidx.room.Room
 import com.sahil.meterkat.domain.ClientMerge
 import com.sahil.meterkat.domain.PairingPlan
+import com.sahil.meterkat.domain.UNREACHABLE_ERROR
 import com.sahil.meterkat.domain.isSameComputer
 import com.sahil.meterkat.domain.planPairing
 import com.sahil.meterkat.domain.removalHint
@@ -118,10 +119,7 @@ class MeterkatRepository(private val context: Context) {
                                                     authRejected = e.code == 401 || e.code == 403,
                                                 )
                                             } catch (_: Exception) {
-                                                client.copy(
-                                                    error =
-                                                        "Couldn't reach this client. Check the companion, pairing link, or Tailscale."
-                                                )
+                                                client.copy(error = UNREACHABLE_ERROR)
                                             }
                                         dao.save(
                                             row.copy(payload = usageJson.encodeToString(updated))

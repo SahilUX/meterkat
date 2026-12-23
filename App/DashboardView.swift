@@ -111,7 +111,7 @@ struct DashboardView: View {
         } else if store.settings.enabledProviders.isEmpty {
             NoProvidersView(allOff: true)
         } else if let error = store.lastError {
-            UnreachableNote(message: error)
+            UnreachableNote(message: error, isRejected: store.isRejectedEverywhere)
             if store.canStartDemo {
                 Button("Try with sample data") { store.startDemo() }
                     .buttonStyle(PlainActionStyle())
@@ -364,7 +364,7 @@ private struct OfflineNote: View {
 /// Nothing has loaded yet and the companion didn't answer: words, never a zero.
 private struct UnreachableNote: View {
     let message: String
-    private var isRejected: Bool { CompanionError.isRejection(message) }
+    let isRejected: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {

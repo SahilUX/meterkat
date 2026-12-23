@@ -333,7 +333,7 @@ struct OwnerAccessSheet: View {
                     Button("Cancel", role: .cancel) {}
                 },
                 message: { link in
-                    Text("This link uses \(link.addressList), which isn't saved for \(client?.name ?? "this machine"). Continue only if you made it there with `meterkat pair --owner`.")
+                    Text("This link uses \(CompanionConfig.addressList(link.newRoutes(comparedTo: client?.config))), which isn't saved for \(client?.name ?? "this machine"). Continue only if you made it there with `meterkat pair --owner`.")
                 }
             )
         }
@@ -353,20 +353,16 @@ struct OwnerAccessSheet: View {
             message = "That link has no one-time code. Run `meterkat pair --owner` for a new one."
             return
         }
-        // A link can carry only the machine's other address; then the host name has to match.
-        let machine = Set(client?.config.routes.map(\.baseURL) ?? [])
-        let names = [client?.name, client?.snapshot?.host].compactMap { $0?.lowercased() }
-        guard !machine.isDisjoint(with: link.routes.map(\.baseURL)) else {
-            if link.name.map({ names.contains($0.lowercased()) }) == true {
-                // Anyone can put a name in a link, so an unknown address needs a yes.
-                message = nil
-                unknownAddressLink = link
-            } else {
-                message = "That link is for a different machine. Run `meterkat pair --owner` on \(client?.name ?? "this machine")."
-            }
-            return
+        let names = [client?.name, client?.snapshot?.host].compactMap { $0 }
+        switch link.match(saved: client?.config, names: names) {
+        case .saved:
+            pair(link)
+        case .newAddress:
+            message = nil
+            unknownAddressLink = link
+        case .otherMachine:
+            message = "That link is for a different machine. Run `meterkat pair --owner` on \(client?.name ?? "this machine")."
         }
-        pair(link)
     }
 
     private func pair(_ link: CompanionConfig) {
