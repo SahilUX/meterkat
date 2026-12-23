@@ -452,6 +452,8 @@ fun ProvidersScreen(state: MeterkatState, navigate: (String) -> Unit, update: (U
         },
         list,
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 32.dp),
+        // The list's own scrolling would take the finger and cancel the drag.
+        userScrollEnabled = dragged == null,
     ) {
         items(ids, key = { it }) { id ->
             val index = ids.indexOf(id)
