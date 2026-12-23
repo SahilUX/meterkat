@@ -64,6 +64,21 @@ final class PlanNameTests: XCTestCase {
         XCTAssertNil(WidgetText.headline(of: nil))
     }
 
+    func testAFullLimitIsNeverTheHiddenOne() {
+        func limits(_ percents: Double...) -> [UsageWindow] {
+            percents.enumerated().map { window(id: "\($0.offset)", percent: $0.element, resetsAt: nil) }
+        }
+        func shown(_ windows: [UsageWindow], _ count: Int) -> [String] {
+            WidgetText.rows(windows, count: count, at: Date()).map(\.id)
+        }
+        XCTAssertEqual(shown(limits(10, 20, 30, 40), 3), ["0", "1", "2"])
+        XCTAssertEqual(shown(limits(10, 20, 30, 89.9, 90), 3), ["0", "1", "4"])
+        XCTAssertEqual(shown(limits(95, 20, 30, 100, 90), 3), ["0", "3", "4"])
+        XCTAssertEqual(shown(limits(95, 96, 97, 100), 3), ["0", "1", "2"])
+        XCTAssertEqual(shown(limits(10, 100), 0), [])
+        XCTAssertEqual(shown(limits(10), 3), ["0"])
+    }
+
     func testWeeklyOnlyPlanListsNoFiveHourWindow() {
         let ultra = provider(windows: [fable, weekly])
         XCTAssertEqual(WidgetText.windows(of: ultra).map(\.id), ["weekly", "weekly_fable"])

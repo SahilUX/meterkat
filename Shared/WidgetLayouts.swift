@@ -613,7 +613,7 @@ struct ProviderLimitsWidgetLayout: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         } else {
             ViewThatFits(in: .vertical) {
-                lockScreen(others: Array(others.prefix(3)))
+                lockScreen(others: WidgetText.rows(others, count: 3, at: date))
                 lockScreen(others: [])
             }
         }
@@ -633,11 +633,11 @@ struct ProviderLimitsWidgetLayout: View {
             WidgetNotPairedView()
         } else if let headline {
             // Rows give way, last first, until value and rows fit; "+N" says some were left out.
-            let rows = Array(others.prefix(Self.maxRows))
+            let most = min(others.count, Self.maxRows)
             ViewThatFits(in: .vertical) {
-                ForEach(0..<(rows.count + 1), id: \.self) { count in
-                    content(headline, rows: Array(rows.prefix(rows.count - count)),
-                            hidden: others.count - (rows.count - count))
+                ForEach(0..<(most + 1), id: \.self) { fewer in
+                    content(headline, rows: WidgetText.rows(others, count: most - fewer, at: date),
+                            hidden: others.count - (most - fewer))
                 }
             }
         } else {
