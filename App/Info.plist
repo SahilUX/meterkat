@@ -48,10 +48,6 @@
 	<string>Meterkat asks for Face ID before it revokes a device that can read your machines' usage.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Meterkat connects to the companion on your Mac or Linux machine to read AI provider usage and limits.</string>
-	<key>NSUserActivityTypes</key>
-	<array>
-		<string>com.sahil.meterkat.usage</string>
-	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>
