@@ -50,6 +50,15 @@ internal fun widgetLead(providers: List<ProviderUsage>, now: Instant): Pair<Prov
 internal fun boardProviders(providers: List<ProviderUsage>): List<ProviderUsage> =
     providers.filter { it.status != "not_signed_in" }.sortedBy { it.windows.isEmpty() }
 
+/**
+ * Which [shown] of the items with these [percents] to list, in their order: the highest at 90% or more,
+ * then the first of the others. So a limit about to run out is never the hidden one.
+ */
+internal fun widgetPick(percents: List<Double>, shown: Int): List<Int> {
+    val (urgent, calm) = percents.indices.partition { percents[it] >= 90 }
+    return (urgent.sortedByDescending { percents[it] } + calm).take(shown.coerceAtLeast(0)).sorted()
+}
+
 /** Why a provider has no limits to show. */
 internal fun widgetUnavailable(provider: ProviderUsage): String =
     when (provider.status) {
@@ -71,6 +80,13 @@ internal fun widgetTinyLabel(window: UsageWindow): String {
     val words = widgetShortLabel(window).split(' ', '-', '_').filter { it.isNotEmpty() }
     val word = words.lastOrNull { it.any(Char::isLetter) } ?: words.lastOrNull() ?: window.label
     return (if (word.length <= 6) word else word.take(5)).replaceFirstChar(Char::uppercase)
+}
+
+/** [line] from [widgetCacheLine] and shorter ways to say it, longest first. All of them keep the age of the [oldest] reading. */
+internal fun widgetCacheLines(line: String, oldest: Instant?, now: Instant): List<String> {
+    val minutes = java.time.Duration.between(oldest ?: return listOf(line, "Cached"), now).toMinutes().coerceAtLeast(1)
+    val age = if (minutes < 60) "${minutes}m" else if (minutes < 1440) "${minutes / 60}h" else "${minutes / 1440}d"
+    return listOf(line, "Cached · $age", "$age old")
 }
 
 private val length = Regex("""(\d+(?:\.\d+)?)-(second|minute|hour|day)""")

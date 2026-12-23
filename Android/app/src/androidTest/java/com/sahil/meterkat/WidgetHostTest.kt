@@ -51,7 +51,7 @@ class WidgetHostTest {
                 window("weekly_fable", "model", "Fable", 13.0, 238000),
                 window("weekly", "weekly", "Weekly", 40.0, 238000),
                 window("five_hour", "session", "5-hour", sessionPercent.get(), 13100))),
-        ProviderUsage("openai", "OpenAI", account = "beta@example.test", status = "ok", fetchedAt = now.toString(),
+        ProviderUsage("openai", "ChatGPT", account = "beta@example.test", status = "ok", fetchedAt = now.toString(),
             windows = listOf(
                 window("weekly", "weekly", "Weekly", 50.0, 432000),
                 window("five_hour", "session", "5-hour", 35.0, 10800)))) + others.get())
@@ -173,7 +173,7 @@ class WidgetHostTest {
             for ((view, name, size) in listOf(Triple(overview, "overview", 330 to 160), Triple(all, "all", 330 to 360),
                 Triple(all, "all", 320 to 240), Triple(all, "all", 160 to 180))) {
                 val texts = show(view, size.first, size.second, "$name-stale-${size.first}x${size.second}", "75%")
-                assertTrue("$name marks cached readings: $texts", texts.any { "Cached" in it } || hasDescription(view, "Cached"))
+                assertTrue("$name marks cached readings: $texts", texts.any { "Cached" in it || " old" in it } || hasDescription(view, "Cached"))
             }
             sessionPercent.set(0.0)
             failing.set(false)
@@ -237,7 +237,7 @@ class WidgetHostTest {
                     seen = texts(view, view)
                     save(view, w, h, name)
                 }
-                val cut = cutTexts(view, view)
+                val cut = cutTexts(view, view, wholeNames = !name.startsWith("provider"))
                 if (cut.isNotEmpty()) failures += "$name at ${width}x$height cuts $cut"
                 return seen
             }
@@ -262,11 +262,15 @@ class WidgetHostTest {
         else -> emptyList()
     }
 
-    private fun cutTexts(node: View, root: AppWidgetHostView): List<String> = when (node) {
+    /** Percentages, short provider names and how old a reading is. */
+    private fun mustBeWhole(text: String, names: Boolean) = text.endsWith("%") && text.length <= 4 || " old" in text || "ago" in text ||
+        names && text in setOf("Claude", "ChatGPT", "OpenCode", "OpenRouter", "Copilot", "Gemini", "Cursor", "Z.ai", "DeepSeek API")
+
+    private fun cutTexts(node: View, root: AppWidgetHostView, wholeNames: Boolean = true): List<String> = when (node) {
         is TextView -> listOfNotNull(cutBy(node, root)?.let { "\"${node.text}\" by $it px" },
             "\"${node.text}\" with an ellipsis".takeIf {
-                node.text.endsWith("%") && node.text.length <= 4 && (node.layout?.getEllipsisCount(0) ?: 0) > 0 })
-        is ViewGroup -> (0 until node.childCount).flatMap { cutTexts(node.getChildAt(it), root) }
+                mustBeWhole(node.text.toString(), wholeNames) && (node.layout?.getEllipsisCount(0) ?: 0) > 0 })
+        is ViewGroup -> (0 until node.childCount).flatMap { cutTexts(node.getChildAt(it), root, wholeNames) }
         else -> emptyList()
     }
 

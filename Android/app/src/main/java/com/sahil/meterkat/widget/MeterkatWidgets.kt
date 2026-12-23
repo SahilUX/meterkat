@@ -301,7 +301,9 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
         val listed = boardProviders(visible)
         val board = Board(context, listed, lead, size.width.value - 2 * padX, size.height.value - 2 * padY, now,
             state.preferences.remaining,
-            widgetCacheLine(listed.map { Triple(it.name, providerTimestamp(state, it), !providerFresh(state, it, now)) }, now),
+            widgetCacheLine(listed.map { Triple(widgetShortName(it), providerTimestamp(state, it), !providerFresh(state, it, now)) }, now)
+                ?.let { line -> widgetCacheLines(line, listed.filterNot { providerFresh(state, it, now) }.mapNotNull { providerTimestamp(state, it) }.minOrNull(), now) }
+                .orEmpty(),
             listed.mapNotNull { providerTimestamp(state, it) }.maxOrNull(), ink, sub, ::dp, ::textWidth)
         Box(ground) {
             Box(GlanceModifier.fillMaxSize().padding(horizontal = padX.dp, vertical = padY.dp)) {
@@ -319,7 +321,7 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
     val mode = if (state.preferences.remaining) "left" else "used"
     fun rowsOf(limits: List<Pair<ProviderUsage, UsageWindow>>) = limits.map { (rowProvider, rowWindow) ->
         val label = widgetShortLabel(rowWindow)
-        WidgetRowText(if (requiresAccount) label else widgetLimitLabel(rowProvider.name, label),
+        WidgetRowText(if (requiresAccount) label else widgetLimitLabel(widgetShortName(rowProvider), label),
             widgetCountdown(rowWindow, now), displayPercent(rowWindow, state.preferences.remaining, now))
     }
     val percent = displayPercent(window, state.preferences.remaining, now)

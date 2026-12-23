@@ -34,6 +34,23 @@ class WidgetBoardPlanTest {
         assertEquals(0, plan(5, 1, 1).shown)
     }
 
+    @Test fun aNearlyUsedUpItemIsNeverTheHiddenOne() {
+        assertEquals(listOf(1, 2), widgetPick(listOf(5.0, 95.0, 100.0), 2))
+        assertEquals(listOf(2), widgetPick(listOf(5.0, 95.0, 100.0), 1))
+        assertEquals(listOf(0, 3), widgetPick(listOf(5.0, 20.0, 30.0, 91.0), 2))
+        assertEquals(listOf(0, 1), widgetPick(listOf(5.0, 20.0, 89.0), 2))
+        assertEquals(listOf(0, 1, 2), widgetPick(listOf(5.0, 95.0, 100.0), 5))
+        assertEquals(emptyList<Int>(), widgetPick(listOf(100.0), 0))
+    }
+
+    @Test fun shorterCacheLinesKeepTheAge() {
+        fun lines(minutes: Long) = widgetCacheLines("2 cached", now.minusSeconds(minutes * 60), now)
+        assertEquals(listOf("2 cached", "Cached · 5m", "5m old"), lines(5))
+        assertEquals("3h old", lines(200).last())
+        assertEquals("2d old", lines(3000).last())
+        assertEquals("Cached", widgetCacheLines("Cached", null, now).last())
+    }
+
     @Test fun theLimitClosestToRunningOutLeads() {
         val claude = ProviderUsage("claude", "Claude", status = "ok",
             windows = listOf(window("weekly", "Weekly", 90.0), UsageWindow("five_hour", "session", "5-hour", 20.0)))
