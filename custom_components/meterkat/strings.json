@@ -52,6 +52,10 @@
           "pairing_code": "Pairing code or link"
         }
       },
+      "address_confirm": {
+        "title": "New address for {name}",
+        "description": "{name} no longer answers at {old_url}. A companion with its name or id is now announced at {url}, but an announcement can come from any device on your network.\n\nContinue only if that is the current address of the companion's machine. Home Assistant then sends its access token there."
+      },
       "reauth_confirm": {
         "title": "Reconnect to the Meterkat companion",
         "description": "The companion at {host} no longer accepts Home Assistant's access, perhaps because it was revoked or the shared token was rotated. Run `meterkat pair` on it and paste the pairing link or code.",
@@ -88,7 +92,8 @@
       "reauth_successful": "Reconnected to the companion.",
       "reconfigure_successful": "The companion's settings were updated.",
       "wrong_companion": "That belongs to a different companion.",
-      "companion_too_old": "This companion is older than 2.5.0. Update it with `meterkat update`, then add it again."
+      "companion_too_old": "This companion is older than 2.5.0. Update it with `meterkat update`, then add it again.",
+      "address_updated": "The companion's address was updated."
     }
   },
   "issues": {

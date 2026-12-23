@@ -113,6 +113,7 @@ class MeterkatConfigFlow(ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         self._discovered_url: str | None = None
+        self._moved_entry: ConfigEntry | None = None
         self._result: ConfigFlowResult | None = None
 
     # -- shared steps of work --
@@ -136,10 +137,16 @@ class MeterkatConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _async_redeem(
         self, urls: list[str], code: str, ssl: SslOption
     ) -> tuple[dict[str, Any] | None, str | None]:
-        """Pair with the first address that answers: ({"url", "token"}, None) or (None, error key)."""
+        """Pair with the first address that answers: ({"url", "token"}, None) or (None, error key).
+
+        Once an HTTPS address has been tried, plain HTTP ones are skipped."""
         session = async_get_clientsession(self.hass)
         error = "cannot_connect"
+        tried_https = False
         for url in urls:
+            if tried_https and not url.startswith("https://"):
+                continue
+            tried_https = tried_https or url.startswith("https://")
             try:
                 health = await async_health(session, url, ssl)
                 if not supports_device_tokens(health["version"]):
@@ -269,10 +276,7 @@ class MeterkatConfigFlow(ConfigFlow, domain=DOMAIN):
         known = {str(props.get("id") or "").lower(), host.lower()} - {""}
         for entry in self._async_current_entries():
             if entry.unique_id is not None and entry.unique_id in known:
-                # Follow a changed address, but never replace an HTTPS URL the user chose.
-                if entry.data.get(CONF_URL, "").startswith("http://") and entry.data[CONF_URL] != url:
-                    self.hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_URL: url})
-                return self.async_abort(reason="already_configured")
+                return await self._async_step_moved(entry, url)
         if props.get("id"):
             await self.async_set_unique_id(str(props["id"]).lower())
             self._abort_if_unique_id_configured()
@@ -282,13 +286,55 @@ class MeterkatConfigFlow(ConfigFlow, domain=DOMAIN):
         self.context["title_placeholders"] = {"name": host}
         return await self.async_step_zeroconf_confirm()
 
+    async def _async_step_moved(self, entry: ConfigEntry, url: str) -> ConfigFlowResult:
+        """Offer an announced address for a companion that is set up and no longer answers at its own.
+
+        Announcements aren't authenticated, so the token goes to the new address only after the
+        user confirms it. An HTTPS URL is one the user chose, and is never replaced."""
+        current = entry.data.get(CONF_URL, "")
+        if not current.startswith("http://") or current == url:
+            return self.async_abort(reason="already_configured")
+        try:
+            await async_health(async_get_clientsession(self.hass), current)
+        except (MeterkatConnectionError, MeterkatNotACompanion):
+            pass
+        else:
+            return self.async_abort(reason="already_configured")
+        # One flow per address, so that one announcement can't hide another.
+        await self.async_set_unique_id("%s %s" % (entry.unique_id, url))
+        self._abort_if_unique_id_configured()
+        self._moved_entry = entry
+        self._discovered_url = url
+        self.context["title_placeholders"] = {"name": entry.title}
+        return await self.async_step_address_confirm()
+
+    async def async_step_address_confirm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        entry, url = self._moved_entry, self._discovered_url
+        assert entry and url
+        if user_input is not None:
+            snapshot, error = await self._async_check(url, entry.data[CONF_TOKEN], True)
+            if snapshot is not None:
+                if not self._is_entry_for(entry, snapshot):
+                    return self.async_abort(reason="wrong_companion")
+                return self.async_update_reload_and_abort(
+                    entry, data={**entry.data, CONF_URL: url}, reason="address_updated"
+                )
+            errors["base"] = error
+        return self.async_show_form(
+            step_id="address_confirm",
+            description_placeholders={"name": entry.title, "old_url": entry.data[CONF_URL], "url": url},
+            errors=errors,
+        )
+
     async def async_step_zeroconf_confirm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         assert self._discovered_url
         if user_input is not None:
-            data, snapshot, error = await self._async_pair_and_check(
-                [self._discovered_url], user_input[CONF_PAIRING_CODE], True
-            )
+            # A link names the companion's own addresses; the announced one is only for a bare code.
+            secret = user_input[CONF_PAIRING_CODE].strip()
+            urls = [] if secret.startswith("meterkat:") else [self._discovered_url]
+            data, snapshot, error = await self._async_pair_and_check(urls, secret, True)
             if snapshot is not None:
                 return await self._async_create(snapshot, {**data, CONF_VERIFY_SSL: True})
             errors["base"] = error
