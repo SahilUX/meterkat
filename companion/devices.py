@@ -148,18 +148,20 @@ class LiveConfig:
         self.path = path
         self._good = dict(cfg)
         self._stamp = None
+        self._lock = threading.Lock()
 
     def get(self):
-        stamp = _stamp(self.path)
-        if stamp is not None and stamp != self._stamp:
-            try:
-                cfg = read_config_strict(self.path)
-            except ConfigUnreadable:
-                return self._good
-            if cfg.get("token"):
-                self._good = cfg
-            self._stamp = stamp
-        return self._good
+        with self._lock:
+            stamp = _stamp(self.path)
+            if stamp is not None and stamp != self._stamp:
+                try:
+                    cfg = read_config_strict(self.path)
+                except ConfigUnreadable:
+                    return self._good
+                if cfg.get("token"):
+                    self._good = cfg
+                self._stamp = stamp
+            return self._good
 
 
 def write_config(path, cfg):
@@ -331,13 +333,15 @@ class DeviceStore:
         except ConfigUnreadable as e:
             raise DeviceError("config_unreadable", "%s. Fix it first." % e)
 
-    def mint(self, name, role="viewer"):
+    def mint(self, name, role="viewer", issuer=None):
         """Creates a device and returns (token, record). The token is shown once and never stored."""
         if role not in ROLES:
             raise DeviceError("bad_role", "Unknown role.")
         with self._lock, file_lock(self.path):
             cfg = self._read_for_change()
             devices = [d for d in cfg.get("devices") or [] if _valid(d)]
+            if issuer and not any(d["id"] == issuer for d in devices):
+                raise DeviceError("issuer_revoked", "The device that made this pairing code was revoked.")
             if len(devices) >= MAX_DEVICES:
                 raise DeviceError("too_many", "Too many paired devices; revoke some first.")
             taken = {d["id"] for d in devices}
@@ -396,6 +400,11 @@ def public(record, current=False):
     return {"id": record["id"], "name": record.get("name") or DEFAULT_NAME, "role": record["role"],
             "createdAt": record.get("createdAt"), "lastUsedAt": record.get("lastUsedAt"),
             "hint": record.get("hint"), "current": bool(current)}
+
+
+def printable(text):
+    """`text` with control characters written out, so a request can't forge or hide log lines."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in text)
 
 
 def append_audit(config_dir, message):

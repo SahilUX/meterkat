@@ -30,6 +30,7 @@ import platform
 import plistlib
 import re
 import secrets
+import shlex
 import shutil
 import signal
 import socket
@@ -4442,12 +4443,13 @@ class PairingCodes:
         self._codes = {}
         self._lock = threading.Lock()
 
-    def issue(self, token, role="viewer"):
+    def issue(self, token, role="viewer", issuer=None):
+        """`issuer` is the id of the owner device that asked for the code, None for this machine."""
         code = secrets.token_urlsafe(24)
         with self._lock:
             now = time.monotonic()
             self._codes = {key: value for key, value in self._codes.items() if value[0] > now}
-            self._codes[code] = (now + PAIRING_CODE_TTL, token, role)
+            self._codes[code] = (now + PAIRING_CODE_TTL, token, role, issuer)
         return code
 
     def peek_role(self, code):
@@ -4457,6 +4459,18 @@ class PairingCodes:
             if entry and entry[0] > time.monotonic():
                 return entry[2]
         return None
+
+    def issuer(self, code):
+        with self._lock:
+            entry = self._codes.get(code)
+            return entry[3] if entry else None
+
+    def cancel_unless(self, code, token, device_exists):
+        """Drops the code when the shared token changed since, or the owner who made it was revoked."""
+        with self._lock:
+            entry = self._codes.get(code)
+            if entry and (entry[1] != token or (entry[3] and not device_exists(entry[3]))):
+                del self._codes[code]
 
     def redeem_with_role(self, code):
         """Uses the code up: (shared token, role), or None."""
@@ -4498,7 +4512,7 @@ def pairing_candidates(port, bind_host="0.0.0.0"):
     return result
 
 
-def pairing_info(cfg, port, bind_host="0.0.0.0", pairing_codes=None, role="viewer"):
+def pairing_info(cfg, port, bind_host="0.0.0.0", pairing_codes=None, role="viewer", issuer=None):
     """The GET /v1/pairing payload. config.json localURL/remoteURL override detection."""
     cands = pairing_candidates(port, bind_host)
 
@@ -4518,7 +4532,7 @@ def pairing_info(cfg, port, bind_host="0.0.0.0", pairing_codes=None, role="viewe
         "local": local,
         "remote": remote,
         "role": role,
-        "link": pairing_link(pairing_codes.issue(cfg["token"], role) if pairing_codes else secrets.token_urlsafe(24), local, remote, host),
+        "link": pairing_link(pairing_codes.issue(cfg["token"], role, issuer) if pairing_codes else secrets.token_urlsafe(24), local, remote, host),
         "candidates": cands,
     }
 
@@ -4670,8 +4684,10 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
         server_version = "MeterkatCompanion/" + VERSION
         sys_version = ""
 
+        timeout = CONNECTION_TIMEOUT
+
         def log_message(self, fmt, *args):
-            log("%s %s" % (self.client_address[0], fmt % args))
+            log("%s %s" % (self.client_address[0], devices.printable(fmt % args)))
 
         def _send_json(self, code, obj, headers=None):
             body = json.dumps(obj).encode("utf-8")
@@ -4740,6 +4756,7 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
             }
 
         def _audit(self, text):
+            text = devices.printable(text)
             log(text)
             devices.append_audit(CONFIG_DIR, text)
 
@@ -4817,7 +4834,7 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
                 # Re-read the URL overrides so `meterkat config set` applies without a restart.
                 current = read_json_file(CONFIG_PATH)
                 current = current if isinstance(current, dict) else {}
-                merged = dict(cfg, localURL=current.get("localURL"), remoteURL=current.get("remoteURL"))
+                merged = dict(live.get(), localURL=current.get("localURL"), remoteURL=current.get("remoteURL"))
                 try:
                     info = pairing_info(merged, port, bind_host, pairing_codes, role=role)
                 except Exception as e:
@@ -4838,7 +4855,7 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
                 # Only the machine itself may revoke the last owner.
                 gone = store.revoke(ident, host=principal.kind == "shared" and principal.local)
             except devices.DeviceError as e:
-                code = {"not_found": 404, "last_owner": 409}.get(e.code, 400)
+                code = {"not_found": 404, "last_owner": 409, "config_unreadable": 503}.get(e.code, 400)
                 return self._send_json(code, {"error": e.code, "message": e.message})
             self._audit("revoked device %s \"%s\" (%s) by %s from %s"
                         % (gone["id"], gone["name"], gone["role"], principal.label, source_address(self, live.get())))
@@ -4873,8 +4890,9 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
                                              "message": "Owner pairing codes come from `meterkat pair --owner` on the host."})
             current = read_json_file(CONFIG_PATH)
             current = current if isinstance(current, dict) else {}
-            merged = dict(cfg, localURL=current.get("localURL"), remoteURL=current.get("remoteURL"))
-            info = pairing_info(merged, port, bind_host, pairing_codes, role="viewer")
+            merged = dict(live.get(), localURL=current.get("localURL"), remoteURL=current.get("remoteURL"))
+            info = pairing_info(merged, port, bind_host, pairing_codes, role="viewer",
+                                issuer=principal.device["id"] if principal.device else None)
             info["expiresInSeconds"] = PAIRING_CODE_TTL
             self._audit("issued a viewer pairing code for %s from %s" % (principal.label, source_address(self, live.get())))
             self._send_json(200, info)
@@ -4890,6 +4908,8 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
                 return self._send_json(400, {"error": "invalid pairing code"})
             name = body.get("name")
             name = name.strip() if isinstance(name, str) else ""
+            pairing_codes.cancel_unless(code, live.get()["token"], store.exists)
+            issuer = pairing_codes.issuer(code)
             role = pairing_codes.peek_role(code)
             if role == "owner" and not name:
                 # An owner token must belong to a named device, and old clients send no name.
@@ -4905,9 +4925,11 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
                 # Older clients send no name and keep getting the shared token.
                 return self._send_json(200, {"token": live.get()["token"]})
             try:
-                token, record = store.mint(name, role)
+                token, record = store.mint(name, role, issuer)
             except devices.DeviceError as e:
-                return self._send_json(409, {"error": e.code, "message": e.message})
+                if e.code == "issuer_revoked":
+                    return self._send_json(401, {"error": "pairing code expired or already used"})
+                return self._send_json(503 if e.code == "config_unreadable" else 409, {"error": e.code, "message": e.message})
             self._audit("paired device %s \"%s\" (%s) from %s" % (record["id"], record["name"], role, ip))
             return self._send_json(200, {"token": token, "deviceId": record["id"], "role": role,
                                          "name": record["name"]})
@@ -4915,7 +4937,53 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
     return Handler
 
 
-class DualStackServer(ThreadingHTTPServer):
+CONNECTION_TIMEOUT = 30  # seconds a connection may sit without sending or taking data
+MAX_CONNECTIONS = 128
+MAX_CONNECTIONS_PER_ADDRESS = 32  # not for this machine: a reverse proxy sends everyone from there
+
+
+class CompanionServer(ThreadingHTTPServer):
+    """Closes new connections over the limits, so idle ones can't use up threads."""
+    daemon_threads = True
+
+    def __init__(self, *args, **kwargs):
+        self._open = {}
+        self._open_lock = threading.Lock()
+        super().__init__(*args, **kwargs)
+
+    def verify_request(self, request, client_address):
+        ip = client_address[0]
+        with self._open_lock:
+            mine = self._open.get(ip, 0)
+            if (sum(self._open.values()) >= MAX_CONNECTIONS
+                    or (ip not in LOOPBACK and mine >= MAX_CONNECTIONS_PER_ADDRESS)):
+                return False
+            self._open[ip] = mine + 1
+        return True
+
+    def process_request(self, request, client_address):
+        try:
+            super().process_request(request, client_address)
+        except BaseException:  # no thread was started, so nothing else gives the slot back
+            self._release(client_address)
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._release(client_address)
+
+    def _release(self, client_address):
+        with self._open_lock:
+            left = self._open.get(client_address[0], 0) - 1
+            if left > 0:
+                self._open[client_address[0]] = left
+            else:
+                self._open.pop(client_address[0], None)
+
+
+class DualStackServer(CompanionServer):
     """IPv6 server (for --host ::) that also accepts IPv4 clients as ::ffff:a.b.c.d."""
     address_family = socket.AF_INET6
 
@@ -4930,7 +4998,7 @@ class DualStackServer(ThreadingHTTPServer):
 def serve(args, cfg):
     port = args.port or cfg["port"]
     poller = Poller(args.cache_seconds, History(history_path()))
-    server_class = DualStackServer if ":" in args.host else ThreadingHTTPServer
+    server_class = DualStackServer if ":" in args.host else CompanionServer
     store = devices.DeviceStore(CONFIG_PATH)
     try:
         pairing_codes = PairingCodes()
@@ -4939,7 +5007,6 @@ def serve(args, cfg):
         print("Cannot listen on %s:%d (%s)." % (args.host, port, e.strerror or e), file=sys.stderr)
         print("If the service is already running, check it with `meterkat status`.", file=sys.stderr)
         return 1
-    server.daemon_threads = True
     announcer = start_announcing(cfg, port)
     poller.refresh_in_background()  # warm the cache before the first client asks
     poller.start_polling(args.poll_seconds)
@@ -6454,6 +6521,26 @@ def _service_args(args):
     return cmd
 
 
+def installed_service_flags():
+    """The --host, --cache-seconds and --poll-seconds the installed service runs with: {name: value}."""
+    try:
+        if IS_MAC:
+            with open(LAUNCHD_PLIST, "rb") as f:
+                command = plistlib.load(f)["ProgramArguments"]
+        else:
+            with open(SYSTEMD_UNIT) as f:
+                command = shlex.split(next(line[len("ExecStart="):] for line in f if line.startswith("ExecStart=")))
+        words = [str(word) for word in command[command.index("serve") + 1:]]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, StopIteration, plistlib.InvalidFileException):
+        return {}
+    flags = dict(zip(words[::2], words[1::2]))
+    found = {"host": flags["--host"]} if flags.get("--host") else {}
+    for name, flag in (("cache_seconds", "--cache-seconds"), ("poll_seconds", "--poll-seconds")):
+        if flags.get(flag, "").isdigit():
+            found[name] = int(flags[flag])
+    return found
+
+
 def _service_env():
     env = {"PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
            "PYTHONUNBUFFERED": "1"}
@@ -6582,6 +6669,11 @@ def install(args, cfg, show_pairing=True):
     if sys.platform.startswith("linux") and not shutil.which("systemctl"):
         print("systemd not found. Run `meterkat serve` under your init system (or in tmux) instead.")
         return 1
+    # A reinstall or a Mac app update passes no flags: keep the ones the service was installed with.
+    for name, value in installed_service_flags().items():
+        if name in args.defaulted and getattr(args, name) != value:
+            setattr(args, name, value)
+            print("Keeping --%s %s from the installed service." % (name.replace("_", "-"), value))
     remove_old_install()
     if args.port and args.port != cfg["port"]:
         cfg["port"] = args.port
@@ -6806,10 +6898,12 @@ def build_parser():
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
+    args.defaulted = set()
     for name, default in (("host", "0.0.0.0"), ("port", None), ("cache_seconds", DEFAULT_CACHE_SECONDS),
                           ("poll_seconds", DEFAULT_POLL_SECONDS)):
         if not hasattr(args, name):
             setattr(args, name, default)
+            args.defaulted.add(name)
     cfg = load_config()
     if sys.platform.startswith("linux"):
         ensure_user_bus_env()

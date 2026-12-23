@@ -2,11 +2,13 @@ import contextlib
 import io
 import json
 import os
+import socket
 import tempfile
 import threading
 import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import ThreadingHTTPServer
 from unittest import mock
@@ -293,6 +295,56 @@ class PairingTests(ServerCase):
         status, body = self.call("POST", "/v1/pair", body={"code": code, "name": "Mac"})
         self.assertEqual((status, body["role"]), (200, "owner"))
 
+    def owner_code(self, owner):
+        status, info = self.call("POST", "/v1/devices/pairing-codes", owner["token"], body={})
+        self.assertEqual(status, 200)
+        return urllib.parse.parse_qs(urllib.parse.urlsplit(info["link"]).query)["code"][0]
+
+    def test_a_revoked_owners_code_stops_working(self):
+        owner = self.pair("Phone", "owner")
+        self.pair("Mac", "owner")
+        used, named, nameless = (self.owner_code(owner) for _ in range(3))
+        self.assertEqual(self.call("POST", "/v1/pair", body={"code": used, "name": "HA"})[0], 200)
+        self.store.revoke(owner["deviceId"], host=True)
+        self.assertEqual(self.call("POST", "/v1/pair", body={"code": named, "name": "HA 2"})[0], 401)
+        self.assertEqual(self.call("POST", "/v1/pair", body={"code": nameless})[0], 401)
+        self.assertEqual(len(self.store.records()), 2)
+
+    def test_an_owner_revoked_while_a_code_is_redeemed_adds_no_device(self):
+        with self.assertRaises(devices.DeviceError) as caught:
+            self.store.mint("HA", issuer="0000dead")
+        self.assertEqual(caught.exception.code, "issuer_revoked")
+        self.assertEqual(self.store.records(), [])
+
+    def test_a_code_from_before_a_token_change_stops_working(self):
+        code = self.codes.issue(SHARED)
+        devices.write_config(self.path, {"token": "another-fake-token", "port": 47300})
+        self.assertEqual(self.call("POST", "/v1/pair", body={"code": code, "name": "HA"})[0], 401)
+        status, info = self.call("GET", "/v1/pairing", "another-fake-token")
+        self.assertEqual(status, 200)
+        code = urllib.parse.parse_qs(urllib.parse.urlsplit(info["link"]).query)["code"][0]
+        self.assertEqual(self.call("POST", "/v1/pair", body={"code": code, "name": "HA"})[0], 200)
+
+    def test_an_unreadable_config_is_a_server_error(self):
+        owner = self.pair("Phone", "owner")
+        code = self.codes.issue(SHARED)
+        self.assertEqual(self.call("GET", "/v1/usage", owner["token"])[0], 200)  # loads the device list
+        with open(self.path, "w") as f:
+            f.write("{broken")
+        status, body = self.call("POST", "/v1/pair", body={"code": code, "name": "HA"})
+        self.assertEqual((status, body["error"]), (503, "config_unreadable"))
+        self.assertEqual(self.call("DELETE", "/v1/devices/" + owner["deviceId"], owner["token"])[0], 503)
+
+    def test_log_lines_show_control_characters_written_out(self):
+        lines = []
+        with mock.patch.object(meterkat, "log", lines.append), \
+                socket.create_connection(("127.0.0.1", self.port), timeout=5) as conn:
+            conn.sendall(b"GET /\x1b[2Jx\x07 HTTP/1.0\r\n\r\n")
+            while conn.recv(4096):
+                pass
+        self.assertIn("\\x1b[2Jx\\x07", lines[0])
+        self.assertTrue(lines[0].isprintable())
+
     def test_the_shared_token_and_viewers_still_read_usage(self):
         viewer = self.pair("Phone")["token"]
         self.assertEqual(self.call("GET", "/v1/usage", SHARED)[0], 200)
@@ -517,13 +569,13 @@ class LocalRequestTests(ServerCase):
             self.assertEqual(self.pairing(self.PROOF), 200, broken)
             if broken is not None:
                 self.assertEqual(self.call("GET", "/v1/usage", device)[0], 200, broken)
-                self.assertEqual(self.call("POST", "/v1/pair", body={"code": self.codes.issue(SHARED), "name": "x"})[0], 409)
+                self.assertEqual(self.call("POST", "/v1/pair", body={"code": self.codes.issue(SHARED), "name": "x"})[0], 503)
                 with open(self.path) as f:
                     self.assertEqual(f.read(), broken)  # never saved over
 
     def test_a_running_companion_picks_up_a_new_token(self):
         self.configure()
-        code = self.codes.issue(SHARED)
+        code = self.codes.issue("rotated")
         devices.write_config(self.path, dict(devices.read_config(self.path), token="rotated"))
         self.assertEqual(self.call("GET", "/v1/usage", SHARED)[0], 401)
         self.assertEqual(self.call("GET", "/v1/usage", "rotated")[0], 200)
