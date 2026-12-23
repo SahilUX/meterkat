@@ -4702,11 +4702,15 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
             self.end_headers()
             self.wfile.write(body)
 
+        def _bears(self, token):
+            header = (self.headers.get("Authorization") or "").strip()
+            return hmac.compare_digest(header.encode(), ("Bearer " + token).encode())
+
         def _principal(self):
             """The caller, or None. Marks the shared token or device as active."""
             header = (self.headers.get("Authorization") or "").strip()
             local = is_local_request(self, live.get())
-            if hmac.compare_digest(header.encode(), ("Bearer " + live.get()["token"]).encode()):
+            if self._bears(live.get()["token"]):
                 store.touch("shared")
                 return Principal("shared", local=local)
             if header[:7].lower() == "bearer ":
@@ -4755,6 +4759,11 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
                         "deviceId": principal.device["id"] if principal.device else None},
             }
 
+        def _still_valid(self, principal):
+            if principal.device:
+                return store.exists(principal.device["id"])
+            return self._bears(live.get()["token"])
+
         def _audit(self, text):
             text = devices.printable(text)
             log(text)
@@ -4785,7 +4794,7 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
                         deadline = time.monotonic() + wait
                         while True:
                             snap = poller.wait_newer(since, min(REVOKE_CHECK_SECONDS, max(0.0, deadline - time.monotonic())))
-                            if principal.device and not store.exists(principal.device["id"]):
+                            if not self._still_valid(principal):
                                 return self._send_json(401, {"error": "unauthorized"})
                             if snap.get("generatedAt") != since or time.monotonic() >= deadline:
                                 break
@@ -4923,11 +4932,11 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
             role = redeemed[1]
             if not name:
                 # Older clients send no name and keep getting the shared token.
-                return self._send_json(200, {"token": live.get()["token"]})
+                return self._send_json(200, {"token": redeemed[0]})
             try:
-                token, record = store.mint(name, role, issuer)
+                token, record = store.mint(name, role, issuer, shared=redeemed[0])
             except devices.DeviceError as e:
-                if e.code == "issuer_revoked":
+                if e.code in ("issuer_revoked", "token_changed"):
                     return self._send_json(401, {"error": "pairing code expired or already used"})
                 return self._send_json(503 if e.code == "config_unreadable" else 409, {"error": e.code, "message": e.message})
             self._audit("paired device %s \"%s\" (%s) from %s" % (record["id"], record["name"], role, ip))
@@ -4939,6 +4948,7 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
 
 CONNECTION_TIMEOUT = 30  # seconds a connection may sit without sending or taking data
 MAX_CONNECTIONS = 128
+MAX_REMOTE_CONNECTIONS = 96  # the rest is kept for this machine
 MAX_CONNECTIONS_PER_ADDRESS = 32  # not for this machine: a reverse proxy sends everyone from there
 
 
@@ -4955,8 +4965,9 @@ class CompanionServer(ThreadingHTTPServer):
         ip = client_address[0]
         with self._open_lock:
             mine = self._open.get(ip, 0)
-            if (sum(self._open.values()) >= MAX_CONNECTIONS
-                    or (ip not in LOOPBACK and mine >= MAX_CONNECTIONS_PER_ADDRESS)):
+            others = sum(count for address, count in self._open.items() if address not in LOOPBACK)
+            if (sum(self._open.values()) >= MAX_CONNECTIONS if ip in LOOPBACK
+                    else others >= MAX_REMOTE_CONNECTIONS or mine >= MAX_CONNECTIONS_PER_ADDRESS):
                 return False
             self._open[ip] = mine + 1
         return True
@@ -6533,6 +6544,7 @@ def installed_service_flags():
         words = [str(word) for word in command[command.index("serve") + 1:]]
     except (OSError, ValueError, KeyError, TypeError, AttributeError, StopIteration, plistlib.InvalidFileException):
         return {}
+    words = [part for word in words for part in (word.split("=", 1) if word.startswith("--") else [word])]
     flags = dict(zip(words[::2], words[1::2]))
     found = {"host": flags["--host"]} if flags.get("--host") else {}
     for name, flag in (("cache_seconds", "--cache-seconds"), ("poll_seconds", "--poll-seconds")):

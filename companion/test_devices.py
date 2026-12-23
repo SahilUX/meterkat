@@ -319,6 +319,9 @@ class PairingTests(ServerCase):
     def test_a_code_from_before_a_token_change_stops_working(self):
         code = self.codes.issue(SHARED)
         devices.write_config(self.path, {"token": "another-fake-token", "port": 47300})
+        with self.assertRaises(devices.DeviceError) as caught:
+            self.store.mint("HA", shared=SHARED)
+        self.assertEqual(caught.exception.code, "token_changed")
         self.assertEqual(self.call("POST", "/v1/pair", body={"code": code, "name": "HA"})[0], 401)
         status, info = self.call("GET", "/v1/pairing", "another-fake-token")
         self.assertEqual(status, 200)
@@ -334,6 +337,17 @@ class PairingTests(ServerCase):
         status, body = self.call("POST", "/v1/pair", body={"code": code, "name": "HA"})
         self.assertEqual((status, body["error"]), (503, "config_unreadable"))
         self.assertEqual(self.call("DELETE", "/v1/devices/" + owner["deviceId"], owner["token"])[0], 503)
+
+    def test_a_waiting_request_with_the_old_token_is_refused(self):
+        results = []
+        with mock.patch.object(meterkat, "REVOKE_CHECK_SECONDS", 0.05):
+            thread = threading.Thread(target=lambda: results.append(
+                self.call("GET", "/v1/usage?since=t1&wait=8", SHARED, timeout=20)[0]))
+            thread.start()
+            time.sleep(0.3)
+            devices.write_config(self.path, {"token": "another-fake-token", "port": 47300})
+            thread.join(5)
+        self.assertEqual(results, [401])
 
     def test_log_lines_show_control_characters_written_out(self):
         lines = []

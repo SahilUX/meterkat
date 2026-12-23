@@ -333,13 +333,15 @@ class DeviceStore:
         except ConfigUnreadable as e:
             raise DeviceError("config_unreadable", "%s. Fix it first." % e)
 
-    def mint(self, name, role="viewer", issuer=None):
+    def mint(self, name, role="viewer", issuer=None, shared=None):
         """Creates a device and returns (token, record). The token is shown once and never stored."""
         if role not in ROLES:
             raise DeviceError("bad_role", "Unknown role.")
         with self._lock, file_lock(self.path):
             cfg = self._read_for_change()
             devices = [d for d in cfg.get("devices") or [] if _valid(d)]
+            if shared is not None and cfg.get("token") != shared:
+                raise DeviceError("token_changed", "The token changed after this pairing code was made.")
             if issuer and not any(d["id"] == issuer for d in devices):
                 raise DeviceError("issuer_revoked", "The device that made this pairing code was revoked.")
             if len(devices) >= MAX_DEVICES:

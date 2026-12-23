@@ -65,6 +65,12 @@ class ConnectionTests(unittest.TestCase):
             self.server._release(("192.0.2.1", 1))
             self.assertTrue(self.server.verify_request(None, ("192.0.2.1", 1)))
 
+    def test_other_machines_cannot_take_every_place(self):
+        with mock.patch.object(meterkat, "MAX_REMOTE_CONNECTIONS", 2):
+            took = [self.server.verify_request(None, ("192.0.2.%d" % n, 1)) for n in range(3)]
+            self.assertEqual(took, [True, True, False])
+            self.assertTrue(self.server.verify_request(None, ("127.0.0.1", 1)))
+
     def test_a_thread_that_cannot_start_gives_its_place_back(self):
         self.assertTrue(self.server.verify_request(None, ("192.0.2.1", 1)))
         with mock.patch.object(threading.Thread, "start", side_effect=RuntimeError), self.assertRaises(RuntimeError):
@@ -121,6 +127,12 @@ class ReinstallTests(unittest.TestCase):
                 self.assertEqual(self.install(mac), flags)
                 self.assertEqual(self.install(mac, host="::1"), {"host": "::1", "poll_seconds": 0})
                 self.assertEqual(self.install(mac, host="0.0.0.0"), {"poll_seconds": 0})
+
+    def test_flags_written_with_an_equals_sign_count(self):
+        with open(self.unit, "w") as f:
+            f.write("ExecStart=/x/python3 /x/meterkat.py serve --host=127.0.0.1 --poll-seconds 60\n")
+        with mock.patch.object(meterkat, "IS_MAC", False):
+            self.assertEqual(meterkat.installed_service_flags(), {"host": "127.0.0.1", "poll_seconds": 60})
 
     def test_a_broken_service_file_is_ignored(self):
         for path in (self.unit, self.plist):
