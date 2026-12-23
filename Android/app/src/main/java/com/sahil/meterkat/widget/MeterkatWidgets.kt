@@ -40,6 +40,7 @@ import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
+import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
@@ -205,7 +206,7 @@ class WidgetRefreshWorker(context: Context, parameters: androidx.work.WorkerPara
         }
 }
 
-private fun destination(context: Context, account: String? = null, window: String? = null): Intent {
+internal fun destination(context: Context, account: String? = null, window: String? = null): Intent {
     val uri =
         Uri.Builder()
             .scheme("meterkat")
@@ -220,7 +221,7 @@ private fun destination(context: Context, account: String? = null, window: Strin
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 }
 
-private val NumberFamily = androidx.glance.text.FontFamily("sans-serif-condensed")
+internal val NumberFamily = androidx.glance.text.FontFamily("sans-serif-condensed")
 
 // Glance RemoteViews text does not support bundled font resources. Keep values live
 // and use the system's condensed bold for the iPhone's condensed number, rather than rasterising text.
@@ -293,6 +294,28 @@ private fun WidgetContent(context: Context, state: MeterkatState, selection: Wid
         // The plain face is wider than the condensed number, so what fits here fits on the widget.
         typeface = if (bold) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
     }.measureText(text) / metrics.density
+    val lead = widgetLead(visible, now)
+    // The Overview needs room for two columns; below that it is a list like the provider widget.
+    val twoColumns = kind == WidgetKind.OVERVIEW && size.width.value - 2 * padX >= 250
+    if (lead != null && (kind == WidgetKind.ALL || twoColumns)) {
+        val listed = boardProviders(visible)
+        val board = Board(context, listed, lead, size.width.value - 2 * padX, size.height.value - 2 * padY, now,
+            state.preferences.remaining,
+            widgetCacheLine(listed.map { Triple(it.name, providerTimestamp(state, it), !providerFresh(state, it, now)) }, now),
+            listed.mapNotNull { providerTimestamp(state, it) }.maxOrNull(), ink, sub, ::dp, ::textWidth)
+        Box(ground) {
+            Box(GlanceModifier.fillMaxSize().padding(horizontal = padX.dp, vertical = padY.dp)) {
+                if (twoColumns) OverviewBoard(board) else AllLimitsBoard(board)
+            }
+            if (showRefresh) when {
+                twoColumns -> RefreshCorner(ink, padY + (widgetLine(14, ::dp) - 16) / 2, 0f, GlanceModifier.width((padX + LEAD_WIDTH).dp))
+                allLimitsHasLead(board) -> RefreshCorner(ink, padY + (widgetLine(14, ::dp) - 16) / 2, padX)
+                // The list starts at the top there, so the button sits beside the last line.
+                else -> RefreshCorner(ink, padY + (widgetLine(12, ::dp) - 16) / 2, padX, bottom = true)
+            }
+        }
+        return
+    }
     val mode = if (state.preferences.remaining) "left" else "used"
     fun rowsOf(limits: List<Pair<ProviderUsage, UsageWindow>>) = limits.map { (rowProvider, rowWindow) ->
         val label = widgetShortLabel(rowWindow)
@@ -426,7 +449,7 @@ private fun spokenPercent(percent: String, mode: String, plan: WidgetPlan) =
     if (plan.mode == WidgetModePlace.VALUE || plan.mode == WidgetModePlace.ROWS) percent else "$percent $mode"
 
 @Composable
-private fun WidgetProviderLogo(id: String) {
+internal fun WidgetProviderLogo(id: String) {
     val resource = com.sahil.meterkat.ui.providerLogoResource(id) ?: return
     val color = androidx.glance.color.ColorProvider(
         day = com.sahil.meterkat.ui.providerColor(id, false),
@@ -436,14 +459,17 @@ private fun WidgetProviderLogo(id: String) {
         colorFilter = androidx.glance.ColorFilter.tint(color))
 }
 
-/** A 48 dp touch area over the widget's top corner, with the icon [top] and [end] dp from the edges. */
+/** A 48 dp touch area over the widget's top or [bottom] corner, with the icon [edge] and [end] dp from the edges. */
 @Composable
-private fun RefreshCorner(ink: androidx.glance.unit.ColorProvider, top: Float, end: Float) {
-    Box(GlanceModifier.fillMaxWidth(), contentAlignment = Alignment.TopEnd) {
+private fun RefreshCorner(ink: androidx.glance.unit.ColorProvider, edge: Float, end: Float,
+    width: GlanceModifier = GlanceModifier.fillMaxWidth(), bottom: Boolean = false) {
+    val corner = if (bottom) Alignment.BottomEnd else Alignment.TopEnd
+    Box(if (bottom) GlanceModifier.fillMaxSize() else width, contentAlignment = corner) {
         Box(
             GlanceModifier.size(48.dp).clickable(actionRunCallback<RefreshWidgetAction>())
-                .semantics { contentDescription = "Refresh usage" }.padding(top = top.dp, end = end.dp),
-            contentAlignment = Alignment.TopEnd,
+                .semantics { contentDescription = "Refresh usage" }
+                .padding(top = if (bottom) 0.dp else edge.dp, bottom = if (bottom) edge.dp else 0.dp, end = end.dp),
+            contentAlignment = corner,
         ) {
             Image(ImageProvider(R.drawable.ic_widget_refresh), null, GlanceModifier.size(16.dp),
                 colorFilter = androidx.glance.ColorFilter.tint(ink))
@@ -453,12 +479,12 @@ private fun RefreshCorner(ink: androidx.glance.unit.ColorProvider, top: Float, e
 
 internal fun widgetLimitLabel(provider: String, window: String) = "$provider · $window"
 
-private fun displayPercent(window: UsageWindow, remaining: Boolean, now: Instant) =
+internal fun displayPercent(window: UsageWindow, remaining: Boolean, now: Instant) =
     com.sahil.meterkat.ui.percent(
         if (remaining) 100 - window.effectivePercent(now) else window.effectivePercent(now)
     )
 
-private fun resetLabel(window: UsageWindow, now: Instant) =
+internal fun resetLabel(window: UsageWindow, now: Instant) =
     com.sahil.meterkat.ui.resetText(window, now)
 
 private fun providerTimestamp(state: MeterkatState, provider: ProviderUsage) =

@@ -39,6 +39,7 @@ class WidgetHostTest {
     private val now = Instant.now()
     private val sessionPercent = AtomicReference(25.0)
     private val claudeWindows = AtomicReference<List<UsageWindow>?>(null)
+    private val others = AtomicReference<List<ProviderUsage>>(emptyList())
     private val failures = mutableListOf<String>()
 
     private fun window(id: String, kind: String, label: String, percent: Double, seconds: Long) =
@@ -53,7 +54,22 @@ class WidgetHostTest {
         ProviderUsage("openai", "OpenAI", account = "beta@example.test", status = "ok", fetchedAt = now.toString(),
             windows = listOf(
                 window("weekly", "weekly", "Weekly", 50.0, 432000),
-                window("five_hour", "session", "5-hour", 35.0, 10800)))))
+                window("five_hour", "session", "5-hour", 35.0, 10800)))) + others.get())
+
+    private fun other(id: String, name: String, vararg windows: UsageWindow, status: String = "ok") =
+        ProviderUsage(id, name, account = "$id@example.test", status = status, fetchedAt = now.toString(), windows = windows.toList())
+
+    private val manyProviders = listOf(
+        other("copilot", "GitHub Copilot", window("monthly", "monthly", "Monthly", 62.0, 700000)),
+        other("opencode", "OpenCode Go", window("five_hour", "session", "5-hour", 8.0, 9000),
+            window("weekly", "weekly", "Weekly", 21.0, 300000), window("monthly", "monthly", "Monthly", 44.0, 900000)),
+        other("openrouter", "OpenRouter", window("key_limit", "credit", "Key limit", 12.0, 500000)),
+        other("gemini", "Gemini CLI", window("daily_gemini-2.5-pro", "model", "Gemini 2.5 Pro", 71.0, 40000),
+            window("daily_gemini-2.5-flash", "model", "Gemini 2.5 Flash", 5.0, 40000)),
+        other("deepseek", "DeepSeek"),
+        other("zai", "Z.ai", window("five_hour", "session", "5-hour", 30.0, 9000), window("weekly", "weekly", "Weekly", 100.0, 300000)),
+        other("cursor", "Cursor", window("monthly", "monthly", "Monthly", 18.0, 900000)),
+        other("kimi", "Kimi Code", window("five_hour", "session", "5-hour", 2.0, 9000), window("weekly", "weekly", "Weekly", 3.0, 300000)))
 
     @Test fun providerWidgetShowsEveryLimitThatFits() {
         val repository = (context.applicationContext as MeterkatApplication).repository
@@ -126,7 +142,21 @@ class WidgetHostTest {
             claudeWindows.set(null)
             runBlocking { repository.refresh() }
             show(single, 160, 160, "single-already-placed", "40%")
-            show(all, 320, 480, "all-limits", "OpenAI · Week", "50%")
+            val (_, overview) = place(UsageOverviewReceiver::class.java)
+            for (count in listOf(0, 2, 4, 8)) {
+                others.set(manyProviders.take(count))
+                runBlocking { repository.refresh() }
+                for ((width, height) in listOf(300 to 120, 330 to 160, 340 to 220, 200 to 160))
+                    show(overview, width, height, "overview-${count + 2}-${width}x$height", "25%")
+                for ((width, height) in listOf(320 to 480, 330 to 360, 320 to 240, 160 to 180, 180 to 360))
+                    {
+                    val name = "all-${count + 2}-${width}x$height"
+                    val texts = show(all, width, height, name, "Claude")
+                    if (!large && texts.any { "+${count + 2} more" in it }) failures += "$name lists no provider: $texts"
+                }
+            }
+            others.set(manyProviders.take(2))
+            runBlocking { repository.refresh() }
 
             failing.set(true)
             runBlocking {
@@ -139,6 +169,11 @@ class WidgetHostTest {
                 val texts = show(provider, width, height, "provider-stale-${width}x$height", "75%")
                 assertTrue("A cached reading at ${width}x$height is marked: $texts",
                     texts.any { "Cached" in it } || hasDescription(provider, "Cached reading"))
+            }
+            for ((view, name, size) in listOf(Triple(overview, "overview", 330 to 160), Triple(all, "all", 330 to 360),
+                Triple(all, "all", 320 to 240), Triple(all, "all", 160 to 180))) {
+                val texts = show(view, size.first, size.second, "$name-stale-${size.first}x${size.second}", "75%")
+                assertTrue("$name marks cached readings: $texts", texts.any { "Cached" in it } || hasDescription(view, "Cached"))
             }
             sessionPercent.set(0.0)
             failing.set(false)
@@ -228,7 +263,9 @@ class WidgetHostTest {
     }
 
     private fun cutTexts(node: View, root: AppWidgetHostView): List<String> = when (node) {
-        is TextView -> listOfNotNull(cutBy(node, root)?.let { "\"${node.text}\" by $it px" })
+        is TextView -> listOfNotNull(cutBy(node, root)?.let { "\"${node.text}\" by $it px" },
+            "\"${node.text}\" with an ellipsis".takeIf {
+                node.text.endsWith("%") && node.text.length <= 4 && (node.layout?.getEllipsisCount(0) ?: 0) > 0 })
         is ViewGroup -> (0 until node.childCount).flatMap { cutTexts(node.getChildAt(it), root) }
         else -> emptyList()
     }
