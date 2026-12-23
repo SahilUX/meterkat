@@ -505,11 +505,8 @@ final class UsageStore: ObservableObject {
             pairingMessage = "That link isn't a valid Meterkat pairing link."
             return
         }
-        if isPaired, !clients.contains(where: { $0.config == newConfig }) {
-            pendingPairing = newConfig
-            return
-        }
-        acceptPairing(newConfig)
+        if clients.contains(where: { $0.config == newConfig }) { return acceptPairing(newConfig) }
+        pendingPairing = newConfig
     }
 
     /// Connects to a config from a pairing link and reports the outcome in `pairingMessage`.
