@@ -26,6 +26,11 @@ struct DashboardView: View {
         }
         .clearsWindowControls()
         .background(Brand.ground)
+        // An alert or widget tap that opens another provider mustn't leave this one's sheet on top.
+        .onChange(of: selectedKey) {
+            detail = nil
+            costs = nil
+        }
         .sheet(item: $detail) { detail in
             WindowDetailSheet(detail: detail)
                 .environmentObject(store)

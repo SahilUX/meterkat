@@ -104,6 +104,21 @@ struct ProviderUsage: Codable, Equatable, Identifiable {
     var sourceClientName: String? = nil
     var sourceIsStale: Bool? = nil
 
+    /// Opens the app on this provider's page, or on the first page once the provider has gone.
+    var appURL: URL? { Self.appURL(identityKey: identityKey) }
+
+    static func appURL(identityKey: String) -> URL? {
+        var link = URLComponents(string: "meterkat://open")
+        link?.queryItems = [URLQueryItem(name: "provider", value: identityKey)]
+        return link?.url
+    }
+
+    /// The provider an `appURL` names.
+    static func identityKey(inAppURL url: URL) -> String? {
+        guard url.scheme == "meterkat", url.host == "open" else { return nil }
+        return URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "provider" }?.value
+    }
+
     /// Same provider and account on two computers represent one usage source.
     var identityKey: String {
         let accountKey = account?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""

@@ -1,4 +1,4 @@
-import Foundation
+import UIKit
 import UserNotifications
 
 /// Shows notifications as banners while the app is in the foreground.
@@ -12,10 +12,28 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
     ) {
         completionHandler([.banner, .sound, .list])
     }
+
+    /// A tapped alert opens its provider, the way a widget does. Not the `async` form: UIKit wants the
+    /// completion on the main thread, and that form can finish on another one and crash.
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let key = response.notification.request.content.userInfo[NotificationManager.providerKey] as? String
+        let url = response.actionIdentifier == UNNotificationDefaultActionIdentifier
+            ? key.flatMap(ProviderUsage.appURL(identityKey:)) : nil
+        DispatchQueue.main.async {
+            if let url { UIApplication.shared.open(url) }
+            completionHandler()
+        }
+    }
 }
 
 enum NotificationManager {
     static let resetPrefix = "reset."
+    /// The provider's `identityKey` in the `userInfo` of an alert.
+    static let providerKey = "provider"
 
     private static var center: UNUserNotificationCenter { .current() }
 
@@ -75,6 +93,7 @@ enum NotificationManager {
                 if let account = provider.account { content.subtitle = account }
                 content.body = "Your \(windowName(window)) is fresh — 100% available."
                 content.sound = .default
+                content.userInfo = [providerKey: provider.identityKey]
                 let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
                 try? await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: trigger))
             }
@@ -119,6 +138,7 @@ enum NotificationManager {
                     if let account = provider.account { content.subtitle = account }
                     content.body = limitBody(provider: provider, window: window, percent: percent, mode: settings.barMode, now: now)
                     content.sound = .default
+                    content.userInfo = [providerKey: provider.identityKey]
                     let identifier = "threshold.\(provider.alertID).\(window.id).\(Int(threshold))"
                     try? await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
                 }

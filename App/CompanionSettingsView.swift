@@ -412,6 +412,10 @@ struct CompanionSettingsView: View {
     @State private var routeChecks: [RouteCheck] = []
     @State private var message: String?
     @State private var showScanner = false
+    @FocusState private var field: Field?
+
+    /// The text fields, in the order the keyboard's Next key follows.
+    private enum Field { case name, local, remote, token }
 
     private var isPairing: Bool { clientID == nil }
 
@@ -454,6 +458,9 @@ struct CompanionSettingsView: View {
                         BrandFieldLabel("Name")
                         TextField("Client name", text: $nameText)
                             .textFieldStyle(BrandFieldStyle())
+                            .focused($field, equals: .name)
+                            .submitLabel(.next)
+                            .onSubmit { field = .local }
                     }
                 }
             }
@@ -513,14 +520,22 @@ struct CompanionSettingsView: View {
                 caption: "Used on your home network",
                 text: $localText
             )
+            .focused($field, equals: .local)
+            .submitLabel(.next)
+            .onSubmit { field = .remote }
             urlField(
                 "Remote URL",
                 placeholder: "http://100.x.y.z:47300",
                 caption: "Tailscale or another address that works away from home",
                 text: $remoteText
             )
+            .focused($field, equals: .remote)
+            .submitLabel(isPairing ? .next : .done)
+            .onSubmit { field = isPairing ? .token : nil }
             if isPairing {
                 tokenField
+                    .focused($field, equals: .token)
+                    .submitLabel(.done)
                 Button("Connect") {
                     Task { await saveAndTest() }
                 }
