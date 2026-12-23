@@ -16,6 +16,7 @@ from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.meterkat.api import (
+    MeterkatConnectionError,
     MeterkatInvalidLink,
     MeterkatInvalidUrl,
     normalize_url,
@@ -330,18 +331,222 @@ async def test_zeroconf_wrong_code_can_be_retried(hass: HomeAssistant, aioclient
     assert result["errors"] == {"base": "pairing_failed"}
 
 
-async def test_zeroconf_ignores_a_companion_that_is_set_up_and_follows_its_address(
-    hass: HomeAssistant, config_entry
-) -> None:
-    config_entry.add_to_hass(hass)
-    info = _discovery()
-    info = dataclasses.replace(info, ip_address=ip_address("192.168.1.42"), ip_addresses=[ip_address("192.168.1.42")])
-    result = await hass.config_entries.flow.async_init(
+NEW_URL = "http://192.168.1.42:47300"
+
+
+async def _announce_at_new_address(hass: HomeAssistant, address="192.168.1.42", **kwargs):
+    info = dataclasses.replace(_discovery(**kwargs), ip_address=ip_address(address), ip_addresses=[ip_address(address)])
+    return await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_ZEROCONF}, data=info
     )
+
+
+def _calls_to(aioclient_mock, url):
+    return [c for c in aioclient_mock.mock_calls if str(c[1]).startswith(url)]
+
+
+async def test_zeroconf_keeps_an_address_that_still_answers(hass: HomeAssistant, aioclient_mock, config_entry) -> None:
+    config_entry.add_to_hass(hass)
+    aioclient_mock.get(URL + "/health", json=HEALTH)
+    result = await _announce_at_new_address(hass)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
-    assert config_entry.data["url"] == "http://192.168.1.42:47300"
+    assert config_entry.data["url"] == URL
+    assert not _calls_to(aioclient_mock, NEW_URL)
+
+
+async def test_zeroconf_same_address_is_already_configured(hass: HomeAssistant, aioclient_mock, config_entry) -> None:
+    config_entry.add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_ZEROCONF}, data=_discovery()
+    )
+    assert result["reason"] == "already_configured"
+    assert not aioclient_mock.mock_calls
+
+
+async def test_zeroconf_new_address_needs_confirming(
+    hass: HomeAssistant, aioclient_mock, snapshot, config_entry
+) -> None:
+    config_entry.add_to_hass(hass)
+    aioclient_mock.get(URL + "/health", exc=aiohttp.ClientConnectionError())
+    aioclient_mock.get(NEW_URL + "/v1/usage", json=snapshot)
+    result = await _announce_at_new_address(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "address_confirm"
+    assert result["description_placeholders"] == {"name": "Meterkat (testbox)", "old_url": URL, "url": NEW_URL}
+    await hass.async_block_till_done()
+    assert config_entry.data["url"] == URL
+    assert not _calls_to(aioclient_mock, NEW_URL)
+    assert not any("Authorization" in (c[3] or {}) for c in aioclient_mock.mock_calls)
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "address_updated"
+    assert config_entry.data == {"url": NEW_URL, "token": TOKEN, "verify_ssl": True}
+
+
+async def test_zeroconf_offers_every_announced_address(hass: HomeAssistant, aioclient_mock, config_entry) -> None:
+    config_entry.add_to_hass(hass)
+    aioclient_mock.get(URL + "/health", exc=aiohttp.ClientConnectionError())
+    first = await _announce_at_new_address(hass, "192.168.1.66")
+    second = await _announce_at_new_address(hass)
+    assert first["step_id"] == second["step_id"] == "address_confirm"
+    assert second["description_placeholders"]["url"] == NEW_URL
+    names = [f["context"]["title_placeholders"]["name"] for f in hass.config_entries.flow.async_progress()]
+    assert sorted(names) == ["192.168.1.20, 192.168.1.42", "192.168.1.20, 192.168.1.66"]
+    assert (await _announce_at_new_address(hass))["reason"] == "already_in_progress"
+
+
+async def test_zeroconf_a_confirmed_address_closes_the_other_offers(
+    hass: HomeAssistant, aioclient_mock, snapshot, config_entry
+) -> None:
+    config_entry.add_to_hass(hass)
+    aioclient_mock.get(URL + "/health", exc=aiohttp.ClientConnectionError())
+    aioclient_mock.get(NEW_URL + "/v1/usage", json=snapshot)
+    other = await _announce_at_new_address(hass, "192.168.1.66")
+    result = await _announce_at_new_address(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["reason"] == "address_updated"
+    result = await hass.config_entries.flow.async_configure(other["flow_id"], {})
+    assert result["reason"] == "address_not_needed"
+    assert config_entry.data["url"] == NEW_URL
+    assert not _calls_to(aioclient_mock, "http://192.168.1.66")
+
+
+@pytest.mark.parametrize("change", ["answers_again", "https", "removed"])
+async def test_zeroconf_an_open_offer_is_checked_again(
+    hass: HomeAssistant, aioclient_mock, snapshot, config_entry, change
+) -> None:
+    config_entry.add_to_hass(hass)
+    aioclient_mock.get(URL + "/health", exc=aiohttp.ClientConnectionError())
+    result = await _announce_at_new_address(hass)
+    assert result["step_id"] == "address_confirm"
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(NEW_URL + "/v1/usage", json=snapshot)
+    if change == "answers_again":
+        aioclient_mock.get(URL + "/health", json=HEALTH)
+    else:
+        aioclient_mock.get(URL + "/health", exc=aiohttp.ClientConnectionError())
+    if change == "https":
+        hass.config_entries.async_update_entry(config_entry, data={**config_entry.data, "url": PROXY})
+    if change == "removed":
+        await hass.config_entries.async_remove(config_entry.entry_id)
+    before = dict(config_entry.data)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "address_not_needed"
+    assert dict(config_entry.data) == before
+    assert not _calls_to(aioclient_mock, NEW_URL)
+
+
+@pytest.mark.parametrize("step", ["probe", "check"])
+@pytest.mark.parametrize("change", ["https", "removed"])
+async def test_zeroconf_an_entry_that_changes_during_a_request(
+    hass: HomeAssistant, aioclient_mock, snapshot, config_entry, step, change
+) -> None:
+    config_entry.add_to_hass(hass)
+    aioclient_mock.get(URL + "/health", exc=aiohttp.ClientConnectionError())
+    result = await _announce_at_new_address(hass)
+
+    async def change_entry(*args, **kwargs):
+        if change == "https":
+            hass.config_entries.async_update_entry(config_entry, data={**config_entry.data, "url": PROXY})
+        else:
+            await hass.config_entries.async_remove(config_entry.entry_id)
+        if step == "probe":
+            raise MeterkatConnectionError
+        return snapshot
+
+    target = "async_health" if step == "probe" else "MeterkatClient.async_get_usage"
+    with patch("custom_components.meterkat.config_flow." + target, side_effect=change_entry):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["reason"] == "address_not_needed"
+    assert config_entry.data["url"] == (PROXY if change == "https" else URL)
+    assert not _calls_to(aioclient_mock, NEW_URL)
+
+
+async def test_zeroconf_never_moves_an_https_entry_through_a_new_card(
+    hass: HomeAssistant, aioclient_mock, snapshot
+) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, unique_id="testbox", version=2,
+                            data={"url": PROXY, "token": TOKEN, "verify_ssl": True})
+    entry.add_to_hass(hass)
+    _companion(aioclient_mock, snapshot, token="mkd_other_not-real")
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_ZEROCONF}, data=_discovery(cid="fff", host="otherbox")
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"pairing_code": CODE})
+    assert result["reason"] == "already_configured"
+    assert entry.data == {"url": PROXY, "token": TOKEN, "verify_ssl": True}
+
+
+async def test_zeroconf_a_capitalised_link_is_still_a_link(hass: HomeAssistant, aioclient_mock, snapshot) -> None:
+    _companion(aioclient_mock, snapshot)
+    result = await _announce_at_new_address(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"pairing_code": LINK.replace("meterkat:", "Meterkat:", 1)}
+    )
+    assert result["data"]["url"] == URL
+    assert not _calls_to(aioclient_mock, NEW_URL)
+
+
+@pytest.mark.parametrize(
+    "text", ["<%s>" % LINK, "<%s>" % LINK.replace("meterkat:", "METERKAT:", 1), LINK.removeprefix("meterkat://"), "code=abc"]
+)
+async def test_zeroconf_part_of_a_link_is_not_a_code(hass: HomeAssistant, aioclient_mock, text) -> None:
+    result = await _announce_at_new_address(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"pairing_code": text})
+    assert result["errors"] == {"base": "invalid_link"}
+    assert not aioclient_mock.mock_calls
+
+
+async def test_zeroconf_new_address_of_another_companion(
+    hass: HomeAssistant, aioclient_mock, snapshot, config_entry
+) -> None:
+    config_entry.add_to_hass(hass)
+    aioclient_mock.get(URL + "/health", exc=aiohttp.ClientConnectionError())
+    aioclient_mock.get(NEW_URL + "/v1/usage", json={**snapshot, "host": "otherbox", "companionId": "fff"})
+    result = await _announce_at_new_address(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["reason"] == "wrong_companion"
+    assert config_entry.data["url"] == URL
+
+
+async def test_zeroconf_new_address_that_does_not_answer(hass: HomeAssistant, aioclient_mock, config_entry) -> None:
+    config_entry.add_to_hass(hass)
+    aioclient_mock.get(URL + "/health", exc=aiohttp.ClientConnectionError())
+    aioclient_mock.get(NEW_URL + "/v1/usage", exc=aiohttp.ClientConnectionError())
+    result = await _announce_at_new_address(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["errors"] == {"base": "cannot_connect"}
+    assert config_entry.data["url"] == URL
+
+
+async def test_zeroconf_uses_the_addresses_in_a_pasted_link(hass: HomeAssistant, aioclient_mock, snapshot) -> None:
+    _companion(aioclient_mock, snapshot)
+    result = await _announce_at_new_address(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"pairing_code": LINK})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["url"] == URL
+    assert not _calls_to(aioclient_mock, NEW_URL)
+
+
+@pytest.mark.parametrize(
+    ("exc", "error"),
+    [
+        (aiohttp.ClientConnectorSSLError(Mock(), OSError()), "ssl_error"),
+        (aiohttp.ClientConnectionError(), "cannot_connect"),
+    ],
+)
+async def test_https_never_falls_back_to_http(hass: HomeAssistant, aioclient_mock, snapshot, exc, error) -> None:
+    aioclient_mock.get(PROXY + "/health", exc=exc)
+    _companion(aioclient_mock, snapshot)
+    result = await _menu(hass, "url")
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"url": PROXY, "pairing_code": LINK, "verify_ssl": True}
+    )
+    assert result["errors"] == {"base": error}
+    assert not _calls_to(aioclient_mock, URL)
 
 
 async def test_zeroconf_never_replaces_an_https_address(hass: HomeAssistant) -> None:

@@ -447,10 +447,12 @@ tar -C custom_components -czf - --exclude __pycache__ meterkat \
 If the companion announces itself on the local network (see [Discovery](#discovery)), Home Assistant offers **Meterkat** under *Discovered*. Otherwise open **Settings > Devices & services > Add integration > Meterkat** and choose one of:
 
 - **Paste a pairing link.** Run `meterkat pair` on the companion's machine and paste the `meterkat://pair?...` link. Home Assistant redeems its one-time code through the link's local address, then its remote one. The code expires after five minutes.
-- **Enter the companion's URL and a pairing code.** For an address that isn't in the link, such as a reverse proxy: `https://meterkat.example.com`, or `192.168.1.20` (a bare host uses port 47300). Give the code, or paste the whole link. If the proxy has a self-signed certificate, turn off *Verify the HTTPS certificate*, or better, point *CA certificate file* at the PEM file that signed it (for example `/config/certs/my-ca.pem`).
+- **Enter the companion's URL and a pairing code.** For an address that isn't in the link, such as a reverse proxy: `https://meterkat.example.com`, or `192.168.1.20` (a bare host uses port 47300). Give the code, or paste the whole link. An `https://` address never falls back to a plain `http://` one in the link. If the proxy has a self-signed certificate, turn off *Verify the HTTPS certificate*, or better, point *CA certificate file* at the PEM file that signed it (for example `/config/certs/my-ca.pem`).
 - **Older companion: host, port and token.** For companions before 2.5.0 that can't pair devices individually. The token is `token` in `~/.config/meterkat/config.json`.
 
 Pairing gives Home Assistant its own token, named "Home Assistant" in `meterkat devices`. Revoke it there and Home Assistant asks you to pair again. No API key is involved. After `meterkat config rotate-token`, an entry on the shared token needs the same. **Reconfigure** on the integration changes the address or certificate settings, and moves an entry that still uses the shared token onto its own token (Home Assistant shows a repair notice for it). **Configure** sets the minimum time between updates (default 60 s).
+
+If the companion's `http://` address changes, Home Assistant offers the new one under *Discovered* once the old one stops answering. It keeps the old address, and sends nothing to the new one, until you confirm it. You can also change the address yourself with **Reconfigure**.
 
 ### Updates
 
