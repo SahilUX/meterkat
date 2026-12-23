@@ -19,6 +19,7 @@ import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -417,6 +418,7 @@ fun ProvidersScreen(state: MeterkatState, navigate: (String) -> Unit, update: (U
     LaunchedEffect(saved) { if (dragged == null) ids = saved }
     var offset by remember { mutableFloatStateOf(0f) }
     val list = rememberLazyListState()
+    val view = LocalView.current
     val save by rememberUpdatedState { order: List<String> ->
         if (order != saved) update(ProviderList.reorder(order, state.preferences))
     }
@@ -427,6 +429,7 @@ fun ProvidersScreen(state: MeterkatState, navigate: (String) -> Unit, update: (U
                     dragged = list.layoutInfo.visibleItemsInfo
                         .firstOrNull { start.y.toInt() - list.layoutInfo.beforeContentPadding in it.offset..(it.offset + it.size) }?.key as? String
                     offset = 0f
+                    if (dragged != null) Haptics.play(view, Haptics.Event.COMMIT)
                 },
                 onDrag = { change, amount ->
                     change.consume()
@@ -438,12 +441,16 @@ fun ProvidersScreen(state: MeterkatState, navigate: (String) -> Unit, update: (U
                     if (over != null) {
                         ids = ProviderList.moved(ids, ids.indexOf(row.key), ids.indexOf(over.key))
                         offset += row.offset - over.offset
+                        Haptics.play(view, Haptics.Event.SELECTION)
                     }
                 },
                 onDragEnd = {
                     // A refresh during the drag may have added or removed a provider.
                     ids = ids.filter { it in latest } + (latest - ids.toSet())
-                    if (dragged != null) save(ids)
+                    if (dragged != null) {
+                        save(ids)
+                        Haptics.play(view, Haptics.Event.COMMIT)
+                    }
                     dragged = null
                     offset = 0f
                 },
@@ -660,9 +667,13 @@ fun ProviderAlertsScreen(
                         style = MaterialTheme.typography.bodyLarge,
                         color = if (prefs.limitAlerts) colors.ink else colors.inkSecondary,
                     )
+                    val view = LocalView.current
                     Slider(
                         threshold,
-                        { threshold = it },
+                        {
+                            if (it != threshold) Haptics.play(view, Haptics.Event.SELECTION)
+                            threshold = it
+                        },
                         valueRange = 50f..100f,
                         steps = 9,
                         onValueChangeFinished = { save(prefs.copy(limitThreshold = threshold.toDouble())) },

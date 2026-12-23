@@ -528,6 +528,7 @@ struct BrandToggleStyle: ToggleStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         Button {
+            Haptics.play(.toggle)
             withAnimation(reduceMotion ? nil : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.22)) {
                 configuration.isOn.toggle()
             }
@@ -543,7 +544,10 @@ struct BrandToggleStyle: ToggleStyle {
         .buttonStyle(.plain)
         .opacity(isEnabled ? 1 : 0.4)
         .accessibilityRepresentation {
-            Toggle(isOn: configuration.$isOn) { configuration.label }
+            Toggle(isOn: Binding(get: { configuration.isOn }, set: {
+                Haptics.play(.toggle)
+                configuration.isOn = $0
+            })) { configuration.label }
                 .toggleStyle(.switch)
         }
     }

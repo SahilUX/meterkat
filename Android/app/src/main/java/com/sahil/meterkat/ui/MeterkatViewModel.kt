@@ -17,8 +17,16 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 
-/** Where pairing with a link stands. [error] can say how to remove a device the link left behind. */
-data class PairingState(val busy: Boolean = false, val error: String? = null, val done: Boolean = false)
+/**
+ * Where pairing with a link stands. [error] can say how to remove a device the link left behind.
+ * [reached] is false when the pairing was saved but the computer didn't give usage.
+ */
+data class PairingState(
+    val busy: Boolean = false,
+    val error: String? = null,
+    val done: Boolean = false,
+    val reached: Boolean = true,
+)
 
 /** Keeps repository jobs alive through configuration changes, while polling only in foreground. */
 class MeterkatViewModel(val repository: MeterkatRepository) : ViewModel() {
@@ -87,6 +95,10 @@ class MeterkatViewModel(val repository: MeterkatRepository) : ViewModel() {
     private val _pairing = MutableStateFlow(PairingState())
     val pairing: StateFlow<PairingState> = _pairing.asStateFlow()
 
+    private val outcomes = Channel<Boolean>(Channel.BUFFERED)
+    /** Once per pairing attempt: whether it worked. */
+    val pairingOutcomes = outcomes.receiveAsFlow()
+
     /** Pairs here, not in the screen's scope: a rotation after the code is used would lose the token. */
     fun pair(raw: String, replaceId: String?, ownerFor: String?) {
         if (_pairing.value.busy) return
@@ -94,11 +106,13 @@ class MeterkatViewModel(val repository: MeterkatRepository) : ViewModel() {
         viewModelScope.launch {
             _pairing.value =
                 try {
-                    repository.pair(raw, replaceId, ownerFor)
-                    PairingState(done = true)
+                    val reached = repository.pair(raw, replaceId, ownerFor)
+                    outcomes.send(reached)
+                    PairingState(done = true, reached = reached)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    outcomes.send(false)
                     PairingState(error = e.message ?: "Could not pair.")
                 }
         }

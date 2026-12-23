@@ -96,7 +96,7 @@ struct QRScannerSheet: View {
             return
         }
         didScan = true
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        Haptics.play(.commit)
         onScan(config)
         dismiss()
     }

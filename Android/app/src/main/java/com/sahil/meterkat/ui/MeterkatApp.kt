@@ -38,6 +38,7 @@ import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.Modifier
@@ -189,9 +190,16 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
         if (pageState.currentState != page || pageState.targetState != page) pageState.animateTo(page)
     }
     LaunchedEffect(model) { model.events.collect { snackbar.showSnackbar(it) } }
+    val view = LocalView.current
+    LaunchedEffect(model, view) {
+        model.pairingOutcomes.collect { Haptics.play(view, if (it) Haptics.Event.SUCCESS else Haptics.Event.ERROR) }
+    }
     LaunchedEffect(pairing.done) {
         if (!pairing.done) return@LaunchedEffect
-        val message = if (ownerFor == null) "Client paired." else "Owner access added."
+        val message =
+            if (!pairing.reached) "Pairing saved, but usage didn't load."
+            else if (ownerFor == null) "Client paired."
+            else "Owner access added."
         if (ownerFor == null) {
             page = "usage"
             selection = ""
@@ -350,7 +358,7 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                                 shown == "usage" ->
                                     PullToRefreshBox(
                                         isRefreshing = state.loading,
-                                        onRefresh = { model.refresh() },
+                                        onRefresh = { Haptics.play(view, Haptics.Event.COMMIT); model.refresh() },
                                         modifier = Modifier.fillMaxSize(),
                                     ) {
                                         if (screen == StartScreen.Loading)

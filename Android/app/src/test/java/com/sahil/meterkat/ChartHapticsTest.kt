@@ -74,6 +74,18 @@ class ChartHapticsTest {
     }
 }
 
+class HapticsTest {
+    @Test
+    fun everyEventHasAConstantOnOldAndNewAndroid() {
+        val constant = com.sahil.meterkat.ui.Haptics::constant
+        val event = com.sahil.meterkat.ui.Haptics.Event.entries
+        assertEquals(event.size, event.map { constant(it, 34) }.toSet().size)
+        // CONFIRM and REJECT are API 30; the toggles and SEGMENT_TICK are API 34.
+        assertTrue(event.none { constant(it, 29) >= android.view.HapticFeedbackConstants.GESTURE_START })
+        assertEquals(android.view.HapticFeedbackConstants.REJECT, constant(com.sahil.meterkat.ui.Haptics.Event.ERROR, 30))
+    }
+}
+
 class ChartFeedbackTest {
     @Test
     fun usesNewestConstantsAndFallsBack() {

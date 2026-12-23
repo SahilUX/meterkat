@@ -1,11 +1,6 @@
 import Accessibility
 import Charts
 import SwiftUI
-#if os(iOS)
-import UIKit
-#elseif os(macOS)
-import AppKit
-#endif
 
 /// The usage graph (`docs/design-system.md`, "The usage graph"): a solid ink
 /// line for use so far over an amber area, a dashed ink forecast, a dotted
@@ -598,32 +593,4 @@ struct UsageGraphLegend: View {
     }
     .padding()
     .background(Brand.ground)
-}
-
-/// System performers safely do nothing on hardware without haptic support.
-/// iOS generators are kept so `prepare()` can warm the Taptic Engine at drag start.
-final class ChartFeedback {
-    #if os(iOS)
-    private let selection = UISelectionFeedbackGenerator()
-    private let impact = UIImpactFeedbackGenerator(style: .medium)
-    #endif
-
-    func prepare() {
-        #if os(iOS)
-        selection.prepare()
-        impact.prepare()
-        #endif
-    }
-
-    func perform(_ tick: ChartHaptics.Tick) {
-        #if os(iOS)
-        switch tick {
-        case .selection: selection.selectionChanged()
-        case .notable: impact.impactOccurred()
-        }
-        #elseif os(macOS)
-        NSHapticFeedbackManager.defaultPerformer.perform(
-            tick == .notable ? .levelChange : .alignment, performanceTime: .now)
-        #endif
-    }
 }

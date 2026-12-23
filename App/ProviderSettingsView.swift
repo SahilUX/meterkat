@@ -49,6 +49,7 @@ struct ProvidersSettingsView: View {
             if editMode.isEditing {
                 ToolbarItem(placement: .primaryAction) {
                     Button("Done") { withAnimation { editMode = .inactive } }
+                        .tint(Brand.ink)
                 }
             } else {
                 if providers.count > 1 { ToolbarItem(placement: .topBarTrailing) { sortMenu } }
@@ -361,6 +362,8 @@ struct ThresholdSlider: View {
         Binding {
             draft ?? value
         } set: { newValue in
+            // From iOS 26 a stepped slider ticks by itself.
+            if #unavailable(iOS 26.0), newValue != draft ?? value { Haptics.play(.selection) }
             draft = newValue
             // VoiceOver adjustments don't report a drag; save them right away.
             if !isDragging { commit() }
