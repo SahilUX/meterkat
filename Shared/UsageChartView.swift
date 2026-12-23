@@ -602,7 +602,7 @@ struct UsageGraphLegend: View {
 
 /// System performers safely do nothing on hardware without haptic support.
 /// iOS generators are kept so `prepare()` can warm the Taptic Engine at drag start.
-private final class ChartFeedback {
+final class ChartFeedback {
     #if os(iOS)
     private let selection = UISelectionFeedbackGenerator()
     private let impact = UIImpactFeedbackGenerator(style: .medium)

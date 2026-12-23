@@ -39,6 +39,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -624,18 +625,28 @@ private fun railItemColors() =
 
 @Composable
 private fun MainNavigation(page: String, select: (String) -> Unit) {
+    var hover by remember { mutableStateOf<Int?>(null) }
+    var width by remember { mutableStateOf(0) }
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    val focused = hover?.let { if (it == 0) "usage" else "settings" } ?: page
     Column {
         HorizontalDivider(color = MaterialTheme.meterkat.divider)
-        NavigationBar(containerColor = MaterialTheme.meterkat.navBar, tonalElevation = 0.dp) {
+        NavigationBar(modifier = Modifier.onSizeChanged { width = it.width }.barSlide(
+            item = { x -> if (width > 0 && x >= 0 && x < width) {
+                val physical = if (x < width / 2f) 0 else 1
+                if (rtl) 1 - physical else physical
+            } else null },
+            preview = { hover = it }, select = { select(if (it == 0) "usage" else "settings") }),
+            containerColor = MaterialTheme.meterkat.navBar, tonalElevation = 0.dp) {
             NavigationBarItem(
-                page == "usage",
+                focused == "usage",
                 { select("usage") },
                 { Icon(Icons.Default.Speed, null) },
                 label = { Text("Usage") },
                 colors = navItemColors(),
             )
             NavigationBarItem(
-                page != "usage",
+                focused != "usage",
                 { select("settings") },
                 { Icon(Icons.Default.Settings, null) },
                 label = { Text("Settings") },

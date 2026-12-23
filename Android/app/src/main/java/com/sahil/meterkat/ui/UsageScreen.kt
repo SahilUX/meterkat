@@ -1,5 +1,7 @@
 package com.sahil.meterkat.ui
 
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -86,6 +88,33 @@ fun ProviderSelector(
 ) {
     val colors = MaterialTheme.meterkat
     val listState = rememberLazyListState()
+    var hover by remember { mutableStateOf<Int?>(null) }
+    val slideHaptics = remember { ChartHaptics() }
+    val feedbackView = androidx.compose.ui.platform.LocalView.current
+    var finger by remember { mutableStateOf<Float?>(null) }
+    var barWidth by remember { mutableStateOf(0) }
+    val density = androidx.compose.ui.platform.LocalDensity.current.density
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    fun itemAt(x: Float): Int? {
+        val visible = listState.layoutInfo.visibleItemsInfo
+        return BarSlide.item(x, barWidth.toFloat(), visible.map {
+            val physical = if (rtl) barWidth - it.offset - it.size else it.offset
+            physical.toFloat()..(physical + it.size).toFloat()
+        })?.let { visible[it].index }
+    }
+    val edge = finger?.let { BarSlide.edge(it / density, barWidth / density) } ?: 0
+    LaunchedEffect(edge, rtl) {
+        if (edge == 0) return@LaunchedEffect
+        kotlinx.coroutines.delay(250)
+        while (true) {
+            listState.scrollBy(edge * (if (rtl) -1 else 1) * 3f * density)
+            hover = itemAt(finger ?: break)
+            hover?.let { slideHaptics.update(it.toDouble(), time = System.nanoTime() / 1e9) }?.let {
+                ChartFeedback.perform(feedbackView, it)
+            }
+            kotlinx.coroutines.delay(16)
+        }
+    }
     val chosenIndex = providers.indexOfFirst { it.identityKey == selection }
     // A pick from elsewhere (the next-limit notice) can be off screen: bring it into view.
     LaunchedEffect(selection, providers.size) {
@@ -96,10 +125,17 @@ fun ProviderSelector(
         LazyRow(
             state = listState,
             horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().onSizeChanged { barWidth = it.width }.barSlide(
+                overflow = { listState.canScrollForward || listState.canScrollBackward },
+                item = ::itemAt,
+                preview = { hover = it },
+                move = { finger = it },
+                hapticPolicy = slideHaptics,
+                select = { index -> providers.getOrNull(index)?.let { select(it.identityKey) } },
+            ),
         ) {
-            itemsIndexed(providers, key = { _, p -> p.identityKey }) { _, p ->
-                val chosen = p.identityKey == selection
+            itemsIndexed(providers, key = { _, p -> p.identityKey }) { index, p ->
+                val chosen = if (hover != null) hover == index else p.identityKey == selection
                 val several = providers.count { it.id == p.id } > 1
                 Box(
                     Modifier.size(48.dp)
