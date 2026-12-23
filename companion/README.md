@@ -132,7 +132,7 @@ Each provider has `id`, `name`, `plan`, an optional `planName` (see [Plan names]
 - `usableNow`: how many ChatGPT would accept now, when it says so. It can be lower than `available`, because a reset is only accepted when it would change a limit.
 - `credits`: one entry per reset, the soonest to expire first, with `expiresAt` (UTC, or null when it doesn't expire) and an optional `title`. It can be empty or shorter than `available`.
 
-The same count and the next expiry are in `details` as "Limit resets available". The companion reads the list at most once an hour, and only while there is something to list. It only reads: it can't use a reset. The list with expiry dates is untested against a real account with saved resets. Claude's banked resets aren't shown, because Anthropic gives their count only to Claude Code itself.
+The same count and the next expiry are in `details` as "Limit resets available". The companion reads the list at most once an hour (again after 10 minutes when a read fails), and only while there is something to list. Reading usage never uses a reset. The list with expiry dates is untested against a real account with saved resets. Claude's banked resets aren't shown, because Anthropic gives their count only to Claude Code itself.
 
 ### Plan names
 
@@ -289,7 +289,7 @@ A provider can carry optional `details`, `breakdown`, and `apiCost` keys. They a
 ```
 
 - Claude: `Extra usage` (on or off, why it is off, and this month's spend against the monthly limit; read from `spend`, else `extra_usage`), `<name> allowance` (for example "Up to 50% of weekly", when a scoped limit has a share of the weekly limit), and `Team insights` when claude.ai has a member dashboard. `breakdown` splits the weekly usage by product (Claude Code, chats, Cowork, other) when any of it is used.
-- ChatGPT: `Credits` (a balance or `Unlimited`), `Limit resets available` (the count usable now), `Code review` (its own limit), `Limit reached`, `Limit reason` (why, such as workspace credits used up), `Spend limit` (admin cap reached) and one row per model that is unavailable. A Business or Enterprise admin-set per-user spend cap shows as a `Monthly spend limit` window.
+- ChatGPT: `Credits` (a balance or `Unlimited`), `Limit resets available` (how many are saved, and how many are usable now when that is fewer), `Code review` (its own limit), `Limit reached`, `Limit reason` (why, such as workspace credits used up), `Spend limit` (admin cap reached) and one row per model that is unavailable. A Business or Enterprise admin-set per-user spend cap shows as a `Monthly spend limit` window.
 - OpenCode: local usage on this machine, read from OpenCode's database. For each provider OpenCode used in the last 30 days, there is a row per period, for example `Zen on MacBookPro · 7 days: $0.00 · 136.9k tokens`, plus `Last used`. These rows appear even when the status is `no_plan`.
 - OpenRouter: `Spend` (today, this week, this month), `Credits` (left of the total bought), and `Free requests`.
 - GitHub Copilot: `AI Credits` (`155 of 200 used ($1.55 of $2.00)`, at $0.01 per credit) or, on legacy billing, `Premium requests` (`0 of 200 used`), plus an overage row when there is overage.

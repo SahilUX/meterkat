@@ -416,14 +416,59 @@ class OpenAIWindowTests(unittest.TestCase):
 
     def test_a_failed_list_is_retried_sooner_unless_rate_limited(self):
         data = {"rate_limit_reset_credits": {"available_count": 1}}
-        for code, calls in ((500, 2), (429, 1)):
-            with mock.patch.object(meterkat, "http_get_json",
-                                   side_effect=meterkat.ProviderError("no", http_code=code)) as get, \
+        limited = meterkat.ProviderError("no", transient=True, rate_limited=True)
+        for error, calls in ((meterkat.ProviderError("no", http_code=500), 2), (limited, 1)):
+            with mock.patch.object(meterkat, "http_get_json", side_effect=error) as get, \
                     mock.patch.object(meterkat.time, "monotonic", side_effect=[1000.0, 1000.0 + 700]), \
                     mock.patch.dict(meterkat._openai_resets_cache, clear=True):
                 meterkat.openai_resets_listing(data, {}, "a")
                 meterkat.openai_resets_listing(data, {}, "a")
-                self.assertEqual(get.call_count, calls, code)
+                self.assertEqual(get.call_count, calls, error.rate_limited)
+
+    def test_a_used_reset_does_not_come_back_with_the_next_one(self):
+        def listed(count, answer):
+            data = {"rate_limit_reset_credits": {"available_count": count}}
+            with mock.patch.object(meterkat, "http_get_json", return_value=answer):
+                return meterkat.openai_resets_listing(data, {}, "a")
+        with mock.patch.dict(meterkat._openai_resets_cache, clear=True):
+            self.assertEqual(listed(1, {"credits": ["old"]}), {"credits": ["old"]})
+            self.assertIsNone(listed(0, None))
+            self.assertEqual(listed(1, {"credits": ["new"]}), {"credits": ["new"]})
+
+    def test_an_unreadable_expiry_is_not_shown_as_never(self):
+        rows = {"credits": [{"status": "available", "expires_at": at} for at in ("garbage", {}, None)]}
+        banked = meterkat.parse_openai_resets({"rate_limit_reset_credits": {"available_count": 3}}, rows)
+        self.assertEqual(banked, {"available": 3, "credits": [{"expiresAt": None}]})
+
+    def test_a_reset_that_expires_in_an_old_reading_is_left_out(self):
+        first, second = self.in_(seconds=300), self.in_(days=2)
+        def reading(*expiries):
+            data = {"rate_limit_reset_credits": {"available_count": len(expiries), "applicable_available_count": len(expiries)}}
+            banked = meterkat.parse_openai_resets(
+                data, {"credits": [{"status": "available", "expires_at": at} for at in expiries]})
+            return meterkat.provider_result("openai", "ChatGPT", banked_resets=banked,
+                                            details=meterkat.parse_openai_details(data, banked))
+        two, one = reading(first, second), reading(first)
+        self.assertIs(meterkat.without_expired_resets(two), two)
+        with mock.patch.object(meterkat, "now_iso", return_value=self.in_(hours=1)):
+            left = meterkat.without_expired_resets(two)
+            self.assertEqual(left["bankedResets"], {"available": 1, "usableNow": 1, "credits": [{"expiresAt": second}]})
+            self.assertTrue(left["details"][0]["value"].startswith("1 available"))
+            gone = meterkat.without_expired_resets(one)
+        self.assertNotIn("bankedResets", gone)
+        self.assertNotIn("details", gone)
+        self.assertEqual(two["bankedResets"]["available"], 2)  # the kept reading is untouched
+
+    def test_a_non_text_email_keeps_the_limits(self):
+        for email in (["a"], {"a": 1}, 7, "", None):
+            data = dict(self.LIVE_NULLS, email=email, rate_limit_reset_credits={"available_count": 1})
+            claims = {"email": "a@example.test"}
+            with mock.patch.object(meterkat, "read_json_file", return_value={"tokens": {"access_token": "fake"}}), \
+                    mock.patch.object(meterkat, "jwt_claims", return_value=claims), \
+                    mock.patch.object(meterkat, "http_get_json", side_effect=[data, {"credits": []}]), \
+                    mock.patch.dict(meterkat._openai_resets_cache, clear=True):
+                result = meterkat.fetch_openai()
+            self.assertEqual((result["status"], result["account"]), ("ok", "a@example.test"), email)
 
     def test_odd_banked_resets_stay_small_and_printable(self):
         rows = {"credits": [{"status": "available", "expires_at": self.in_(days=1), "title": "Full\u202e\x07 reset\ud800"}] * 500}
