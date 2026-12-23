@@ -161,17 +161,30 @@ struct WatchProviderRow: View {
     let provider: WatchProvider
     let now: Date
 
+    private var shortName: String {
+        let short = ProviderID(rawValue: provider.id)?.displayName ?? provider.name
+        return short.count < provider.name.count ? short : provider.name
+    }
+
+    private func name(_ text: String) -> some View {
+        Text(text)
+            .brandFont(.label)
+            .foregroundStyle(Brand.ink)
+            .lineLimit(1)
+    }
+
     var body: some View {
         let window = provider.windows.first
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             ProviderLogo(providerID: provider.id)
                 .frame(width: 14, height: 14)
                 .accessibilityHidden(true)
-            Text(provider.name)
-                .brandFont(.label)
-                .foregroundStyle(Brand.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+            // "Copilot" rather than "GitHub Cop…" on the smaller watches.
+            ViewThatFits(in: .horizontal) {
+                name(provider.name)
+                name(shortName)
+                    .minimumScaleFactor(0.8)
+            }
             Spacer(minLength: 4)
             if let window {
                 Text(WatchText.shortLabel(window))
