@@ -16,6 +16,7 @@ from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.meterkat.api import (
+    MeterkatConnectionError,
     MeterkatInvalidLink,
     MeterkatInvalidUrl,
     normalize_url,
@@ -391,6 +392,8 @@ async def test_zeroconf_offers_every_announced_address(hass: HomeAssistant, aioc
     second = await _announce_at_new_address(hass)
     assert first["step_id"] == second["step_id"] == "address_confirm"
     assert second["description_placeholders"]["url"] == NEW_URL
+    names = [f["context"]["title_placeholders"]["name"] for f in hass.config_entries.flow.async_progress()]
+    assert sorted(names) == ["192.168.1.20, 192.168.1.42", "192.168.1.20, 192.168.1.66"]
     assert (await _announce_at_new_address(hass))["reason"] == "already_in_progress"
 
 
@@ -436,9 +439,63 @@ async def test_zeroconf_an_open_offer_is_checked_again(
     assert not _calls_to(aioclient_mock, NEW_URL)
 
 
-async def test_zeroconf_a_link_with_text_around_it_is_not_a_code(hass: HomeAssistant, aioclient_mock) -> None:
+@pytest.mark.parametrize("step", ["probe", "check"])
+@pytest.mark.parametrize("change", ["https", "removed"])
+async def test_zeroconf_an_entry_that_changes_during_a_request(
+    hass: HomeAssistant, aioclient_mock, snapshot, config_entry, step, change
+) -> None:
+    config_entry.add_to_hass(hass)
+    aioclient_mock.get(URL + "/health", exc=aiohttp.ClientConnectionError())
     result = await _announce_at_new_address(hass)
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"pairing_code": "<%s>" % LINK})
+
+    async def change_entry(*args, **kwargs):
+        if change == "https":
+            hass.config_entries.async_update_entry(config_entry, data={**config_entry.data, "url": PROXY})
+        else:
+            await hass.config_entries.async_remove(config_entry.entry_id)
+        if step == "probe":
+            raise MeterkatConnectionError
+        return snapshot
+
+    target = "async_health" if step == "probe" else "MeterkatClient.async_get_usage"
+    with patch("custom_components.meterkat.config_flow." + target, side_effect=change_entry):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["reason"] == "address_not_needed"
+    assert config_entry.data["url"] == (PROXY if change == "https" else URL)
+    assert not _calls_to(aioclient_mock, NEW_URL)
+
+
+async def test_zeroconf_never_moves_an_https_entry_through_a_new_card(
+    hass: HomeAssistant, aioclient_mock, snapshot
+) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, unique_id="testbox", version=2,
+                            data={"url": PROXY, "token": TOKEN, "verify_ssl": True})
+    entry.add_to_hass(hass)
+    _companion(aioclient_mock, snapshot, token="mkd_other_not-real")
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_ZEROCONF}, data=_discovery(cid="fff", host="otherbox")
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"pairing_code": CODE})
+    assert result["reason"] == "already_configured"
+    assert entry.data == {"url": PROXY, "token": TOKEN, "verify_ssl": True}
+
+
+async def test_zeroconf_a_capitalised_link_is_still_a_link(hass: HomeAssistant, aioclient_mock, snapshot) -> None:
+    _companion(aioclient_mock, snapshot)
+    result = await _announce_at_new_address(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"pairing_code": LINK.replace("meterkat:", "Meterkat:", 1)}
+    )
+    assert result["data"]["url"] == URL
+    assert not _calls_to(aioclient_mock, NEW_URL)
+
+
+@pytest.mark.parametrize(
+    "text", ["<%s>" % LINK, "<%s>" % LINK.replace("meterkat:", "METERKAT:", 1), LINK.removeprefix("meterkat://"), "code=abc"]
+)
+async def test_zeroconf_part_of_a_link_is_not_a_code(hass: HomeAssistant, aioclient_mock, text) -> None:
+    result = await _announce_at_new_address(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"pairing_code": text})
     assert result["errors"] == {"base": "invalid_link"}
     assert not aioclient_mock.mock_calls
 

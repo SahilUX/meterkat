@@ -8,13 +8,14 @@ tokens; for those, enter host, port and the companion's shared token.
 
 from __future__ import annotations
 
+import re
 import ssl as ssl_lib
 from collections.abc import Mapping
 from typing import Any
 
 import voluptuous as vol
 
-from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.config_entries import SOURCE_ZEROCONF, ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_TOKEN
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -91,13 +92,17 @@ def _token_schema(defaults: Mapping[str, Any]) -> vol.Schema:
     )
 
 
+def is_link(text: str) -> bool:
+    return text.strip().lower().startswith("meterkat:")
+
+
 def split_secret(text: str, fallback_urls: list[str]) -> tuple[str, list[str]]:
     """A pairing code and the addresses to try, from either a bare code or a whole link."""
     text = text.strip()
-    if text.startswith("meterkat:"):
+    if is_link(text):
         link = parse_pairing_link(text)
         return link.code, fallback_urls + [u for u in link.urls if u not in fallback_urls]
-    if "meterkat:" in text:  # a link with something around it isn't a code to send anywhere
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", text):  # part of a link, or a link with text around it
         raise MeterkatInvalidLink
     return text, fallback_urls
 
@@ -195,6 +200,12 @@ class MeterkatConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _async_create(self, snapshot: dict[str, Any], data: dict[str, Any]) -> ConfigFlowResult:
         for entry in self._async_current_entries():
             if self._is_entry_for(entry, snapshot):
+                if (
+                    self.source == SOURCE_ZEROCONF
+                    and entry.data.get(CONF_URL, "").startswith("https://")
+                    and not data[CONF_URL].startswith("https://")
+                ):
+                    return self.async_abort(reason="already_configured")
                 self.hass.config_entries.async_update_entry(entry, data={**entry.data, **data})
                 self.hass.config_entries.async_schedule_reload(entry.entry_id)
                 return self.async_abort(reason="already_configured")
@@ -311,18 +322,20 @@ class MeterkatConfigFlow(ConfigFlow, domain=DOMAIN):
         """The entry the announced address is for, while it still needs one: it exists, has the address
         this flow started from, and doesn't answer there. An HTTPS URL is one the user chose, and is
         never replaced."""
-        entry = self.hass.config_entries.async_get_entry(self._moved_entry_id or "")
-        if entry is None or entry.data.get(CONF_URL) != self._moved_from:
+        if self._unchanged_entry() is None:
             return None
         if not self._moved_from.startswith("http://") or self._moved_from == self._discovered_url:
             return None
         try:
             await async_health(async_get_clientsession(self.hass), self._moved_from)
         except (MeterkatConnectionError, MeterkatNotACompanion):
-            # The probe takes a while; the entry may have changed or gone meanwhile.
-            current = self.hass.config_entries.async_get_entry(entry.entry_id)
-            return current if current and current.data.get(CONF_URL) == self._moved_from else None
+            return self._unchanged_entry()  # the probe takes a while
         return None
+
+    def _unchanged_entry(self) -> ConfigEntry | None:
+        """The entry an address offer is for, unless it is gone or has another address by now."""
+        entry = self.hass.config_entries.async_get_entry(self._moved_entry_id or "")
+        return entry if entry and entry.data.get(CONF_URL) == self._moved_from else None
 
     async def async_step_address_confirm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
@@ -333,6 +346,9 @@ class MeterkatConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="address_not_needed")
         if user_input is not None:
             snapshot, error = await self._async_check(url, entry.data[CONF_TOKEN], True)
+            entry = self._unchanged_entry()
+            if entry is None:
+                return self.async_abort(reason="address_not_needed")
             if snapshot is not None:
                 if not self._is_entry_for(entry, snapshot):
                     return self.async_abort(reason="wrong_companion")
@@ -352,7 +368,7 @@ class MeterkatConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             # A link names the companion's own addresses; the announced one is only for a bare code.
             secret = user_input[CONF_PAIRING_CODE].strip()
-            urls = [] if secret.startswith("meterkat:") else [self._discovered_url]
+            urls = [] if is_link(secret) else [self._discovered_url]
             data, snapshot, error = await self._async_pair_and_check(urls, secret, True)
             if snapshot is not None:
                 return await self._async_create(snapshot, {**data, CONF_VERIFY_SSL: True})

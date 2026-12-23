@@ -78,7 +78,7 @@
     "error": {
       "cannot_connect": "Cannot reach the companion. Check the address and that `meterkat status` shows it running.",
       "invalid_auth": "The companion rejected the token.",
-      "invalid_link": "That is not a Meterkat pairing link. It starts with `meterkat://pair?`.",
+      "invalid_link": "That is not a Meterkat pairing link or code. A link starts with `meterkat://pair?`.",
       "invalid_url": "Enter an http:// or https:// address.",
       "pairing_failed": "The pairing code is wrong, has expired or was already used. Run `meterkat pair` again.",
       "not_meterkat": "Something answered, but it isn't a Meterkat companion.",
