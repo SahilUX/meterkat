@@ -728,7 +728,14 @@ internal fun UsagePage(
             if (demo) item { SampleDataLine(exitDemo) }
             banner?.let { item { UpdateBanner(it, updatePhase, openUpdate) } }
             if (state.error != null && !demo)
-                item { OfflineNote(state.error.orEmpty(), state.generatedAt, now) }
+                item {
+                    OfflineNote(
+                        state.error.orEmpty(),
+                        state.generatedAt,
+                        now,
+                        rejected = state.clients.isNotEmpty() && state.clients.all { it.authRejected },
+                    )
+                }
             next?.let { n ->
                 item { NextLimitNotice(n, now) { onOpenWindow(n.provider.identityKey, n.window.id) } }
             }

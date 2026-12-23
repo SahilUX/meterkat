@@ -145,9 +145,9 @@ class MeterkatRepository(private val context: Context) {
     /**
      * Pairs from a link, which gives this phone its own token on that computer. A computer already
      * listed gets the new token instead of a second entry; [ownerFor] names it when the user asked
-     * for owner access on it.
+     * for owner access on it. Saves the pairing and refreshes. False when it was saved but the
+     * computer didn't give usage.
      */
-    /** Saves the pairing and refreshes. False when it was saved but the computer didn't give usage. */
     suspend fun pair(raw: String, replaceId: String? = null, ownerFor: String? = null): Boolean {
         val candidate = PairingLinks.parse(raw)
         if (ownerFor != null) {

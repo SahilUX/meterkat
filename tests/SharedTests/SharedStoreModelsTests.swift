@@ -12,6 +12,30 @@ final class SharedStoreModelsTests: XCTestCase {
         XCTAssertNil(CompanionConfig.normalized(nil))
     }
 
+    func testNormalizedUsesHTTPSForAPublicAddressWithoutAPort() {
+        for typed in ["meterkat.example.com", "meterkat.example.com/usage", "8.8.8.8", "100.128.0.1"] {
+            XCTAssertEqual(CompanionConfig.normalized(typed), "https://" + typed)
+        }
+        for typed in ["meterkat.example.com:47300", "192.168.1.20", "100.64.0.10", "box.tailnet.ts.net", "devbox",
+                      "nas.lan", "nas.home.arpa", "my-mac.local"] {
+            XCTAssertEqual(CompanionConfig.normalized(typed), "http://" + typed)
+        }
+        XCTAssertEqual(CompanionConfig.normalized("http://meterkat.example.com"), "http://meterkat.example.com")
+    }
+
+    func testAddressListNamesEveryAddress() throws {
+        let link = try XCTUnwrap(CompanionConfig(pairingString:
+            "meterkat://pair?code=FAKE-CODE&local=192.168.1.20:47300&remote=100.64.0.10:47300"))
+        XCTAssertEqual(link.addressList, "http://192.168.1.20:47300 and http://100.64.0.10:47300")
+    }
+
+    func testOnlyARejectedTokenIsARejection() throws {
+        XCTAssertTrue(CompanionError.isRejection(try XCTUnwrap(CompanionError.unauthorized.errorDescription)))
+        for other: CompanionError in [.http(500), .unreachable(["Timed out."]), .notConfigured, .badURL] {
+            XCTAssertFalse(CompanionError.isRejection(try XCTUnwrap(other.errorDescription)))
+        }
+    }
+
     func testIsRemoteAddress() {
         for local in ["192.168.1.20:47300", "10.0.0.5", "172.16.0.1", "172.31.255.255", "127.0.0.1",
                       "169.254.1.1", "my-mac.local", "localhost", "http://devbox:47300"] {

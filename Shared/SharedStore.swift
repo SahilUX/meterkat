@@ -76,14 +76,30 @@ struct CompanionConfig: Codable, Equatable {
         return result
     }
 
+    /// Every address in words, for a question about a link: a link can carry two, and either can be used.
+    var addressList: String { routes.map(\.baseURL).joined(separator: " and ") }
+
     var isComplete: Bool { (!token.isEmpty || pairingCode != nil) && !routes.isEmpty }
 
-    /// Adds a scheme and strips trailing slashes; empty input becomes nil.
+    /// Adds a scheme and strips trailing slashes; empty input becomes nil. A public address without a
+    /// port gets https, so a token doesn't cross the internet in the clear. With a port it is taken as
+    /// the companion's own, which speaks plain HTTP.
     static func normalized(_ raw: String?) -> String? {
         guard var value = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
-        if !value.contains("://") { value = "http://" + value }
+        if !value.contains("://") {
+            let url = URL(string: "http://" + value)
+            value = (url?.port == nil && isPublicHost(url?.host) ? "https://" : "http://") + value
+        }
         while value.hasSuffix("/") { value.removeLast() }
         return value
+    }
+
+    /// False for a private, Tailscale or bare host, and for the domains home networks use.
+    private static func isPublicHost(_ host: String?) -> Bool {
+        guard let host = host?.lowercased(), isRemoteAddress("http://" + host) else { return false }
+        if [".ts.net", ".lan", ".home", ".internal", ".home.arpa", ".localdomain"].contains(where: host.hasSuffix) { return false }
+        let octets = host.split(separator: ".").compactMap { Int($0) }
+        return !(octets.count == 4 && octets[0] == 100 && (64...127).contains(octets[1]))
     }
 
     /// Tailscale (100.64.0.0/10, *.ts.net) and public hosts count as remote;
