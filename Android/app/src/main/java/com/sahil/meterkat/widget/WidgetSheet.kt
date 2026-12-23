@@ -1,5 +1,7 @@
 package com.sahil.meterkat.widget
 
+import kotlin.math.ceil
+
 /** The type table's widget column (`BrandRole` in Shared/Brand.swift): size in dp, and how far it grows with the text size. */
 internal enum class Type(val size: Float, val maxScale: Float) {
     /** Archivo Regular with tabular figures. */
@@ -42,7 +44,8 @@ internal class Sheet(val width: Float, val height: Float, private val fontScale:
 
     fun size(type: Type) = type.size * minOf(fontScale, type.maxScale)
 
-    fun line(type: Type) = size(type) * LINE
+    /** iOS rounds a line up to a whole pixel, a third of a point. */
+    fun line(type: Type) = ceil(size(type) * LINE * 3) / 3
 
     fun width(text: String, type: Type, scale: Float = 1f) = advance(text, type, size(type) * scale)
 
