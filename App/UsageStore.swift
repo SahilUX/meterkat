@@ -525,10 +525,12 @@ final class UsageStore: ObservableObject {
                 switch try await redeemPairing(newConfig) {
                 case .updated(let change):
                     pairingMessage = change
+                    Haptics.play(.success)
                 case .ready(let paired, let owner):
                     let error: String?
                     if clients.isEmpty { error = await connect(paired, owner: owner) }
                     else { error = await addClient(paired, name: "", owner: owner) }
+                    Haptics.play(error == nil ? .success : .error)
                     if let error {
                         pairingMessage = "Pairing saved, but the client couldn't be reached: \(error)"
                     } else if pairingMessage == nil {
@@ -537,6 +539,7 @@ final class UsageStore: ObservableObject {
                     }
                 }
             } catch {
+                Haptics.play(.error)
                 pairingMessage = error.localizedDescription
             }
         }

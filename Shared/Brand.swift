@@ -320,7 +320,7 @@ struct DestructiveAction: View {
         .fullScreenCover(isPresented: $confirming) {
             ConfirmDialog(title: confirmTitle, message: message, actionTitle: title,
                           isDestructive: true, onCancel: { dismissConfirm() },
-                          onConfirm: { dismissConfirm(); action() })
+                          onConfirm: { Haptics.play(.warning); dismissConfirm(); action() })
                 .presentationBackground(.clear)
         }
         .transaction(value: confirming) { $0.disablesAnimations = true }

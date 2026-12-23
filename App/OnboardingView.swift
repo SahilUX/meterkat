@@ -345,9 +345,11 @@ final class PairingModel: ObservableObject {
                         self.adopt(paired, store: store)
                     case .updated(let change):
                         self.message = change
+                        Haptics.play(.success)
                     }
                 } catch {
                     self.message = error.localizedDescription
+                    Haptics.play(.error)
                 }
             }
             return
@@ -404,6 +406,7 @@ final class PairingModel: ObservableObject {
         // Fill the dashboard and widgets now rather than on the next tick. Even if
         // every route failed, this leaves an error on the dashboard, not a spinner.
         guard !Task.isCancelled else { return }
+        Haptics.play(host == nil ? .error : .success)
         await store.refresh()
     }
 

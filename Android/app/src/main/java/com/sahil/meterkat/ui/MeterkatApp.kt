@@ -38,6 +38,7 @@ import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.Modifier
@@ -189,8 +190,16 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
         if (pageState.currentState != page || pageState.targetState != page) pageState.animateTo(page)
     }
     LaunchedEffect(model) { model.events.collect { snackbar.showSnackbar(it) } }
+    val view = LocalView.current
+    // The error outlives a rotation; it may buzz only when an attempt just ended.
+    var wasPairing by remember { mutableStateOf(false) }
+    LaunchedEffect(pairing) {
+        if (wasPairing && pairing.error != null) Haptics.play(view, Haptics.Event.ERROR)
+        wasPairing = pairing.busy
+    }
     LaunchedEffect(pairing.done) {
         if (!pairing.done) return@LaunchedEffect
+        Haptics.play(view, Haptics.Event.SUCCESS)
         val message = if (ownerFor == null) "Client paired." else "Owner access added."
         if (ownerFor == null) {
             page = "usage"
@@ -350,7 +359,7 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                                 shown == "usage" ->
                                     PullToRefreshBox(
                                         isRefreshing = state.loading,
-                                        onRefresh = { model.refresh() },
+                                        onRefresh = { Haptics.play(view, Haptics.Event.COMMIT); model.refresh() },
                                         modifier = Modifier.fillMaxSize(),
                                     ) {
                                         if (screen == StartScreen.Loading)

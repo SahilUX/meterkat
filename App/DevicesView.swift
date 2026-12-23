@@ -186,6 +186,7 @@ struct DevicesView: View {
             notice = "\(device.name) was already gone."
         } catch {
             model.error = error.localizedDescription
+            Haptics.play(.error)
             return
         }
         await load()
@@ -345,8 +346,10 @@ struct OwnerAccessSheet: View {
             defer { isWorking = false }
             do {
                 try await store.addOwnerAccess(to: clientID, link: link)
+                Haptics.play(.success)
                 dismiss()
             } catch {
+                Haptics.play(.error)
                 message = error.localizedDescription
             }
         }

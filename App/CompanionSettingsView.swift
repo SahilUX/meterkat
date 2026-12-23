@@ -616,11 +616,13 @@ struct CompanionSettingsView: View {
                     message = nil
                     isTesting = false
                     store.pairingMessage = change
+                    Haptics.play(.success)
                     if clientID == nil { dismiss() }
                     return
                 }
             } catch {
                 message = error.localizedDescription
+                Haptics.play(.error)
                 isTesting = false
                 clearLink()
                 return
@@ -664,6 +666,7 @@ struct CompanionSettingsView: View {
         if clientID == nil, addedClientID == nil, let added = store.clients.last, added.config == config,
            !known.contains(added.id) { addedClientID = added.id }
         isTesting = false
+        Haptics.play(message == nil ? .success : .error)
         if clientID == nil && message == nil { dismiss() }
     }
 

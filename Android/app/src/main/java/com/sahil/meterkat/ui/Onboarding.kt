@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -557,9 +558,13 @@ internal fun ProviderAlertOptions(
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (prefs.limitAlerts) colors.ink else colors.inkSecondary,
             )
+            val view = LocalView.current
             Slider(
                 threshold,
-                { threshold = it },
+                {
+                    if (it != threshold) Haptics.play(view, Haptics.Event.SELECTION)
+                    threshold = it
+                },
                 valueRange = 50f..100f,
                 steps = 9,
                 onValueChangeFinished = { update(id) { it.copy(limitThreshold = threshold.toDouble()) } },

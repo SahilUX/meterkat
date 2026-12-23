@@ -1,5 +1,6 @@
 package com.sahil.meterkat.ui
 
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.draw.drawWithCache
 
 import androidx.compose.foundation.rememberScrollState
@@ -384,6 +385,7 @@ fun BrandSwitchRow(
     leading: @Composable (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.meterkat
+    val view = LocalView.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     var focused by remember { mutableStateOf(false) }
@@ -421,7 +423,10 @@ fun BrandSwitchRow(
                 interactionSource = interactionSource,
                 indication = null,
                 role = Role.Switch,
-                onValueChange = onCheckedChange,
+                onValueChange = {
+                    Haptics.play(view, if (it) Haptics.Event.TOGGLE_ON else Haptics.Event.TOGGLE_OFF)
+                    onCheckedChange(it)
+                },
             )
             .padding(vertical = 8.dp)
             .semantics(mergeDescendants = true) {},
@@ -796,8 +801,9 @@ fun DestructiveAction(
             overflow = TextOverflow.Ellipsis,
         )
     }
+    val view = LocalView.current
     if (asking) MeterkatDialog(
         title = "$label $target?", onDismiss = { asking = false }, confirmLabel = label,
-        onConfirm = { asking = false; action() }, destructive = true,
+        onConfirm = { Haptics.play(view, Haptics.Event.WARNING); asking = false; action() }, destructive = true,
     ) { Text(message) }
 }

@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.*
@@ -70,6 +71,7 @@ fun DevicesScreen(
     }
     LaunchedEffect(Unit) { reload() }
 
+    val view = LocalView.current
     fun doRevoke(device: DeviceEntry) {
         scope.launch {
             working = true
@@ -85,10 +87,11 @@ fun DevicesScreen(
             } catch (e: DeviceApiException) {
                 problem = e.message
                 warning = true
-                if (e.kind == DeviceApiException.Kind.Gone) reload()
+                if (e.kind == DeviceApiException.Kind.Gone) reload() else Haptics.play(view, Haptics.Event.ERROR)
             } catch (e: Exception) {
                 problem = e.message ?: "Couldn't revoke the device."
                 warning = true
+                Haptics.play(view, Haptics.Event.ERROR)
             } finally {
                 working = false
             }
