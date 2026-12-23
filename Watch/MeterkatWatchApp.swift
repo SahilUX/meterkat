@@ -57,6 +57,8 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
 
     /// A push for the complications. It can arrive after a newer application context.
     nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+        // The iPhone has nothing to show any more: a push sent before that mustn't bring its numbers back.
+        guard (session.receivedApplicationContext["usage"] as? Data)?.isEmpty != true else { return }
         receiveUsage(from: userInfo, onlyIfNewer: true)
     }
 

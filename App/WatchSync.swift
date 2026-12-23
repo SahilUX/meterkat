@@ -12,12 +12,22 @@ final class WatchSync: NSObject, WCSessionDelegate {
         WCSession.default.activate()
     }
 
-    func publish(_ snapshot: UsageSnapshot?, isSample: Bool = false) {
+    /// `isNew` is false for saved numbers, which mustn't take the push that fresh ones need.
+    func publish(_ snapshot: UsageSnapshot?, isSample: Bool = false, isNew: Bool = true) {
         guard let snapshot else { return clear() }
         guard let data = encodedUsage(snapshot, isSample: isSample), WCSession.isSupported(),
               WCSession.default.activationState == .activated else { return }
         try? WCSession.default.updateApplicationContext(["usage": data])
-        if !isSample { pushToComplications(data) }
+        if isNew, !isSample { pushToComplications(data) }
+    }
+
+    /// For a background refresh, which can start the app before the session is ready.
+    func publishWhenActive(_ snapshot: UsageSnapshot) async {
+        guard WCSession.isSupported() else { return }
+        for _ in 0..<15 where WCSession.default.activationState != .activated {
+            guard (try? await Task.sleep(for: .milliseconds(200))) != nil else { return }
+        }
+        publish(snapshot)
     }
 
     /// Only at `ComplicationPush` intervals; the application context above brings every reading.
@@ -58,7 +68,7 @@ final class WatchSync: NSObject, WCSessionDelegate {
 
     func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
         let (snapshot, isSample) = current
-        publish(snapshot, isSample: isSample)
+        publish(snapshot, isSample: isSample, isNew: false)
     }
 
     func session(_ session: WCSession, didReceiveMessage message: [String: Any],
