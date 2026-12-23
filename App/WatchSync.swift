@@ -16,12 +16,37 @@ final class WatchSync: NSObject, WCSessionDelegate {
         guard let data = encodedUsage(snapshot, isSample: isSample), WCSession.isSupported(),
               WCSession.default.activationState == .activated else { return }
         try? WCSession.default.updateApplicationContext(["usage": data])
+        if !isSample { pushToComplications(data) }
+    }
+
+    /// watchOS wakes the Watch app for a limited number of these a day, so they go out at
+    /// most every half hour.
+    /// The application context above still brings every reading.
+    private func pushToComplications(_ data: Data) {
+        let session = WCSession.default
+        let now = Date()
+        guard session.isComplicationEnabled, session.remainingComplicationUserInfoTransfers > 0,
+              lastPush.map({ now.timeIntervalSince($0) >= 30 * 60 || now < $0 }) ?? true else { return }
+        lastPush = now
+        cancelPushes()
+        session.transferCurrentComplicationUserInfo(["usage": data])
+    }
+
+    private func cancelPushes() {
+        WCSession.default.outstandingUserInfoTransfers.filter(\.isCurrentComplicationInfo).forEach { $0.cancel() }
+    }
+
+    /// Stored, because the app is often started again for each background refresh.
+    private var lastPush: Date? {
+        get { UserDefaults.standard.object(forKey: "lastComplicationPush") as? Date }
+        set { UserDefaults.standard.set(newValue, forKey: "lastComplicationPush") }
     }
 
     /// Empties the watch: ending the demo must not leave its sample data there.
     func clear() {
         guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
         try? WCSession.default.updateApplicationContext(["usage": Data()])
+        cancelPushes()
     }
 
     /// What the watch shows: the sample while the demo runs, otherwise the last real snapshot.

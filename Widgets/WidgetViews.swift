@@ -14,7 +14,7 @@ extension WidgetLayoutFamily {
         case .accessoryRectangular: self = .accessoryRectangular
         case .accessoryCircular: self = .accessoryCircular
         case .accessoryInline: self = .accessoryInline
-        // systemLarge, and the extra-large sizes this widget doesn't offer.
+        // systemLarge, and systemExtraLargePortrait, which is the same width and only taller.
         default: self = .large
         }
     }

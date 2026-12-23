@@ -829,7 +829,7 @@ struct AllLimitsWidgetLayout: View {
     let isStale: Bool
     var isPaired = true
 
-    /// Provider lines that fit in the one-line-per-provider mode.
+    /// Provider lines that fit in the large size in the one-line-per-provider mode.
     static let maxSummaryRows = 8
 
     var body: some View {
@@ -847,6 +847,8 @@ struct AllLimitsWidgetLayout: View {
                     page(providers, lead: lead, style: .sections(dense: false))
                     page(providers, lead: lead, style: .sections(dense: true))
                     page(providers, lead: lead, style: .summary(resets: true))
+                    // Every provider on a line of its own, when the extra-large size has the room.
+                    page(providers, lead: lead, style: .summary(resets: false), rows: providers.count)
                     page(providers, lead: lead, style: .summary(resets: false))
                 }
             }
@@ -861,11 +863,12 @@ struct AllLimitsWidgetLayout: View {
     }
 
     private func page(_ providers: [ProviderID],
-                      lead: (id: ProviderID, usage: ProviderUsage, window: UsageWindow)?, style: Style) -> some View {
+                      lead: (id: ProviderID, usage: ProviderUsage, window: UsageWindow)?, style: Style,
+                      rows: Int = maxSummaryRows) -> some View {
         let shown: [ProviderID]
         switch style {
         case .sections: shown = providers
-        case .summary: shown = Array(providers.prefix(Self.maxSummaryRows))
+        case .summary: shown = Array(providers.prefix(rows))
         }
         return VStack(alignment: .leading, spacing: 10) {
             if let lead {

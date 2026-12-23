@@ -43,6 +43,11 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
         receiveUsage(from: applicationContext)
     }
 
+    /// A push for the complications. It can arrive after a newer application context.
+    nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+        receiveUsage(from: userInfo, onlyIfNewer: true)
+    }
+
     nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
         requestUsageIfReachable(session)
     }
@@ -58,12 +63,13 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
         }, errorHandler: { _ in })
     }
 
-    private nonisolated func receiveUsage(from payload: [String: Any]) {
+    private nonisolated func receiveUsage(from payload: [String: Any], onlyIfNewer: Bool = false) {
         guard let data = payload["usage"] as? Data else { return }
         // Empty data is the iPhone saying it has nothing to show (the sample data ended).
         let decoded = data.isEmpty ? nil : try? JSONDecoder().decode(WatchUsage.self, from: data)
         guard decoded != nil || data.isEmpty else { return }
         Task { @MainActor in
+            if onlyIfNewer, let decoded, let usage, decoded.updatedAt <= usage.updatedAt { return }
             usage = decoded
             shareWithComplications(decoded)
         }

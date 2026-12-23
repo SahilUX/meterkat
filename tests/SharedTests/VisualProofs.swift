@@ -151,6 +151,18 @@ final class VisualProofs: XCTestCase {
         AllLimitsWidgetLayout(snapshot: snapshot ?? self.snapshot, date: now, settings: settings(mode), isStale: stale)
     }
 
+    /// All 14 providers, the ones the sample leaves out with Claude's limits.
+    private var everyProvider: UsageSnapshot {
+        var snap = snapshot
+        for id in ProviderID.allCases where snap.provider(id) == nil {
+            var copy = snap.providers[0]
+            copy.id = id.rawValue
+            copy.name = id.displayName
+            snap.providers.append(copy)
+        }
+        return snap
+    }
+
     /// A snapshot a quarter hour old, as a cached reading.
     private var cached: UsageSnapshot {
         var snap = snapshot
@@ -214,6 +226,12 @@ final class VisualProofs: XCTestCase {
             try draw("medium-usage-overview-one-expired", .medium, overview(geminiExpired))
             try draw("small-provider-limits-other-expired", .small, limits(.small, snapshot: geminiExpired))
             try draw("large-all-limits-one", .large, allLimits(only(["claude"])))
+            // The extra-large portrait size: a large widget with two more rows of icons.
+            let tall = CGSize(width: WidgetLayoutFamily.large.size.width, height: WidgetLayoutFamily.large.size.height + 212)
+            try draw("extra-large-all-limits", .large, allLimits(), size: tall)
+            try draw("extra-large-all-limits-cached", .large, allLimits(cached, stale: true), size: tall)
+            try draw("extra-large-all-limits-every-provider", .large, allLimits(everyProvider), size: tall)
+            try draw("extra-large-all-limits-three", .large, allLimits(only(["claude", "openai", "opencode"])), size: tall)
         }
     }
 
