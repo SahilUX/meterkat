@@ -257,6 +257,7 @@ struct OnScreenMinutes<Content: View>: View {
 
     var body: some View {
         TimelineView(Schedule(isRunning: isOnScreen)) { content($0.date) }
+            .environment(\.isWindowOnScreen, isOnScreen)
             .background(WindowOnScreen { isOnScreen = $0 })
     }
 
@@ -266,6 +267,33 @@ struct OnScreenMinutes<Content: View>: View {
         func entries(from start: Date, mode: TimelineScheduleMode) -> PrefixSequence<EveryMinuteTimelineSchedule.Entries> {
             EveryMinuteTimelineSchedule().entries(from: start, mode: mode).prefix(isRunning ? .max : 1)
         }
+    }
+}
+
+extension EnvironmentValues {
+    /// False inside `OnScreenMinutes` while its window is off screen.
+    @Entry var isWindowOnScreen = true
+}
+
+extension View {
+    /// Leaves the view as it is while its window is off screen, so a data refresh doesn't redraw
+    /// graphs nobody sees.
+    func redrawnOnlyOnScreen() -> some View { OnScreenRedraw(content: self) }
+}
+
+private struct OnScreenRedraw<Content: View>: View {
+    @Environment(\.isWindowOnScreen) private var isOnScreen
+    let content: Content
+
+    var body: some View { Gate(isOnScreen: isOnScreen, content: content).equatable() }
+
+    private struct Gate: View, Equatable {
+        let isOnScreen: Bool
+        let content: Content
+
+        var body: some View { content }
+
+        nonisolated static func == (old: Self, new: Self) -> Bool { !old.isOnScreen && !new.isOnScreen }
     }
 }
 

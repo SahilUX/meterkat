@@ -112,6 +112,8 @@ struct UsageChartView: View {
         var evenPace: [Point]
         var yDomain: ClosedRange<Double>
         var projection: UsageProjection?
+        /// Without one the graph runs from the first reading to now, so `length` grows.
+        var hasCycle: Bool
     }
 
     /// Used so far, unclamped above so over-limit readings draw honestly.
@@ -151,7 +153,8 @@ struct UsageChartView: View {
         let upper = max(100, ((values.max() ?? 100) / 5).rounded(.up) * 5)
         let lower = min(0, ((values.min() ?? 0) / 5).rounded(.down) * 5)
         return .ready(Plot(start: start, length: length, nowX: nowX, nowValue: nowValue, actual: actual,
-                           projected: projected, evenPace: evenPace, yDomain: lower...upper, projection: projection))
+                           projected: projected, evenPace: evenPace, yDomain: lower...upper, projection: projection,
+                           hasCycle: true))
     }
 
     /// For a window with no cycle (no reset time or length): the recorded
@@ -170,7 +173,8 @@ struct UsageChartView: View {
         let upper = max(100, ((values.max() ?? 100) / 5).rounded(.up) * 5)
         let lower = min(0, ((values.min() ?? 0) / 5).rounded(.down) * 5)
         return .ready(Plot(start: first.date, length: length, nowX: length, nowValue: nowValue, actual: actual,
-                           projected: [], evenPace: [], yDomain: lower...upper, projection: nil))
+                           projected: [], evenPace: [], yDomain: lower...upper, projection: nil,
+                           hasCycle: false))
     }
 
     /// From now to the reset. When the limit is hit first, the forecast runs
@@ -281,23 +285,18 @@ struct UsageChartView: View {
         }
         .chartXScale(domain: 0...plot.length)
         .chartYScale(domain: plot.yDomain)
-        // Only fixed values here: Swift Charts keeps the label of every axis value it is
-        // ever given for as long as the chart lives, so "Now" would add one a minute.
+        // Only values that never move: Swift Charts keeps the label of every axis value it is ever
+        // given for as long as the chart lives, so "Now" would add one a minute, as would the end
+        // of a graph with no cycle. A hidden label also keeps the line's height for "Now".
         .chartXAxis {
-            AxisMarks(values: (edges.start ? [0] : []) + (edges.end ? [plot.length] : [])) { value in
-                let isStart = value.index == 0 && edges.start
+            AxisMarks(values: plot.hasCycle ? [0, plot.length] : [0]) { value in
+                let isStart = value.index == 0
                 AxisValueLabel(anchor: isStart ? .topLeading : .topTrailing, collisionResolution: .disabled) {
                     Text(isStart ? startLabel : endLabel)
+                        .opacity((isStart ? edges.start : edges.end) ? 1 : 0)
                 }
                 .font(.brand(.meta, context))
                 .foregroundStyle(Brand.inkSecondary)
-            }
-            if !edges.start && !edges.end {
-                // Unseen: keeps the line's height for "Now".
-                AxisMarks(values: [0]) { _ in
-                    AxisValueLabel(anchor: .topLeading, collisionResolution: .disabled) { Text("Now").hidden() }
-                        .font(.brand(.meta, context))
-                }
             }
         }
         .chartBackground { proxy in

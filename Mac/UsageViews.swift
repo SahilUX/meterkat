@@ -301,6 +301,7 @@ struct WindowGraph: View {
                 freshness: freshness.graphNote,
                 inspectable: false
             )
+            .redrawnOnlyOnScreen()
             .contentShape(Rectangle())
         }
         .buttonStyle(GraphButtonStyle())
@@ -495,6 +496,7 @@ struct WindowDetailView: View {
                     isCached: freshness.isCached,
                     showsOutlook: false
                 )
+                .redrawnOnlyOnScreen()
                 UsageGraphLegend()
             }
 
