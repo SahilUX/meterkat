@@ -451,7 +451,7 @@ struct NotPairedView: View {
         }
         .sheet(isPresented: $showScanner) {
             QRScannerSheet { config in
-                Task { await store.connect(config) }
+                store.acceptPairing(config)
             }
         }
     }
