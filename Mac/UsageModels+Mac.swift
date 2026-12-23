@@ -18,7 +18,7 @@ extension ProviderUsage {
         return Array(sorted.prefix(3))
     }
 
-    static func sorted(_ providers: [ProviderUsage]) -> [ProviderUsage] {
+    static func sorted(_ providers: [ProviderUsage], by order: [String] = order) -> [ProviderUsage] {
         let rank = { (id: String) in order.firstIndex(of: id) ?? order.count }
         return providers.enumerated()
             .sorted { (rank($0.element.id), $0.offset) < (rank($1.element.id), $1.offset) }

@@ -32,7 +32,7 @@ enum WidgetText {
     /// Why the multi-provider widgets have no provider to list.
     static func noProviders(snapshot: UsageSnapshot?, settings: UsageSettings) -> String {
         guard let snapshot else { return "No data yet. Open \(AppConstants.appName) to refresh." }
-        let enabled = settings.enabledProviders
+        let enabled = settings.addedProviders(in: snapshot)
         if enabled.isEmpty { return "All providers are turned off in \(AppConstants.appName)." }
         if enabled.contains(where: { snapshot.provider($0)?.status == "not_signed_in" }) {
             return "None of your providers is signed in on your computer."
@@ -42,11 +42,11 @@ enum WidgetText {
 
     /// Enabled providers the snapshot reports and is signed in to: ones with
     /// limits first, then ones that only have a status line, each in
-    /// `ProviderID` order. Providers not signed in on the computer are left
+    /// the order chosen in Settings. Providers not signed in on the computer are left
     /// out; with eight providers they'd crowd out the ones in use.
     static func visibleProviders(snapshot: UsageSnapshot?, settings: UsageSettings) -> [ProviderID] {
         guard let snapshot else { return [] }
-        let reported = settings.enabledProviders.compactMap { id -> (ProviderID, ProviderUsage)? in
+        let reported = settings.ordered(settings.enabledProviders, in: snapshot).compactMap { id -> (ProviderID, ProviderUsage)? in
             guard let usage = snapshot.provider(id), usage.status != "not_signed_in" else { return nil }
             return (id, usage)
         }

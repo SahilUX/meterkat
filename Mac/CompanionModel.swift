@@ -106,6 +106,9 @@ final class CompanionModel: ObservableObject {
     @Published private(set) var lastUpdated: Date?
     @Published private(set) var isRefreshing = false
     @Published private(set) var startMessage: String?
+    /// Read for its provider order only. The rest of the Mac's settings are in `Prefs`.
+    @Published private var arrangement = SharedStore.usageSettings
+    var providerSort: ProviderSort { arrangement.providerSort }
     /// Samples per window, keyed by `historyKey`; empty when the companion
     /// doesn't record history.
     @Published private(set) var history: [String: [UsageSample]] = [:]
@@ -140,10 +143,21 @@ final class CompanionModel: ObservableObject {
 
     var host: String? { snapshot?.host }
 
-    /// Providers in display order: Claude, OpenAI, OpenCode, OpenRouter,
-    /// Copilot, Gemini, Cursor, Z.ai, Kimi, MiniMax, Alibaba, DeepSeek, Token
-    /// Harbor, Antigravity, then any others.
-    var providers: [ProviderUsage] { ProviderUsage.sorted(snapshot?.providers ?? []) }
+    /// Providers in the order chosen in Settings, then any this build doesn't know.
+    var providers: [ProviderUsage] {
+        ProviderUsage.sorted(snapshot?.providers ?? [], by: ordered(ProviderID.allCases).map(\.rawValue))
+    }
+
+    func ordered(_ ids: [ProviderID]) -> [ProviderID] { arrangement.ordered(ids, in: snapshot) }
+
+    /// Changes the provider order here, in the menu bar and in the widgets.
+    func arrange(_ change: (inout UsageSettings) -> Void) {
+        var settings = SharedStore.usageSettings
+        change(&settings)
+        SharedStore.usageSettings = settings
+        arrangement = settings
+        WidgetBridge.reload()
+    }
 
     /// Menu bar stacks for the providers that have limits to show and aren't hidden.
     func iconStacks(mode: BarMode, hidden: Set<String>, at date: Date = .now) -> [IconStack] {

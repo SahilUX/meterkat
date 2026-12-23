@@ -28,9 +28,19 @@ enum WidgetBridge {
             SharedStore.usageSettings = usage
             changed = true
         }
+        // What the companion tracks is what the widgets may show: a provider added later was saved as
+        // off when the app first ran.
+        let hidden = ProviderID.allCases.filter { snapshot.provider($0) != nil && !usage.isEnabled($0.rawValue) }
+        if !hidden.isEmpty {
+            for provider in hidden { usage[provider].enabled = true }
+            SharedStore.usageSettings = usage
+            changed = true
+        }
         // Every fetch has a new timestamp; only reload when something shown changed.
         if changed { WidgetCenter.shared.reloadAllTimelines() }
     }
+
+    static func reload() { WidgetCenter.shared.reloadAllTimelines() }
 
     private static func signature(_ snapshot: UsageSnapshot?) -> [String] {
         (snapshot?.providers ?? []).map { provider in
