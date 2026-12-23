@@ -261,7 +261,7 @@ private struct MachineDetail: View {
 
     private func providerText(_ provider: ProviderUsage) -> String {
         guard provider.isOK else { return provider.status.replacingOccurrences(of: "_", with: " ") }
-        let windows = provider.windows.prefix(3).map { "\($0.label) \(SafeNumber.int($0.effectivePercent().rounded()))%" }
+        let windows = provider.windows.prefix(3).map { "\($0.label) \(UsageFormat.percent($0.effectivePercent()))" }
         return windows.joined(separator: " · ")
     }
 }

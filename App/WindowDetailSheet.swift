@@ -167,10 +167,7 @@ struct WindowDetailSheet: View {
         }
         let even = mode.value(used: elapsed * 100)
         let detail = "Even pace by now: \(UsageFormat.percent(even)) \(mode == .used ? "used" : "left")"
-        let points = SafeNumber.int(abs(delta).rounded())
-        if delta > PaceHint.tolerance { return ("\(points) points ahead of even pace", detail) }
-        if delta < -PaceHint.tolerance { return ("\(points) points under even pace", detail) }
-        return ("On even pace", detail)
+        return (PaceHint.headline(delta: delta), detail)
     }
 
     private func forecast(_ projection: UsageProjection?, window: UsageWindow) -> (headline: String, detail: String?) {
