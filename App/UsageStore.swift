@@ -495,8 +495,9 @@ final class UsageStore: ObservableObject {
     }
 
     func handleOpenURL(_ url: URL) {
-        // Widgets open meterkat://open; only meterkat://pair links carry a pairing.
+        // Widgets and alerts open meterkat://open; only meterkat://pair links carry a pairing.
         guard url.host == "pair" else {
+            if let key = ProviderUsage.identityKey(inAppURL: url) { UserDefaults.standard.set(key, forKey: "dashboardProvider") }
             selectedTab = .dashboard
             return
         }
