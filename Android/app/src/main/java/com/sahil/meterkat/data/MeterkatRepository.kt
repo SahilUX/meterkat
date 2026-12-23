@@ -147,7 +147,8 @@ class MeterkatRepository(private val context: Context) {
      * listed gets the new token instead of a second entry; [ownerFor] names it when the user asked
      * for owner access on it.
      */
-    suspend fun pair(raw: String, replaceId: String? = null, ownerFor: String? = null) {
+    /** Saves the pairing and refreshes. False when it was saved but the computer didn't give usage. */
+    suspend fun pair(raw: String, replaceId: String? = null, ownerFor: String? = null): Boolean {
         val candidate = PairingLinks.parse(raw)
         if (ownerFor != null) {
             val existing = mutex.withLock { clientRows().firstOrNull { it.first.id == ownerFor }?.first }
@@ -161,6 +162,7 @@ class MeterkatRepository(private val context: Context) {
         val companionId = if (role == null) null else transport.companionId(candidate.routes, token)
         var refused: PairingPlan.Refuse? = null
         var replaced: ClientRecord? = null
+        var saved: String? = null
         mutex.withLock {
             val rows = dao.all()
             val plan =
@@ -184,6 +186,7 @@ class MeterkatRepository(private val context: Context) {
                 "This client is already paired."
             }
             val id = update?.id ?: UUID.randomUUID().toString()
+            saved = id
             val old = rows.firstOrNull { it.id == id }
             replaced = update?.previous
             val client =
@@ -233,6 +236,7 @@ class MeterkatRepository(private val context: Context) {
             ?.deviceId?.takeIf { it != redeemed?.deviceId }?.let { revokeQuietly(link, token, it) }
         com.sahil.meterkat.background.RefreshWorker.schedule(context)
         refresh()
+        return state.value.clients.firstOrNull { it.id == saved }?.error == null
     }
 
     /** When this fails, the device stays in the computer's list, where an owner can revoke it. */

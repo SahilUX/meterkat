@@ -85,7 +85,7 @@ struct OnboardingView: View {
             guard let config, config != pairing.config else { return }
             if step.rawValue < OnboardingStep.pair.rawValue { go(to: .pair) }
             // go(to:) may already have picked it up.
-            if config != pairing.config { pairing.adopt(config, store: store) }
+            if config != pairing.config { pairing.adopt(config, store: store, announce: false) }
         }
         .onChange(of: store.snapshot) { _, _ in
             // The first fetch can land after the Providers step is already up.
@@ -248,7 +248,7 @@ struct OnboardingView: View {
         withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.45, dampingFraction: 0.9)) { step = target }
         if target == .pair, pairing.config == nil, let config = store.config, config.isComplete {
             // Already paired (e.g. onboarding reopened from Settings): show the current status.
-            pairing.adopt(config, store: store)
+            pairing.adopt(config, store: store, announce: false)
         }
         if target == .providers { presetProviders() }
     }
@@ -318,8 +318,9 @@ final class PairingModel: ObservableObject {
         CompanionConfig(localURL: localURL, remoteURL: remoteURL, token: token).isComplete
     }
 
-    /// Saves the config and tests every route at once.
-    func adopt(_ newConfig: CompanionConfig, store: UsageStore, fromLink: Bool = true) {
+    /// Saves the config and tests every route at once. `announce` plays the result's haptic: not for a
+    /// status check, nor for a link that `UsageStore.acceptPairing` already answers for.
+    func adopt(_ newConfig: CompanionConfig, store: UsageStore, fromLink: Bool = true, announce: Bool = true) {
         guard newConfig.isComplete else {
             message = "Add a token and at least one address."
             return
@@ -365,7 +366,7 @@ final class PairingModel: ObservableObject {
 
         probeTask?.cancel()
         results = newConfig.routes.map { RouteResult(route: $0, status: .checking) }
-        probeTask = Task { await probe(newConfig, store: store) }
+        probeTask = Task { await probe(newConfig, store: store, announce: announce) }
     }
 
     func retry(store: UsageStore) {
@@ -385,7 +386,7 @@ final class PairingModel: ObservableObject {
         adopt(pasted, store: store)
     }
 
-    private func probe(_ config: CompanionConfig, store: UsageStore) async {
+    private func probe(_ config: CompanionConfig, store: UsageStore, announce: Bool) async {
         await withTaskGroup(of: (CompanionRoute, Result<UsageSnapshot, Error>).self) { group in
             for route in config.routes {
                 group.addTask { (route, await CompanionClient.probe(route: route, token: config.token)) }
@@ -406,7 +407,7 @@ final class PairingModel: ObservableObject {
         // Fill the dashboard and widgets now rather than on the next tick. Even if
         // every route failed, this leaves an error on the dashboard, not a spinner.
         guard !Task.isCancelled else { return }
-        Haptics.play(host == nil ? .error : .success)
+        if announce { Haptics.play(isConnected ? .success : .error) }
         await store.refresh()
     }
 

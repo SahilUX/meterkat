@@ -87,6 +87,10 @@ class MeterkatViewModel(val repository: MeterkatRepository) : ViewModel() {
     private val _pairing = MutableStateFlow(PairingState())
     val pairing: StateFlow<PairingState> = _pairing.asStateFlow()
 
+    private val outcomes = Channel<Boolean>(Channel.BUFFERED)
+    /** Once per pairing attempt: whether it worked. */
+    val pairingOutcomes = outcomes.receiveAsFlow()
+
     /** Pairs here, not in the screen's scope: a rotation after the code is used would lose the token. */
     fun pair(raw: String, replaceId: String?, ownerFor: String?) {
         if (_pairing.value.busy) return
@@ -94,11 +98,12 @@ class MeterkatViewModel(val repository: MeterkatRepository) : ViewModel() {
         viewModelScope.launch {
             _pairing.value =
                 try {
-                    repository.pair(raw, replaceId, ownerFor)
+                    outcomes.send(repository.pair(raw, replaceId, ownerFor))
                     PairingState(done = true)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    outcomes.send(false)
                     PairingState(error = e.message ?: "Could not pair.")
                 }
         }

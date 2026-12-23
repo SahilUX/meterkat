@@ -191,15 +191,11 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
     }
     LaunchedEffect(model) { model.events.collect { snackbar.showSnackbar(it) } }
     val view = LocalView.current
-    // The error outlives a rotation; it may buzz only when an attempt just ended.
-    var wasPairing by remember { mutableStateOf(false) }
-    LaunchedEffect(pairing) {
-        if (wasPairing && pairing.error != null) Haptics.play(view, Haptics.Event.ERROR)
-        wasPairing = pairing.busy
+    LaunchedEffect(model, view) {
+        model.pairingOutcomes.collect { Haptics.play(view, if (it) Haptics.Event.SUCCESS else Haptics.Event.ERROR) }
     }
     LaunchedEffect(pairing.done) {
         if (!pairing.done) return@LaunchedEffect
-        Haptics.play(view, Haptics.Event.SUCCESS)
         val message = if (ownerFor == null) "Client paired." else "Owner access added."
         if (ownerFor == null) {
             page = "usage"

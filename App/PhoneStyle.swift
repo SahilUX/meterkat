@@ -544,7 +544,10 @@ struct BrandToggleStyle: ToggleStyle {
         .buttonStyle(.plain)
         .opacity(isEnabled ? 1 : 0.4)
         .accessibilityRepresentation {
-            Toggle(isOn: configuration.$isOn) { configuration.label }
+            Toggle(isOn: Binding(get: { configuration.isOn }, set: {
+                Haptics.play(.toggle)
+                configuration.isOn = $0
+            })) { configuration.label }
                 .toggleStyle(.switch)
         }
     }
