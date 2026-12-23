@@ -104,7 +104,7 @@ open class WidgetConfigurationActivity : ComponentActivity() {
                                     WidgetKind.PROVIDER -> "Every limit of a selected account."
                                     WidgetKind.OVERVIEW -> "A compact summary of your visible accounts."
                                     WidgetKind.ALL ->
-                                        "A resizable dashboard of your visible accounts and limits."
+                                        "Every limit of your visible accounts."
                                 }
                             )
                         }
@@ -173,7 +173,7 @@ open class WidgetConfigurationActivity : ComponentActivity() {
                                         }
                                     }
                                     Text(
-                                        "Layout adapts to the widget size. Cached usage can be delayed.",
+                                        "Android updates widgets about every 15 minutes, so a reading can be a little old.",
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                 }

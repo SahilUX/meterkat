@@ -213,6 +213,8 @@ private fun Sheet.leadAndRows(data: WidgetData, provider: ProviderUsage, window:
 
 private const val LEAD_COLUMN = 132f
 private const val COLUMN_GAP = 18f
+/** The narrowest medium widget on an iPhone (321 pt, less its padding). */
+private const val LEAST_MEDIUM = 289f
 
 /** The provider closest to running out, and the others beside it. `OverviewWidgetLayout`. */
 internal fun Sheet.overview(data: WidgetData, providers: List<ProviderUsage>) {
@@ -222,8 +224,10 @@ internal fun Sheet.overview(data: WidgetData, providers: List<ProviderUsage>) {
         return
     }
     val (provider, window) = found
-    lead(data, provider, window, Type.LEAD_NUMBER, LEAD_COLUMN, height)
-    val x = LEAD_COLUMN + COLUMN_GAP
+    // Below the iPhone's sizes the leading column gives way, so that the names beside it stay readable.
+    val column = LEAD_COLUMN - (LEAST_MEDIUM - width).coerceAtLeast(0f)
+    lead(data, provider, window, Type.LEAD_NUMBER, column, height)
+    val x = column + COLUMN_GAP
     split = x
     val room = width - x
     val cache = data.cacheLine(providers)

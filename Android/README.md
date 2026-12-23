@@ -39,11 +39,11 @@ services; pairing-link paste works when scanning is unavailable.
   every 15 minutes, subject to Android battery and network restrictions.
 - Limit warnings are deduplicated per account/window/cycle. Reset reminders use
   inexact alarms and may arrive late. Grant notification permission in Settings.
-- Three resizable home-screen widgets: single limit, provider limits, and dashboard.
-  Configure each instance from the launcher's widget picker. Widgets use the same
-  durable cache and display preferences as the app, including bars or graphs.
-  Each instance can override the chart style. The dashboard fills the available
-  launcher area and fits more limits and summaries as it grows.
+- Three home-screen widgets with the iPhone's layouts: Provider Limits (its small
+  widget), Usage Overview (medium) and All Limits (large). `widget/WidgetLayouts.kt`
+  follows `Shared/WidgetLayouts.swift`: change them together. Extra room becomes
+  even space around the layout, and a widget too small for its layout shows a
+  smaller one. Text is drawn as pictures in the app's font, with labels for TalkBack.
 - Wear OS companion app (`:wear`) adapts the iOS all-limits widget into scrollable
   provider cards with provider colors, usage bars, pace markers, reset countdowns,
   and cached-data labels. It receives the phone's latest cached summary through the
