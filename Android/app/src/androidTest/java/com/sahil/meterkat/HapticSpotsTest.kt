@@ -15,8 +15,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import com.sahil.meterkat.domain.DemoData
 import com.sahil.meterkat.model.UsagePreferences
 import com.sahil.meterkat.ui.BrandSwitchRow
@@ -75,18 +77,20 @@ class HapticSpotsTest {
     @Test fun draggingAProviderTicksPerRowPassed() {
         var saved = UsagePreferences()
         show { ProvidersScreen(DemoData.state(Instant.now(), saved), {}) { saved = it } }
-        rule.onNodeWithText("Claude").performTouchInput {
+        val row = rule.onNodeWithText("Claude")
+        row.performTouchInput {
             down(center)
             advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
-            repeat(12) { moveBy(Offset(0f, height / 2f)) }
-            up()
+            move()
         }
+        // Separate steps, so the list lays out again between them as it does under a finger.
+        repeat(8) { rule.onRoot().performTouchInput { moveBy(Offset(0f, 24.dp.toPx())) } }
+        rule.onRoot().performTouchInput { up() }
         rule.runOnIdle {
-            fun constant(event: Event) = Haptics.constant(event, Build.VERSION.SDK_INT)
-            assertEquals(constant(Event.COMMIT), played.first())
-            assertEquals(constant(Event.COMMIT), played.last())
-            assertTrue(played.size > 2)
-            assertTrue(played.drop(1).dropLast(1).all { it == constant(Event.SELECTION) })
+            val order = played.map { constant -> Event.entries.first { Haptics.constant(it, Build.VERSION.SDK_INT) == constant } }
+            val rows = order.count { it == Event.SELECTION }
+            assertTrue("played $order", rows > 0)
+            assertEquals(listOf(Event.COMMIT) + List(rows) { Event.SELECTION } + Event.COMMIT, order)
         }
     }
 }
