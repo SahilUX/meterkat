@@ -307,7 +307,8 @@ struct UsageChartView: View {
                         .font(.brand(.meta, context))
                         .foregroundStyle(Brand.inkSecondary)
                         .fixedSize()
-                        // As Swift Charts does with its own labels: none rather than one cut off at the edge.
+                        // As Swift Charts does with its own labels: it may run past the plot's right edge,
+                        // and is hidden once its middle would.
                         .visualEffect { label, proxy in
                             label.opacity(nowEndsAtPoint || x + axisLabelGap + proxy.size.width / 2 <= frame.width ? 1 : 0)
                         }

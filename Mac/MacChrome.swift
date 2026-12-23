@@ -297,7 +297,8 @@ private struct OnScreenRedraw<Content: View>: View {
     }
 }
 
-/// Reports whether the window this view is in can be seen: open, not minimized, not fully covered.
+/// Reports whether the window this view is in is open, and not minimized or fully covered. One that
+/// opens fully covered counts as on screen until macOS next reports a change in what covers it.
 private struct WindowOnScreen: NSViewRepresentable {
     let onChange: (Bool) -> Void
 
