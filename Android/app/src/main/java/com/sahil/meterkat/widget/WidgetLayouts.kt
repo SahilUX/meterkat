@@ -282,7 +282,8 @@ internal fun Sheet.allLimits(data: WidgetData, providers: List<ProviderUsage>, t
     }
     val top = if (lead == null) 0f else leadHeight(Type.LEAD_NUMBER, cached = false) + 10
     // Under the list: the spacing around an empty spacer, and the footer.
-    val room = height - top - 20 - meta
+    // As on the iPhone, a list a fraction of a point too tall still counts as fitting.
+    val room = height - top - 20 - meta + 1
     fun listed(page: Page) = if (tall || page == Page.SECTIONS || page == Page.DENSE) providers.size else minOf(providers.size, 8)
     fun listHeight(page: Page, shown: List<ProviderUsage>): Float =
         shown.sumOf { height(page, it).toDouble() }.toFloat() + (shown.size - 1).coerceAtLeast(0) * gap(page) +
@@ -300,7 +301,7 @@ internal fun Sheet.allLimits(data: WidgetData, providers: List<ProviderUsage>, t
     var y = 0f
     if (lead != null) {
         // Spare height goes inside the lead block, or under the list in the extra-large size.
-        val block = top - 10 + if (tall) 0f else (room - list).coerceAtLeast(0f)
+        val block = top - 10 + if (tall) 0f else (room - 1 - list).coerceAtLeast(0f)
         lead(data, lead.first, lead.second, Type.LEAD_NUMBER, width, block, dot = true)
         y = block + 10
     }
@@ -406,20 +407,21 @@ internal fun Sheet.rectangular(data: WidgetData, provider: ProviderUsage, window
     val meta = line(Type.META)
     val size = 22 / Type.NUMBER.size
     val number = line(Type.NUMBER) * size
-    val withOthers = others.isNotEmpty() && 3 * meta + number <= height
+    val room = height + 0.5f
+    val withOthers = others.isNotEmpty() && 3 * meta + number <= room
     // An urgent limit without a line of its own leads.
     val hidden = if (withOthers) null else others.map { it.second }.filter { it in provider.windows && widgetUrgent(it, data.now) }
         .maxByOrNull { it.effectivePercent(data.now) }?.takeIf { it.effectivePercent(data.now) > window.effectivePercent(data.now) }
     val shown = hidden ?: window
-    val withReset = 2 * meta + number <= height
+    val withReset = 2 * meta + number <= room
     val cached = data.cacheAge(provider) != null
-    val total = meta + (if (meta + number <= height) number else 0f) + (if (withReset) meta else 0f) + if (withOthers) meta else 0f
+    val total = meta + (if (meta + number <= room) number else 0f) + (if (withReset) meta else 0f) + if (withOthers) meta else 0f
     var y = ((height - total) / 2).coerceAtLeast(0f)
     say(0f, listOfNotNull("${provider.name}, ${data.spoken(shown, provider.id)}", data.cacheAge(provider),
         others.takeIf { it.isNotEmpty() }?.joinToString { "${it.first} ${data.value(it.second)}" }).joinToString())
 
     marks += Mark.Logo(provider.id, 0f, y + (meta - 12) / 2, 12f)
-    if (meta + number > height) {
+    if (meta + number > room) {
         val value = rowValue(data.value(shown), Type.META, width, y)
         fitted("${provider.name} · ${widgetTinyLabel(shown)}" + if (cached) " · cached" else "", Type.META, Tone.INK, 16f, y, value - 20, 0.7f)
         return
@@ -428,7 +430,8 @@ internal fun Sheet.rectangular(data: WidgetData, provider: ProviderUsage, window
     y += meta
     marks += Mark.Letters(data.value(shown), Type.NUMBER, size(Type.NUMBER) * size, Tone.INK, 0f, y + size(Type.NUMBER) * size * ASCENT)
     val end = width(data.value(shown), Type.NUMBER, size) + 4
-    fitted(data.mode + if (cached && !withReset) " · cached" else "", Type.META, Tone.SECONDARY, end,
+    val words = if (cached && !withReset) listOf("${data.mode} · cached", "cached") else listOf(data.mode)
+    fitted(words.firstOrNull { width(it, Type.META, 0.8f) <= width - end } ?: words.last(), Type.META, Tone.SECONDARY, end,
         y + (size(Type.NUMBER) * size - size(Type.META)) * ASCENT, width - end, 0.8f)
     y += number
     if (withReset) {
