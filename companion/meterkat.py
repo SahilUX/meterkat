@@ -30,6 +30,7 @@ import platform
 import plistlib
 import re
 import secrets
+import shlex
 import shutil
 import signal
 import socket
@@ -52,7 +53,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.35"
+VERSION = "2.5.36"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -90,6 +91,7 @@ LEGACY_MENUBAR_APP = os.path.join(os.path.expanduser("~"), "Applications", "AI U
 # that install (its service holds the same port) and load_config() copies its config once.
 OLD_CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".config", "ai-usage-companion")
 OLD_LAUNCHD_LABELS = ["com.aiusage.companion", "com.aiusage.menubar"]
+OLD_CONFIG_MARKER = ".imported-by-meterkat"
 OLD_SYSTEMD_UNIT_NAME = "ai-usage-companion.service"
 OLD_MAC_APPS = ["/Applications/AI Usage.app",
                 os.path.join(os.path.expanduser("~"), "Applications", "AI Usage.app"),
@@ -4237,10 +4239,23 @@ class Poller:
 # Config
 # --------------------------------------------------------------------------
 
-def load_config():
-    if not os.path.exists(CONFIG_PATH) and os.path.isdir(OLD_CONFIG_DIR):
-        # Keeps the token, saved keys, and disabled providers from the `aiusage` install.
+def import_old_config():
+    """Copies the `aiusage` install's config folder here, once: it keeps the token, saved keys and
+    disabled providers. A marker in the old folder stops a later import of its outdated token."""
+    marker = os.path.join(OLD_CONFIG_DIR, OLD_CONFIG_MARKER)
+    if not os.path.isdir(OLD_CONFIG_DIR) or os.path.exists(marker):
+        return
+    if not os.path.exists(CONFIG_PATH):
         shutil.copytree(OLD_CONFIG_DIR, CONFIG_DIR, dirs_exist_ok=True)
+    try:
+        with open(marker, "w"):
+            pass
+    except OSError as e:
+        log("can't mark %s as imported: %s" % (OLD_CONFIG_DIR, e))
+
+
+def load_config():
+    import_old_config()
     cfg = read_json_file(CONFIG_PATH)
     if not isinstance(cfg, dict):
         if os.path.exists(CONFIG_PATH):
@@ -4260,18 +4275,26 @@ def load_config():
         changed = True
     if changed:
         save_config(cfg)
+    if not cfg.get("localKey"):
+        try:
+            # Never leaves this machine; see is_local_request().
+            save_config(dict(cfg, localKey=secrets.token_urlsafe(24)))
+            cfg["localKey"] = devices.read_config(CONFIG_PATH).get("localKey")
+        except OSError as e:
+            log("can't save a local key: %s" % e)  # a read-only config from before 2.5.36 still works
     return cfg
 
 
-def save_config(cfg):
+def save_config(cfg, changing=()):
     os.makedirs(CONFIG_DIR, exist_ok=True)
     try:
         os.chmod(CONFIG_DIR, 0o700)
     except OSError:
         pass
-    # The running service adds paired devices to this file; keep what it wrote.
+    # The running service adds paired devices to this file, and another command may have changed
+    # the token since `cfg` was read; keep both. `changing` names the kept keys this command sets.
     with devices.file_lock(CONFIG_PATH):
-        devices.write_config(CONFIG_PATH, devices.keep_service_keys(CONFIG_PATH, cfg))
+        devices.write_config(CONFIG_PATH, devices.keep_disk_keys(CONFIG_PATH, cfg, changing))
 
 
 # --------------------------------------------------------------------------
@@ -4420,12 +4443,13 @@ class PairingCodes:
         self._codes = {}
         self._lock = threading.Lock()
 
-    def issue(self, token, role="viewer"):
+    def issue(self, token, role="viewer", issuer=None):
+        """`issuer` is the id of the owner device that asked for the code, None for this machine."""
         code = secrets.token_urlsafe(24)
         with self._lock:
             now = time.monotonic()
             self._codes = {key: value for key, value in self._codes.items() if value[0] > now}
-            self._codes[code] = (now + PAIRING_CODE_TTL, token, role)
+            self._codes[code] = (now + PAIRING_CODE_TTL, token, role, issuer)
         return code
 
     def peek_role(self, code):
@@ -4435,6 +4459,18 @@ class PairingCodes:
             if entry and entry[0] > time.monotonic():
                 return entry[2]
         return None
+
+    def issuer(self, code):
+        with self._lock:
+            entry = self._codes.get(code)
+            return entry[3] if entry else None
+
+    def cancel_unless(self, code, token, device_exists):
+        """Drops the code when the shared token changed since, or the owner who made it was revoked."""
+        with self._lock:
+            entry = self._codes.get(code)
+            if entry and (entry[1] != token or (entry[3] and not device_exists(entry[3]))):
+                del self._codes[code]
 
     def redeem_with_role(self, code):
         """Uses the code up: (shared token, role), or None."""
@@ -4476,7 +4512,7 @@ def pairing_candidates(port, bind_host="0.0.0.0"):
     return result
 
 
-def pairing_info(cfg, port, bind_host="0.0.0.0", pairing_codes=None, role="viewer"):
+def pairing_info(cfg, port, bind_host="0.0.0.0", pairing_codes=None, role="viewer", issuer=None):
     """The GET /v1/pairing payload. config.json localURL/remoteURL override detection."""
     cands = pairing_candidates(port, bind_host)
 
@@ -4496,7 +4532,7 @@ def pairing_info(cfg, port, bind_host="0.0.0.0", pairing_codes=None, role="viewe
         "local": local,
         "remote": remote,
         "role": role,
-        "link": pairing_link(pairing_codes.issue(cfg["token"], role) if pairing_codes else secrets.token_urlsafe(24), local, remote, host),
+        "link": pairing_link(pairing_codes.issue(cfg["token"], role, issuer) if pairing_codes else secrets.token_urlsafe(24), local, remote, host),
         "candidates": cands,
     }
 
@@ -4577,21 +4613,41 @@ def machine_info():
 
 
 PROXY_HEADERS = ("X-Forwarded-For", "Forwarded", "X-Real-IP", "Tailscale-User-Login")
+LOCAL_HEADER = "X-Meterkat-Local"
 PAIR_NAME_MAX = 200  # bytes of "name" we'll look at in a pairing request
 
 
-def is_local_request(handler):
-    """True for a request from this machine itself. Anything that arrived through a reverse
-    proxy (`tailscale serve`, nginx) comes from 127.0.0.1 too, but names its real source in a header."""
-    return handler.client_address[0] in LOOPBACK and not any(handler.headers.get(h) for h in PROXY_HEADERS)
+def behind_proxy(cfg):
+    """True when a reverse proxy on this machine may pass on requests without naming their source:
+    `meterkat config behind-proxy on`, or, on Linux, an https:// URL override (the companion itself
+    only speaks HTTP). On macOS it has to be turned on, because older Mac apps send no local key."""
+    if isinstance(cfg.get("behindProxy"), bool):
+        return cfg["behindProxy"]
+    return not IS_MAC and any((normalize_base_url(cfg.get(key)) or "").lower().startswith("https://")
+                              for key in URL_KEYS.values())
 
 
-def source_address(handler):
-    """The client's address for lockouts and audit lines: behind a local reverse proxy, the first
-    X-Forwarded-For hop (anyone who can reach 127.0.0.1 could already forge it)."""
+def is_local_request(handler, cfg):
+    """True for a request from this machine itself. Anything that arrived through a reverse proxy
+    comes from 127.0.0.1 too. Most proxies (`tailscale serve`, Caddy) name the real source in a
+    header; for one that may not, the caller has to show the local key from config.json."""
+    if handler.client_address[0] not in LOOPBACK or any(h in handler.headers for h in PROXY_HEADERS):
+        return False
+    key = cfg.get("localKey")
+    shown = handler.headers.get(LOCAL_HEADER) or ""
+    if isinstance(key, str) and key and hmac.compare_digest(shown.encode(), key.encode()):
+        return True
+    return not behind_proxy(cfg)
+
+
+def source_address(handler, cfg):
+    """The client's address for lockouts and audit lines: behind a local reverse proxy, the last
+    X-Forwarded-For hop, which the proxy added itself. The client can write the earlier ones, and
+    all of them when `behind-proxy on` says that the proxy adds none."""
     ip = handler.client_address[0]
-    forwarded = handler.headers.get("X-Forwarded-For") if ip in LOOPBACK else None
-    return forwarded.split(",")[0].strip() or ip if forwarded else ip
+    trusted = ip in LOOPBACK and cfg.get("behindProxy") is not True
+    forwarded = handler.headers.get_all("X-Forwarded-For") if trusted else None
+    return forwarded[-1].split(",")[-1].strip() or ip if forwarded else ip
 
 
 class Principal:
@@ -4619,17 +4675,19 @@ class Principal:
 
 
 def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, guard=None):
-    expected = ("Bearer " + cfg["token"]).encode()
     pairing_codes = pairing_codes or PairingCodes()
     store = store or devices.DeviceStore(CONFIG_PATH)
+    live = devices.LiveConfig(store.path, cfg)
     guard = guard or devices.AuthGuard()
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "MeterkatCompanion/" + VERSION
         sys_version = ""
 
+        timeout = CONNECTION_TIMEOUT
+
         def log_message(self, fmt, *args):
-            log("%s %s" % (self.client_address[0], fmt % args))
+            log("%s %s" % (self.client_address[0], devices.printable(fmt % args)))
 
         def _send_json(self, code, obj, headers=None):
             body = json.dumps(obj).encode("utf-8")
@@ -4644,11 +4702,15 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
             self.end_headers()
             self.wfile.write(body)
 
+        def _bears(self, token):
+            header = (self.headers.get("Authorization") or "").strip()
+            return hmac.compare_digest(header.encode(), ("Bearer " + token).encode())
+
         def _principal(self):
             """The caller, or None. Marks the shared token or device as active."""
             header = (self.headers.get("Authorization") or "").strip()
-            local = is_local_request(self)
-            if hmac.compare_digest(header.encode(), expected):
+            local = is_local_request(self, live.get())
+            if self._bears(live.get()["token"]):
                 store.touch("shared")
                 return Principal("shared", local=local)
             if header[:7].lower() == "bearer ":
@@ -4660,8 +4722,8 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
 
         def _authenticate(self):
             """The caller, or None after sending 401 (or 429 while this address is locked out)."""
-            ip = source_address(self)
-            exempt = is_local_request(self)
+            ip = source_address(self, live.get())
+            exempt = is_local_request(self, live.get())
             wait = 0 if exempt else guard.retry_after(ip)
             if wait:
                 self._send_json(429, {"error": "too_many_attempts"}, {"Retry-After": str(wait)})
@@ -4697,7 +4759,13 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
                         "deviceId": principal.device["id"] if principal.device else None},
             }
 
+        def _still_valid(self, principal):
+            if principal.device:
+                return store.exists(principal.device["id"])
+            return self._bears(live.get()["token"])
+
         def _audit(self, text):
+            text = devices.printable(text)
             log(text)
             devices.append_audit(CONFIG_DIR, text)
 
@@ -4726,7 +4794,7 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
                         deadline = time.monotonic() + wait
                         while True:
                             snap = poller.wait_newer(since, min(REVOKE_CHECK_SECONDS, max(0.0, deadline - time.monotonic())))
-                            if principal.device and not store.exists(principal.device["id"]):
+                            if not self._still_valid(principal):
                                 return self._send_json(401, {"error": "unauthorized"})
                             if snap.get("generatedAt") != since or time.monotonic() >= deadline:
                                 break
@@ -4762,7 +4830,7 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
                 return self._send_json(200, self._device_list(principal))
             if path == "/v1/pairing":
                 # The link carries a pairing code, so only this machine (the Mac app, the CLI) gets it.
-                if not is_local_request(self):
+                if not is_local_request(self, live.get()):
                     return self._send_json(403, {"error": "forbidden"})
                 principal = self._authenticate()
                 if principal is None:
@@ -4775,7 +4843,7 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
                 # Re-read the URL overrides so `meterkat config set` applies without a restart.
                 current = read_json_file(CONFIG_PATH)
                 current = current if isinstance(current, dict) else {}
-                merged = dict(cfg, localURL=current.get("localURL"), remoteURL=current.get("remoteURL"))
+                merged = dict(live.get(), localURL=current.get("localURL"), remoteURL=current.get("remoteURL"))
                 try:
                     info = pairing_info(merged, port, bind_host, pairing_codes, role=role)
                 except Exception as e:
@@ -4796,10 +4864,10 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
                 # Only the machine itself may revoke the last owner.
                 gone = store.revoke(ident, host=principal.kind == "shared" and principal.local)
             except devices.DeviceError as e:
-                code = {"not_found": 404, "last_owner": 409}.get(e.code, 400)
+                code = {"not_found": 404, "last_owner": 409, "config_unreadable": 503}.get(e.code, 400)
                 return self._send_json(code, {"error": e.code, "message": e.message})
             self._audit("revoked device %s \"%s\" (%s) by %s from %s"
-                        % (gone["id"], gone["name"], gone["role"], principal.label, source_address(self)))
+                        % (gone["id"], gone["name"], gone["role"], principal.label, source_address(self, live.get())))
             self._send_json(200, {"revoked": devices.public(gone),
                                   "selfRevoked": bool(principal.device and principal.device["id"] == gone["id"])})
 
@@ -4831,15 +4899,16 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
                                              "message": "Owner pairing codes come from `meterkat pair --owner` on the host."})
             current = read_json_file(CONFIG_PATH)
             current = current if isinstance(current, dict) else {}
-            merged = dict(cfg, localURL=current.get("localURL"), remoteURL=current.get("remoteURL"))
-            info = pairing_info(merged, port, bind_host, pairing_codes, role="viewer")
+            merged = dict(live.get(), localURL=current.get("localURL"), remoteURL=current.get("remoteURL"))
+            info = pairing_info(merged, port, bind_host, pairing_codes, role="viewer",
+                                issuer=principal.device["id"] if principal.device else None)
             info["expiresInSeconds"] = PAIRING_CODE_TTL
-            self._audit("issued a viewer pairing code for %s from %s" % (principal.label, source_address(self)))
+            self._audit("issued a viewer pairing code for %s from %s" % (principal.label, source_address(self, live.get())))
             self._send_json(200, info)
 
         def _redeem(self, body):
-            ip = source_address(self)
-            exempt = is_local_request(self)
+            ip = source_address(self, live.get())
+            exempt = is_local_request(self, live.get())
             wait = 0 if exempt else guard.retry_after(ip)
             if wait:
                 return self._send_json(429, {"error": "too_many_attempts"}, {"Retry-After": str(wait)})
@@ -4848,6 +4917,8 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
                 return self._send_json(400, {"error": "invalid pairing code"})
             name = body.get("name")
             name = name.strip() if isinstance(name, str) else ""
+            pairing_codes.cancel_unless(code, live.get()["token"], store.exists)
+            issuer = pairing_codes.issuer(code)
             role = pairing_codes.peek_role(code)
             if role == "owner" and not name:
                 # An owner token must belong to a named device, and old clients send no name.
@@ -4858,14 +4929,16 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
                 if not exempt:
                     guard.fail(ip)
                 return self._send_json(401, {"error": "pairing code expired or already used"})
-            shared, role = redeemed
+            role = redeemed[1]
             if not name:
                 # Older clients send no name and keep getting the shared token.
-                return self._send_json(200, {"token": shared})
+                return self._send_json(200, {"token": redeemed[0]})
             try:
-                token, record = store.mint(name, role)
+                token, record = store.mint(name, role, issuer, shared=redeemed[0])
             except devices.DeviceError as e:
-                return self._send_json(409, {"error": e.code, "message": e.message})
+                if e.code in ("issuer_revoked", "token_changed"):
+                    return self._send_json(401, {"error": "pairing code expired or already used"})
+                return self._send_json(503 if e.code == "config_unreadable" else 409, {"error": e.code, "message": e.message})
             self._audit("paired device %s \"%s\" (%s) from %s" % (record["id"], record["name"], role, ip))
             return self._send_json(200, {"token": token, "deviceId": record["id"], "role": role,
                                          "name": record["name"]})
@@ -4873,7 +4946,55 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
     return Handler
 
 
-class DualStackServer(ThreadingHTTPServer):
+CONNECTION_TIMEOUT = 30  # seconds a connection may sit without sending or taking data
+MAX_CONNECTIONS = 128
+MAX_REMOTE_CONNECTIONS = 96  # the rest is kept for this machine
+MAX_CONNECTIONS_PER_ADDRESS = 32  # not for this machine: a reverse proxy sends everyone from there
+
+
+class CompanionServer(ThreadingHTTPServer):
+    """Closes new connections over the limits, so idle ones can't use up threads."""
+    daemon_threads = True
+
+    def __init__(self, *args, **kwargs):
+        self._open = {}
+        self._open_lock = threading.Lock()
+        super().__init__(*args, **kwargs)
+
+    def verify_request(self, request, client_address):
+        ip = client_address[0]
+        with self._open_lock:
+            mine = self._open.get(ip, 0)
+            others = sum(count for address, count in self._open.items() if address not in LOOPBACK)
+            if (sum(self._open.values()) >= MAX_CONNECTIONS if ip in LOOPBACK
+                    else others >= MAX_REMOTE_CONNECTIONS or mine >= MAX_CONNECTIONS_PER_ADDRESS):
+                return False
+            self._open[ip] = mine + 1
+        return True
+
+    def process_request(self, request, client_address):
+        try:
+            super().process_request(request, client_address)
+        except BaseException:  # no thread was started, so nothing else gives the slot back
+            self._release(client_address)
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._release(client_address)
+
+    def _release(self, client_address):
+        with self._open_lock:
+            left = self._open.get(client_address[0], 0) - 1
+            if left > 0:
+                self._open[client_address[0]] = left
+            else:
+                self._open.pop(client_address[0], None)
+
+
+class DualStackServer(CompanionServer):
     """IPv6 server (for --host ::) that also accepts IPv4 clients as ::ffff:a.b.c.d."""
     address_family = socket.AF_INET6
 
@@ -4888,7 +5009,7 @@ class DualStackServer(ThreadingHTTPServer):
 def serve(args, cfg):
     port = args.port or cfg["port"]
     poller = Poller(args.cache_seconds, History(history_path()))
-    server_class = DualStackServer if ":" in args.host else ThreadingHTTPServer
+    server_class = DualStackServer if ":" in args.host else CompanionServer
     store = devices.DeviceStore(CONFIG_PATH)
     try:
         pairing_codes = PairingCodes()
@@ -4897,7 +5018,6 @@ def serve(args, cfg):
         print("Cannot listen on %s:%d (%s)." % (args.host, port, e.strerror or e), file=sys.stderr)
         print("If the service is already running, check it with `meterkat status`.", file=sys.stderr)
         return 1
-    server.daemon_threads = True
     announcer = start_announcing(cfg, port)
     poller.refresh_in_background()  # warm the cache before the first client asks
     poller.start_polling(args.poll_seconds)
@@ -5780,6 +5900,9 @@ def local_get(port, path, token=None, timeout=3):
     req = urllib.request.Request("http://127.0.0.1:%d%s" % (port, path))
     if token:
         req.add_header("Authorization", "Bearer " + token)
+        local_key = devices.read_config(CONFIG_PATH).get("localKey")
+        if local_key:
+            req.add_header(LOCAL_HEADER, local_key)
     try:
         with opener.open(req, timeout=timeout) as resp:
             return resp.status, json.loads(resp.read().decode("utf-8"))
@@ -6014,6 +6137,16 @@ def cmd_update(args, cfg):
     return 0
 
 
+def token_still_works(port, token, tries=6):
+    """True when the companion on this machine goes on accepting `token` for a few seconds."""
+    for i in range(tries):
+        if local_get(port, "/v1/me", token)[0] != 200:
+            return False
+        if i < tries - 1:
+            time.sleep(0.5)
+    return True
+
+
 def cmd_config(args, cfg):
     action = getattr(args, "config_action", None) or "show"
     if action in ("enable", "disable"):
@@ -6085,12 +6218,32 @@ def cmd_config(args, cfg):
         print("Local-network announcement %s." % ("turned off" if args.state == "off" else "turned on"))
         print("It applies after `meterkat restart`.")
         return 0
+    if action == "behind-proxy":
+        if args.state == "auto":
+            cfg.pop("behindProxy", None)
+        else:
+            cfg["behindProxy"] = args.state == "on"
+        save_config(cfg, changing=("behindProxy",))
+        print("behind-proxy is %s%s." % (args.state, "" if args.state != "auto" else
+                                         ": %s for now" % ("on" if behind_proxy(cfg) else "off")))
+        return 0
     if action == "rotate-token":
+        old_token = cfg["token"]
         cfg["token"] = secrets.token_urlsafe(24)
-        save_config(cfg)
+        save_config(cfg, changing=("token",))
         print("New token %s saved to %s" % (mask_token(cfg["token"]), CONFIG_PATH))
-        if restart_service():
+        restarted = restart_service()
+        if restarted:
             print("Restarted the background service with the new token.")
+        if token_still_works(cfg["port"], old_token):
+            print("The OLD token still works: a companion on port %d is still using it." % cfg["port"])
+            print("Stop it (a `meterkat serve` in a terminal, for example), then run `meterkat restart`.")
+            return 1
+        if not restarted and os.path.exists(LAUNCHD_PLIST if IS_MAC else SYSTEMD_UNIT):
+            print("The background service did not restart; run `meterkat restart`, then `meterkat status`.")
+            return 1
+        if not restarted:
+            print("A running `meterkat serve` from 2.5.36 or later uses the new token by itself; restart an older one.")
         print("Re-pair the phone: meterkat pair (or open the Meterkat Mac app).")
         return 0
     info = pairing_info(cfg, args.port or cfg["port"], args.host)
@@ -6379,6 +6532,27 @@ def _service_args(args):
     return cmd
 
 
+def installed_service_flags():
+    """The --host, --cache-seconds and --poll-seconds the installed service runs with: {name: value}."""
+    try:
+        if IS_MAC:
+            with open(LAUNCHD_PLIST, "rb") as f:
+                command = plistlib.load(f)["ProgramArguments"]
+        else:
+            with open(SYSTEMD_UNIT) as f:
+                command = shlex.split(next(line[len("ExecStart="):] for line in f if line.startswith("ExecStart=")))
+        words = [str(word) for word in command[command.index("serve") + 1:]]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, StopIteration, plistlib.InvalidFileException):
+        return {}
+    words = [part for word in words for part in (word.split("=", 1) if word.startswith("--") else [word])]
+    flags = dict(zip(words[::2], words[1::2]))
+    found = {"host": flags["--host"]} if flags.get("--host") else {}
+    for name, flag in (("cache_seconds", "--cache-seconds"), ("poll_seconds", "--poll-seconds")):
+        if flags.get(flag, "").isdigit():
+            found[name] = int(flags[flag])
+    return found
+
+
 def _service_env():
     env = {"PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
            "PYTHONUNBUFFERED": "1"}
@@ -6507,6 +6681,11 @@ def install(args, cfg, show_pairing=True):
     if sys.platform.startswith("linux") and not shutil.which("systemctl"):
         print("systemd not found. Run `meterkat serve` under your init system (or in tmux) instead.")
         return 1
+    # A reinstall or a Mac app update passes no flags: keep the ones the service was installed with.
+    for name, value in installed_service_flags().items():
+        if name in args.defaulted and getattr(args, name) != value:
+            setattr(args, name, value)
+            print("Keeping --%s %s from the installed service." % (name.replace("_", "-"), value))
     remove_old_install()
     if args.port and args.port != cfg["port"]:
         cfg["port"] = args.port
@@ -6716,6 +6895,9 @@ def build_parser():
     s = csub.add_parser("unset-key", help="delete a saved provider API key")
     s.add_argument("provider", choices=sorted(API_KEY_KEYS))
     csub.add_parser("rotate-token", help="generate a new bearer token (re-pair the phone afterwards)")
+    s = csub.add_parser("behind-proxy", help="a reverse proxy on this machine sends requests here without "
+                                             "forwarding headers (auto: on for an https URL override on Linux)")
+    s.add_argument("state", choices=["on", "off", "auto"])
     s = csub.add_parser("announce", help="turn the local-network announcement (_meterkat._tcp) on or off")
     s.add_argument("state", choices=["on", "off"])
     p = sub.add_parser("install", parents=[common],
@@ -6728,10 +6910,12 @@ def build_parser():
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
+    args.defaulted = set()
     for name, default in (("host", "0.0.0.0"), ("port", None), ("cache_seconds", DEFAULT_CACHE_SECONDS),
                           ("poll_seconds", DEFAULT_POLL_SECONDS)):
         if not hasattr(args, name):
             setattr(args, name, default)
+            args.defaulted.add(name)
     cfg = load_config()
     if sys.platform.startswith("linux"):
         ensure_user_bus_env()
