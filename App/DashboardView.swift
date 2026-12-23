@@ -28,9 +28,11 @@ struct DashboardView: View {
         .background(Brand.ground)
         // An alert or widget tap that opens another provider mustn't leave this one's sheet on top.
         .onChange(of: selectedKey) {
-            detail = nil
+            if detail?.providerKey != selectedKey { detail = nil }
             costs = nil
         }
+        .onChange(of: store.handoff, initial: true) { openHandoff() }
+        .onChange(of: store.snapshot?.generatedAt) { openHandoff() }
         .sheet(item: $detail) { detail in
             WindowDetailSheet(detail: detail)
                 .environmentObject(store)
@@ -39,6 +41,22 @@ struct DashboardView: View {
             APICostSheet(providerKey: costs.providerKey)
                 .environmentObject(store)
         }
+    }
+
+    /// Opens what the Mac was showing, or leaves this page as it is when that isn't here.
+    private func openHandoff() {
+        guard let target = store.handoff, store.snapshot != nil else { return }
+        store.handoff = nil
+        guard let found = target.match(in: store.visibleProviders) else { return }
+        selectedKey = found.providerKey
+        costs = nil
+        detail = found.windowID.map { WindowDetail(providerKey: found.providerKey, windowID: $0) }
+    }
+
+    /// What the Mac can pick up from here.
+    private func handoffTarget(_ selected: ProviderUsage?) -> HandoffTarget? {
+        guard let selected, !store.isDemo, !store.showOnboarding, store.selectedTab == .dashboard else { return nil }
+        return HandoffTarget(providerKey: selected.identityKey, windowID: detail?.windowID)
     }
 
     private var content: some View {
@@ -59,6 +77,7 @@ struct DashboardView: View {
                           selection: selected?.identityKey ?? "") { key in
             selectedKey = key
         }
+        .userActivity(HandoffTarget.activityType, element: handoffTarget(selected)) { $0.fill($1) }
     }
 
     /// The page, in one column, or in two beside the iPhone Duo's fold while it's half-open.

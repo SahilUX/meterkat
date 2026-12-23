@@ -17,6 +17,20 @@ enum MainWindow {
     }
 }
 
+/// Holds what an iPhone handed over until the main window opens it.
+@MainActor
+final class HandoffInbox: ObservableObject {
+    static let shared = HandoffInbox()
+    @Published var target: HandoffTarget?
+
+    @discardableResult
+    func receive(_ activity: NSUserActivity) -> Bool {
+        guard let target = HandoffTarget(activity) else { return false }
+        self.target = target
+        return true
+    }
+}
+
 enum AboutWindow {
     static let id = "about"
 }
@@ -69,6 +83,9 @@ struct DashboardView: View {
     @AppStorage(SettingsTab.storageKey) private var settingsTab = SettingsTab.connection
     @State private var usageSelection: WindowSelection?
     @Binding private var usageDetailPresented: Bool
+    @ObservedObject private var handoff = HandoffInbox.shared
+    /// A provider to scroll to on the Usage page.
+    @State private var usageFocus: String?
     @AppStorage(Prefs.barMode) private var barMode = BarMode.used
 
     init(snapshotDate: Date? = nil, machinesRoute: MachinesRoute = .list,
@@ -131,7 +148,11 @@ struct DashboardView: View {
         .onChange(of: section) { providersRoute.openID = nil }
         .onChange(of: settingsTab) { providersRoute.openID = nil }
         .environmentObject(providersRoute)
-        .onChange(of: section) { showUsageDetail(nil) }
+        .onChange(of: section) { if section != .usage { showUsageDetail(nil) } }
+        .userActivity(HandoffTarget.activityType, element: handoffTarget) { $0.fill($1) }
+        .onContinueUserActivity(HandoffTarget.activityType) { handoff.receive($0) }
+        .onChange(of: handoff.target, initial: true) { openHandoff() }
+        .onChange(of: model.snapshot?.generatedAt) { openHandoff() }
         .onDisappear { showUsageDetail(nil) }
         .sheet(isPresented: $addingMachine) {
             AddMachineSheet().brandContext(.macWindow).macBrandChrome()
@@ -139,6 +160,24 @@ struct DashboardView: View {
         .sheet(item: $renamingMachine) { machine in
             RenameMachineSheet(machine: machine).brandContext(.macWindow).macBrandChrome()
         }
+    }
+
+    /// What the iPhone can pick up from here.
+    private var handoffTarget: HandoffTarget? {
+        guard setupDone, snapshotDate == nil, section == .usage, model.snapshot != nil else { return nil }
+        return HandoffTarget(providerKey: usageSelection?.providerKey, windowID: usageSelection?.windowID)
+    }
+
+    /// Opens what the iPhone was showing, or only the Usage page when that isn't here.
+    private func openHandoff() {
+        guard let target = handoff.target, snapshotDate == nil else { return }
+        guard setupDone else { return handoff.target = nil }
+        section = .usage
+        guard model.snapshot != nil else { return }
+        handoff.target = nil
+        guard let found = target.match(in: model.providers) else { return showUsageDetail(nil) }
+        showUsageDetail(found.windowID.map { WindowSelection(providerKey: found.providerKey, windowID: $0) })
+        usageFocus = found.providerKey
     }
 
     private func showUsageDetail(_ selection: WindowSelection?) {
@@ -230,7 +269,7 @@ struct DashboardView: View {
         case .usage:
             UsagePage(snapshotDate: snapshotDate, selection: Binding(
                 get: { usageSelection }, set: { showUsageDetail($0) }
-            ))
+            ), focus: $usageFocus)
         case .machines:
             MachinesSettings(route: $machinesRoute)
         case .settings:
@@ -246,6 +285,8 @@ struct UsagePage: View {
     @AppStorage(Prefs.barMode) private var barMode = BarMode.used
     var snapshotDate: Date?
     @Binding var selection: WindowSelection?
+    /// The `identityKey` of a provider to scroll to; cleared once done.
+    @Binding var focus: String?
     @State private var costs: CostSelection?
 
     var body: some View {
@@ -253,7 +294,14 @@ struct UsagePage: View {
             if snapshotDate != nil {
                 content
             } else {
-                ScrollView { content }
+                ScrollViewReader { proxy in
+                    ScrollView { content }
+                        .task(id: focus) {
+                            guard let key = focus else { return }
+                            proxy.scrollTo(key, anchor: .top)
+                            focus = nil
+                        }
+                }
             }
         }
         .sheet(item: $costs) { costs in

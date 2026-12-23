@@ -45,6 +45,7 @@ targets:
         NSFaceIDUsageDescription: Meterkat asks for Face ID before it revokes a device that can read your machines' usage.
         NSLocalNetworkUsageDescription: Meterkat connects to the companion on your Mac or Linux machine to read AI provider usage and limits.
         UIBackgroundModes: [fetch]
+        NSUserActivityTypes: [com.sahil.meterkat.usage]
         BGTaskSchedulerPermittedIdentifiers: [com.sahil.meterkat.refresh]
         CFBundleURLTypes:
           - CFBundleURLName: com.sahil.meterkat.pair
@@ -201,6 +202,7 @@ targets:
         # Sparkle compares this, not the marketing version (see CURRENT_PROJECT_VERSION below).
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.developer-tools
+        NSUserActivityTypes: [com.sahil.meterkat.usage]
         # Clicking a widget opens meterkat://open.
         CFBundleURLTypes:
           - CFBundleURLName: com.sahil.meterkat.mac.open
@@ -287,6 +289,7 @@ targets:
       - path: Shared/UsageModels.swift
       - path: Shared/UsageProjection.swift
       - path: Shared/PaceHint.swift
+      - path: Shared/Handoff.swift
       - path: Shared/Formatting.swift
       - path: Shared/SharedStore.swift
       - path: Shared/CompanionClient.swift
