@@ -151,26 +151,13 @@ a tinted switcher highlight rather than expensive custom blur effects.
 
 ### Widgets
 
-Provide three Android home-screen widgets:
-
-- Single limit: one selected provider account and window, shown as a bar or graph.
-- Provider limits: all available limits for a selected provider account.
-- Dashboard: a large widget that can occupy the launcher's available screen area,
-  fitting provider limits, graphs, reset times, and cost/token summaries as space allows.
-
-All three resize in both directions. Use exact host dimensions to adjust density
-and row heights. Keep compact single-limit layouts useful at small sizes and let
-large dashboards use extra height rather than stopping at a fixed layout size.
-If all limits cannot fit at the smallest size, indicate the remaining count.
-
-Widgets follow the app's used/remaining and bar/graph display settings by default.
-Each instance can override the chart style. Render actual history and projections
-with the same usage math as the app; suppress projections for stale data. Glance
-requires its own widget rendering code, so charts render to bounded bitmap assets
-rather than embedding the app's Compose Canvas directly.
+Provide three Android home-screen widgets that copy the iPhone's layouts, wording
+and sizes: Provider Limits (small), Usage Overview (medium) and All Limits (large).
+`Android/README.md` describes how they fit other sizes. They follow the app's
+used/remaining setting.
 
 Each widget reads the shared durable cache, honors provider visibility, displays
-freshness, and opens the relevant account/window. Configuration includes account,
+freshness, and opens the app; the provider widgets open their account. Configuration includes account,
 window where applicable, and style. Add native picker previews with raster fallbacks
 so supported launchers show content before installation. Lock-screen placement
 remains dependent on the device and host support.
@@ -272,7 +259,7 @@ Build phases, in order:
 | 2. Live data | Pairing links, transport, secure tokens, cache, multi-client merging, client management, and foreground refresh. | Pair a real companion; usage survives restart and an unreachable route falls back correctly. |
 | 3. Main experience | Provider switcher, limit cards, detail sheets, graphs, projections, breakdowns, cost and token sections, display settings, and QR scanning. | Complete screen flow works with real data, missing optional fields, large fonts, and all failure states. |
 | 4. Background and alerts | WorkManager, persistent alert deduplication, notification permission and channels, reset reminders, and destination links. | Alerts do not repeat per cycle; stale reports do not warn; scheduled state survives restart and reboot. |
-| 5. Widgets | Resizable single-limit, provider, and dashboard widgets with cached data and refresh actions. | Each instance retains its selection/style, resizes to the host, has a picker preview, and opens the intended account. |
+| 5. Widgets | Resizable single-limit, provider, and dashboard widgets with cached data. | Each instance retains its selection/style, resizes to the host, has a picker preview, and opens the app, at its account for a provider widget. |
 | 6. Release validation | Device testing, accessibility, release-build performance measurements, installation documentation, and final APK. | Required checks pass and the complete app works against the existing companion. |
 
 The Android SDK is present on the current machine, but the default `java`
