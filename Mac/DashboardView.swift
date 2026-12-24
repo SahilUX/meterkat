@@ -115,6 +115,7 @@ struct DashboardView: View {
         .background(Brand.ground)
         .ignoresSafeArea(.container, edges: .top)
         .disabled(usageSelection != nil)
+        .environment(\.isCoveredForKeyboard, usageSelection != nil)
         .accessibilityHidden(usageSelection != nil)
         .overlay {
             if let selection = usageSelection {
@@ -135,7 +136,6 @@ struct DashboardView: View {
                             .shadow(radius: 20)
                             .brandContext(.macWindow)
                             .macBrandChrome()
-                            .environment(\.keyboardLayer, 1)
                     }
                 }
                 .transition(.opacity)

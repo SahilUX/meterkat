@@ -39,6 +39,7 @@ struct PanelView: View {
             // ⌘Q) and the focusable graphs can't act behind it. The detail is
             // an overlay added after this, so its Done and Escape still work.
             .disabled(selection != nil)
+            .environment(\.isCoveredForKeyboard, selection != nil)
             .accessibilityHidden(selection != nil)
             .overlay(alignment: .top) {
                 if let selection {

@@ -44,7 +44,7 @@ struct UsageChartView: View {
         let press: KeyPress
         static func == (old: Self, new: Self) -> Bool { old.id == new.id }
     }
-    static let readingKeys: Set<KeyEquivalent> = [.leftArrow, .rightArrow, .home, .end, .escape]
+    static let readingKeys: Set<KeyEquivalent> = [.leftArrow, .rightArrow, .home, .end]
     #endif
     /// The one-line outlook under the plot ("Runs out in ~2 hr"). Off where
     /// the surrounding view says it in fuller words.
@@ -92,10 +92,10 @@ struct UsageChartView: View {
         }
         #if os(macOS)
         .modifier(ReadingKeys(isStop: inspectable && state.plot != nil,
-                              onBlur: { selectedElapsed = nil },
+                              onBlur: stopReading,
                               onPress: { press in state.plot.map { read(press, $0) } ?? .ignored }))
         .onChange(of: forwardedKey) { _, key in
-            if let key, let plot = state.plot { _ = read(key.press, plot) } else { selectedElapsed = nil }
+            if let key, let plot = state.plot { _ = read(key.press, plot) } else { stopReading() }
         }
         #endif
         .accessibilityElement(children: .ignore)
@@ -259,7 +259,7 @@ struct UsageChartView: View {
         }
     }
 
-    /// The arrow keys read the graph from Now, in steps of 1% of it, or 10% with Shift. Escape stops.
+    /// The arrow keys read the graph from Now, in steps of 1% of it, or 10% with Shift. Escape stops, and a second one does what it always does.
     private func read(_ press: KeyPress, _ plot: Plot) -> KeyPress.Result {
         let limit = ChartInspection.limit(nowX: plot.nowX, length: plot.length, hasForecast: !plot.projected.isEmpty)
         let step = limit / 100 * (press.modifiers.contains(.shift) ? 10 : 1)
@@ -269,10 +269,15 @@ struct UsageChartView: View {
         case .rightArrow: selectedElapsed = min(from + step, limit)
         case .home: selectedElapsed = 0
         case .end: selectedElapsed = limit
-        case .escape where selectedElapsed != nil: selectedElapsed = nil
         default: return .ignored
         }
+        KeyboardUse.shared.escape = (NSApp.keyWindow, { selectedElapsed = nil })
         return .handled
+    }
+
+    private func stopReading() {
+        selectedElapsed = nil
+        KeyboardUse.shared.escape = nil
     }
     #endif
 

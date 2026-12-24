@@ -42,28 +42,35 @@ import AppKit
 final class KeyboardUse: ObservableObject {
     static let shared = KeyboardUse()
     @Published private(set) var isCurrent = false
-    /// The focused stop and the layer it is on (`keyboardLayer`).
-    fileprivate var focus: (id: UUID, layer: Int)?
+    /// What Escape does in a window before anything else there, once. A key press handler is too late:
+    /// a `.cancelAction` button and a popover both take Escape first.
+    var escape: (window: NSWindow?, action: () -> Void)?
 
     /// Tab, Return, Space, Escape, Home, End, Page Up, Page Down and the arrows.
     private static let keys: Set<UInt16> = [48, 36, 76, 49, 53, 115, 119, 116, 121, 123, 124, 125, 126]
 
     private init() {
         NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
-            MainActor.assumeIsolated {
-                guard let self else { return }
+            MainActor.assumeIsolated { () -> NSEvent? in
+                guard let self else { return event }
                 let keyboard = event.type == .keyDown
-                if keyboard && !Self.keys.contains(event.keyCode) { return }
+                if keyboard && !Self.keys.contains(event.keyCode) { return event }
                 if self.isCurrent != keyboard { self.isCurrent = keyboard }
+                guard keyboard, event.keyCode == 53, let escape = self.escape, escape.window === NSApp.keyWindow else {
+                    return event
+                }
+                self.escape = nil
+                escape.action()
+                return nil
             }
-            return event
         }
     }
 }
 
 extension EnvironmentValues {
-    /// Raised for content drawn over a disabled page in the same window, such as a graph's detail.
-    @Entry var keyboardLayer = 0
+    /// Set on a disabled page while something else is drawn over it in the same window, such as a
+    /// graph's detail: nothing on the page is a stop, and focus comes back to it afterwards.
+    @Entry var isCoveredForKeyboard = false
 }
 
 extension View {
@@ -99,17 +106,18 @@ private struct KeyboardStop: ViewModifier {
     let action: (() -> Void)?
 
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.keyboardLayer) private var layer
+    @Environment(\.isCoveredForKeyboard) private var isCovered
     @ObservedObject private var keyboard = KeyboardUse.shared
     @FocusState private var focused: Bool
-    @State private var id = UUID()
-    /// It had focus when it was disabled, and takes it back afterwards.
+    /// It had focus when the page was covered, and takes it back afterwards.
     @State private var resumes = false
 
     func body(content: Content) -> some View {
         content
+            .disabled(!isEnabled)
             .contentShape(.focusEffect, RoundedRectangle(cornerRadius: ring, style: .continuous))
-            .focusable(isStop && isEnabled, interactions: .edit)
+            // One disabled while it has focus, such as Refresh, keeps its place in the Tab order.
+            .focusable(isStop && !isCovered && (isEnabled || focused), interactions: .edit)
             .focused($focused)
             .focusEffectDisabled(!keyboard.isCurrent)
             .onKeyPress(keys: [.space, .return], phases: .down) { _ in
@@ -120,20 +128,19 @@ private struct KeyboardStop: ViewModifier {
             .background { if focused && keyboard.isCurrent { ScrollIntoView() } }
             .onChange(of: focused) { _, hasFocus in
                 if hasFocus {
-                    keyboard.focus = (id, layer)
                     resumes = false
                 } else {
-                    if keyboard.focus?.id == id { keyboard.focus = nil }
-                    resumes = !isEnabled
+                    resumes = isCovered
                 }
                 onFocus?(hasFocus)
             }
-            .onChange(of: isEnabled) { _, enabled in
-                guard enabled, resumes else { return }
+            .onChange(of: isCovered) { _, covered in
+                guard !covered, resumes else { return }
                 resumes = false
-                // Unless the person has moved on to another stop on this page meanwhile.
-                if keyboard.focus?.layer != layer { focused = true }
+                focused = true
             }
+            // Read above, and applied to `content` again there.
+            .environment(\.isEnabled, true)
     }
 }
 
