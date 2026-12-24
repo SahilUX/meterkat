@@ -22,7 +22,7 @@ struct APICostSheet: View {
             HStack {
                 Spacer()
                 Button("Done", action: onDone)
-                    .buttonStyle(InkButtonStyle())
+                    .keyButtonStyle(InkButtonStyle(), ring: 26)
                     .keyboardShortcut(.defaultAction)
             }
                 .padding(24)
@@ -30,6 +30,7 @@ struct APICostSheet: View {
                     Button("Close", action: onDone)
                         .keyboardShortcut(.cancelAction)
                         .opacity(0)
+                        .focusable(false)
                         .accessibilityHidden(true)
                 }
         }

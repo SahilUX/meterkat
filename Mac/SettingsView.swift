@@ -180,6 +180,7 @@ struct InkLink: View {
                 .foregroundStyle(Brand.ink)
         }
         .buttonStyle(.plain)
+        .keyLink(url)
         .help(url.absoluteString)
     }
 }
@@ -287,37 +288,77 @@ final class ProvidersRoute: ObservableObject {
 /// Sorts the providers. "My order" is the one dragged in the list.
 struct ProviderSortMenu: View {
     @EnvironmentObject private var model: CompanionModel
+    @State private var anchor = MenuAnchor()
 
     var body: some View {
-        Menu {
-            Picker("Sort by", selection: sort(\.key)) {
-                ForEach(ProviderSort.Key.allCases) { Text($0.label).tag($0) }
-            }
-            .pickerStyle(.inline)
-            if model.providerSort.key != .manual {
-                let labels = model.providerSort.directionLabels
-                Picker("Direction", selection: sort(\.descending)) {
-                    Text(labels.ascending).tag(false)
-                    Text(labels.descending).tag(true)
-                }
-                .pickerStyle(.inline)
-            }
-        } label: {
-            Image(systemName: "arrow.up.arrow.down")
-        }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .buttonStyle(IconButtonStyle())
-        .fixedSize()
-        .help("Sort providers")
-        .accessibilityLabel("Sort providers")
-        .accessibilityValue(model.providerSort.key.label)
+        // An NSMenu, because SwiftUI has no way to open a `Menu` from the keyboard.
+        Button { anchor.open(items) } label: { Image(systemName: "arrow.up.arrow.down") }
+            .keyButtonStyle(IconButtonStyle())
+            .background(MenuAnchorView(anchor: anchor))
+            .help("Sort providers")
+            .accessibilityLabel("Sort providers")
+            .accessibilityValue(model.providerSort.key.label)
+            .accessibilityHint("Opens a menu")
     }
 
-    private func sort<Value>(_ keyPath: WritableKeyPath<ProviderSort, Value>) -> Binding<Value> {
-        Binding(get: { model.providerSort[keyPath: keyPath] },
-                set: { value in model.arrange { $0.providerSort[keyPath: keyPath] = value } })
+    private var items: [NSMenuItem] {
+        var items = [NSMenuItem.sectionHeader(title: "Sort by")]
+        items += ProviderSort.Key.allCases.map { key in
+            item(key.label, isOn: model.providerSort.key == key) { $0.providerSort.key = key }
+        }
+        if model.providerSort.key != .manual {
+            let labels = model.providerSort.directionLabels
+            items += [.separator(), .sectionHeader(title: "Direction")]
+            items += [(labels.ascending, false), (labels.descending, true)].map { label, descending in
+                item(label, isOn: model.providerSort.descending == descending) { $0.providerSort.descending = descending }
+            }
+        }
+        return items
     }
+
+    private func item(_ title: String, isOn: Bool, change: @escaping (inout UsageSettings) -> Void) -> NSMenuItem {
+        let item = ActionMenuItem(title: title) { [model] in model.arrange(change) }
+        item.state = isOn ? .on : .off
+        return item
+    }
+}
+
+/// The view a menu opens under.
+@MainActor
+private final class MenuAnchor {
+    weak var view: NSView?
+
+    func open(_ items: [NSMenuItem]) {
+        guard let view else { return }
+        let menu = NSMenu()
+        menu.items = items
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY + 4 : -4), in: view)
+    }
+}
+
+private struct MenuAnchorView: NSViewRepresentable {
+    let anchor: MenuAnchor
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        anchor.view = view
+        return view
+    }
+    func updateNSView(_ view: NSView, context: Context) { anchor.view = view }
+}
+
+private final class ActionMenuItem: NSMenuItem {
+    private let run: () -> Void
+
+    init(title: String, run: @escaping () -> Void) {
+        self.run = run
+        super.init(title: title, action: #selector(choose), keyEquivalent: "")
+        target = self
+    }
+
+    @available(*, unavailable) required init(coder: NSCoder) { fatalError() }
+
+    @objc private func choose() { run() }
 }
 
 /// One row per tracked provider, opening its page. Drag a row, or use its context menu, to reorder.
@@ -345,6 +386,13 @@ private struct ProviderCompactList: View {
             }
             ForEach(Array(providers.enumerated()), id: \.element.id) { index, provider in
                 row(provider)
+                    .arrowKeysMoveRows(isFirst: index == 0, isLast: index == providers.count - 1)
+                    // What dragging does.
+                    .onKeyPress(keys: [.upArrow, .downArrow], phases: .down) { press in
+                        guard press.modifiers.contains(.option) else { return .ignored }
+                        move(from: index, to: press.key == .upArrow ? index - 1 : index + 1)
+                        return .handled
+                    }
                     .background(target == provider.id ? Brand.ink.opacity(0.08) : .clear)
                     .draggable(provider.id)
                     .dropDestination(for: String.self) { ids, _ in
@@ -395,11 +443,7 @@ private struct ProviderCompactList: View {
         .padding(.vertical, 10)
         .contentShape(Rectangle())
         .onTapGesture { open(provider.id) }
-        .focusable(interactions: .activate)
-        .onKeyPress(keys: [.return, .space]) { _ in
-            open(provider.id)
-            return .handled
-        }
+        .keyboardStop { open(provider.id) }
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { open(provider.id) }
@@ -461,7 +505,7 @@ struct AddProviderSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
-                    .buttonStyle(PlainActionStyle())
+                    .keyButtonStyle(PlainActionStyle())
                     .keyboardShortcut(.cancelAction)
             }
         }
@@ -477,7 +521,7 @@ struct AddProviderSheet: View {
                         .padding(.vertical, 10)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .keyPlainButtonStyle()
                 .accessibilityHint("Adds it to your providers")
             }
         }
@@ -524,7 +568,7 @@ private struct ProviderPage: View {
             Button(action: back) {
                 Label("Providers", systemImage: "chevron.left")
             }
-            .buttonStyle(PlainActionStyle())
+            .keyButtonStyle(PlainActionStyle())
             .keyboardShortcut("[", modifiers: .command)
             .accessibilityLabel("Back to Providers")
             // Escape goes back too, without taking layout space.
@@ -532,6 +576,7 @@ private struct ProviderPage: View {
                 Button("Back", action: back)
                     .keyboardShortcut(.cancelAction)
                     .opacity(0)
+                    .focusable(false)
                     .accessibilityHidden(true)
             }
             if let provider = setup.providers.first(where: { $0.id == providerID }) {
@@ -595,14 +640,14 @@ private struct ProviderPage: View {
             } label: {
                 Label("Check Again", systemImage: "arrow.clockwise")
             }
-            .buttonStyle(PlainActionStyle())
+            .keyButtonStyle(PlainActionStyle())
             .disabled(setup.isLoading)
             VStack(alignment: .leading, spacing: 4) {
                 Button(provider.enabled ? "Turn off \(provider.name)" : "Add \(provider.name)") {
                     setup.enabled(provider).wrappedValue = !provider.enabled
                     if provider.enabled { back() }
                 }
-                .buttonStyle(PlainActionStyle())
+                .keyButtonStyle(PlainActionStyle())
                 .disabled(setup.busy.contains(provider.id))
                 if provider.enabled {
                     Text("Meterkat stops checking it, and it disappears here, in the menu bar and on your phone. Nothing is deleted, and you can add it again with the plus.")
@@ -899,6 +944,8 @@ struct PairingSection: View {
                                     .tint(Brand.amber)
                                     .frame(width: 142)
                                     .fixedSize(horizontal: false, vertical: true)
+                                    .focusable(false)
+                                    .keyboardStop { restart() }
                             }
                         }
                     }
@@ -911,12 +958,12 @@ struct PairingSection: View {
                             Label(copied == "link" ? "Copied" : "Copy pairing link",
                                   systemImage: copied == "link" ? "checkmark" : "link")
                         }
-                        .buttonStyle(PlainActionStyle())
+                        .keyButtonStyle(PlainActionStyle())
                         .disabled(!isLive)
                         Button { restart() } label: {
                             Label(updateRequired ? "Try again" : "New code", systemImage: "arrow.clockwise")
                         }
-                        .buttonStyle(PlainActionStyle())
+                        .keyButtonStyle(PlainActionStyle())
                     }
                 }
                 if let pairingIssue {
@@ -1039,7 +1086,7 @@ struct PairingSection: View {
                 Button { copy(url, key: title) } label: {
                     Image(systemName: copied == title ? "checkmark" : "doc.on.doc")
                 }
-                .buttonStyle(PlainActionStyle())
+                .keyButtonStyle(PlainActionStyle())
                 .help("Copy the \(title.lowercased()) address")
                 .accessibilityLabel("Copy the \(title.lowercased()) address")
             }

@@ -75,6 +75,7 @@ private struct MachinesList: View {
                 VStack(alignment: .leading, spacing: 8) {
                     GroupHeading("This Mac")
                     MachineRow(id: MachinesModel.localID) { open(MachinesModel.localID) }
+                        .arrowKeysMoveRows(isFirst: true, isLast: machines.machines.isEmpty)
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     GroupHeading("Other machines")
@@ -86,6 +87,7 @@ private struct MachinesList: View {
                     }
                     ForEach(machines.machines) { machine in
                         MachineRow(id: machine.id.uuidString) { open(machine.id.uuidString) }
+                            .arrowKeysMoveRows(isFirst: false, isLast: machine.id == machines.machines.last?.id)
                     }
                 }
             }
@@ -120,7 +122,7 @@ private struct MachineRow: View {
             }
             .padding(.vertical, 4)
         }
-        .buttonStyle(RowButtonStyle())
+        .keyButtonStyle(RowButtonStyle())
         .accessibilityHint("Opens the machine's page")
     }
 
@@ -292,6 +294,8 @@ private struct DevicesList: View {
                     }
                     ForEach(list.devices) { device in
                         DeviceRow(device: device) { open(device.id) }
+                            .arrowKeysMoveRows(isFirst: device.id == list.devices.first?.id,
+                                               isLast: device.id == list.devices.last?.id)
                     }
                 }
                 if let shared = list.sharedToken {
@@ -334,7 +338,7 @@ private struct DeviceRow: View {
             }
             .padding(.vertical, 4)
         }
-        .buttonStyle(RowButtonStyle())
+        .keyButtonStyle(RowButtonStyle())
         .accessibilityHint("Opens the device's page")
     }
 }
@@ -565,7 +569,7 @@ struct AddMachineSheet: View {
                 Button("Choose QR image…", systemImage: "qrcode") { chooseImage() }
                 Spacer()
             }
-            .buttonStyle(PlainActionStyle())
+            .keyButtonStyle(PlainActionStyle())
             .labelStyle(BrandLabelStyle())
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle")
@@ -576,10 +580,10 @@ struct AddMachineSheet: View {
             HStack(spacing: 20) {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
-                    .buttonStyle(PlainActionStyle())
+                    .keyButtonStyle(PlainActionStyle())
                     .keyboardShortcut(.cancelAction)
                 Button(machines.isAdding ? "Adding…" : "Add Machine") { add() }
-                    .buttonStyle(InkButtonStyle())
+                    .keyButtonStyle(InkButtonStyle(), ring: 26)
                     .keyboardShortcut(.defaultAction)
                     .disabled(link.trimmingCharacters(in: .whitespaces).isEmpty || machines.isAdding)
             }
@@ -651,10 +655,10 @@ struct RenameMachineSheet: View {
             HStack(spacing: 20) {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
-                    .buttonStyle(PlainActionStyle())
+                    .keyButtonStyle(PlainActionStyle())
                     .keyboardShortcut(.cancelAction)
                 Button("Save", action: save)
-                    .buttonStyle(InkButtonStyle())
+                    .keyButtonStyle(InkButtonStyle(), ring: 26)
                     .keyboardShortcut(.defaultAction)
                     .disabled(trimmed.isEmpty)
             }

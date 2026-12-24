@@ -39,6 +39,7 @@ struct PanelView: View {
             // ⌘Q) and the focusable graphs can't act behind it. The detail is
             // an overlay added after this, so its Done and Escape still work.
             .disabled(selection != nil)
+            .environment(\.isCoveredForKeyboard, selection != nil)
             .accessibilityHidden(selection != nil)
             .overlay(alignment: .top) {
                 if let selection {
@@ -70,6 +71,7 @@ struct PanelView: View {
     private var main: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
+                .focusSection()
                 .padding([.horizontal, .top], margin)
                 .padding(.bottom, 12)
                 .reportHeight(ChromeHeightKey.self)
@@ -81,8 +83,10 @@ struct PanelView: View {
                 }
                 .frame(height: listViewportHeight)
                 .softScrollEdges()
+                .focusSection()
             }
             footer
+                .focusSection()
                 .reportHeight(ChromeHeightKey.self)
         }
     }
@@ -189,7 +193,7 @@ struct PanelView: View {
                     .keyboardShortcut("q")
                     .help("Quit Meterkat (⌘Q)")
             }
-            .buttonStyle(PlainActionStyle())
+            .keyButtonStyle(PlainActionStyle())
         }
         .padding(.horizontal, margin)
         .padding(.top, 12)
@@ -273,7 +277,7 @@ struct StatusBanner: View {
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             action()
-                .buttonStyle(PlainActionStyle())
+                .keyButtonStyle(PlainActionStyle())
                 .fontWeight(.semibold)
         }
         .foregroundStyle(Brand.ink)

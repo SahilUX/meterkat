@@ -51,7 +51,7 @@ struct SetupView: View {
                 Button { move(-1) } label: {
                     Label("Back", systemImage: "chevron.left")
                 }
-                .buttonStyle(PlainActionStyle())
+                .keyButtonStyle(PlainActionStyle())
                 .keyboardShortcut("[", modifiers: .command)
             } else {
                 AppIconMark()
@@ -106,14 +106,14 @@ struct SetupView: View {
             Spacer()
             if step == .companion, !companionReady {
                 Button("Set Up Later") { finish() }
-                    .buttonStyle(PlainActionStyle())
+                    .keyButtonStyle(PlainActionStyle())
                     .help("Use Meterkat without the companion for now")
             } else if step == .iPhone {
                 Button("Skip for Now") { finish() }
-                    .buttonStyle(PlainActionStyle())
+                    .keyButtonStyle(PlainActionStyle())
             }
             primary
-                .buttonStyle(InkButtonStyle(large: true))
+                .keyButtonStyle(InkButtonStyle(large: true), ring: 26)
                 .keyboardShortcut(.defaultAction)
         }
         .frame(maxWidth: column)
@@ -244,7 +244,7 @@ struct CompanionInstallStep: View {
                         .foregroundStyle(Brand.ink)
                         .fixedSize(horizontal: false, vertical: true)
                     Button("Install Command Line Tools") { CompanionCLI.installDeveloperTools() }
-                        .buttonStyle(PlainActionStyle())
+                        .keyButtonStyle(PlainActionStyle())
                 case .ready:
                     Text(Launchd.isInstalled
                          ? "This Mac has companion \(model.snapshot?.companionVersion ?? "(unknown version)"). Meterkat comes with \(CompanionCLI.bundledVersion ?? "a newer one")."
@@ -400,9 +400,9 @@ extension ProviderKeyField {
     fileprivate func saveButton(_ draft: Binding<String>) -> some View {
         let save = { setup.save(draft.wrappedValue, for: provider) }
         if prominentSave {
-            Button("Save Key", action: save).buttonStyle(InkButtonStyle())
+            Button("Save Key", action: save).keyButtonStyle(InkButtonStyle(), ring: 26)
         } else {
-            Button("Save", action: save).buttonStyle(PlainActionStyle())
+            Button("Save", action: save).keyButtonStyle(PlainActionStyle())
         }
     }
 }
@@ -444,7 +444,7 @@ struct ProviderSetupList: View {
             } label: {
                 Label("Check Again", systemImage: "arrow.clockwise")
             }
-            .buttonStyle(PlainActionStyle())
+            .keyButtonStyle(PlainActionStyle())
             .disabled(setup.isLoading)
             .padding(.top, 12)
         }

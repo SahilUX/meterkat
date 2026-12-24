@@ -36,6 +36,15 @@ struct UsageChartView: View {
     /// Told when a sideways drag over the plot starts and ends. Setting it lets such a drag read the
     /// graph where `inspectable` is off; the owner then ignores the click that ends the drag.
     var onScrub: ((Bool) -> Void)? = nil
+    /// The last key pressed in the control this graph is inside, where that is the Tab stop. Nil when it loses focus.
+    var forwardedKey: ForwardedKey? = nil
+
+    struct ForwardedKey: Equatable {
+        let id = UUID()
+        let press: KeyPress
+        static func == (old: Self, new: Self) -> Bool { old.id == new.id }
+    }
+    static let readingKeys: Set<KeyEquivalent> = [.leftArrow, .rightArrow, .home, .end]
     #endif
     /// The one-line outlook under the plot ("Runs out in ~2 hr"). Off where
     /// the surrounding view says it in fuller words.
@@ -81,6 +90,14 @@ struct UsageChartView: View {
                 }
             }
         }
+        #if os(macOS)
+        .modifier(ReadingKeys(isStop: inspectable && state.plot != nil,
+                              onBlur: stopReading,
+                              onPress: { press in state.plot.map { read(press, $0) } ?? .ignored }))
+        .onChange(of: forwardedKey) { _, key in
+            if let key, let plot = state.plot { _ = read(key.press, plot) } else { stopReading() }
+        }
+        #endif
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spokenSummary)
         .modifier(ChartDescriptorModifier(descriptor: descriptor(for: state)))
@@ -97,6 +114,8 @@ struct UsageChartView: View {
         /// limit) and fewer than two readings.
         case noGraph
         case ready(Plot)
+
+        var plot: Plot? { if case .ready(let plot) = self { plot } else { nil } }
     }
 
     private struct Point: Identifiable {
@@ -221,6 +240,46 @@ struct UsageChartView: View {
             feedback.perform(tick)
         }
     }
+
+    #if os(macOS)
+    /// Added only where the graph is itself the Tab stop, so it isn't a second one inside a button.
+    private struct ReadingKeys: ViewModifier {
+        let isStop: Bool
+        let onBlur: () -> Void
+        let onPress: (KeyPress) -> KeyPress.Result
+
+        func body(content: Content) -> some View {
+            if isStop {
+                content
+                    .keyboardStop(onFocus: { if !$0 { onBlur() } })
+                    .onKeyPress(keys: readingKeys, phases: [.down, .repeat], action: onPress)
+            } else {
+                content
+            }
+        }
+    }
+
+    /// The arrow keys read the graph from Now, in steps of 1% of it, or 10% with Shift. Escape stops, and a second one does what it always does.
+    private func read(_ press: KeyPress, _ plot: Plot) -> KeyPress.Result {
+        let limit = ChartInspection.limit(nowX: plot.nowX, length: plot.length, hasForecast: !plot.projected.isEmpty)
+        let step = limit / 100 * (press.modifiers.contains(.shift) ? 10 : 1)
+        let from = selectedElapsed ?? plot.nowX
+        switch press.key {
+        case .leftArrow: selectedElapsed = max(from - step, 0)
+        case .rightArrow: selectedElapsed = min(from + step, limit)
+        case .home: selectedElapsed = 0
+        case .end: selectedElapsed = limit
+        default: return .ignored
+        }
+        KeyboardUse.shared.escape = (NSApp.keyWindow, { selectedElapsed = nil })
+        return .handled
+    }
+
+    private func stopReading() {
+        selectedElapsed = nil
+        KeyboardUse.shared.escape = nil
+    }
+    #endif
 
     // MARK: Chart
 
@@ -634,6 +693,8 @@ private struct WindowStaysPut: NSViewRepresentable {
         private var visibility: NSKeyValueObservation?
 
         override var mouseDownCanMoveWindow: Bool { false }
+        /// As SwiftUI's own controls do: the click that activates the window also opens the graph.
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()

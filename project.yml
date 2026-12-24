@@ -76,6 +76,7 @@ targets:
       - path: Shared/CompanionClient.swift
       - path: Shared/WatchPayload.swift
       - path: Shared/Brand.swift
+      - path: Shared/KeyboardStop.swift
       # About and the gauge mark it draws on the Watch's About screen.
       - path: Shared/AboutView.swift
       - path: Shared/GaugeMark.swift
@@ -121,6 +122,7 @@ targets:
       - Shared/WatchPayload.swift
       - Shared/WatchComplication.swift
       - Shared/Brand.swift
+      - Shared/KeyboardStop.swift
       - Shared/Fonts
     info:
       path: WatchWidgets/Info.plist
@@ -298,6 +300,7 @@ targets:
       - path: Shared/WatchPayload.swift
       - path: Shared/WatchComplication.swift
       - path: Shared/Brand.swift
+      - path: Shared/KeyboardStop.swift
       - path: Shared/UsageGraphText.swift
       - path: Shared/DesignMigration.swift
       - path: Shared/UpdateFlow.swift

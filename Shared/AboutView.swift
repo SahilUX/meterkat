@@ -57,7 +57,7 @@ struct AboutView: View {
                         .frame(minHeight: 72)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .keyPlainButtonStyle()
                     AboutLink(title: "GitHub ↗\u{FE0E}", url: Self.source)
                 }
 
@@ -90,7 +90,7 @@ struct AboutView: View {
                     Button("Done") { showingLicences = false }
                         .font(.custom(Brand.Face.semiBold.rawValue, size: 16, relativeTo: .body))
                         .frame(maxWidth: .infinity, minHeight: 44)
-                        .buttonStyle(.plain)
+                        .keyPlainButtonStyle()
                 }
                 .foregroundStyle(Brand.ink)
                 .padding(20)
@@ -142,6 +142,7 @@ private struct AboutLink: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .keyLink(url)
     }
 }
 
