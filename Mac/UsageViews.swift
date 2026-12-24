@@ -272,7 +272,7 @@ struct ProviderStaleNote: View {
 // MARK: - Graph
 
 /// One window's graph with its header. A click, Space or Return opens the
-/// window's detail; VoiceOver reads it as one button with the spoken summary.
+/// window's detail, and a sideways drag over the plot reads past values; VoiceOver reads it as one button with the spoken summary.
 struct WindowGraph: View {
     @EnvironmentObject private var model: CompanionModel
     let provider: ProviderUsage
@@ -282,9 +282,12 @@ struct WindowGraph: View {
     var chartHeight: CGFloat
     let freshness: ProviderFreshness
     let onOpen: () -> Void
+    @State private var scrubbing = false
 
     var body: some View {
-        Button(action: onOpen) {
+        Button {
+            if !scrubbing { onOpen() }
+        } label: {
             UsageChartView(
                 window: window,
                 providerID: provider.id,
@@ -299,12 +302,20 @@ struct WindowGraph: View {
                 updatedAt: freshness.updatedAt,
                 isCached: freshness.isCached,
                 freshness: freshness.graphNote,
-                inspectable: false
+                inspectable: false,
+                onScrub: { active in
+                    if active {
+                        scrubbing = true
+                    } else {
+                        // The button acts on the same mouse-up, before or after this.
+                        DispatchQueue.main.async { scrubbing = false }
+                    }
+                }
             )
             .redrawnOnlyOnScreen()
             .contentShape(Rectangle())
         }
-        .buttonStyle(GraphButtonStyle())
+        .buttonStyle(GraphButtonStyle(dimsWhenPressed: !scrubbing))
         .accessibilityHint("Opens the details")
         .help("Show details")
     }
@@ -312,9 +323,11 @@ struct WindowGraph: View {
 
 /// No chrome; dims a touch while pressed so the click registers.
 struct GraphButtonStyle: ButtonStyle {
+    var dimsWhenPressed = true
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .opacity(configuration.isPressed ? 0.6 : 1)
+            .opacity(configuration.isPressed && dimsWhenPressed ? 0.6 : 1)
     }
 }
 

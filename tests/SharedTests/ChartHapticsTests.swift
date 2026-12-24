@@ -35,6 +35,20 @@ final class ChartHapticsTests: XCTestCase {
         XCTAssertEqual(policy.update(step: 3, time: 1), .selection)
     }
 
+    func testLandmarksTickWhenJumpedOverAndInsideTheThrottle() {
+        var policy = ChartHaptics()
+        XCTAssertNil(policy.update(step: 10, landmarks: [50], time: 0))
+        XCTAssertEqual(policy.update(step: 20, landmarks: [50], time: 0.1), .selection)
+        XCTAssertEqual(policy.update(step: 80, landmarks: [50], time: 0.11), .notable)
+        XCTAssertEqual(policy.update(step: 50, notable: true, landmarks: [50], time: 0.12), .notable)
+        // Leaving a landmark is an ordinary step.
+        XCTAssertNil(policy.update(step: 51, landmarks: [50], time: 0.13))
+        XCTAssertEqual(policy.update(step: 52, landmarks: [50], time: 0.2), .selection)
+        // Coming back after the pointer was elsewhere doesn't count as crossing.
+        XCTAssertNil(policy.update(step: nil, landmarks: [50], time: 0.3))
+        XCTAssertNil(policy.update(step: 10, landmarks: [50], time: 0.4))
+    }
+
     func testEndRestartsInspectionWithoutResettingThrottle() {
         var policy = ChartHaptics()
         XCTAssertEqual(policy.update(step: 0, notable: true, time: 0), .notable)
