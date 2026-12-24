@@ -84,6 +84,130 @@ final class ChartHapticsTests: XCTestCase {
     }
 }
 
+final class HoverHapticsTests: XCTestCase {
+    /// A graph 100 points wide with Now at 50 and one step to a point, and the pointer moving over it.
+    private struct Graph {
+        var haptics = ChartHaptics()
+        var hover = GraphHover()
+        var frame = CGRect(x: 0, y: 0, width: 100, height: 100)
+        var now = 50.0
+
+        mutating func point(_ x: Double, y: Double = 10, at time: TimeInterval) -> ChartHaptics.Tick? {
+            let from = hover.moved(to: CGPoint(x: x, y: y), graph: frame, time: time)
+            return haptics.hover(from: from.flatMap { step($0.x) }, to: step(x), notable: step(x) == now,
+                                 landmarks: [now], time: time)
+        }
+
+        mutating func leave() {
+            hover.end()
+            _ = haptics.hover(from: nil, to: nil, time: 0)
+        }
+
+        mutating func drag(_ x: Double, at time: TimeInterval) -> ChartHaptics.Tick? {
+            hover.end()
+            return haptics.update(step: step(x), notable: step(x) == now, landmarks: [now], time: time)
+        }
+
+        func step(_ x: Double) -> Double? {
+            ChartHaptics.step(at: x, range: 0...100, samples: [], notable: [now])
+        }
+    }
+
+    func testEnteringIsSilentEvenAtNow() {
+        var graph = Graph()
+        XCTAssertNil(graph.point(50, at: 0))
+        graph.leave()
+        XCTAssertNil(graph.point(20, at: 1))
+        graph.leave()
+        // Out on one side and in again on the other: Now wasn't crossed.
+        XCTAssertNil(graph.point(80, at: 2))
+        XCTAssertEqual(graph.point(81, at: 3), .selection)
+    }
+
+    func testOneTickPerStep() {
+        var graph = Graph()
+        XCTAssertNil(graph.point(10, at: 0))
+        XCTAssertNil(graph.point(10.2, at: 1))
+        XCTAssertEqual(graph.point(11, at: 2), .selection)
+        XCTAssertNil(graph.point(11.3, at: 3))
+        XCTAssertNil(graph.point(11.3, y: 40, at: 4))
+        XCTAssertEqual(graph.point(12, at: 5), .selection)
+        XCTAssertEqual(graph.point(11, at: 6), .selection)
+    }
+
+    func testNowIsStrongerAndTicksOnceAtAnySpeed() {
+        for gap in [1.0, 0.01] {
+            var graph = Graph()
+            var ticks: [ChartHaptics.Tick?] = []
+            for (index, x) in stride(from: 47.0, through: 53, by: 0.5).enumerated() {
+                ticks.append(graph.point(x, at: Double(index) * gap))
+            }
+            XCTAssertEqual(ticks.filter { $0 == .notable }.count, 1, "\(gap)")
+        }
+        var graph = Graph()
+        XCTAssertNil(graph.point(10, at: 0))
+        XCTAssertEqual(graph.point(90, at: 0.01), .notable)
+    }
+
+    func testFastSweepIsLimited() {
+        var graph = Graph()
+        var ticks = 0
+        for index in 0..<1000 where graph.point(Double(index % 45), at: Double(index) / 1000) != nil { ticks += 1 }
+        XCTAssertGreaterThan(ticks, 10)
+        XCTAssertLessThanOrEqual(ticks, 30)
+    }
+
+    func testScrollingUnderTheStillPointerIsSilent() {
+        var graph = Graph()
+        XCTAssertNil(graph.point(48, y: 10, at: 0))
+        for index in 1...20 {
+            // Sideways too, so that the reading changes and passes Now.
+            graph.frame.origin = CGPoint(x: -index, y: -index)
+            XCTAssertNil(graph.point(48 + Double(index), y: 10 + Double(index), at: Double(index) / 60))
+        }
+        // The pointer moving while the page still glides counts as part of the scroll.
+        XCTAssertNil(graph.point(69, y: 30, at: 20.5 / 60))
+        XCTAssertEqual(graph.point(70, y: 30, at: 2), .selection)
+    }
+
+    func testRefreshUnderTheStillPointerIsSilent() {
+        var graph = Graph()
+        XCTAssertNil(graph.point(40, at: 0))
+        XCTAssertNil(graph.point(40.2, at: 1))
+        graph.now = 30
+        XCTAssertNil(graph.point(40.2, at: 2))
+        // Now went past the pointer, not the pointer past Now.
+        XCTAssertEqual(graph.point(41, at: 3), .selection)
+        graph.now = 41
+        XCTAssertNil(graph.point(41, at: 4))
+        XCTAssertEqual(graph.point(42, at: 5), .selection)
+    }
+
+    func testDragAfterHoverTicksAsWithoutIt() {
+        let path: [(Double, TimeInterval)] = [(20, 2), (21, 2.1), (22, 2.11), (49, 2.2), (50, 2.21), (90, 2.3)]
+        var dragged = Graph()
+        var both = Graph()
+        XCTAssertNil(both.point(15, at: 0))
+        XCTAssertEqual(both.point(18, at: 1), .selection)
+        XCTAssertEqual(path.map { both.drag($0.0, at: $0.1) }, path.map { dragged.drag($0.0, at: $0.1) })
+    }
+
+    func testDragDoesNotRepeatTheTickHoverGave() {
+        var graph = Graph()
+        XCTAssertNil(graph.point(49, at: 0))
+        XCTAssertEqual(graph.point(50, at: 1), .notable)
+        XCTAssertNil(graph.point(50.2, at: 2))
+        XCTAssertNil(graph.drag(50, at: 3))
+        XCTAssertEqual(graph.drag(51, at: 4), .selection)
+        XCTAssertEqual(graph.drag(50, at: 5), .notable)
+
+        // Without that tick, a drag that starts at Now gives its own.
+        var entered = Graph()
+        XCTAssertNil(entered.point(50, at: 0))
+        XCTAssertEqual(entered.drag(50, at: 1), .notable)
+    }
+}
+
 final class GraphDragTests: XCTestCase {
     func testClickWithJitterNeverReads() {
         var press = GraphDrag()

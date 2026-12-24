@@ -33,7 +33,7 @@ struct UsageChartView: View {
     /// the graph opens its detail instead.
     var inspectable = true
     #if os(macOS)
-    /// Told when a sideways drag over the plot starts and ends. Setting it lets such a drag read the
+    /// Told when a sideways drag over the plot starts and ends. Setting it lets the pointer read the
     /// graph where `inspectable` is off; the owner then ignores the click that ends the drag.
     var onScrub: ((Bool) -> Void)? = nil
     /// The last key pressed in the control this graph is inside, where that is the Tab stop. Nil when it loses focus.
@@ -220,28 +220,45 @@ struct UsageChartView: View {
         return [from, Point(elapsed: length, value: plotted(used: projection.projectedAtReset))]
     }
 
-    /// Ticks only while a horizontal scrub drag is active: not on hover, a tap, or a vertical page scroll.
+    /// Ticks while a horizontal scrub drag is active: not on a tap, a vertical page scroll or the arrow keys.
     private func tickIfScrubbing(_ plot: Plot) {
         guard scrubbing else { return }
-        let limit = ChartInspection.limit(nowX: plot.nowX, length: plot.length, hasForecast: !plot.projected.isEmpty)
-        let notable = [plot.nowX] + (plot.evenPace.isEmpty || limit < plot.length ? [] : [plot.length])
-            + plot.projected.dropFirst().dropLast().map(\.elapsed)
-        let step = selectedElapsed.flatMap {
-            ChartHaptics.step(at: $0, range: 0...limit,
-                              samples: plot.actual.map(\.elapsed), notable: notable)
-        }
+        let step = selectedElapsed.flatMap { hapticStep(at: $0, plot) }
         #if os(macOS)
-        let landmarks = notable
+        let landmarks = notableSteps(plot)
         #else
         let landmarks: [Double] = []
         #endif
-        if let tick = haptics.update(step: step, notable: step.map { notable.contains($0) } ?? false,
+        if let tick = haptics.update(step: step, notable: step.map { notableSteps(plot).contains($0) } ?? false,
                                      landmarks: landmarks, time: MonotonicTime.now) {
             feedback.perform(tick)
         }
     }
 
+    private func notableSteps(_ plot: Plot) -> [Double] {
+        let limit = ChartInspection.limit(nowX: plot.nowX, length: plot.length, hasForecast: !plot.projected.isEmpty)
+        return [plot.nowX] + (plot.evenPace.isEmpty || limit < plot.length ? [] : [plot.length])
+            + plot.projected.dropFirst().dropLast().map(\.elapsed)
+    }
+
+    private func hapticStep(at elapsed: Double, _ plot: Plot) -> Double? {
+        let limit = ChartInspection.limit(nowX: plot.nowX, length: plot.length, hasForecast: !plot.projected.isEmpty)
+        return ChartHaptics.step(at: elapsed, range: 0...limit,
+                                 samples: plot.actual.map(\.elapsed), notable: notableSteps(plot))
+    }
+
     #if os(macOS)
+    /// The pointer read `elapsed` with no button down, having moved there from `from`.
+    private func hovered(from: Double?, to elapsed: Double?, _ plot: Plot) {
+        let step = elapsed.flatMap { hapticStep(at: $0, plot) }
+        let notable = notableSteps(plot)
+        if let tick = haptics.hover(from: from.flatMap { hapticStep(at: $0, plot) }, to: step,
+                                    notable: step.map { notable.contains($0) } ?? false,
+                                    landmarks: notable, time: MonotonicTime.now) {
+            feedback.perform(tick)
+        }
+    }
+
     /// Added only where the graph is itself the Tab stop, so it isn't a second one inside a button.
     private struct ReadingKeys: ViewModifier {
         let isStop: Bool
@@ -402,7 +419,7 @@ struct UsageChartView: View {
             }
         }
         .chartLegend(.hidden)
-        .modifier(inspection)
+        .modifier(inspection(plot))
         .onChange(of: selectedElapsed) { _, elapsed in
             tickIfScrubbing(plot)
             #if os(macOS)
@@ -427,10 +444,10 @@ struct UsageChartView: View {
         }
     }
 
-    private var inspection: InspectionModifier {
+    private func inspection(_ plot: Plot) -> InspectionModifier {
         #if os(macOS)
-        InspectionModifier(hovers: inspectable, drags: inspectable || onScrub != nil,
-                           selection: $selectedElapsed, scrubbing: $scrubbing, onScrub: onScrub)
+        InspectionModifier(isOn: inspectable || onScrub != nil, selection: $selectedElapsed, scrubbing: $scrubbing,
+                           onHover: { hovered(from: $0, to: $1, plot) }, onScrub: onScrub)
         #else
         InspectionModifier(isOn: inspectable, selection: $selectedElapsed, scrubbing: $scrubbing)
         #endif
@@ -613,29 +630,31 @@ private struct UsageChartDescriptor: AXChartDescriptorRepresentable {
 /// Reads the graph under the pointer, on hover and while it is dragged sideways. `chartXSelection`
 /// follows only the hover on a Mac: the reading would stand still while the button is down.
 private struct InspectionModifier: ViewModifier {
-    let hovers: Bool
-    let drags: Bool
+    let isOn: Bool
     @Binding var selection: Double?
     @Binding var scrubbing: Bool
+    /// The time the pointer moved from, nil unless it was the pointer that moved, and the one it reads now.
+    let onHover: (Double?, Double?) -> Void
     let onScrub: ((Bool) -> Void)?
+    @State private var hover = GraphHover()
     @State private var press = GraphDrag()
     @GestureState private var dragging = false
 
     func body(content: Content) -> some View {
         content
             .chartOverlay { proxy in
-                if hovers || drags {
+                if isOn {
                     GeometryReader { geometry in
                         WindowStaysPut { end(keepingReading: false) }
                             .contentShape(Rectangle())
                             .onContinuousHover { phase in
-                                guard hovers, !scrubbing else { return }
+                                guard !scrubbing else { return }
                                 switch phase {
-                                case .active(let point): selection = hovered(at: point, proxy, geometry)
-                                case .ended: selection = nil
+                                case .active(let point): hovered(at: point, proxy, geometry)
+                                case .ended: endHover()
                                 }
                             }
-                            .simultaneousGesture(drag(proxy, geometry), isEnabled: drags)
+                            .simultaneousGesture(drag(proxy, geometry))
                     }
                 }
             }
@@ -658,17 +677,31 @@ private struct InspectionModifier: ViewModifier {
                 guard press.isReading else { return }
                 selection = elapsed(at: value.location, proxy, geometry)
                 if starts {
+                    hover.end()
                     scrubbing = true
                     onScrub?(true)
                 }
             }
             .onEnded { value in
                 // Still hovering after the button is let go: the next move takes over from here.
-                end(keepingReading: hovers && hovered(at: value.location, proxy, geometry) != nil)
+                end(keepingReading: reading(at: value.location, proxy, geometry) != nil)
             }
     }
 
-    private func hovered(at point: CGPoint, _ proxy: ChartProxy, _ geometry: GeometryProxy) -> Double? {
+    private func hovered(at point: CGPoint, _ proxy: ChartProxy, _ geometry: GeometryProxy) {
+        guard let elapsed = reading(at: point, proxy, geometry) else { return endHover() }
+        selection = elapsed
+        let from = hover.moved(to: point, graph: geometry.frame(in: .global), time: MonotonicTime.now)
+        onHover(NSEvent.pressedMouseButtons == 0 ? from.flatMap { self.elapsed(at: $0, proxy, geometry) } : nil, elapsed)
+    }
+
+    private func endHover() {
+        selection = nil
+        hover.end()
+        onHover(nil, nil)
+    }
+
+    private func reading(at point: CGPoint, _ proxy: ChartProxy, _ geometry: GeometryProxy) -> Double? {
         guard let anchor = proxy.plotFrame, geometry[anchor].contains(point) else { return nil }
         return elapsed(at: point, proxy, geometry)
     }

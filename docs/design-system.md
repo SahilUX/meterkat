@@ -78,7 +78,7 @@ This is the instrument for every window, on every surface large enough for a gra
   - Reset passed: "This window has reset. Pull to refresh."
 - **Legend:** shown once per screen, not per graph, as "Solid: so far · Dashed: forecast · Dotted: even pace", in `meta`.
 - **Accessibility:** each graph is one element whose label is the spoken summary, for example "Claude, weekly limit, 68 percent used, resets in 3 days, updated 10 minutes ago". On Apple, chart data is exposed through `accessibilityChartDescriptor`.
-- **Interaction:** tapping or clicking the graph or its header opens that window's detail sheet. On the Mac, a press-and-drag sideways over the plot reads past values instead, with a light trackpad tick per step and a stronger one at Now; in the detail, hovering reads them too. With the graph focused, Left and Right read values in steps of 1% of it (10% with Shift), Home and End go to its ends, and Escape stops reading.
+- **Interaction:** tapping or clicking the graph or its header opens that window's detail sheet. On the Mac, hovering over the plot reads past values, and so does a press-and-drag sideways, with a light trackpad tick per step and a stronger one at Now. Nothing ticks when the pointer enters a graph, or when the page scrolls or the data refreshes under a still pointer. With the graph focused, Left and Right read values in steps of 1% of it (10% with Shift), Home and End go to its ends, and Escape stops reading.
 
 There are no progress bars or segmented meters anywhere. The `UsageStyle` bars/graphs choice is gone, and saved `bars` migrates once to graphs (see Migration).
 
