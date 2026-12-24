@@ -195,11 +195,9 @@ A 46mm Series 11 simulator paired with the iPhone running the sample data. App S
 
 | # | File | Screen |
 |---|---|---|
-| W1 | `watch-1-usage-list.png` | The provider list. |
-| W2 | `watch-2-claude-limits.png` | Claude's limits. |
-| W3 | `watch-3-codex-limits.png` | ChatGPT's limits. |
+| W1 | `watch-2-claude-limits.png` | Claude's limits. |
 
-The Watch files show the sample data. Retake the sets when the UI changes.
+The Watch file shows the sample data. The provider list and ChatGPT's limits need new pictures, because the old ones showed the provider's previous name. Retake the sets when the UI changes.
 
 ### Before you upload
 
