@@ -28,6 +28,19 @@ final class SectionRailTests: XCTestCase {
         XCTAssertEqual(model(offset: 1400).current, 3)
     }
 
+    func testEverySectionIsCurrentSomewhereAsThePageScrolls() {
+        let model = model()
+        var seen: [String] = []
+        for offset in stride(from: CGFloat(0), through: 1400, by: 1) {
+            model.update(offset: offset, contentHeight: 2000, viewportHeight: 600)
+            let id = model.sections[model.current].id
+            if seen.last != id { seen.append(id) }
+            // C starts at 1700, so before 1100 it is still below the window.
+            if offset < 1100 { XCTAssertNotEqual(id, "C") }
+        }
+        XCTAssertEqual(seen, ["A", "B", "C", "D"])
+    }
+
     func testAJumpStaysCurrentWhereThePageEndsFirst() {
         let model = model()
         XCTAssertEqual(model.jump(to: 2), 1400)

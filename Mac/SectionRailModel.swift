@@ -61,8 +61,18 @@ final class SectionRailModel {
         index == 0 ? 0 : min(max(sections[index].y - Self.margin, 0), maxOffset)
     }
 
+    /// The offset from which scrolling makes a section the current one. The page ends before the last
+    /// ones can reach the top, so they take turns over the scrolling that is left, starting when the
+    /// first of them comes into view.
+    private func threshold(_ index: Int) -> CGFloat {
+        guard let first = sections.indices.first(where: { $0 > 0 && sections[$0].y - Self.margin >= maxOffset }),
+              index >= first else { return target(index) }
+        let start = max(target(first - 1), sections[first].y - viewportHeight)
+        return start + (maxOffset - start) * CGFloat(index - first + 1) / CGFloat(sections.count - first)
+    }
+
     private func refresh() {
-        var index = sections.indices.last { target($0) <= offset + 1 } ?? 0
+        var index = sections.indices.last { threshold($0) <= offset + 1 } ?? 0
         if let jump, let chosen = sections.firstIndex(where: { $0.id == jump.id }) { index = chosen }
         if current != index { current = index }
     }

@@ -6,6 +6,7 @@ struct RailScrollView<Content: View>: View {
     @ViewBuilder var content: Content
     @State private var model = SectionRailModel()
     @State private var position = ScrollPosition(edge: .top)
+    @State private var page = PageScroller()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct Extent: Equatable { let offset, content, viewport: CGFloat }
@@ -13,6 +14,7 @@ struct RailScrollView<Content: View>: View {
     var body: some View {
         ScrollView {
             content.coordinateSpace(.named(RailSectionKey.space))
+                .background(PageScrollerView(page: page))
         }
         // Tab goes through the page, then to its rail, instead of meeting the rail halfway down.
         .focusSection()
@@ -30,12 +32,27 @@ struct RailScrollView<Content: View>: View {
             MainActor.assumeIsolated { model.update(sections: sections) }
         }
         .overlay(alignment: .leading) {
-            SectionRail(model: model) { index in
+            SectionRail(model: model, scroll: { page.view?.enclosingScrollView?.scrollWheel(with: $0) }) { index in
                 guard let offset = model.jump(to: index) else { return }
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { position.scrollTo(y: offset) }
             }
             .focusSection()
         }
+    }
+}
+
+/// A view in the page's scroll view, to find that from the rail beside it.
+@MainActor
+private final class PageScroller { weak var view: NSView? }
+
+private struct PageScrollerView: NSViewRepresentable {
+    let page: PageScroller
+
+    func makeNSView(context: Context) -> NSView { Probe() }
+    func updateNSView(_ view: NSView, context: Context) { page.view = view }
+
+    private final class Probe: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
 
@@ -63,10 +80,11 @@ extension View {
 /// its neighbours taper off. A click or a drag jumps, and pointing names the section.
 private struct SectionRail: View {
     let model: SectionRailModel
+    let scroll: (NSEvent) -> Void
     let jump: (Int) -> Void
 
-    /// The page's left margin is 32, and focus rings on its content use the last 4.
-    private static let width: CGFloat = 28
+    /// The page's left margin is 32, and the highlight on the rows in Machines reaches 8 into it.
+    private static let width: CGFloat = 24
     private static let spacing: CGFloat = 10
     private static let reach: CGFloat = 10
 
@@ -83,7 +101,7 @@ private struct SectionRail: View {
             let spacing = min(Self.spacing, max(model.viewportHeight - 64, 0) / CGFloat(sections.count - 1))
             let centre = min(dragged ?? pointed ?? model.current, sections.count - 1)
             let named = dragged ?? pointed ?? (focused && keyboard.isCurrent ? model.current : nil)
-            WindowStaysPut {}
+            WindowStaysPut(onScroll: scroll)
                 .contentShape(Rectangle())
                 .onContinuousHover { phase in
                     switch phase {
@@ -110,7 +128,7 @@ private struct SectionRail: View {
                 .overlay(alignment: .topLeading) {
                     if let named, sections.indices.contains(named) {
                         label(sections[named].title)
-                            .offset(x: Self.width + 4, y: Self.reach + CGFloat(named) * spacing - 14)
+                            .offset(x: Self.width + 6, y: Self.reach + CGFloat(named) * spacing - 14)
                     }
                 }
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: centre)
@@ -142,10 +160,10 @@ private struct SectionRail: View {
             let distance = abs(index - centre)
             Capsule()
                 .fill(Brand.ink)
-                .frame(width: 20, height: 2)
+                .frame(width: 18, height: 2)
                 .scaleEffect(x: [1, 0.7, 0.5][safe: distance] ?? 0.35, anchor: .leading)
                 .opacity(index == model.current ? max(opacity(distance), 0.7) : opacity(distance))
-                .offset(x: 6, y: Self.reach + CGFloat(index) * spacing - 1)
+                .offset(x: 4, y: Self.reach + CGFloat(index) * spacing - 1)
         }
         .allowsHitTesting(false)
     }
