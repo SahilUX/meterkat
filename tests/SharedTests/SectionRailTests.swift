@@ -20,6 +20,20 @@ final class SectionRailTests: XCTestCase {
         XCTAssertFalse(model.isShown)
     }
 
+    func testFollowsSectionsComingAndGoing() {
+        let model = SectionRailModel()
+        let both = [("A", 100), ("B", 900)].map { RailSection(id: $0.0, title: $0.0, y: $0.1) }
+        model.update(offset: 1000, contentHeight: 1600, viewportHeight: 600)
+        model.update(sections: Array(both.prefix(1)))
+        XCTAssertFalse(model.isShown)
+        model.update(sections: both)
+        XCTAssertTrue(model.isShown)
+        XCTAssertEqual(model.current, 1)
+        model.update(sections: Array(both.prefix(1)))
+        XCTAssertFalse(model.isShown)
+        XCTAssertEqual(model.current, 0)
+    }
+
     func testSectionsAreInPageOrderAndTheCurrentOneFollowsTheScroll() {
         XCTAssertEqual(model().sections.map(\.id), ["A", "B", "C", "D"])
         XCTAssertEqual(model().current, 0)

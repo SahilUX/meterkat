@@ -123,6 +123,8 @@ private struct SectionRail: View {
                     })
                 // Also after a cancelled drag, which never calls onEnded.
                 .onChange(of: isDragging) { _, active in if !active { dragged = nil } }
+                // The rail can go while it is in use, when a section does, and nothing else says so.
+                .onDisappear { (pointed, dragged, focused) = (nil, nil, false) }
                 .frame(width: Self.width, height: size(spacing).height)
                 .overlay(alignment: .topLeading) { ticks(sections, centre: centre, spacing) }
                 .overlay(alignment: .topLeading) {
