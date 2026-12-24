@@ -60,3 +60,26 @@ enum ChartInspection {
         hasForecast ? length : min(nowX, length)
     }
 }
+
+/// Whether a press on a graph is a sideways drag that reads it. It stays undecided until the
+/// pointer is clearly sideways of where it went down, so a press that first slips up or down still
+/// reads. From then on it reads until it ends, wherever the pointer goes.
+struct GraphDrag: Equatable {
+    /// As far as a click may wander.
+    static let threshold: Double = 6
+    private(set) var isReading = false
+
+    /// True when this movement starts the reading.
+    mutating func moved(x: Double, y: Double) -> Bool {
+        guard !isReading, abs(x) >= Self.threshold, abs(x) > abs(y) else { return false }
+        isReading = true
+        return true
+    }
+
+    /// For every way a drag can finish: let go, cancelled, or its graph gone. True when it was
+    /// reading, so its owner hears about the end exactly once.
+    mutating func end() -> Bool {
+        defer { isReading = false }
+        return isReading
+    }
+}

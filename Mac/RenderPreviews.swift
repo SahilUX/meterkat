@@ -526,18 +526,20 @@ enum GraphGalleryPreview {
             }
         }
         let wiggle: [Double] = [0, 0.04, 0.16, 0.3, 0.33, 0.47, 0.62, 0.7, 0.86, 1]
+        // ImageRenderer can't draw the AppKit view that reads the pointer.
         let gallery = VStack(alignment: .leading, spacing: 32) {
             Text("Meterkat").brandFont(.title).foregroundStyle(Brand.ink)
             UsageChartView(window: session, providerID: "claude", samples: climb(session, shape: wiggle),
-                           now: now, isCompact: true, showsHeader: true)
+                           now: now, isCompact: true, showsHeader: true, inspectable: false)
             UsageChartView(window: weekly, providerID: "claude", mode: .remaining,
                            samples: climb(weekly, shape: wiggle), now: now, isCompact: true, showsHeader: true,
-                           freshness: "Cached · 12 min ago")
+                           freshness: "Cached · 12 min ago", inspectable: false)
             UsageChartView(window: over, providerID: "openai", samples: climb(over, shape: [0, 0.2, 0.5, 0.8, 0.95, 1]),
-                           now: now, isCompact: true, showsHeader: true)
-            UsageChartView(window: fresh, providerID: "claude", samples: [], now: now, isCompact: true, showsHeader: true)
-            UsageChartView(window: reset, providerID: "claude", samples: [], now: now, isCompact: true, showsHeader: true)
-            UsageChartView(window: session, providerID: "claude", samples: climb(session, shape: wiggle), now: now)
+                           now: now, isCompact: true, showsHeader: true, inspectable: false)
+            UsageChartView(window: fresh, providerID: "claude", samples: [], now: now, isCompact: true, showsHeader: true, inspectable: false)
+            UsageChartView(window: reset, providerID: "claude", samples: [], now: now, isCompact: true, showsHeader: true, inspectable: false)
+            UsageChartView(window: session, providerID: "claude", samples: climb(session, shape: wiggle), now: now,
+                           inspectable: false)
         }
         .padding(16)
         .frame(width: 390)

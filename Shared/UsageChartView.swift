@@ -551,7 +551,7 @@ private struct InspectionModifier: ViewModifier {
     @Binding var selection: Double?
     @Binding var scrubbing: Bool
     let onScrub: ((Bool) -> Void)?
-    @State private var horizontal: Bool?
+    @State private var press = GraphDrag()
     @GestureState private var dragging = false
 
     func body(content: Content) -> some View {
@@ -559,12 +559,12 @@ private struct InspectionModifier: ViewModifier {
             .chartOverlay { proxy in
                 if hovers || drags {
                     GeometryReader { geometry in
-                        Color.clear
+                        WindowStaysPut { end(keepingReading: false) }
                             .contentShape(Rectangle())
                             .onContinuousHover { phase in
                                 guard hovers, !scrubbing else { return }
                                 switch phase {
-                                case .active(let point): selection = elapsed(at: point, proxy, geometry)
+                                case .active(let point): selection = hovered(at: point, proxy, geometry)
                                 case .ended: selection = nil
                                 }
                             }
@@ -576,26 +576,34 @@ private struct InspectionModifier: ViewModifier {
             .onChange(of: dragging) { _, active in
                 if !active { end(keepingReading: false) }
             }
+            // Nor does one whose graph gives way to "Not enough history yet" or a reset.
+            .onDisappear {
+                end(keepingReading: false)
+                selection = nil
+            }
     }
 
     private func drag(_ proxy: ChartProxy, _ geometry: GeometryProxy) -> some Gesture {
-        DragGesture(minimumDistance: 6)
+        DragGesture(minimumDistance: GraphDrag.threshold)
             .updating($dragging) { _, state, _ in state = true }
             .onChanged { value in
-                if horizontal == nil {
-                    horizontal = abs(value.translation.width) > abs(value.translation.height)
-                }
-                guard horizontal == true else { return }
+                let starts = press.moved(x: value.translation.width, y: value.translation.height)
+                guard press.isReading else { return }
                 selection = elapsed(at: value.location, proxy, geometry)
-                if !scrubbing {
+                if starts {
                     scrubbing = true
                     onScrub?(true)
                 }
             }
             .onEnded { value in
                 // Still hovering after the button is let go: the next move takes over from here.
-                end(keepingReading: hovers && CGRect(origin: .zero, size: geometry.size).contains(value.location))
+                end(keepingReading: hovers && hovered(at: value.location, proxy, geometry) != nil)
             }
+    }
+
+    private func hovered(at point: CGPoint, _ proxy: ChartProxy, _ geometry: GeometryProxy) -> Double? {
+        guard let anchor = proxy.plotFrame, geometry[anchor].contains(point) else { return nil }
+        return elapsed(at: point, proxy, geometry)
     }
 
     /// The time under a point, held at the plot's ends when the pointer runs past them.
@@ -606,11 +614,35 @@ private struct InspectionModifier: ViewModifier {
     }
 
     private func end(keepingReading: Bool) {
-        horizontal = nil
-        guard scrubbing else { return }
+        guard press.end() else { return }
         scrubbing = false
         if !keepingReading { selection = nil }
         onScrub?(false)
+    }
+}
+
+/// Keeps a press here from dragging the window by its background, and says when the window closes:
+/// SwiftUI keeps the views of a closed window, so nothing else ends a drag it interrupts.
+private struct WindowStaysPut: NSViewRepresentable {
+    let onClose: () -> Void
+
+    func makeNSView(context: Context) -> Area { Area() }
+    func updateNSView(_ view: Area, context: Context) { view.onClose = onClose }
+
+    final class Area: NSView {
+        var onClose: () -> Void = {}
+        private var visibility: NSKeyValueObservation?
+
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            visibility = window?.observe(\.isVisible) { [weak self] window, _ in
+                MainActor.assumeIsolated {
+                    if !window.isVisible { self?.onClose() }
+                }
+            }
+        }
     }
 }
 #else
