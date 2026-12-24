@@ -51,7 +51,7 @@ class DebugScreensActivity : ComponentActivity() {
                             page == "providers" -> ProvidersScreen(state, { page = it }, { preferences = it })
                             page.startsWith("provider:") -> ProviderSettingsScreen(page.substringAfter(':'), state, { page = it }, { preferences = it })
                             page == "alerts" -> AlertsScreen(state, { page = it }, {})
-                            page.startsWith("alerts:") || page.startsWith("provider-alerts:") -> ProviderAlertsScreen(page.substringAfter(':'), state, { preferences = it }, {})
+                            page.startsWith("alerts:") || page.startsWith("provider-alerts:") -> ProviderAlertsScreen(page.substringAfter(':'), state, { preferences = it })
                             page == "display" -> AppearanceScreen(preferences) { preferences = it }
                             page == "about" -> AboutScreen()
                             page.startsWith("update") -> UpdateSheet(
