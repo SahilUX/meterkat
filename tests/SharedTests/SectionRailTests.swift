@@ -3,7 +3,7 @@ import XCTest
 final class SectionRailTests: XCTestCase {
     /// Content 2000 tall in a window 600 tall, so the page scrolls to 1400.
     private func model(offset: CGFloat = 0) -> SectionRailModel {
-        let model = SectionRailModel(minimumSections: 2)
+        let model = SectionRailModel()
         model.update(sections: [("D", 1900), ("B", 500), ("A", 100), ("C", 1700)]
             .map { RailSection(id: $0.0, title: $0.0, y: $0.1) })
         model.update(offset: offset, contentHeight: 2000, viewportHeight: 600)
@@ -21,24 +21,17 @@ final class SectionRailTests: XCTestCase {
     }
 
     func testFollowsSectionsComingAndGoing() {
-        let model = SectionRailModel(minimumSections: 3)
-        let all = [("A", 100), ("B", 500), ("C", 900)].map { RailSection(id: $0.0, title: $0.0, y: $0.1) }
+        let model = SectionRailModel()
+        let both = [("A", 100), ("B", 900)].map { RailSection(id: $0.0, title: $0.0, y: $0.1) }
         model.update(offset: 1000, contentHeight: 1600, viewportHeight: 600)
-        model.update(sections: Array(all.prefix(2)))
+        model.update(sections: Array(both.prefix(1)))
         XCTAssertFalse(model.isShown)
-        model.update(sections: all)
+        model.update(sections: both)
         XCTAssertTrue(model.isShown)
-        XCTAssertEqual(model.current, 2)
-        model.update(sections: Array(all.prefix(2)))
-        XCTAssertFalse(model.isShown)
         XCTAssertEqual(model.current, 1)
-    }
-
-    func testNeverShowsOneSection() {
-        let model = SectionRailModel(minimumSections: 0)
-        model.update(offset: 0, contentHeight: 2000, viewportHeight: 600)
-        model.update(sections: [RailSection(id: "A", title: "A", y: 0)])
+        model.update(sections: Array(both.prefix(1)))
         XCTAssertFalse(model.isShown)
+        XCTAssertEqual(model.current, 0)
     }
 
     func testSectionsAreInPageOrderAndTheCurrentOneFollowsTheScroll() {

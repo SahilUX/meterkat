@@ -1,18 +1,13 @@
 import SwiftUI
 
 /// A page's scroll view, with a rail of ticks in its left margin: one per `railSection`. Hidden while
-/// the page fits its window or has fewer than `minimumSections`.
+/// the page fits its window.
 struct RailScrollView<Content: View>: View {
-    private let content: Content
-    @State private var model: SectionRailModel
+    @ViewBuilder var content: Content
+    @State private var model = SectionRailModel()
     @State private var position = ScrollPosition(edge: .top)
     @State private var page = PageScroller()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    init(minimumSections: Int = 3, @ViewBuilder content: () -> Content) {
-        self.content = content()
-        _model = State(initialValue: SectionRailModel(minimumSections: minimumSections))
-    }
 
     private struct Extent: Equatable { let offset, content, viewport: CGFloat }
 
