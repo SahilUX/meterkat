@@ -5,10 +5,8 @@
 
 package com.sahil.meterkat.ui
 
-import android.Manifest
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -60,7 +58,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -111,25 +108,6 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
     var now by remember { mutableStateOf(Instant.now()) }
     fun action(block: suspend () -> Unit) {
         model.perform(block)
-    }
-    val notificationPermission =
-        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) action { repository.refresh() }
-        }
-    fun permission() {
-        if (
-            Build.VERSION.SDK_INT >= 33 &&
-                ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.POST_NOTIFICATIONS,
-                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
-        )
-            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        else
-            context.startActivity(
-                Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
-            )
     }
     // Installing needs "Install unknown apps" for Meterkat. Coming back from that setting carries
     // on with the update, also if Android restarted the app meanwhile.
@@ -518,7 +496,7 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                                 shown == "about" -> AboutScreen()
                                 shown == "providers" ->
                                     ProvidersScreen(state, { page = it }, { prefs -> model.savePreferences(prefs) })
-                                shown == "alerts" -> AlertsScreen(state, { page = it }, { permission() })
+                                shown == "alerts" -> AlertsScreen(state, { page = it }, { action { repository.refresh() } })
                                 shown.startsWith("provider:") ->
                                     ProviderSettingsScreen(
                                         shown.substringAfter(':'),
@@ -531,7 +509,6 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                                         shown.substringAfter(':'),
                                         state,
                                         { prefs -> model.savePreferences(prefs) },
-                                        { permission() },
                                     )
                                 else ->
                                     SetupScreen(

@@ -1,5 +1,6 @@
 package com.sahil.meterkat.ui
 
+import android.content.Context
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.lazy.LazyColumn
@@ -37,6 +38,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.sahil.meterkat.BuildConfig
 import com.sahil.meterkat.domain.About
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import com.sahil.meterkat.background.Alerts
+import com.sahil.meterkat.domain.AlertAccess
 import com.sahil.meterkat.domain.AlertSummary
 import com.sahil.meterkat.domain.ProviderList
 import com.sahil.meterkat.domain.Reachability
@@ -597,13 +602,37 @@ fun ProviderSettingsScreen(
     }
 }
 
+private fun alertsAccess(context: Context): AlertAccess =
+    listOf(Alerts.CHANNEL_LIMITS, Alerts.CHANNEL_RESETS)
+        .map { Alerts.access(context, it) }
+        .firstOrNull { it != AlertAccess.Allowed } ?: AlertAccess.Allowed
+
 /** Alerts: Android's notification permission, then the alerts of every provider that is on. */
 @Composable
-fun AlertsScreen(state: MeterkatState, navigate: (String) -> Unit, onNotifications: () -> Unit) {
+fun AlertsScreen(state: MeterkatState, navigate: (String) -> Unit, onAllowed: () -> Unit) {
+    val context = LocalContext.current
+    var access by remember { mutableStateOf(alertsAccess(context)) }
+    val allow = rememberAlertSwitch(state.loaded) {
+        access = alertsAccess(context)
+        onAllowed()
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { access = alertsAccess(context) }
     val on = ProviderList.added(state.preferences, state.providers)
     LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp)) {
         item {
-            SettingsRow("Notifications", "Allow warnings and reset reminders in Android", onNotifications, chevron = false)
+            SettingsRow(
+                "Notifications",
+                when (access) {
+                    AlertAccess.Allowed -> "Allowed in Android"
+                    AlertAccess.AppOff -> "Off in Android. Tap to allow them"
+                    AlertAccess.ChannelOff -> "Partly off in Android. Tap to change"
+                },
+                {
+                    if (access == AlertAccess.AppOff) allow(Alerts.CHANNEL_LIMITS, "")
+                    else context.startActivity(notificationSettings(context))
+                },
+                chevron = false,
+            )
         }
         if (on.isEmpty())
             item { MetaText("No providers are added, so none send alerts. Add them under Providers.", Modifier.padding(top = 8.dp)) }
@@ -631,7 +660,6 @@ fun ProviderAlertsScreen(
     id: String,
     state: MeterkatState,
     update: (UsagePreferences) -> Unit,
-    permission: () -> Unit,
 ) {
     val colors = MaterialTheme.meterkat
     val prefs = AlertSummary.preferences(state.preferences, id)
@@ -640,6 +668,14 @@ fun ProviderAlertsScreen(
     }
     val providers = state.providers.filter { it.id == id }
     val windows = AlertSummary.windows(id, state.providers)
+    // The key is the limit's id, or empty for limit warnings.
+    val turnOn =
+        rememberAlertSwitch(state.loaded) { window ->
+            save(
+                if (window.isEmpty()) prefs.copy(limitAlerts = true)
+                else prefs.copy(resetWindows = prefs.resetWindows + window)
+            )
+        }
     var threshold by remember(prefs.limitThreshold) { mutableFloatStateOf(prefs.limitThreshold.toFloat()) }
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
@@ -655,8 +691,7 @@ fun ProviderAlertsScreen(
                     "Once per limit cycle when usage crosses your threshold.",
                     prefs.limitAlerts,
                 ) {
-                    if (it) permission()
-                    save(prefs.copy(limitAlerts = it))
+                    if (it) turnOn(Alerts.CHANNEL_LIMITS, "") else save(prefs.copy(limitAlerts = false))
                 }
             }
             item {
@@ -701,13 +736,8 @@ fun ProviderAlertsScreen(
                         "Notify when a used limit resets.",
                         window in prefs.resetWindows,
                     ) { enabled ->
-                        if (enabled) permission()
-                        save(
-                            prefs.copy(
-                                resetWindows =
-                                    if (enabled) prefs.resetWindows + window else prefs.resetWindows - window
-                            )
-                        )
+                        if (enabled) turnOn(Alerts.CHANNEL_RESETS, window)
+                        else save(prefs.copy(resetWindows = prefs.resetWindows - window))
                     }
                 }
             }

@@ -38,7 +38,8 @@ services; pairing-link paste works when scanning is unavailable.
 - Foreground refresh runs every 60 seconds. Background refresh uses WorkManager
   every 15 minutes, subject to Android battery and network restrictions.
 - Limit warnings are deduplicated per account/window/cycle. Reset reminders use
-  inexact alarms and may arrive late. Grant notification permission in Settings.
+  inexact alarms and may arrive late. Turning an alert on asks for the notification
+  permission; Android's settings open only when Android blocks the prompt or the channel.
 - Three home-screen widgets with the iPhone's layouts: Provider Limits (its small
   widget), Usage Overview (medium) and All Limits (large). `widget/WidgetLayouts.kt`
   follows `Shared/WidgetLayouts.swift`: change them together. Extra room becomes

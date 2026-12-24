@@ -12,6 +12,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.sahil.meterkat.MainActivity
 import com.sahil.meterkat.R
+import com.sahil.meterkat.domain.AlertAccess
 import com.sahil.meterkat.model.MeterkatState
 import com.sahil.meterkat.model.ProviderPreferences
 import java.time.Instant
@@ -21,8 +22,8 @@ import kotlinx.coroutines.launch
 object Alerts {
     private const val PREFS = "meterkat_alert_history"
     private const val FIRED = "fired_thresholds"
-    private const val CHANNEL_LIMITS = "limit_warnings"
-    private const val CHANNEL_RESETS = "reset_reminders"
+    const val CHANNEL_LIMITS = "limit_warnings"
+    const val CHANNEL_RESETS = "reset_reminders"
     private const val RESET_ACTION = "com.sahil.meterkat.RESET_ALARM"
     private const val RESET_PREFIX = "meterkat.reset."
     private const val LIMIT_TAG = "meterkat.limit."
@@ -282,14 +283,15 @@ object Alerts {
         }
     }
 
-    private fun notificationsAllowed(context: Context, channel: String): Boolean {
-        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+    /** Whether Android lets alerts of [channel] through. */
+    fun access(context: Context, channel: String): AlertAccess {
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return AlertAccess.AppOff
         if (
             Build.VERSION.SDK_INT >= 33 &&
                 context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
                     android.content.pm.PackageManager.PERMISSION_GRANTED
         )
-            return false
+            return AlertAccess.AppOff
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager =
                 context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -297,10 +299,13 @@ object Alerts {
                 manager.getNotificationChannel(channel)?.importance ==
                     NotificationManager.IMPORTANCE_NONE
             )
-                return false
+                return AlertAccess.ChannelOff
         }
-        return true
+        return AlertAccess.Allowed
     }
+
+    private fun notificationsAllowed(context: Context, channel: String): Boolean =
+        access(context, channel) == AlertAccess.Allowed
 
     private fun createChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
