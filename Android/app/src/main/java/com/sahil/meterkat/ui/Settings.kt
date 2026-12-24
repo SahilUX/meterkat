@@ -43,6 +43,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.sahil.meterkat.background.Alerts
 import com.sahil.meterkat.domain.AlertAccess
 import com.sahil.meterkat.domain.AlertSummary
+import com.sahil.meterkat.domain.BackgroundUse
 import com.sahil.meterkat.domain.ProviderList
 import com.sahil.meterkat.domain.Reachability
 import com.sahil.meterkat.domain.UpdateCopy
@@ -51,6 +52,7 @@ import com.sahil.meterkat.domain.roleLabel
 import com.sahil.meterkat.domain.systemLabel
 import com.sahil.meterkat.model.*
 import com.sahil.meterkat.update.UpdateState
+import com.sahil.meterkat.widget.hasPlacedWidgets
 import java.time.Instant
 
 /** Settings in the spec's order: Connection, Providers and alerts (two subpages), Appearance, Platform, Help and About. */
@@ -70,10 +72,15 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.meterkat
+    val backgroundUse = rememberBackgroundUse()
+    val hasWidgets = remember(context) { hasPlacedWidgets(context) }
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
+        if (!demo && backgroundUse.warning != null && BackgroundUse.matters(state.preferences, hasWidgets))
+            item { BackgroundUseWarning(backgroundUse, Modifier.padding(bottom = 16.dp)) }
+
         // Connection
         item { Section("Connection", first = true) }
         item {
@@ -95,6 +102,7 @@ fun SettingsScreen(
 
         // Platform
         item { Section("Platform") }
+        item { SettingsRow("Background use", backgroundUse.status, { openBackgroundUse(context, backgroundUse) }, chevron = false) }
         item { TextRow("Version", "${BuildConfig.VERSION_NAME} beta") }
         updates.available?.let {
             item { SettingsRow(UpdateCopy.TITLE, "Version ${it.version}", openUpdate) }
@@ -611,6 +619,7 @@ private fun alertsAccess(context: Context): AlertAccess =
 @Composable
 fun AlertsScreen(state: MeterkatState, navigate: (String) -> Unit, onAllowed: () -> Unit) {
     val context = LocalContext.current
+    val backgroundUse = rememberBackgroundUse()
     var access by remember { mutableStateOf(alertsAccess(context)) }
     val allow = rememberAlertSwitch(state.loaded) {
         access = alertsAccess(context)
@@ -634,6 +643,8 @@ fun AlertsScreen(state: MeterkatState, navigate: (String) -> Unit, onAllowed: ()
                 chevron = false,
             )
         }
+        if (backgroundUse.warning != null)
+            item { BackgroundUseWarning(backgroundUse, Modifier.padding(vertical = 8.dp)) }
         if (on.isEmpty())
             item { MetaText("No providers are added, so none send alerts. Add them under Providers.", Modifier.padding(top = 8.dp)) }
         else {
@@ -666,6 +677,7 @@ fun ProviderAlertsScreen(
     fun save(value: ProviderPreferences) {
         update(state.preferences.copy(providers = state.preferences.providers + (id to value)))
     }
+    val backgroundUse = rememberBackgroundUse()
     val providers = state.providers.filter { it.id == id }
     val windows = AlertSummary.windows(id, state.providers)
     // The key is the limit's id, or empty for limit warnings.
@@ -743,7 +755,8 @@ fun ProviderAlertsScreen(
             }
             item {
                 Box(Modifier.padding(top = 16.dp)) {
-                    Notice("Android may delay background refresh and reset reminders to save battery. Warnings use fresh usage only.")
+                    if (backgroundUse.warning != null) BackgroundUseWarning(backgroundUse)
+                    else Notice("Warnings use fresh usage only, checked about every 15 minutes in the background.")
                 }
             }
         }
