@@ -1,13 +1,18 @@
 import SwiftUI
 
 /// A page's scroll view, with a rail of ticks in its left margin: one per `railSection`. Hidden while
-/// the page fits its window.
+/// the page fits its window or has fewer than `minimumSections`.
 struct RailScrollView<Content: View>: View {
-    @ViewBuilder var content: Content
-    @State private var model = SectionRailModel()
+    private let content: Content
+    @State private var model: SectionRailModel
     @State private var position = ScrollPosition(edge: .top)
     @State private var page = PageScroller()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(minimumSections: Int = 3, @ViewBuilder content: () -> Content) {
+        self.content = content()
+        _model = State(initialValue: SectionRailModel(minimumSections: minimumSections))
+    }
 
     private struct Extent: Equatable { let offset, content, viewport: CGFloat }
 
@@ -123,6 +128,8 @@ private struct SectionRail: View {
                     })
                 // Also after a cancelled drag, which never calls onEnded.
                 .onChange(of: isDragging) { _, active in if !active { dragged = nil } }
+                // The rail can go while it is in use, when a section does, and nothing else says so.
+                .onDisappear { (pointed, dragged, focused) = (nil, nil, false) }
                 .frame(width: Self.width, height: size(spacing).height)
                 .overlay(alignment: .topLeading) { ticks(sections, centre: centre, spacing) }
                 .overlay(alignment: .topLeading) {

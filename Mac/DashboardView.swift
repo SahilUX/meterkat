@@ -305,7 +305,7 @@ struct UsagePage: View {
                 content
             } else {
                 ScrollViewReader { proxy in
-                    RailScrollView { content }
+                    RailScrollView(minimumSections: 2) { content }
                         .task(id: focus) {
                             guard let key = focus else { return }
                             proxy.scrollTo(key, anchor: .top)

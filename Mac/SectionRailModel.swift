@@ -14,6 +14,8 @@ final class SectionRailModel {
     /// Space left above a section that is jumped to.
     static let margin: CGFloat = 8
 
+    /// At least 2: the ticks are spread between the first section and the last.
+    let minimumSections: Int
     private(set) var sections: [RailSection] = []
     private(set) var contentHeight: CGFloat = 0
     private(set) var viewportHeight: CGFloat = 0
@@ -23,8 +25,10 @@ final class SectionRailModel {
     /// The section last jumped to. It stays current where the page ends before the section can reach the top.
     @ObservationIgnored private var jump: (id: String, target: CGFloat, arrived: Bool)?
 
-    var isShown: Bool { sections.count > 1 && maxOffset > 1 }
+    var isShown: Bool { sections.count >= minimumSections && maxOffset > 1 }
     private var maxOffset: CGFloat { max(contentHeight - viewportHeight, 0) }
+
+    init(minimumSections: Int) { self.minimumSections = max(minimumSections, 2) }
 
     func update(sections: [RailSection]) {
         self.sections = sections.sorted { $0.y < $1.y }

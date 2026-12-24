@@ -12,9 +12,11 @@ struct APICostSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollView {
+            RailScrollView {
                 content
-                    .padding([.horizontal, .top], 24)
+                    // Room for the rail.
+                    .padding(.leading, 32)
+                    .padding([.trailing, .top], 24)
                     .padding(.bottom, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -215,6 +217,7 @@ struct APICostSheet: View {
             .brandFont(.section)
             .foregroundStyle(Brand.ink)
             .accessibilityAddTraits(.isHeader)
+            .railSection(text)
     }
 
     private func rows(_ items: [(label: String, value: String)]) -> some View {
