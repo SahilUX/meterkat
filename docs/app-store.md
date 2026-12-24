@@ -19,7 +19,7 @@ Character counts include spaces and are measured against Apple's limits.
 | Requires | iOS 17 or later. Apple Watch app: watchOS 10 or later |
 | Sign-in required for review | No |
 
-## Version 2.10.0 text
+## Version 2.11.0 text
 
 ### Promotional text (170/170)
 
@@ -37,7 +37,7 @@ Comma-separated, no spaces after the commas. No provider or product names: Apple
 AI usage,rate limit,quota,tokens,coding,developer,limits,tracker,monitor,widget,LLM,CLI,reset,pace
 ```
 
-### Description (2375/4000)
+### Description (2496/4000)
 
 ```text
 Know how much of your AI coding plans you have left, and when each limit resets, without opening a terminal.
@@ -48,13 +48,14 @@ WHAT YOU SEE
 - A graph for every limit, counted as used or as left.
 - An even pace line, so you can tell whether you are using a plan too fast.
 - A forecast of when a limit will run out, and a banner for the one that runs out first.
-- Estimated API cost and token counts for Claude Code and Codex, from the logs on your own computer. These are estimates at standard API prices, not a bill.
+- Estimated API cost and token counts for Claude Code and ChatGPT Codex, from the logs on your own computer. These are estimates at standard API prices, not a bill.
 - Widgets for the Home Screen and Lock Screen.
+- Handoff: carry on with the same limit in the Mac app.
 - Alerts when a limit gets close to the level you choose, and when a limit resets.
 - An Apple Watch app, plus complications for your watch face and Smart Stack.
 
 PROVIDERS
-Claude Code, Codex, GitHub Copilot, Gemini CLI, Cursor, OpenCode Go, Kimi Code, MiniMax, Alibaba Model Studio, OpenRouter, Z.ai, DeepSeek, Token Harbor and Antigravity. Turn off the ones you don't use. A few are marked "Untested" in the app because their numbers haven't been checked against a live account yet.
+Claude Code, ChatGPT (Codex), GitHub Copilot, Gemini CLI, Cursor, OpenCode Go, Kimi Code, MiniMax, Alibaba Model Studio, OpenRouter, Z.ai, DeepSeek, Token Harbor and Antigravity. Add the ones you use and sort them your way. A few are marked "Untested" in the app because their numbers haven't been checked against a live account yet.
 
 HOW IT WORKS
 Meterkat needs a small companion program on a Mac or Linux computer where your AI tools are signed in. It is free and open source. The companion reads the sign-ins your tools already store, asks each provider for your usage, and sends a summary to the app over your home network or Tailscale. Pair by scanning a QR code or pasting a link. You can pair more than one computer.
@@ -66,7 +67,7 @@ Want to look around first? Tap "Try with sample data". It shows made-up usage, a
 PRIVATE BY DESIGN
 - No account, no sign-up, no ads.
 - No analytics, no tracking, no crash reporting. The developer collects nothing.
-- Your provider sign-ins never leave your computer. The app only receives usage numbers.
+- The companion on your computer sends each sign-in only to the provider it belongs to. The iPhone app never receives them.
 - With owner access, you can see the named devices on a computer and revoke any of them, with Face ID to confirm.
 
 Meterkat is open source (AGPL-3.0). Source code and issues: github.com/SahilUX/meterkat
@@ -77,15 +78,15 @@ Meterkat is not affiliated with, endorsed by or sponsored by any of the provider
 ### What's New in this version
 
 ```text
-Meterkat has a new design on iPhone and Apple Watch.
+Your providers, your order, and a closer link with your Mac.
 
-- Every limit is now a graph with an even pace line and a forecast. Tap a graph to open it, then drag along it to read any point.
-- Redesigned Home Screen and Lock Screen widgets.
-- Complications for your watch face and Smart Stack.
-- Two more providers: Token Harbor and Antigravity.
-- The setup guide says where to get the companion for your Mac or Linux computer.
-- You can try the sample data even if pairing didn't work.
-- Fixed Watch crashes caused by bad usage data, and a Back button that iPad window buttons covered.
+- Settings lists only the providers you added. Tap the plus to add more, and sort them by your own order, name, usage left or next reset.
+- Handoff: open the same provider or limit on your Mac, and the other way round. It needs the Meterkat Mac app 2.11.
+- A new extra-large All Limits widget on iOS 27.
+- Light haptics on switches, sliders, pairing and sorting.
+- An alert or widget opens the provider it is about.
+- Codex is now called ChatGPT, because its limits count ChatGPT use too.
+- The app tells you when this iPhone's pairing was removed, and shows every address in a pairing link before it uses it.
 
 Your paired computers and settings carry over.
 ```
@@ -133,24 +134,31 @@ The full policy is [`docs/privacy.md`](privacy.md).
 Paste this into the "Notes" field. No demo account is needed.
 
 ```text
-Meterkat shows how much of a person's AI coding plans (Claude, ChatGPT Codex, GitHub Copilot and others) they have left. It reads the numbers from a small open-source "companion" program that the user runs on their own Mac or Linux computer, where their AI tools are signed in. The app talks only to that companion, over the user's local network or Tailscale. There are no accounts, no sign-in and no server run by the developer.
+Meterkat shows how much of a person's AI coding plans (Claude, ChatGPT, GitHub Copilot and others) they have left. It reads the numbers from a small open-source "companion" program that the user runs on their own Mac or Linux computer, where their AI tools are signed in. The app talks only to that companion, over the user's local network or Tailscale. There are no accounts, no sign-in and no server run by the developer.
 
 You don't need a computer or a login to review it. The app has built-in sample data:
 
 1. On the first screen, tap "Try with sample data". The same button is on the "Pair with your computer" step, on the Usage tab when nothing is paired, and in Settings.
-2. The Usage tab shows made-up usage for Claude, ChatGPT Codex and GitHub Copilot: limits, graphs, a forecast, a banner for the next limit to run out, and "API costs and tokens". Tap a graph for its detail. Switch provider with the logos above the tab bar.
+2. The Usage tab shows made-up usage for Claude, ChatGPT and Copilot: limits, graphs, a forecast, a banner for the next limit to run out, and "API costs and tokens". Tap a graph for its detail. Switch provider with the logos above the tab bar.
 3. OpenRouter is deliberately shown as not set up, so you can see how the app reports a missing key. This is not a fault.
 4. The line "Sample data. Pair a computer to see yours." stays at the top of the Usage tab. "Exit sample data" is below it and in Settings.
 5. The Apple Watch app and its complications show the same sample data, labelled as sample. iPhone widgets never show the sample data.
 
-If you enter an address that doesn't answer, the "Can't reach the companion" screen offers the same sample data.
+If you enter an address that doesn't answer, the pairing step says "Timed out" and still offers "Try with sample data". After "Skip for now", the Usage tab says "Can't reach the companion" and offers it too.
 
-What is new in this version: a redesigned iPhone and Watch app, redesigned widgets, Watch complications, two more providers, and a setup guide that says where to get the companion.
+New in this version:
+- Settings > Providers lists only the added providers. Add one with the plus, and sort them with the arrows button.
+- Haptics on controls. Slide along the provider logos to switch.
+- An extra-large All Limits widget on iOS 27. Widgets need a paired computer.
+- Handoff with the free Meterkat Mac app, version 2.11 or later. It passes which provider and limit are open, with a hashed account identifier. It needs a paired computer and a Mac on the same Apple Account running that app, and is off with the sample data.
+- The iPhone sends new numbers to the Apple Watch complications (not sample data).
+- The "Add client?" question for a pairing link now shows every address in the link.
+No new permissions.
 
 Permissions:
 - Camera: only to scan the pairing QR code the companion shows.
 - Local network: to reach the user's companion on their home network.
-- Face ID: to confirm revoking a paired device.
+- Face ID: to confirm revoking a paired device. This needs a paired computer with owner access, so the sample data doesn't show it.
 - Notifications: usage limit and reset alerts.
 All are optional for the sample data.
 
@@ -178,9 +186,8 @@ An iPhone 18 Pro Max simulator, light mode, status bar at 9:41 with full battery
 |---|---|---|
 | 1 | `iphone-6.9-1-usage.png` | Usage tab, Claude: the banner for the next limit, and the first graphs. |
 | 2 | `iphone-6.9-2-detail-sheet.png` | The Claude weekly limit, opened from the banner. |
-| 3 | `iphone-6.9-3-api-costs.png` | "API costs and tokens" for ChatGPT Codex. |
+| 3 | `iphone-6.9-3-api-costs.png` | "API costs and tokens" for ChatGPT. |
 | 4 | `iphone-6.9-4-widgets.png` | Home Screen widgets: both small ones and the large one, paired with a computer. |
-| 5 | `iphone-6.9-5-setup.png` | The setup guide's "Set up the companion" step. |
 
 ### Apple Watch (416 × 496)
 
@@ -188,11 +195,9 @@ A 46mm Series 11 simulator paired with the iPhone running the sample data. App S
 
 | # | File | Screen |
 |---|---|---|
-| W1 | `watch-1-usage-list.png` | The provider list. |
-| W2 | `watch-2-claude-limits.png` | Claude's limits. |
-| W3 | `watch-3-codex-limits.png` | ChatGPT Codex's limits. |
+| W1 | `watch-2-claude-limits.png` | Claude's limits. |
 
-The Watch files show the sample data. Retake the sets when the UI changes.
+The Watch file shows the sample data. The provider list and ChatGPT's limits need new pictures, because the old ones showed the provider's previous name. Retake the sets when the UI changes.
 
 ### Before you upload
 

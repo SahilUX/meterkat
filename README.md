@@ -26,7 +26,7 @@ Meterkat shows your session and weekly limits, a usage chart for the current win
 
 A small **companion** runs on the Mac or Linux machine where your AI CLIs are signed in. It reads the sign-ins those CLIs already have, polls each provider's usage endpoint and serves one normalized snapshot. The apps read that snapshot over your LAN or Tailscale.
 
-Your provider tokens never leave that computer. The apps only see usage numbers.
+The companion sends each provider token only to the provider it belongs to. It never sends them to the apps, which only see usage numbers.
 
 ## Requirements
 
