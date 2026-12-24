@@ -73,7 +73,8 @@ fun SettingsScreen(
     val context = LocalContext.current
     val colors = MaterialTheme.meterkat
     val backgroundUse = rememberBackgroundUse()
-    val hasWidgets = remember(context) { hasPlacedWidgets(context) }
+    var hasWidgets by remember { mutableStateOf(hasPlacedWidgets(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { hasWidgets = hasPlacedWidgets(context) }
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp),

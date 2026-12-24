@@ -11,7 +11,7 @@ enum class BackgroundUse(val status: String, val warning: String?) {
     ),
     Off(
         "Off",
-        "Background use is off for Meterkat, so alerts and widgets wait until you open it. In Android's settings, choose Battery, then Unrestricted.",
+        "Background use is off for Meterkat, so alerts and widgets wait until you open it. Allow it under Battery in Android's settings for the app.",
     );
 
     companion object {

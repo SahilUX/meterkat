@@ -12,7 +12,6 @@ import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -77,7 +76,7 @@ internal fun BackgroundUseWarning(use: BackgroundUse, modifier: Modifier = Modif
             if (use == BackgroundUse.Off) "Open app settings" else "Allow background use",
             { openBackgroundUse(context, use) },
             // Lines the label up with the text beside the icon.
-            Modifier.offset(x = 36.dp).padding(bottom = 8.dp),
+            Modifier.padding(start = 36.dp, bottom = 8.dp),
             color = colors.onAmber,
             underline = true,
         )
