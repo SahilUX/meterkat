@@ -36,12 +36,7 @@ chmod 600 "$key_dir/key"
 rm "$key_dir/key"
 cp "$feed_dir/appcast.xml" build/mac/appcast.xml
 gh release upload "$tag" build/mac/Meterkat.dmg build/mac/appcast.xml --clobber --repo SahilUX/meterkat
-# release.yml leaves every release as a draft, and publishing it is a separate step.
-if [[ $(gh release view "$tag" --repo SahilUX/meterkat --json isDraft --jq .isDraft) == true ]]; then
-    echo "$tag is still a draft. Check its files and notes, then publish it:"
-    echo "  gh release edit $tag --repo SahilUX/meterkat --draft=false --prerelease=false --latest"
-    exit 0
-fi
+draft=$(gh release view "$tag" --repo SahilUX/meterkat --json isDraft --jq .isDraft)
 # The Mac feed (SUFeedURL, releases/latest/download/appcast.xml) needs this release to be GitHub's latest.
 # A re-run for an older tag must not move "latest" (and the feed) backwards.
 # Fail closed: only a confirmed "no latest release" (404) counts as none.
@@ -54,9 +49,15 @@ if ! latest=$(gh api repos/SahilUX/meterkat/releases/latest --jq .tag_name 2>"$f
         exit 1
     fi
 fi
+mark=--latest
 if [[ -n $latest && $latest != "$tag" && $(printf '%s\n%s\n' "${latest#v}" "${tag#v}" | sort -V | tail -1) == "${latest#v}" ]]; then
-    gh release edit "$tag" --repo SahilUX/meterkat --prerelease=false --latest=false
-    echo "Left $latest as the latest release; $tag is older." >&2
+    mark=--latest=false
+    echo "$latest stays the latest release; $tag is older." >&2
+fi
+# release.yml leaves every release as a draft, and publishing it is a separate step.
+if [[ $draft == true ]]; then
+    echo "$tag is still a draft. Check its files and notes, then publish it:"
+    echo "  gh release edit $tag --repo SahilUX/meterkat --draft=false --prerelease=false $mark"
 else
-    gh release edit "$tag" --repo SahilUX/meterkat --prerelease=false --latest
+    gh release edit "$tag" --repo SahilUX/meterkat --prerelease=false "$mark"
 fi
