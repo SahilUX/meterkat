@@ -77,7 +77,7 @@ object UpdateSelection {
     /**
      * The newest release that is published (not a draft), tagged `vX.Y.Z` and carries an asset
      * named exactly [asset] (the phone APK unless told otherwise), when it is newer than [installed].
-     * Pre-releases count: a release is one until the Mac build is added to it. Null when the installed version can't be read, so a build with an odd name
+     * Pre-releases count: a release without the Mac app is published as one. Null when the installed version can't be read, so a build with an odd name
      * never offers an update.
      */
     fun newest(releases: List<GitHubRelease>, installed: String, asset: String = UPDATE_ASSET_NAME): AvailableUpdate? {
