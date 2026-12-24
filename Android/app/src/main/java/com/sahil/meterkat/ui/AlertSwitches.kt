@@ -105,7 +105,7 @@ internal fun rememberAlertSwitch(ready: Boolean, turnOn: (String) -> Unit): (cha
         ) {
             Text(
                 if (channelOff) "Android is blocking this kind of alert. Turn it on in Android's settings, then come back."
-                else "Android is blocking notifications from Meterkat. Allow them in Android's settings, then come back.",
+                else "Meterkat isn't allowed to send notifications. Allow them in Android's settings, then come back.",
                 style = MaterialTheme.typography.bodyLarge,
             )
         }
