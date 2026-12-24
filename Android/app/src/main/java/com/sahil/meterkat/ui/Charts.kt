@@ -1,8 +1,10 @@
 package com.sahil.meterkat.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -14,7 +16,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import com.sahil.meterkat.domain.ChartHaptics
+import com.sahil.meterkat.domain.ChartReading
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -51,7 +56,6 @@ fun UsageChart(
     modifier: Modifier = Modifier,
     allowProjection: Boolean = true,
     predictionData: com.sahil.meterkat.model.UsagePredictionData? = null,
-    onInspectionChange: (String?) -> Unit = {},
     providerName: String? = null,
     updatedAt: Instant? = null,
 ) {
@@ -132,6 +136,7 @@ fun UsageChart(
     val labelHeightPx = gutterText.first().size.height
     val density = LocalDensity.current.density
     var inspectedAt by remember(window.id) { mutableStateOf<Double?>(null) }
+    var fingerY by remember(window.id) { mutableStateOf(0f) }
     val view = LocalView.current
     val haptics = remember(window.id) { ChartHaptics() }
     // Landmarks that get the stronger tick: Now, the end of the even-pace line, the forecast run-out.
@@ -151,56 +156,46 @@ fun UsageChart(
         val result = haptics.update(step, notable = step != null && step in notable, time = System.nanoTime() / 1e9)
         if (result != null) ChartFeedback.perform(view, result)
     }
-    fun valueAt(time: Double): Double {
-        val first = cyclePoints.first()
-        if (time <= first[0]) return first[1]
-        for ((a, b) in cyclePoints.zipWithNext()) {
-            if (time <= b[0]) {
-                val span = b[0] - a[0]
-                if (span <= 0) return b[1]
-                val fraction = (time - a[0]) / span
-                return a[1] + (b[1] - a[1]) * fraction
-            }
+    val reading =
+        remember(cyclePoints, nowEpoch, used, projectedEnd, runsOutEpoch, end, remaining) {
+            ChartReading(
+                actual = cyclePoints.map { it[0] to it[1] } + (nowEpoch to used),
+                forecast =
+                    when {
+                        projectedEnd == null || end <= nowEpoch -> emptyList()
+                        // Remaining hits zero where the limit runs out, and stays there.
+                        remaining && runsOutEpoch != null ->
+                            listOf(nowEpoch to used, runsOutEpoch to 100.0, end to 100.0)
+                        else -> listOf(nowEpoch to used, end to projectedEnd)
+                    },
+            )
         }
-        val last = cyclePoints.last()
-        if (time >= nowEpoch) return used
-        val span = (nowEpoch - last[0]).coerceAtLeast(1.0)
-        return last[1] + (used - last[1]) * ((time - last[0]) / span).coerceIn(0.0, 1.0)
-    }
-    fun inspectionLabel(time: Double): String {
-        val value = valueAt(time)
-        val date = Instant.ofEpochSecond(time.toLong())
-            .atZone(zone)
-            .format(java.time.format.DateTimeFormatter.ofPattern("MMM d · h:mm a"))
-        return "$date · ${percent(ShownValue.of(value, remaining))} ${if (remaining) "left" else "used"}"
-    }
-    fun inspect(x: Float, width: Float) {
+    fun inspect(at: Offset, width: Float) {
         val right = 8.dp.value * density
         val plotWidth = (width - gutterPx - right).coerceAtLeast(1f)
-        val fraction = ((x - gutterPx) / plotWidth).coerceIn(0f, 1f)
-        val time = begin + (end - begin) * fraction
+        val fraction = ((at.x - gutterPx) / plotWidth).coerceIn(0f, 1f)
+        val time = reading.clamp(begin + (end - begin) * fraction)
         inspectedAt = time
-        onInspectionChange(inspectionLabel(time))
+        fingerY = at.y
         tick(time)
     }
     fun endInspection() {
         inspectedAt = null
-        onInspectionChange(null)
         tick(null)
     }
     // The gesture block outlives recompositions (a refresh moves Now and the data), so it
     // reads the newest callbacks through these instead of the ones it started with.
-    val currentInspect by rememberUpdatedState<(Float, Float) -> Unit>({ x, w -> inspect(x, w) })
+    val currentInspect by rememberUpdatedState<(Offset, Float) -> Unit>({ at, w -> inspect(at, w) })
     val currentEnd by rememberUpdatedState<() -> Unit>({ endInspection() })
     Box(
         modifier.pointerInput(begin, end, gutterPx) {
             detectHorizontalDragGestures(
-                onDragStart = { currentInspect(it.x, size.width.toFloat()) },
+                onDragStart = { currentInspect(it, size.width.toFloat()) },
                 onDragEnd = { currentEnd() },
                 onDragCancel = { currentEnd() },
                 onHorizontalDrag = { change, _ ->
                     change.consume()
-                    currentInspect(change.position.x, size.width.toFloat())
+                    currentInspect(change.position, size.width.toFloat())
                 },
             )
         }.clearAndSetSemantics { contentDescription = summary }
@@ -293,12 +288,38 @@ fun UsageChart(
                 )
             }
             inspectedAt?.let { time ->
-                val value = valueAt(time)
+                val value = reading.usedAt(time).coerceAtMost(scaleMax)
                 drawLine(secondary, Offset(x(time), top), Offset(x(time), y0), 1.dp.toPx())
                 drawCircle(ink, 4.dp.toPx(), Offset(x(time), y(value)))
             }
             drawCircle(ink, 6.5.dp.toPx(), Offset(nowX, nowY))
             drawCircle(amber, 4.5.dp.toPx(), Offset(nowX, nowY))
+        }
+        inspectedAt?.let { time ->
+            Text(
+                reading.label(time, remaining, zone),
+                Modifier.layout { measurable, constraints ->
+                        val leading = gutterPx.toInt()
+                        val label =
+                            measurable.measure(
+                                constraints.copy(
+                                    minWidth = 0,
+                                    minHeight = 0,
+                                    maxWidth = (constraints.maxWidth - leading).coerceAtLeast(0),
+                                )
+                            )
+                        layout(constraints.maxWidth, constraints.maxHeight) {
+                            // At the top of the graph, or higher when the finger is there.
+                            val aboveFinger = (fingerY - 32.dp.toPx() - label.height).toInt()
+                            label.place(leading, minOf(0, aboveFinger))
+                        }
+                    }
+                    .clip(CircleShape)
+                    .background(colors.ground)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = ink,
+            )
         }
     }
 }

@@ -340,7 +340,6 @@ internal fun WindowGraph(
     val used = window.reportedPercent(now)
     val value = ShownValue.of(used, prefs.remaining)
     val series = history?.series?.firstOrNull { it.provider == provider.identityKey && it.window == window.id }
-    var inspectedLabel by remember(provider.identityKey, window.id) { mutableStateOf<String?>(null) }
     Column(
         Modifier.fillMaxWidth()
             .then(if (select != null) Modifier.clickable(onClickLabel = "Open details", role = Role.Button, onClick = select) else Modifier)
@@ -375,11 +374,10 @@ internal fun WindowGraph(
             Modifier.fillMaxWidth().height(160.dp),
             allowProjection = provider.status == "ok" && !provider.stale && !provider.sourceIsStale,
             predictionData = series?.prediction,
-            onInspectionChange = { inspectedLabel = it },
             providerName = provider.name,
             updatedAt = instant(provider.fetchedAt) ?: instant(generatedAt),
         )
-        val line = inspectedLabel ?: resetLine(window, provider, now)
+        val line = resetLine(window, provider, now)
         if (line != null)
             MetaText(line, Modifier.padding(top = 6.dp).clearAndSetSemantics {})
     }
