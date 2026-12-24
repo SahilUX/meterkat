@@ -71,7 +71,7 @@ This is the instrument for every window, on every surface large enough for a gra
   - **Gridlines:** 0% and 100% only, in `inkFaint`. Axis labels in `meta`: "100%" and "0%" on the leading edge, and the window start, "Now" and the reset time along the bottom.
 - **Over 100%:**
   - The y scale grows to include the highest value. The 100% line is labelled "Limit".
-  - The stretch past the limit is drawn in the same ink. Colour never carries the meaning on its own.
+  - The stretch past the limit is drawn in the same ink. A projection stops rising at the limit and stays there until the reset. Colour never carries the meaning on its own.
 - **Remaining mode:** the plot flips so it runs from 100% down to 0%. The value shows remaining, and the spoken summary says "remaining".
 - **Edge cases:**
   - No history: show the `meta` text "Not enough history yet" in place of the chart, at the same height. Never draw a flat zero.
