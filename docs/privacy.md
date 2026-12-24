@@ -1,6 +1,6 @@
 # Meterkat privacy policy
 
-Last updated: [publishing date]
+Last updated: 25 December 2026
 
 Meterkat shows how much of your AI coding plans you have left. This page says what it does with your data. Meterkat is made and published by Sahil Saleem ("the developer").
 
