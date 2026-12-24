@@ -632,7 +632,7 @@ cd tests/ha_meterkat && ../../.venv/bin/pytest
 
 ## Security
 
-- Provider tokens never leave this machine. A paired device only gets its own token for this companion, which can read usage and, for an owner, manage devices.
+- The companion sends a provider token only to that provider, never to a paired device or anyone else. A paired device only gets its own token for this companion, which can read usage and, for an owner, manage devices.
 - `~/.config/meterkat/config.json` (mode 600) holds the bearer token, the port, the optional `localURL`/`remoteURL` overrides, and any OpenRouter, Z.ai, DeepSeek, or GitHub key you saved. `meterkat config` shows the keys masked.
 - `/v1/pairing` only answers requests from this machine (not through a reverse proxy) and returns a one-time code, not a token.
 - The service log does not contain the pairing code or token. Treat the pairing link as sensitive until its code expires or is used.
