@@ -272,7 +272,7 @@ struct ProviderStaleNote: View {
 // MARK: - Graph
 
 /// One window's graph with its header. A click, Space or Return opens the
-/// window's detail, and a sideways drag over the plot reads past values; VoiceOver reads it as one button with the spoken summary.
+/// window's detail, and hovering or a sideways drag over the plot reads past values; VoiceOver reads it as one button with the spoken summary.
 struct WindowGraph: View {
     @EnvironmentObject private var model: CompanionModel
     let provider: ProviderUsage

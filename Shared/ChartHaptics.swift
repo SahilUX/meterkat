@@ -18,6 +18,8 @@ struct ChartHaptics {
     enum Tick: Equatable { case selection, notable }
     private var previous: Double?
     private var lastTick: TimeInterval?
+    /// The step the pointer is on, when hovering onto it ticked.
+    private var hovered: Double?
 
     static func step(at position: Double, range: ClosedRange<Double>, samples: [Double], notable: [Double]) -> Double? {
         guard position.isFinite, range.lowerBound.isFinite, range.upperBound.isFinite,
@@ -38,6 +40,7 @@ struct ChartHaptics {
             return nil
         }
         let first = previous == nil
+        defer { hovered = nil }
         guard previous != step else { return nil }
         let start = previous
         previous = step
@@ -45,10 +48,55 @@ struct ChartHaptics {
             lastTick = time
             return .notable
         }
-        guard !first || notable else { return nil }
+        guard !first || notable && step != hovered else { return nil }
         guard time.isFinite, lastTick.map({ time - $0 >= 1.0 / 30 }) ?? true else { return nil }
         lastTick = time
         return notable ? .notable : .selection
+    }
+
+    /// For a pointer with no button down. `from` is the step it moved from, on the graph as it is now, or nil
+    /// where nothing may tick: it just came in, or the graph moved under it. A drag that starts afterwards
+    /// starts fresh, except that it doesn't repeat the tick of the step it starts on.
+    mutating func hover(from: Double?, to step: Double?, notable: Bool = false, landmarks: [Double] = [],
+                        time: TimeInterval) -> Tick? {
+        let ticked = hovered
+        previous = from
+        let tick = from == nil ? nil : update(step: step, notable: notable, landmarks: landmarks, time: time)
+        previous = nil
+        hovered = tick != nil || step == ticked ? step : nil
+        return tick
+    }
+}
+
+/// Tells a pointer moving over a graph from the graph moving under the pointer, as when the page scrolls.
+struct GraphHover {
+    /// How long a graph has to have been still. The pointer can move between two frames of a scroll.
+    static let settling: TimeInterval = 0.1
+    private var last: (point: CGPoint, graph: CGRect)?
+    private var shifted: TimeInterval?
+
+    /// The point it moved from; nil when it has just come in, or when it was the graph that moved. `point` is
+    /// in the graph, and `graph` is the graph's frame in the window.
+    mutating func moved(to point: CGPoint, graph: CGRect, time: TimeInterval) -> CGPoint? {
+        let from = last
+        last = (point, graph)
+        guard let from else { return nil }
+        if from.graph != graph { shifted = time }
+        guard from.point != point, shifted.map({ time - $0 >= Self.settling }) ?? true else { return nil }
+        return from.point
+    }
+
+    mutating func end() {
+        last = nil
+        shifted = nil
+    }
+
+    /// Whether a pointer going from one point to the other leaves the plot by its left or right side.
+    static func leftBySide(from: CGPoint, to: CGPoint, plot: CGRect) -> Bool {
+        let edge = to.x > plot.maxX ? plot.maxX : plot.minX
+        guard plot.minX...plot.maxX ~= from.x, plot.minY...plot.maxY ~= from.y, !(plot.minX...plot.maxX ~= to.x) else { return false }
+        let y = from.y + (to.y - from.y) * (edge - from.x) / (to.x - from.x)
+        return plot.minY...plot.maxY ~= y
     }
 }
 
