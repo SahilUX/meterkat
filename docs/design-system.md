@@ -24,7 +24,7 @@ Rules:
 - Content has no box, so it gets no outline of any weight.
 - No coloured left stripe on anything.
 - Provider tints are no longer used for text, headings or graph lines. Provider logos use their brand colours, with light and dark variants that pass 3:1 against the ground. Monochrome marks stay in ink. A selected logo is ink on its amber square. Provider logos sit only on `ground`, never on `surface` (Claude's coral is 2.79:1 on `#F2F2F2`). Full-colour widgets use the same colours; system-accented and tinted widgets keep system tinting.
-- Standard About links are plain ink rows. Custom fields and controls use the standard focus ring. The existing Mac navigation focus treatment stays unchanged.
+- Standard About links are plain ink rows. Custom fields and controls use the standard focus ring, on the Mac's sidebar and Settings tabs too.
 - Status:
   - Error: text plus an SF Symbol or Material icon in ink, never colour alone.
   - Warning: an amber fill with ink text.
@@ -78,7 +78,7 @@ This is the instrument for every window, on every surface large enough for a gra
   - Reset passed: "This window has reset. Pull to refresh."
 - **Legend:** shown once per screen, not per graph, as "Solid: so far · Dashed: forecast · Dotted: even pace", in `meta`.
 - **Accessibility:** each graph is one element whose label is the spoken summary, for example "Claude, weekly limit, 68 percent used, resets in 3 days, updated 10 minutes ago". On Apple, chart data is exposed through `accessibilityChartDescriptor`.
-- **Interaction:** tapping or clicking the graph or its header opens that window's detail sheet. On the Mac, a press-and-drag sideways over the plot reads past values instead, with a light trackpad tick per step and a stronger one at Now; in the detail, hovering reads them too.
+- **Interaction:** tapping or clicking the graph or its header opens that window's detail sheet. On the Mac, a press-and-drag sideways over the plot reads past values instead, with a light trackpad tick per step and a stronger one at Now; in the detail, hovering reads them too. With the graph focused, Left and Right read values in steps of 1% of it (10% with Shift), Home and End go to its ends, and Escape stops reading.
 
 There are no progress bars or segmented meters anywhere. The `UsageStyle` bars/graphs choice is gone, and saved `bars` migrates once to graphs (see Migration).
 
@@ -165,7 +165,9 @@ The Remaining/Used switch lives only here.
 
 ## Native navigation decision, 11 December 2026
 
-The iPhone and iPad keep native TabView, navigation bars, and Back, with Meterkat accent tint. Android keeps Material NavigationBar and TopAppBar with the accent. The Mac sidebar and toolbar stay unchanged pending visual review. Custom content controls follow the standard component reference. Shared sidebar colours and Mac type sizes are preserved so content work does not change Mac navigation.
+The iPhone and iPad keep native TabView, navigation bars, and Back, with Meterkat accent tint. Android keeps Material NavigationBar and TopAppBar with the accent. The Mac sidebar and toolbar stay unchanged pending visual review, apart from their focus ring. Custom content controls follow the standard component reference. Shared sidebar colours and Mac type sizes are preserved so content work does not change Mac navigation.
+
+On the Mac, Tab and Shift-Tab reach every control in reading order: the sidebar, the header, then the page. This works whether or not "Keyboard navigation" is on in macOS, which only gives standard buttons a Tab stop when it is on. Give a control `keyButtonStyle(_:ring:)` instead of `buttonStyle(_:)`, or `keyboardStop(…)` if it isn't a button, and its ring follows its shape. Rings show while the keyboard is in use and never after a click. Space and Return press the focused control. The arrow keys move inside the sidebar, the Settings tabs, segmented controls and lists of rows, and Option-Up and Option-Down reorder the providers in Settings. Escape closes sheets, popovers and a graph's detail, and focus goes back to what opened it.
 
 Custom field wells are at least 48 high with radius 12 and a visible label above. Switch tracks are 52 by 32. Segmented controls use a radius-14 track, 4 padding, 44-high choices, and radius-10 selection. Confirmations use a raised card up to 340 wide, radius 24, one filled action, and a separate Cancel. About uses a 96-point drawn tile and a licence sheet.
 

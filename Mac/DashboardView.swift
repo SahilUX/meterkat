@@ -104,9 +104,10 @@ struct DashboardView: View {
                 HStack(spacing: 0) {
                     if sidebarShown {
                         BrandSidebar(section: $section, host: model.host ?? "This Mac")
+                            .focusSection()
                             .transition(.move(edge: .leading))
                     }
-                    detailColumn
+                    detailColumn.focusSection()
                 }
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: sidebarShown)
             }
@@ -123,6 +124,8 @@ struct DashboardView: View {
                             Color.black.opacity(0.5).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        // Escape and Done close it from the keyboard.
+                        .focusable(false)
                         .accessibilityLabel("Close detail")
 
                         WindowDetailView(selection: selection, mode: barMode) { showUsageDetail(nil) }
@@ -132,6 +135,7 @@ struct DashboardView: View {
                             .shadow(radius: 20)
                             .brandContext(.macWindow)
                             .macBrandChrome()
+                            .environment(\.keyboardLayer, 1)
                     }
                 }
                 .transition(.opacity)
@@ -202,14 +206,14 @@ struct DashboardView: View {
                 }
                 if !sidebarShown {
                     Button { sidebarShown = true } label: { Image(systemName: "sidebar.left") }
-                        .buttonStyle(IconButtonStyle())
+                        .keyButtonStyle(IconButtonStyle())
                         .help("Show Sidebar (⌃⌘S)")
                         .accessibilityLabel("Show Sidebar")
                         .padding(.trailing, 4)
                 }
                 if section == .machines, machinesRoute != .list {
                     Button { machinesRoute = machinesRoute.parent } label: { Image(systemName: "chevron.left") }
-                        .buttonStyle(IconButtonStyle())
+                        .keyButtonStyle(IconButtonStyle())
                         .keyboardShortcut("[", modifiers: .command)
                         .help("\(backTitle) (⌘[)")
                         .accessibilityLabel(backTitle)
@@ -223,7 +227,7 @@ struct DashboardView: View {
             } trailing: {
                 if section == .machines, machinesRoute == .list {
                     Button { addingMachine = true } label: { Image(systemName: "plus") }
-                        .buttonStyle(IconButtonStyle())
+                        .keyButtonStyle(IconButtonStyle())
                         .keyboardShortcut("n", modifiers: .command)
                         .help("Add a machine (⌘N)")
                         .accessibilityLabel("Add a machine")
@@ -231,7 +235,7 @@ struct DashboardView: View {
                 if section == .settings, settingsTab == .providers, providersRoute.openID == nil {
                     if providersRoute.canSort { ProviderSortMenu() }
                     Button { providersRoute.isAdding = true } label: { Image(systemName: "plus") }
-                        .buttonStyle(IconButtonStyle())
+                        .keyButtonStyle(IconButtonStyle())
                         .keyboardShortcut("n", modifiers: .command)
                         .help("Add a provider (⌘N)")
                         .accessibilityLabel("Add a provider")
@@ -374,6 +378,46 @@ struct UsagePage: View {
     }
 }
 
+/// Two to four equal columns: the page is at most 1200 wide, and at least 820 minus the sidebar.
+/// Not a `LazyVGrid`, which has no Tab stops for the graphs it hasn't scrolled to yet.
+struct AdaptiveColumns: Layout {
+    let minimum: CGFloat
+    let spacing: CGFloat
+    let rowSpacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = max(proposal.replacingUnspecifiedDimensions(by: CGSize(width: minimum, height: 0)).width, 1)
+        let heights = rowHeights(width: width, subviews)
+        return CGSize(width: width, height: heights.reduce(0, +) + rowSpacing * CGFloat(max(heights.count - 1, 0)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (count, column) = columns(width: bounds.width)
+        var y = bounds.minY
+        for (row, height) in rowHeights(width: bounds.width, subviews).enumerated() {
+            for (index, subview) in subviews.dropFirst(row * count).prefix(count).enumerated() {
+                subview.place(at: CGPoint(x: bounds.minX + CGFloat(index) * (column + spacing), y: y),
+                              proposal: ProposedViewSize(width: column, height: nil))
+            }
+            y += height + rowSpacing
+        }
+    }
+
+    private func columns(width: CGFloat) -> (count: Int, width: CGFloat) {
+        // A proposal can be infinite, and more columns than this never fit a window.
+        let count = min(max(Int(min((width + spacing) / (minimum + spacing), 100)), 1), 100)
+        return (count, max((width - spacing * CGFloat(count - 1)) / CGFloat(count), 0))
+    }
+
+    private func rowHeights(width: CGFloat, _ subviews: Subviews) -> [CGFloat] {
+        let (count, column) = columns(width: width)
+        return stride(from: 0, to: subviews.count, by: count).map { start in
+            subviews[start..<min(start + count, subviews.count)]
+                .map { $0.sizeThatFits(ProposedViewSize(width: column, height: nil)).height }.max() ?? 0
+        }
+    }
+}
+
 /// One provider in the main window.
 struct WindowProviderSection: View {
     @EnvironmentObject private var model: CompanionModel
@@ -383,10 +427,6 @@ struct WindowProviderSection: View {
     var showsAccount = false
     let onOpen: (UsageWindow) -> Void
     let onCosts: () -> Void
-
-    /// Two to four columns: the page is at most 1200 wide, and at least
-    /// 820 minus the sidebar.
-    private let columns = [GridItem(.adaptive(minimum: 260), spacing: 24, alignment: .top)]
 
     var body: some View {
         let freshness = model.freshness(for: provider, now: now)
@@ -400,7 +440,7 @@ struct WindowProviderSection: View {
                         .brandFont(.body)
                         .foregroundStyle(Brand.inkSecondary)
                 } else {
-                    LazyVGrid(columns: columns, alignment: .leading, spacing: 32) {
+                    AdaptiveColumns(minimum: 260, spacing: 24, rowSpacing: 32) {
                         ForEach(provider.windows) { window in
                             WindowGraph(provider: provider, window: window, mode: mode, now: now,
                                         chartHeight: 120, freshness: freshness) { onOpen(window) }
@@ -421,7 +461,7 @@ struct WindowProviderSection: View {
                         Image(systemName: "chevron.right").imageScale(.small)
                     }
                 }
-                .buttonStyle(PlainActionStyle())
+                .keyButtonStyle(PlainActionStyle())
                 .help("Estimated cost at API rates, and token counts")
             }
         }

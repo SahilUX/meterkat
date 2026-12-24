@@ -283,6 +283,7 @@ struct WindowGraph: View {
     let freshness: ProviderFreshness
     let onOpen: () -> Void
     @State private var scrubbing = false
+    @State private var key: UsageChartView.ForwardedKey?
 
     var body: some View {
         Button {
@@ -310,12 +311,20 @@ struct WindowGraph: View {
                         // The button acts on the same mouse-up, before or after this.
                         DispatchQueue.main.async { scrubbing = false }
                     }
-                }
+                },
+                forwardedKey: key
             )
             .redrawnOnlyOnScreen()
             .contentShape(Rectangle())
         }
         .buttonStyle(GraphButtonStyle(dimsWhenPressed: !scrubbing))
+        // One stop, not two, when "Keyboard navigation" is on.
+        .focusable(false)
+        .keyboardStop(onFocus: { if !$0 { key = nil } }, action: onOpen)
+        .onKeyPress(keys: UsageChartView.readingKeys, phases: [.down, .repeat]) { press in
+            key = .init(press: press)
+            return .handled
+        }
         .accessibilityHint("Opens the details")
         .help("Show details")
     }
@@ -368,7 +377,7 @@ struct NextLimitNotice: View {
             .background(Brand.amber, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        .buttonStyle(GraphButtonStyle())
+        .keyButtonStyle(GraphButtonStyle(), ring: 12)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(notice.headline). \(notice.detail)")
         .accessibilityAddTraits(.isButton)
@@ -411,6 +420,7 @@ struct WindowDetailView: View {
                     Button("Close", action: onDone)
                         .keyboardShortcut(.cancelAction)
                         .opacity(0)
+                        .focusable(false)
                         .accessibilityHidden(true)
                 }
         }
@@ -423,11 +433,11 @@ struct WindowDetailView: View {
     @ViewBuilder
     private var doneButton: some View {
         if context == .macPopover {
-            Button("Done", action: onDone).buttonStyle(PrimaryButtonStyle())
+            Button("Done", action: onDone).keyButtonStyle(PrimaryButtonStyle(), ring: 26)
         } else {
             HStack {
                 Spacer()
-                Button("Done", action: onDone).buttonStyle(InkButtonStyle())
+                Button("Done", action: onDone).keyButtonStyle(InkButtonStyle(), ring: 26)
             }
         }
     }

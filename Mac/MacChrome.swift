@@ -27,7 +27,7 @@ extension View {
     func macBrandChrome() -> some View {
         tint(Brand.ink)
             .toggleStyle(.brandSwitch)
-            .buttonStyle(BrandButtonStyle())
+            .keyButtonStyle(BrandButtonStyle())
     }
 }
 
@@ -72,8 +72,8 @@ struct BrandNavItem<Value: Hashable>: Identifiable {
 
 /// A brand navigation list: the sidebar (vertical) or the Settings tab bar
 /// (horizontal). The selected item is an amber rounded rect with ink text
-/// and glyph. It is one keyboard stop: the arrow keys move the selection,
-/// as in a native sidebar list. VoiceOver reads each item as a selectable
+/// and glyph. It is one keyboard stop, on the selected item: the arrow keys
+/// move the selection, as in a native sidebar list. VoiceOver reads each item as a selectable
 /// button.
 struct BrandNav<Value: Hashable>: View {
     enum Axis { case vertical, horizontal }
@@ -83,10 +83,10 @@ struct BrandNav<Value: Hashable>: View {
     var axis: Axis = .vertical
     var label: String
 
-    @FocusState private var focused: Bool
+    /// The row with focus, always the selected one: the rest aren't Tab stops.
+    @FocusState private var focused: Value?
     @State private var hovered: Value?
-    @State private var keyboardFocus = false
-    @State private var inputMonitor: Any?
+    @ObservedObject private var keyboard = KeyboardUse.shared
 
     var body: some View {
         switch axis {
@@ -110,27 +110,7 @@ struct BrandNav<Value: Hashable>: View {
                 row(item).id(item.value)
             }
         }
-        .focusable(interactions: .edit)
-        .focused($focused)
-        .focusEffectDisabled()
-        .onAppear {
-            guard inputMonitor == nil else { return }
-            inputMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
-                if event.type == .keyDown {
-                    if focused || event.keyCode == 48 { keyboardFocus = true } // Tab can move focus here.
-                } else {
-                    keyboardFocus = false
-                }
-                return event
-            }
-        }
-        .onDisappear {
-            if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
-            inputMonitor = nil
-        }
-        .onChange(of: focused) { _, hasFocus in
-            if !hasFocus { keyboardFocus = false }
-        }
+        .onChange(of: selection) { _, value in if focused != nil { focused = value } }
         .onKeyPress(axis == .vertical ? .upArrow : .leftArrow) { move(-1) }
         .onKeyPress(axis == .vertical ? .downArrow : .rightArrow) { move(1) }
         .onKeyPress(.home) { select(items.first?.value) }
@@ -172,20 +152,15 @@ struct BrandNav<Value: Hashable>: View {
                 shape.fill(MacChrome.wash)
             }
         }
-        // A short mark inside the fill distinguishes keyboard focus from selection.
-        .overlay(alignment: .bottom) {
-            if selected && focused && keyboardFocus {
-                Capsule().fill(Brand.onAmber)
-                    .frame(width: 20, height: 3)
-                    .padding(.bottom, 2)
-                    .accessibilityHidden(true)
-            }
-        }
+        .contentShape(.focusEffect, shape)
+        .focusable(selected, interactions: .edit)
+        .focused($focused, equals: item.value)
+        .focusEffectDisabled(!keyboard.isCurrent)
         .contentShape(shape)
         .onHover { hovered = $0 ? item.value : (hovered == item.value ? nil : hovered) }
         .onTapGesture {
             selection = item.value
-            focused = true
+            focused = item.value
         }
         .help(item.shortcut.map { "\(item.title) (\($0))" } ?? item.title)
         .accessibilityElement(children: .ignore)
@@ -385,14 +360,14 @@ struct WindowHeader<Leading: View, Accessory: View, Trailing: View>: View {
                                ? .linear(duration: 0.9).repeatForever(autoreverses: false) : .default,
                                value: model.isRefreshing)
             }
-            .buttonStyle(IconButtonStyle())
+            .keyButtonStyle(IconButtonStyle())
             .disabled(model.isRefreshing && !isPreview)
             .help("Refresh (⌘R)")
             .accessibilityLabel("Refresh")
             Button { showsPairing.toggle() } label: {
                 Image(systemName: "qrcode")
             }
-            .buttonStyle(IconButtonStyle(isOn: showsPairing))
+            .keyButtonStyle(IconButtonStyle(isOn: showsPairing))
             .help("Pair a phone")
             .accessibilityLabel("Pair a phone")
             .popover(isPresented: $showsPairing, arrowEdge: .bottom) {
@@ -530,7 +505,7 @@ struct BrandSwitchStyle: ToggleStyle {
             .frame(width: 52, height: 32)
             .contentShape(Capsule())
         }
-        .buttonStyle(SwitchPressStyle())
+        .keyButtonStyle(SwitchPressStyle(), ring: 16)
         .opacity(isEnabled ? 1 : 0.4)
         .accessibilityRepresentation {
             Toggle(isOn: configuration.$isOn) { configuration.label }
@@ -553,7 +528,7 @@ extension ToggleStyle where Self == BrandSwitchStyle {
 
 /// A segmented choice (1f.10): a `surface` track, radius 14, 4 padding; segments 44
 /// tall, radius 10, ink text, the chosen one an ink fill with ground-coloured text.
-/// The group is one keyboard stop with the `focus` ring, and VoiceOver sees a native
+/// The group is one keyboard stop, where the arrow keys choose, and VoiceOver sees a native
 /// segmented picker.
 struct BrandSegmented<Value: Hashable>: View {
     let label: String
@@ -595,18 +570,10 @@ struct BrandSegmented<Value: Hashable>: View {
         }
         .padding(4)
         .background(Brand.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay {
-            if focused && isEnabled {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .inset(by: -3.5).stroke(Brand.focus, lineWidth: 3)
-                    .accessibilityHidden(true)
-            }
-        }
         .opacity(isEnabled ? 1 : 0.4)
         .fixedSize()
-        .focusable(isEnabled, interactions: .edit)
+        .keyboardStop(ring: 14)
         .focused($focused)
-        .focusEffectDisabled()
         .onKeyPress(.leftArrow) { move(-1) }
         .onKeyPress(.rightArrow) { move(1) }
         // VoiceOver gets a native segmented picker, which also reads as

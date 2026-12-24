@@ -312,7 +312,7 @@ struct DestructiveAction: View {
             Label(title, systemImage: "trash")
                 .labelStyle(.titleAndIcon)
         }
-        .buttonStyle(DestructiveButtonStyle(fullWidth: fullWidth))
+        .keyButtonStyle(DestructiveButtonStyle(fullWidth: fullWidth), ring: 26)
         .accessibilityAddTraits(.isButton)
         #if os(iOS)
         // A brand dialog over a scrim, not the system action sheet. The cover itself
@@ -410,10 +410,10 @@ struct ConfirmDialog: View {
             VStack(spacing: 4) {
                 // Return never confirms a destructive action; Escape cancels.
                 Button(actionTitle) { close(then: onConfirm) }
-                .buttonStyle(DialogActionStyle(isDestructive: isDestructive))
+                .keyButtonStyle(DialogActionStyle(isDestructive: isDestructive), ring: 26)
                 .keyboardShortcut(isDestructive ? nil : .defaultAction)
                 Button("Cancel") { close(then: onCancel) }
-                    .buttonStyle(DialogCancelStyle())
+                    .keyButtonStyle(DialogCancelStyle(), ring: 22)
                     .keyboardShortcut(.cancelAction)
             }
             .padding(.top, 20)
@@ -532,12 +532,21 @@ struct BrandFieldBox<Content: View>: View {
                 if focused && isEnabled {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .inset(by: -3.5)
-                        .stroke(Brand.focus, lineWidth: 3)
+                        .stroke(ring, lineWidth: 3)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
             }
             .opacity(isEnabled ? 1 : 0.4)
+    }
+
+    private var ring: Color {
+        #if os(macOS)
+        // The colour macOS draws the focus ring in on every other control here.
+        Brand.ink.opacity(0.5)
+        #else
+        Brand.focus
+        #endif
     }
 }
 
@@ -555,7 +564,7 @@ struct EditIconButton: View {
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .keyPlainButtonStyle()
         .accessibilityLabel(accessibilityLabel)
     }
 }

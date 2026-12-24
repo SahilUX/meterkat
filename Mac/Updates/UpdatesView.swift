@@ -115,7 +115,7 @@ struct UpdateStatus: View {
             Spacer(minLength: 0)
             if placement == .settings {
                 Button("Check now") { updates.checkNow() }
-                    .buttonStyle(UpdateSecondaryButtonStyle())
+                    .keyButtonStyle(UpdateSecondaryButtonStyle())
                     .disabled(!updates.canCheckForUpdates)
             }
         }
@@ -148,10 +148,10 @@ struct UpdateOfferBlock: View {
             HStack(spacing: 16) {
                 // No default-action shortcut: Return in the popover must never start an update.
                 Button("Update") { updates.update() }
-                    .buttonStyle(UpdatePrimaryButtonStyle(onAmber: true))
+                    .keyButtonStyle(UpdatePrimaryButtonStyle(onAmber: true))
                 if showsLater {
                     Button("Later") { updates.later() }
-                        .buttonStyle(UpdateSecondaryButtonStyle(onAmber: true))
+                        .keyButtonStyle(UpdateSecondaryButtonStyle(onAmber: true))
                 }
                 Spacer(minLength: 0)
             }
@@ -222,15 +222,15 @@ struct UpdateProgressBlock: View {
         case .failed:
             HStack(spacing: 16) {
                 Button("Try again") { updates.retry() }
-                    .buttonStyle(UpdatePrimaryButtonStyle())
+                    .keyButtonStyle(UpdatePrimaryButtonStyle())
                 Button("Later") { updates.acknowledge() }
-                    .buttonStyle(UpdateSecondaryButtonStyle())
+                    .keyButtonStyle(UpdateSecondaryButtonStyle())
                 Spacer(minLength: 0)
             }
         case .allDone:
             HStack {
                 Button("OK") { updates.acknowledge() }
-                    .buttonStyle(UpdateSecondaryButtonStyle())
+                    .keyButtonStyle(UpdateSecondaryButtonStyle())
                 Spacer(minLength: 0)
             }
         default:
