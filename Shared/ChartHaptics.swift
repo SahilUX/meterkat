@@ -30,14 +30,21 @@ struct ChartHaptics {
             .min { abs($0 - clamped) < abs($1 - clamped) }
     }
 
-    mutating func update(step: Double?, notable: Bool = false, time: TimeInterval) -> Tick? {
+    /// `landmarks` are steps that tick as notable even when a fast drag jumps over them or arrives
+    /// right after another tick.
+    mutating func update(step: Double?, notable: Bool = false, landmarks: [Double] = [], time: TimeInterval) -> Tick? {
         guard let step, step.isFinite else {
             previous = nil
             return nil
         }
         let first = previous == nil
         guard previous != step else { return nil }
+        let start = previous
         previous = step
+        if let start, time.isFinite, landmarks.contains(where: { $0 != start && min(start, step)...max(start, step) ~= $0 }) {
+            lastTick = time
+            return .notable
+        }
         guard !first || notable else { return nil }
         guard time.isFinite, lastTick.map({ time - $0 >= 1.0 / 30 }) ?? true else { return nil }
         lastTick = time
@@ -51,5 +58,28 @@ struct ChartHaptics {
 enum ChartInspection {
     static func limit(nowX: Double, length: Double, hasForecast: Bool) -> Double {
         hasForecast ? length : min(nowX, length)
+    }
+}
+
+/// Whether a press on a graph is a sideways drag that reads it. It stays undecided until the
+/// pointer is clearly sideways of where it went down, so a press that first slips up or down still
+/// reads. From then on it reads until it ends, wherever the pointer goes.
+struct GraphDrag: Equatable {
+    /// As far as a click may wander.
+    static let threshold: Double = 6
+    private(set) var isReading = false
+
+    /// True when this movement starts the reading.
+    mutating func moved(x: Double, y: Double) -> Bool {
+        guard !isReading, abs(x) >= Self.threshold, abs(x) > abs(y) else { return false }
+        isReading = true
+        return true
+    }
+
+    /// For every way a drag can finish: let go, cancelled, or its graph gone. True when it was
+    /// reading, so its owner hears about the end exactly once.
+    mutating func end() -> Bool {
+        defer { isReading = false }
+        return isReading
     }
 }

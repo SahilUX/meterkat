@@ -35,6 +35,20 @@ final class ChartHapticsTests: XCTestCase {
         XCTAssertEqual(policy.update(step: 3, time: 1), .selection)
     }
 
+    func testLandmarksTickWhenJumpedOverAndInsideTheThrottle() {
+        var policy = ChartHaptics()
+        XCTAssertNil(policy.update(step: 10, landmarks: [50], time: 0))
+        XCTAssertEqual(policy.update(step: 20, landmarks: [50], time: 0.1), .selection)
+        XCTAssertEqual(policy.update(step: 80, landmarks: [50], time: 0.11), .notable)
+        XCTAssertEqual(policy.update(step: 50, notable: true, landmarks: [50], time: 0.12), .notable)
+        // Leaving a landmark is an ordinary step.
+        XCTAssertNil(policy.update(step: 51, landmarks: [50], time: 0.13))
+        XCTAssertEqual(policy.update(step: 52, landmarks: [50], time: 0.2), .selection)
+        // Coming back after the pointer was elsewhere doesn't count as crossing.
+        XCTAssertNil(policy.update(step: nil, landmarks: [50], time: 0.3))
+        XCTAssertNil(policy.update(step: 10, landmarks: [50], time: 0.4))
+    }
+
     func testEndRestartsInspectionWithoutResettingThrottle() {
         var policy = ChartHaptics()
         XCTAssertEqual(policy.update(step: 0, notable: true, time: 0), .notable)
@@ -67,5 +81,49 @@ final class ChartHapticsTests: XCTestCase {
         XCTAssertEqual(ChartInspection.limit(nowX: 40, length: 100, hasForecast: false), 40)
         XCTAssertEqual(ChartInspection.limit(nowX: 40, length: 100, hasForecast: true), 100)
         XCTAssertEqual(ChartInspection.limit(nowX: 140, length: 100, hasForecast: false), 100)
+    }
+}
+
+final class GraphDragTests: XCTestCase {
+    func testClickWithJitterNeverReads() {
+        var press = GraphDrag()
+        XCTAssertFalse(press.moved(x: 3, y: 2))
+        XCTAssertFalse(press.moved(x: -5, y: 0))
+        XCTAssertFalse(press.isReading)
+        XCTAssertFalse(press.end())
+    }
+
+    func testSlightlyVerticalStartStillReadsOnceSideways() {
+        var press = GraphDrag()
+        XCTAssertFalse(press.moved(x: 2, y: 8))
+        XCTAssertFalse(press.moved(x: 8, y: 9))
+        XCTAssertTrue(press.moved(x: 20, y: 9))
+        XCTAssertTrue(press.isReading)
+        // Only the first sideways movement starts it, and wandering off doesn't stop it.
+        XCTAssertFalse(press.moved(x: 30, y: 9))
+        XCTAssertFalse(press.moved(x: 5, y: 60))
+        XCTAssertTrue(press.isReading)
+    }
+
+    func testVerticalDragDoesNotRead() {
+        var press = GraphDrag()
+        for y in stride(from: 1.0, through: 100, by: 3) { XCTAssertFalse(press.moved(x: 4, y: y)) }
+        XCTAssertFalse(press.end())
+    }
+
+    func testEndReportsAReadingOnceAndTheNextPressStartsOver() {
+        var press = GraphDrag()
+        XCTAssertTrue(press.moved(x: -10, y: 0))
+        XCTAssertTrue(press.end())
+        XCTAssertFalse(press.end())
+        XCTAssertFalse(press.isReading)
+        XCTAssertTrue(press.moved(x: 10, y: 0))
+    }
+
+    func testBrokenCoordinatesDoNotRead() {
+        var press = GraphDrag()
+        XCTAssertFalse(press.moved(x: .nan, y: 0))
+        XCTAssertFalse(press.moved(x: 10, y: .nan))
+        XCTAssertFalse(press.isReading)
     }
 }
