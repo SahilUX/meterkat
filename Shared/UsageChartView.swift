@@ -44,6 +44,8 @@ struct UsageChartView: View {
         let press: KeyPress
         static func == (old: Self, new: Self) -> Bool { old.id == new.id }
     }
+    /// Where the pointer rested when an arrow key last read the graph. It takes over once it moves.
+    @State private var keyedPointer: CGPoint?
     static let readingKeys: Set<KeyEquivalent> = [.leftArrow, .rightArrow, .home, .end]
     #endif
     /// The one-line outlook under the plot ("Runs out in ~2 hr"). Off where
@@ -248,13 +250,14 @@ struct UsageChartView: View {
     }
 
     #if os(macOS)
-    /// The pointer read `elapsed` with no button down, having moved there from `from`.
-    private func hovered(from: Double?, to elapsed: Double?, _ plot: Plot) {
+    /// The pointer read `elapsed` with no button down, having moved there from `from`. Leaving the plot by
+    /// a side ticks only for a landmark on the way out.
+    private func hovered(from: Double?, to elapsed: Double?, leaving: Bool, _ plot: Plot) {
         let step = elapsed.flatMap { hapticStep(at: $0, plot) }
         let notable = notableSteps(plot)
         if let tick = haptics.hover(from: from.flatMap { hapticStep(at: $0, plot) }, to: step,
                                     notable: step.map { notable.contains($0) } ?? false,
-                                    landmarks: notable, time: MonotonicTime.now) {
+                                    landmarks: notable, time: MonotonicTime.now), !leaving || tick == .notable {
             feedback.perform(tick)
         }
     }
@@ -288,6 +291,7 @@ struct UsageChartView: View {
         case .end: selectedElapsed = limit
         default: return .ignored
         }
+        keyedPointer = NSEvent.mouseLocation
         KeyboardUse.shared.escape = (NSApp.keyWindow, { selectedElapsed = nil })
         return .handled
     }
@@ -447,7 +451,8 @@ struct UsageChartView: View {
     private func inspection(_ plot: Plot) -> InspectionModifier {
         #if os(macOS)
         InspectionModifier(isOn: inspectable || onScrub != nil, selection: $selectedElapsed, scrubbing: $scrubbing,
-                           onHover: { hovered(from: $0, to: $1, plot) }, onScrub: onScrub)
+                           keyedPointer: keyedPointer,
+                           onHover: { hovered(from: $0, to: $1, leaving: $2, plot) }, onScrub: onScrub)
         #else
         InspectionModifier(isOn: inspectable, selection: $selectedElapsed, scrubbing: $scrubbing)
         #endif
@@ -633,11 +638,14 @@ private struct InspectionModifier: ViewModifier {
     let isOn: Bool
     @Binding var selection: Double?
     @Binding var scrubbing: Bool
-    /// The time the pointer moved from, nil unless it was the pointer that moved, and the one it reads now.
-    let onHover: (Double?, Double?) -> Void
+    let keyedPointer: CGPoint?
+    /// The time the pointer moved from, nil unless it was the pointer that moved, the one it reads now, and
+    /// whether that is the side it left the plot by.
+    let onHover: (Double?, Double?, Bool) -> Void
     let onScrub: ((Bool) -> Void)?
     @State private var hover = GraphHover()
     @State private var press = GraphDrag()
+    @State private var overlay = WindowStaysPut.Reference()
     @GestureState private var dragging = false
 
     func body(content: Content) -> some View {
@@ -645,13 +653,17 @@ private struct InspectionModifier: ViewModifier {
             .chartOverlay { proxy in
                 if isOn {
                     GeometryReader { geometry in
-                        WindowStaysPut { end(keepingReading: false) }
+                        WindowStaysPut(onClose: {
+                            end(keepingReading: false)
+                            endHover()
+                        }, reference: overlay)
                             .contentShape(Rectangle())
                             .onContinuousHover { phase in
                                 guard !scrubbing else { return }
+                                guard keyedPointer != NSEvent.mouseLocation else { return hover.end() }
                                 switch phase {
                                 case .active(let point): hovered(at: point, proxy, geometry)
-                                case .ended: endHover()
+                                case .ended: left(to: overlay.area?.pointer, proxy, geometry)
                                 }
                             }
                             .simultaneousGesture(drag(proxy, geometry))
@@ -665,7 +677,7 @@ private struct InspectionModifier: ViewModifier {
             // Nor does one whose graph gives way to "Not enough history yet" or a reset.
             .onDisappear {
                 end(keepingReading: false)
-                selection = nil
+                endHover()
             }
     }
 
@@ -689,16 +701,29 @@ private struct InspectionModifier: ViewModifier {
     }
 
     private func hovered(at point: CGPoint, _ proxy: ChartProxy, _ geometry: GeometryProxy) {
-        guard let elapsed = reading(at: point, proxy, geometry) else { return endHover() }
+        guard let elapsed = reading(at: point, proxy, geometry) else { return left(to: point, proxy, geometry) }
         selection = elapsed
+        onHover(moved(to: point, geometry).flatMap { self.elapsed(at: $0, proxy, geometry) }, elapsed, false)
+    }
+
+    private func moved(to point: CGPoint, _ geometry: GeometryProxy) -> CGPoint? {
         let from = hover.moved(to: point, graph: geometry.frame(in: .global), time: MonotonicTime.now)
-        onHover(NSEvent.pressedMouseButtons == 0 ? from.flatMap { self.elapsed(at: $0, proxy, geometry) } : nil, elapsed)
+        return NSEvent.pressedMouseButtons == 0 ? from : nil
+    }
+
+    /// Now can be at the plot's edge, where a quick pointer is only seen again outside.
+    private func left(to point: CGPoint?, _ proxy: ChartProxy, _ geometry: GeometryProxy) {
+        if let point, let from = moved(to: point, geometry), let plot = proxy.plotFrame.map({ geometry[$0] }),
+           GraphHover.leftBySide(from: from, to: point, plot: plot) {
+            onHover(elapsed(at: from, proxy, geometry), elapsed(at: point, proxy, geometry), true)
+        }
+        endHover()
     }
 
     private func endHover() {
         selection = nil
         hover.end()
-        onHover(nil, nil)
+        onHover(nil, nil, false)
     }
 
     private func reading(at point: CGPoint, _ proxy: ChartProxy, _ geometry: GeometryProxy) -> Double? {
@@ -727,9 +752,14 @@ struct WindowStaysPut: NSViewRepresentable {
     var onClose: () -> Void = {}
     /// Takes the scrolling done over this view, where the scroll view isn't one of its superviews.
     var onScroll: ((NSEvent) -> Void)? = nil
+    var reference: Reference? = nil
+
+    @MainActor
+    final class Reference { weak var area: Area? }
 
     func makeNSView(context: Context) -> Area { Area() }
     func updateNSView(_ view: Area, context: Context) {
+        reference?.area = view
         view.onClose = onClose
         view.onScroll = onScroll
     }
@@ -739,6 +769,9 @@ struct WindowStaysPut: NSViewRepresentable {
         var onScroll: ((NSEvent) -> Void)?
         private var visibility: NSKeyValueObservation?
 
+        override var isFlipped: Bool { true }
+        /// Where the pointer is now, from the top left, also when it is outside.
+        var pointer: CGPoint? { window.map { convert($0.mouseLocationOutsideOfEventStream, from: nil) } }
         override var mouseDownCanMoveWindow: Bool { false }
         /// As SwiftUI's own controls do: the click that activates the window also opens the graph.
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

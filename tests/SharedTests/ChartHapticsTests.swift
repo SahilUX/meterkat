@@ -183,6 +183,34 @@ final class HoverHapticsTests: XCTestCase {
         XCTAssertEqual(graph.point(42, at: 5), .selection)
     }
 
+    func testLeavingBySideButNotThroughTopOrBottom() {
+        let plot = CGRect(x: 0, y: 0, width: 100, height: 100)
+        func left(_ x: Double, _ y: Double, _ toX: Double, _ toY: Double) -> Bool {
+            GraphHover.leftBySide(from: CGPoint(x: x, y: y), to: CGPoint(x: toX, y: toY), plot: plot)
+        }
+        XCTAssertTrue(left(90, 50, 130, 50))
+        XCTAssertTrue(left(10, 50, -30, 50))
+        XCTAssertTrue(left(90, 90, 130, 120))
+        XCTAssertTrue(left(100, 50, 101, 50))
+        XCTAssertFalse(left(90, 90, 91, 120))
+        XCTAssertFalse(left(50, 90, 130, 120))
+        XCTAssertFalse(left(50, 10, 50, -10))
+        XCTAssertFalse(left(90, 50, 95, 50))
+        XCTAssertFalse(left(110, 50, 130, 50))
+    }
+
+    func testLeavingPastNowAtTheEdgeTicksOnce() {
+        var graph = Graph()
+        graph.now = 100
+        XCTAssertNil(graph.point(90, at: 0))
+        // Read at the edge, as the view does for a pointer that is now outside.
+        XCTAssertEqual(graph.haptics.hover(from: graph.step(90), to: graph.step(140), notable: true,
+                                           landmarks: [100], time: 0.01), .notable)
+        // It had already reached Now inside.
+        XCTAssertNil(graph.haptics.hover(from: graph.step(99.8), to: graph.step(140), notable: true,
+                                         landmarks: [100], time: 1))
+    }
+
     func testDragAfterHoverTicksAsWithoutIt() {
         let path: [(Double, TimeInterval)] = [(20, 2), (21, 2.1), (22, 2.11), (49, 2.2), (50, 2.21), (90, 2.3)]
         var dragged = Graph()

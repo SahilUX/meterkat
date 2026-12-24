@@ -90,6 +90,14 @@ struct GraphHover {
         last = nil
         shifted = nil
     }
+
+    /// Whether a pointer going from one point to the other leaves the plot by its left or right side.
+    static func leftBySide(from: CGPoint, to: CGPoint, plot: CGRect) -> Bool {
+        let edge = to.x > plot.maxX ? plot.maxX : plot.minX
+        guard plot.minX...plot.maxX ~= from.x, plot.minY...plot.maxY ~= from.y, !(plot.minX...plot.maxX ~= to.x) else { return false }
+        let y = from.y + (to.y - from.y) * (edge - from.x) / (to.x - from.x)
+        return plot.minY...plot.maxY ~= y
+    }
 }
 
 /// How far along the plot a scrub or hover may read. Past Now there is only a
