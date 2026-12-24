@@ -140,12 +140,12 @@ Meterkat shows how much of a person's AI coding plans (Claude, ChatGPT, GitHub C
 You don't need a computer or a login to review it. The app has built-in sample data:
 
 1. On the first screen, tap "Try with sample data". The same button is on the "Pair with your computer" step, on the Usage tab when nothing is paired, and in Settings.
-2. The Usage tab shows made-up usage for Claude, ChatGPT and GitHub Copilot: limits, graphs, a forecast, a banner for the next limit to run out, and "API costs and tokens". Tap a graph for its detail. Switch provider with the logos above the tab bar.
+2. The Usage tab shows made-up usage for Claude, ChatGPT and Copilot: limits, graphs, a forecast, a banner for the next limit to run out, and "API costs and tokens". Tap a graph for its detail. Switch provider with the logos above the tab bar.
 3. OpenRouter is deliberately shown as not set up, so you can see how the app reports a missing key. This is not a fault.
 4. The line "Sample data. Pair a computer to see yours." stays at the top of the Usage tab. "Exit sample data" is below it and in Settings.
 5. The Apple Watch app and its complications show the same sample data, labelled as sample. iPhone widgets never show the sample data.
 
-If you enter an address that doesn't answer, the "Can't reach the companion" screen offers the same sample data.
+If you enter an address that doesn't answer, the pairing step says "Timed out" and still offers "Try with sample data". After "Skip for now", the Usage tab says "Can't reach the companion" and offers it too.
 
 New in this version:
 - Settings > Providers lists only the added providers. Add one with the plus, and sort them with the arrows button.
@@ -159,7 +159,7 @@ No new permissions.
 Permissions:
 - Camera: only to scan the pairing QR code the companion shows.
 - Local network: to reach the user's companion on their home network.
-- Face ID: to confirm revoking a paired device.
+- Face ID: to confirm revoking a paired device. This needs a paired computer with owner access, so the sample data doesn't show it.
 - Notifications: usage limit and reset alerts.
 All are optional for the sample data.
 
