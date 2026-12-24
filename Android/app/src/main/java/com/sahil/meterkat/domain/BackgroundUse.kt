@@ -1,6 +1,6 @@
 package com.sahil.meterkat.domain
 
-import com.sahil.meterkat.model.UsagePreferences
+import com.sahil.meterkat.model.ProviderPreferences
 
 /** What Android's battery settings let Meterkat do in the background. */
 enum class BackgroundUse(val status: String, val warning: String?) {
@@ -24,8 +24,7 @@ enum class BackgroundUse(val status: String, val warning: String?) {
             }
 
         /** Whether anything here works in the background: an alert that is on, or a placed widget. */
-        fun matters(preferences: UsagePreferences, hasWidgets: Boolean): Boolean =
-            hasWidgets ||
-                preferences.providers.values.any { it.enabled && (it.limitAlerts || it.resetWindows.isNotEmpty()) }
+        fun matters(added: List<ProviderPreferences>, hasWidgets: Boolean): Boolean =
+            hasWidgets || added.any { it.limitAlerts || it.resetWindows.isNotEmpty() }
     }
 }

@@ -2,7 +2,6 @@ package com.sahil.meterkat
 
 import com.sahil.meterkat.domain.BackgroundUse
 import com.sahil.meterkat.model.ProviderPreferences
-import com.sahil.meterkat.model.UsagePreferences
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -21,11 +20,12 @@ class BackgroundUseTest {
     @Test
     fun `it matters with an alert on or a widget placed`() {
         val off = ProviderPreferences(enabled = true, limitAlerts = false, resetWindows = emptySet())
-        fun prefs(provider: ProviderPreferences) = UsagePreferences(providers = mapOf("claude" to provider))
-        assertFalse(BackgroundUse.matters(prefs(off), hasWidgets = false))
-        assertTrue(BackgroundUse.matters(prefs(off), hasWidgets = true))
-        assertTrue(BackgroundUse.matters(prefs(off.copy(limitAlerts = true)), hasWidgets = false))
-        assertTrue(BackgroundUse.matters(prefs(off.copy(resetWindows = setOf("weekly"))), hasWidgets = false))
-        assertFalse(BackgroundUse.matters(prefs(off.copy(enabled = false, limitAlerts = true)), hasWidgets = false))
+        fun matters(provider: ProviderPreferences, hasWidgets: Boolean = false) =
+            BackgroundUse.matters(listOf(provider), hasWidgets)
+        assertFalse(matters(off))
+        assertTrue(matters(off, hasWidgets = true))
+        assertTrue(matters(off.copy(limitAlerts = true)))
+        assertTrue(matters(off.copy(resetWindows = setOf("weekly"))))
+        assertFalse(BackgroundUse.matters(emptyList(), hasWidgets = false))
     }
 }

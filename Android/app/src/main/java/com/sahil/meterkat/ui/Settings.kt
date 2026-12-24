@@ -78,7 +78,9 @@ fun SettingsScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
-        if (!demo && backgroundUse.warning != null && BackgroundUse.matters(state.preferences, hasWidgets))
+        val added = ProviderList.added(state.preferences, state.providers)
+            .map { AlertSummary.preferences(state.preferences, it) }
+        if (!demo && backgroundUse.warning != null && BackgroundUse.matters(added, hasWidgets))
             item { BackgroundUseWarning(backgroundUse, Modifier.padding(bottom = 16.dp)) }
 
         // Connection
