@@ -73,7 +73,7 @@ struct SettingsPage: View {
                 .padding(.horizontal, 28)
                 .padding(.top, 4)
                 .padding(.bottom, 4)
-            ScrollView {
+            RailScrollView {
                 tab.pane
                     .padding(.horizontal, 32)
                     .padding(.top, 16)
@@ -107,6 +107,7 @@ struct SettingsGroup<Content: View>: View {
                     .brandFont(.section)
                     .foregroundStyle(Brand.ink)
                     .accessibilityAddTraits(.isHeader)
+                    .railSection(title)
                 if let intro {
                     Text(intro)
                         .brandFont(.body)

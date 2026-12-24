@@ -51,7 +51,7 @@ private struct MachinesPage<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        ScrollView {
+        RailScrollView {
             content
                 .padding(.horizontal, 32)
                 .padding(.top, 16)
@@ -455,6 +455,7 @@ private struct GroupHeading: View {
             .brandFont(.section)
             .foregroundStyle(Brand.ink)
             .accessibilityAddTraits(.isHeader)
+            .railSection(text)
     }
 }
 

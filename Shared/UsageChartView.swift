@@ -682,8 +682,8 @@ private struct InspectionModifier: ViewModifier {
 
 /// Keeps a press here from dragging the window by its background, and says when the window closes:
 /// SwiftUI keeps the views of a closed window, so nothing else ends a drag it interrupts.
-private struct WindowStaysPut: NSViewRepresentable {
-    let onClose: () -> Void
+struct WindowStaysPut: NSViewRepresentable {
+    var onClose: () -> Void = {}
 
     func makeNSView(context: Context) -> Area { Area() }
     func updateNSView(_ view: Area, context: Context) { view.onClose = onClose }
