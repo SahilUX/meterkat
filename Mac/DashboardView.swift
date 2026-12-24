@@ -305,7 +305,7 @@ struct UsagePage: View {
                 content
             } else {
                 ScrollViewReader { proxy in
-                    ScrollView { content }
+                    RailScrollView { content }
                         .task(id: focus) {
                             guard let key = focus else { return }
                             proxy.scrollTo(key, anchor: .top)
@@ -348,6 +348,7 @@ struct UsagePage: View {
             StatusBanner()
             if let notice = model.nextLimit(now: now) {
                 NextLimitNotice(notice: notice) { selection = notice.selection }
+                    .railSection("Next limit")
             }
             if model.snapshot != nil, !model.providers.isEmpty {
                 UsageGraphLegend()
@@ -367,6 +368,7 @@ struct UsagePage: View {
                                                                       windowID: window.id)
                                       },
                                       onCosts: { costs = CostSelection(providerKey: provider.identityKey) })
+                    .railSection(provider.name, id: provider.identityKey)
             }
         }
     }

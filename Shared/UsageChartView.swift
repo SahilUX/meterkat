@@ -403,7 +403,15 @@ struct UsageChartView: View {
         }
         .chartLegend(.hidden)
         .modifier(inspection)
-        .onChange(of: selectedElapsed) { _, _ in tickIfScrubbing(plot) }
+        .onChange(of: selectedElapsed) { _, elapsed in
+            tickIfScrubbing(plot)
+            #if os(macOS)
+            if elapsed == nil { KeyboardUse.shared.escape = nil }
+            #endif
+        }
+        #if os(macOS)
+        .onDisappear { if selectedElapsed != nil { stopReading() } }
+        #endif
         .onChange(of: scrubbing) { _, active in
             if active {
                 feedback.prepare()
@@ -682,19 +690,28 @@ private struct InspectionModifier: ViewModifier {
 
 /// Keeps a press here from dragging the window by its background, and says when the window closes:
 /// SwiftUI keeps the views of a closed window, so nothing else ends a drag it interrupts.
-private struct WindowStaysPut: NSViewRepresentable {
-    let onClose: () -> Void
+struct WindowStaysPut: NSViewRepresentable {
+    var onClose: () -> Void = {}
+    /// Takes the scrolling done over this view, where the scroll view isn't one of its superviews.
+    var onScroll: ((NSEvent) -> Void)? = nil
 
     func makeNSView(context: Context) -> Area { Area() }
-    func updateNSView(_ view: Area, context: Context) { view.onClose = onClose }
+    func updateNSView(_ view: Area, context: Context) {
+        view.onClose = onClose
+        view.onScroll = onScroll
+    }
 
     final class Area: NSView {
         var onClose: () -> Void = {}
+        var onScroll: ((NSEvent) -> Void)?
         private var visibility: NSKeyValueObservation?
 
         override var mouseDownCanMoveWindow: Bool { false }
         /// As SwiftUI's own controls do: the click that activates the window also opens the graph.
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func scrollWheel(with event: NSEvent) {
+            if let onScroll { onScroll(event) } else { super.scrollWheel(with: event) }
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
