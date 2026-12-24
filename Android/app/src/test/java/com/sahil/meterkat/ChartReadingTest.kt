@@ -34,9 +34,25 @@ class ChartReadingTest {
 
     @Test
     fun `the words match the iPhone`() {
-        val reading = ChartReading(actual, listOf(now to 42.0, now + 3600 to 160.0))
+        val reading = ChartReading(actual, ChartReading.forecast(now, 42.0, now + 3600, now + 1200, 160.0))
         assertEquals("Dec 24, 2026 at 1:50 PM · 42% used", reading.label(now, false, ZoneOffset.UTC))
         assertEquals("Dec 24, 2026 at 1:50 PM · 58% left", reading.label(now, true, ZoneOffset.UTC))
         assertEquals("Dec 24, 2026 at 2:50 PM · 100% used", reading.label(now + 3600, false, ZoneOffset.UTC))
+    }
+
+    @Test
+    fun `the forecast stays at the limit once it runs out`() {
+        val line = ChartReading.forecast(now, 60.0, now + 3600, now + 1800, 160.0)
+        val reading = ChartReading(listOf(now - 60 to 59.0, now to 60.0), line)
+        assertEquals(80.0, reading.usedAt(now + 900), 0.001)
+        assertEquals(100.0, reading.usedAt(now + 3000), 0.001)
+        assertEquals(listOf(now to 112.0, now + 3600 to 112.0), ChartReading.forecast(now, 112.0, now + 3600, null, 150.0))
+        assertEquals(listOf(now to 60.0, now + 3600 to 82.0), ChartReading.forecast(now, 60.0, now + 3600, null, 82.0))
+    }
+
+    @Test
+    fun `an old peak past the limit reads as it was`() {
+        val reading = ChartReading(listOf(now - 3600 to 112.0, now to 30.0), emptyList())
+        assertEquals("Dec 24, 2026 at 12:50 PM · 112% used", reading.label(now - 3600, false, ZoneOffset.UTC))
     }
 }

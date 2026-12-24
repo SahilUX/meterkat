@@ -4,7 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -119,13 +119,11 @@ fun UsageChart(
     val axisFormat = java.time.format.DateTimeFormatter.ofPattern(if (longWindow) "MMM d" else "h a").withZone(zone)
     fun axisLabel(epoch: Double) = axisFormat.format(Instant.ofEpochSecond(epoch.toLong()))
 
-    // Where the projection ends, as a used percentage (it can pass the limit).
-    val projectedEnd: Double? =
-        projection?.let {
-            (if (it.runsOutAt != null) maxOf(it.projectedAtReset, 100.0) else it.projectedAtReset)
-                .coerceAtLeast(0.0)
-        }
-    val highest = maxOf(used, cyclePoints.maxOf { it[1] }, projectedEnd ?: 0.0)
+    val forecast =
+        projection?.takeIf { end > nowEpoch }?.let {
+            ChartReading.forecast(nowEpoch, used, end, it.runsOutAt?.epochSecond?.toDouble(), it.projectedAtReset)
+        }.orEmpty()
+    val highest = maxOf(used, cyclePoints.maxOf { it[1] }, forecast.maxOfOrNull { it.second } ?: 0.0)
     val scaleMax = if (remaining) 100.0 else ChartScale.max(highest)
 
     val measurer = rememberTextMeasurer()
@@ -157,18 +155,8 @@ fun UsageChart(
         if (result != null) ChartFeedback.perform(view, result)
     }
     val reading =
-        remember(cyclePoints, nowEpoch, used, projectedEnd, runsOutEpoch, end, remaining) {
-            ChartReading(
-                actual = cyclePoints.map { it[0] to it[1] } + (nowEpoch to used),
-                forecast =
-                    when {
-                        projectedEnd == null || end <= nowEpoch -> emptyList()
-                        // Remaining hits zero where the limit runs out, and stays there.
-                        remaining && runsOutEpoch != null ->
-                            listOf(nowEpoch to used, runsOutEpoch to 100.0, end to 100.0)
-                        else -> listOf(nowEpoch to used, end to projectedEnd)
-                    },
-            )
+        remember(cyclePoints, nowEpoch, used, forecast) {
+            ChartReading(cyclePoints.map { it[0] to it[1] } + (nowEpoch to used), forecast)
         }
     fun inspect(at: Offset, width: Float) {
         val right = 8.dp.value * density
@@ -264,31 +252,23 @@ fun UsageChart(
 
             val nowX = x(nowEpoch)
             val nowY = y(used)
-            if (projection != null && projectedEnd != null) {
-                var endX = x(end)
-                var endUsed: Double = projectedEnd
-                if (remaining) {
-                    // Remaining hits zero where the limit runs out.
-                    projection.runsOutAt?.epochSecond?.toDouble()?.let {
-                        endX = x(it)
-                        endUsed = 100.0
-                    }
-                } else if (projectedEnd > scaleMax && projectedEnd > used) {
-                    // Past the top of the scale: stop where the line meets it.
-                    val t = ((scaleMax - used) / (projectedEnd - used)).toFloat()
-                    endX = nowX + (endX - nowX) * t
-                    endUsed = scaleMax
+            if (forecast.isNotEmpty()) {
+                val dashes = Path().apply {
+                    moveTo(nowX, nowY)
+                    forecast.drop(1).forEach { (time, value) -> lineTo(x(time), y(value)) }
                 }
-                drawLine(
+                drawPath(
+                    dashes,
                     ink,
-                    Offset(nowX, nowY),
-                    Offset(endX, y(endUsed)),
-                    1.5.dp.toPx(),
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx())),
+                    style =
+                        Stroke(
+                            width = 1.5.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx())),
+                        ),
                 )
             }
             inspectedAt?.let { time ->
-                val value = reading.usedAt(time).coerceAtMost(scaleMax)
+                val value = reading.usedAt(time)
                 drawLine(secondary, Offset(x(time), top), Offset(x(time), y0), 1.dp.toPx())
                 drawCircle(ink, 4.dp.toPx(), Offset(x(time), y(value)))
             }
@@ -309,12 +289,12 @@ fun UsageChart(
                                 )
                             )
                         layout(constraints.maxWidth, constraints.maxHeight) {
-                            // At the top of the graph, or higher when the finger is there.
-                            val aboveFinger = (fingerY - 32.dp.toPx() - label.height).toInt()
-                            label.place(leading, minOf(0, aboveFinger))
+                            // At the top of the graph, or just above it when the finger is there.
+                            val clear = (32.dp.toPx() + label.height).toInt()
+                            label.place(leading, (fingerY.toInt() - clear).coerceIn(-clear, 0))
                         }
                     }
-                    .clip(CircleShape)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(colors.ground)
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 style = MaterialTheme.typography.bodySmall,
