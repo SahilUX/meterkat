@@ -403,7 +403,15 @@ struct UsageChartView: View {
         }
         .chartLegend(.hidden)
         .modifier(inspection)
-        .onChange(of: selectedElapsed) { _, _ in tickIfScrubbing(plot) }
+        .onChange(of: selectedElapsed) { _, elapsed in
+            tickIfScrubbing(plot)
+            #if os(macOS)
+            if elapsed == nil { KeyboardUse.shared.escape = nil }
+            #endif
+        }
+        #if os(macOS)
+        .onDisappear { if selectedElapsed != nil { stopReading() } }
+        #endif
         .onChange(of: scrubbing) { _, active in
             if active {
                 feedback.prepare()
