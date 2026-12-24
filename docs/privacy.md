@@ -74,7 +74,7 @@ Traffic between an app and a companion on your local network is plain HTTP. Anyo
 
 Each phone, computer or Home Assistant you pair with a link or code gets a token of its own. The companion stores only a hash of it, never the token itself. You can see the paired devices and revoke any of them, and a revoked device stops working at once.
 
-The companion also has one shared token, kept in its settings file on your computer. The Mac app uses it for the companion on the same Mac. So do Android phones paired with a version before 2.11, and anything you set up by typing that token in. To cut off every device that uses it, run `meterkat config rotate-token` on the computer.
+The companion also has one shared token, kept in its settings file on your computer. The Mac app uses it for the companion on the same Mac. So can an iPhone paired with a version before 2.10, an Android phone paired with a version before 2.11, and anything you set up by typing that token in. To cut off every device that uses it, run `meterkat config rotate-token` on the computer.
 
 ## iPhone permissions
 

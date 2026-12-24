@@ -81,13 +81,12 @@ Meterkat is not affiliated with, endorsed by or sponsored by any of the provider
 Your providers, your order, and a closer link with your Mac.
 
 - Settings lists only the providers you added. Tap the plus to add more, and sort them by your own order, name, usage left or next reset.
-- Slide along the provider bar to switch, with light haptics there and on switches, sliders and pairing.
 - Handoff: open the same provider or limit on your Mac, and the other way round. It needs the Meterkat Mac app 2.11.
 - A new extra-large All Limits widget on iOS 27.
-- Widgets say when their numbers are cached, and how old they are.
-- Forecasts start again when a provider refills a limit early.
+- Light haptics on switches, sliders, pairing and sorting.
+- An alert or widget opens the provider it is about.
 - Codex is now called ChatGPT, because its limits count ChatGPT use too.
-- Pairing links ask before they are used, and the app tells you when this iPhone's pairing was removed.
+- The app tells you when this iPhone's pairing was removed, and shows every address in a pairing link before it uses it.
 
 Your paired computers and settings carry over.
 ```
@@ -149,11 +148,11 @@ If you enter an address that doesn't answer, the pairing step says "Timed out" a
 
 New in this version:
 - Settings > Providers lists only the added providers. Add one with the plus, and sort them with the arrows button.
-- Slide along the provider logos to switch. Haptics on controls and graphs.
+- Haptics on controls. Slide along the provider logos to switch.
 - An extra-large All Limits widget on iOS 27. Widgets need a paired computer.
-- Handoff with the free Meterkat Mac app, version 2.11 or later. It passes which provider and limit are open, with a hashed account identifier. It needs a paired Mac and is off with the sample data.
+- Handoff with the free Meterkat Mac app, version 2.11 or later. It passes which provider and limit are open, with a hashed account identifier. It needs a paired computer and a Mac on the same Apple Account running that app, and is off with the sample data.
 - The iPhone sends new numbers to the Apple Watch complications (not sample data).
-- A pairing link opened from outside the app asks "Add client?" before anything is paired.
+- The "Add client?" question for a pairing link now shows every address in the link.
 No new permissions.
 
 Permissions:
