@@ -36,7 +36,9 @@ services; pairing-link paste works when scanning is unavailable.
   optional dynamic colors for app controls.
 - Cached usage appears immediately. Failed clients retain visibly stale data.
 - Foreground refresh runs every 60 seconds. Background refresh uses WorkManager
-  every 15 minutes, subject to Android battery and network restrictions.
+  every 15 minutes, subject to Android battery and network restrictions. Settings
+  warns while battery limits can delay alerts or widgets, with one tap to
+  Unrestricted, and shows the status under Platform.
 - Limit warnings are deduplicated per account/window/cycle. Reset reminders use
   inexact alarms and may arrive late. Turning an alert on asks for the notification
   permission; Android's settings open only when Android blocks the prompt or the channel.

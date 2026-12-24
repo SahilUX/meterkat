@@ -1,5 +1,7 @@
 package com.sahil.meterkat.widget
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -146,6 +148,18 @@ class ProviderLimitsWidget : MeterkatWidget(WidgetKind.PROVIDER)
 class UsageOverviewWidget : MeterkatWidget(WidgetKind.OVERVIEW)
 
 class AllLimitsWidget : MeterkatWidget(WidgetKind.ALL)
+
+/** Whether any Meterkat widget is on the home screen. */
+internal fun hasPlacedWidgets(context: Context): Boolean {
+    val manager = AppWidgetManager.getInstance(context)
+    return listOf(
+            SingleLimitReceiver::class.java,
+            ProviderLimitsReceiver::class.java,
+            UsageOverviewReceiver::class.java,
+            AllLimitsReceiver::class.java,
+        )
+        .any { manager.getAppWidgetIds(ComponentName(context, it)).isNotEmpty() }
+}
 
 class SingleLimitReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget = SingleLimitWidget()
