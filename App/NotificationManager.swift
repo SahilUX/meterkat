@@ -11,6 +11,7 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
         completionHandler([.banner, .sound, .list])
+        Task { await NotificationManager.clearDeliveredAlerts(keeping: notification.request) }
     }
 
     /// A tapped alert opens its provider, the way a widget does. Not the `async` form: UIKit wants the
@@ -64,12 +65,22 @@ enum NotificationManager {
         SharedStore.firedThresholds = []
     }
 
-    static func clearExpiredWarnings(now: Date = .now) async {
-        let delivered = await center.deliveredNotifications()
-        center.removeDeliveredNotifications(withIdentifiers: delivered.compactMap {
-            let request = $0.request
-            return isExpiredWarning(request, now: now) ? request.identifier : nil
-        })
+    static func clearDeliveredAlerts(now: Date = .now, keeping newest: UNNotificationRequest? = nil) async {
+        let delivered = await center.deliveredNotifications().sorted { $0.date > $1.date }
+        var retainedAccounts = Set<String>()
+        if let newest, newest.identifier.hasPrefix(resetPrefix),
+           let account = newest.content.userInfo[providerKey] as? String {
+            retainedAccounts.insert(account)
+        }
+        let obsolete = delivered.compactMap { notification -> String? in
+            let request = notification.request
+            guard request.identifier != newest?.identifier else { return nil }
+            if isExpiredWarning(request, now: now) { return request.identifier }
+            guard request.identifier.hasPrefix(resetPrefix),
+                  let account = request.content.userInfo[providerKey] as? String else { return nil }
+            return retainedAccounts.insert(account).inserted ? nil : request.identifier
+        }
+        center.removeDeliveredNotifications(withIdentifiers: obsolete)
     }
 
     private static func isExpiredWarning(_ request: UNNotificationRequest, now: Date) -> Bool {
@@ -102,41 +113,39 @@ enum NotificationManager {
     private static func scheduleResetAlerts(_ snapshot: UsageSnapshot, settings: UsageSettings, now: Date) async {
         var wanted = Set<String>()
         for (provider, providerSettings) in alertingProviders(snapshot, settings: settings) {
-            // iOS uses the same ID for pending and delivered alerts. Keep the next
-            // reminder for each account so it can replace the previous one on delivery.
-            let next = provider.windows.compactMap { window -> (UsageWindow, Date)? in
-                guard providerSettings.announcesReset(of: window.id),
-                      window.percent >= ProviderSettings.resetMinimumPercent,
-                      let reset = window.resetsAt, reset.timeIntervalSince(now) > 1 else { return nil }
-                return (window, reset)
-            }.min { $0.1 < $1.1 }
-            guard let (window, reset) = next else { continue }
-            let identifier = "\(resetPrefix)\(provider.alertID)"
-            wanted.insert(identifier)
+            for window in provider.windows where providerSettings.announcesReset(of: window.id) {
+                guard let resetsAt = window.resetsAt else { continue }
+                let interval = resetsAt.timeIntervalSince(now)
+                guard interval > 1, window.percent >= ProviderSettings.resetMinimumPercent else { continue }
 
-            let content = UNMutableNotificationContent()
-            content.title = "\(provider.name) \(limitName(window)) reset"
-            if let account = provider.account { content.subtitle = account }
-            content.body = "The scheduled reset time has passed. Refresh usage to confirm."
-            content.sound = .default
-            content.userInfo = [providerKey: provider.identityKey, windowKey: window.id]
-            let interval = reset.timeIntervalSince(now)
-            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
-            try? await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: trigger))
+                let identifier = "\(resetPrefix)\(provider.alertID).\(window.id)"
+                wanted.insert(identifier)
+
+                let content = UNMutableNotificationContent()
+                content.title = "\(provider.name) \(limitName(window)) reset"
+                if let account = provider.account { content.subtitle = account }
+                content.body = "The scheduled reset time has passed. Refresh usage to confirm."
+                content.sound = .default
+                content.userInfo = [providerKey: provider.identityKey]
+                let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
+                try? await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: trigger))
+            }
         }
 
-        let unknown = snapshot.providers.filter { !$0.isOK || $0.isStale }
+        // Providers that failed this fetch keep whatever was scheduled before,
+        // as long as they and the window are still turned on.
+        let unknownProviders = Set(snapshot.providers.filter { !$0.isOK || $0.isStale }.map(\.alertID))
         let pending = await center.pendingNotificationRequests()
-        let stale = pending.map { request -> String? in
-            let id = request.identifier
-            guard id.hasPrefix(resetPrefix), !wanted.contains(id) else { return nil }
-            if let provider = unknown.first(where: { id == "\(resetPrefix)\($0.alertID)" }),
-               let window = request.content.userInfo[windowKey] as? String,
-               let providerID = provider.providerID, settings.isEnabled(provider.id),
-               settings[providerID].announcesReset(of: window) { return nil }
-            return id
-        }.compactMap { $0 }
-        center.removePendingNotificationRequests(withIdentifiers: stale)
+        let stale = pending.map(\.identifier).filter { identifier in
+            guard identifier.hasPrefix(resetPrefix), !wanted.contains(identifier) else { return false }
+            let parts = identifier.dropFirst(resetPrefix.count).split(separator: ".", maxSplits: 1).map(String.init)
+            guard parts.count == 2, unknownProviders.contains(parts[0]),
+                  let id = ProviderID(rawValue: String(parts[0].split(separator: "_").first ?? "")) else { return true }
+            return !(settings.isEnabled(id.rawValue) && settings[id].announcesReset(of: parts[1]))
+        }
+        if !stale.isEmpty {
+            center.removePendingNotificationRequests(withIdentifiers: stale)
+        }
     }
 
     private static func clearObsoleteAlerts(_ snapshot: UsageSnapshot, settings: UsageSettings, now: Date) async {
@@ -146,10 +155,6 @@ enum NotificationManager {
             let request = notification.request
             let id = request.identifier
             guard let key = request.content.userInfo[providerKey] as? String else { return nil }
-            if id.hasPrefix(resetPrefix) {
-                guard let provider = providers[key], id == "\(resetPrefix)\(provider.alertID)" else { return id }
-                return nil
-            }
             guard id.hasPrefix(thresholdPrefix) else { return nil }
             guard let provider = providers[key], let providerID = provider.providerID,
                   settings.isEnabled(provider.id), settings[providerID].limitAlerts else { return id }
