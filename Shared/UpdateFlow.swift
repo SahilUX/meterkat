@@ -26,6 +26,7 @@ struct UpdateFlow: Equatable {
         var whatsNew: String?
         /// False when only the background helper is out of date.
         var includesApp: Bool
+        var version: String? = nil
     }
 
     /// How the background helper step ended, for the finished note.
@@ -58,7 +59,7 @@ struct UpdateFlow: Equatable {
         /// A check the person started (Check now, Update after Later, Try again).
         case checkStarted
         /// Sparkle found a newer app.
-        case appUpdateFound(whatsNew: String?)
+        case appUpdateFound(whatsNew: String?, version: String? = nil)
         /// A check the person started found nothing newer.
         case noAppUpdate
         case downloadStarted
@@ -127,10 +128,10 @@ struct UpdateFlow: Equatable {
         case .checkStarted:
             guard !isWorking else { return }
             phase = .checking
-        case .appUpdateFound(let whatsNew):
+        case .appUpdateFound(let whatsNew, let version):
             // Never interrupts a download or install already under way.
             guard acceptsOffer else { return }
-            phase = .available(Offer(whatsNew: whatsNew, includesApp: true))
+            phase = .available(Offer(whatsNew: whatsNew, includesApp: true, version: version))
         case .noAppUpdate:
             if phase == .checking || phase == .idle { phase = .upToDate }
         case .downloadStarted:

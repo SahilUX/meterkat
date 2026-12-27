@@ -130,10 +130,15 @@ struct UpdateOfferBlock: View {
     let offer: UpdateFlow.Offer
     let showsLater: Bool
 
+    private var offerTitle: String {
+        if let version = offer.version, !version.isEmpty { return "Meterkat \(version) is ready" }
+        return offer.includesApp ? "A new version of Meterkat is ready"
+                                 : "Meterkat's background helper needs an update"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(offer.includesApp ? "A new version of Meterkat is ready"
-                                   : "Meterkat's background helper needs an update")
+            Text(offerTitle)
                 .brandFont(.label)
             Group {
                 if let whatsNew = offer.whatsNew {
