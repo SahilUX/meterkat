@@ -27,6 +27,7 @@ enum BackgroundRefresh {
     private static func handle(_ task: BGAppRefreshTask) {
         schedule()
         let work = Task {
+            await NotificationManager.clearExpiredWarnings()
             let clients = SharedStore.clients
             guard !clients.isEmpty else {
                 task.setTaskCompleted(success: false)

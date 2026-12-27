@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.sahil.meterkat.MainActivity
@@ -15,6 +16,8 @@ import com.sahil.meterkat.R
 import com.sahil.meterkat.domain.AlertAccess
 import com.sahil.meterkat.model.MeterkatState
 import com.sahil.meterkat.model.ProviderPreferences
+import com.sahil.meterkat.model.instant
+import java.time.Duration
 import java.time.Instant
 import kotlinx.coroutines.launch
 
@@ -28,6 +31,7 @@ object Alerts {
     private const val RESET_PREFIX = "meterkat.reset."
     private const val LIMIT_TAG = "meterkat.limit."
     private const val RESET_TAG = "meterkat.reset.notification."
+    private const val ACCOUNT_RESET_TAG = "meterkat.reset.account."
     private val resetDeliveryLock = Any()
     private const val EXTRA_ACCOUNT = "account"
     private const val EXTRA_WINDOW = "window"
@@ -38,6 +42,7 @@ object Alerts {
     fun process(context: Context, state: MeterkatState) {
         createChannels(context)
         val now = Instant.now()
+        clearExpiredWarnings(context, state, now)
         reconcileResetAlarms(context, state, now)
         deliverThresholdWarnings(context, state, now)
     }
@@ -59,12 +64,43 @@ object Alerts {
             context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         notifications.activeNotifications
             .filter {
-                it.tag?.startsWith(LIMIT_TAG) == true || it.tag?.startsWith(RESET_TAG) == true
+                it.tag?.startsWith(LIMIT_TAG) == true ||
+                    it.tag?.startsWith(RESET_TAG) == true ||
+                    it.tag?.startsWith(ACCOUNT_RESET_TAG) == true
             }
             .forEach { notifications.cancel(it.tag, it.id) }
         // Cancel all alarms owned by this package whose data uses our reset URI prefix.
         val known = prefs.all.keys.filter { it.startsWith(RESET_PREFIX) }
         known.forEach { cancelReset(context, it) }
+    }
+
+    private fun clearExpiredWarnings(context: Context, state: MeterkatState, now: Instant) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val current = mutableMapOf<String, Long>()
+        val uncertain = mutableSetOf<String>()
+        state.providers.forEach { provider ->
+            val settings = state.preferences.providers[provider.id] ?: ProviderPreferences()
+            if (!settings.enabled || !settings.limitAlerts) return@forEach
+            if (provider.status != "ok" || provider.stale || provider.sourceIsStale) {
+                uncertain += "$LIMIT_TAG${provider.identityKey}."
+                return@forEach
+            }
+            provider.windows.filter { it.effectivePercent(now) >= settings.limitThreshold }
+                .forEach { window ->
+                    val cycle = instant(window.resetsAt)?.epochSecond
+                    current["$LIMIT_TAG${provider.identityKey}.${window.id}"] = cycle ?: 0L
+                }
+        }
+        manager.activeNotifications.forEach { active ->
+            val tag = active.tag ?: return@forEach
+            if (!tag.startsWith(LIMIT_TAG)) return@forEach
+            val cycle = active.notification.extras.getLong(EXTRA_CYCLE)
+            val latest = current[tag]
+            val expired = cycle != 0L && cycle <= now.epochSecond
+            val obsolete = if (latest == null) uncertain.none(tag::startsWith)
+                else cycle != 0L && latest != 0L && kotlin.math.abs(latest - cycle) > 300
+            if (expired || obsolete) manager.cancel(tag, active.id)
+        }
     }
 
     private fun deliverThresholdWarnings(context: Context, state: MeterkatState, now: Instant) {
@@ -83,10 +119,8 @@ object Alerts {
                 return@forEach
             provider.windows.forEach { window ->
                 val threshold = settings.limitThreshold.toInt()
-                val epoch = runCatching {
-                    window.resetsAt?.let(Instant::parse)?.epochSecond ?: 0L
-                }
-                    .getOrDefault(0L)
+                val reset = instant(window.resetsAt)
+                val epoch = reset?.epochSecond ?: 0L
                 val key = AlertRules.thresholdKey(provider.identityKey, window.id, epoch, threshold)
                 val percent = window.effectivePercent(now)
                 val covered = fired.any {
@@ -105,8 +139,6 @@ object Alerts {
                         append(
                             "${window.label}: ${shownPercent.toInt()}% ${if (state.preferences.remaining) "left" else "used"}"
                         )
-                        val reset =
-                            window.resetsAt?.let { runCatching { Instant.parse(it) }.getOrNull() }
                         if (reset != null && reset > now)
                             append(" · resets ${resetText(reset, now)}")
                     }
@@ -121,6 +153,12 @@ object Alerts {
                                     .setContentText(body)
                                     .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                                     .setContentIntent(deepLink)
+                                    .addExtras(Bundle().apply { putLong(EXTRA_CYCLE, epoch) })
+                                    .apply {
+                                        if (reset != null && reset > now) {
+                                            setTimeoutAfter(Duration.between(now, reset).toMillis().coerceAtLeast(1))
+                                        }
+                                    }
                                     .setAutoCancel(true)
                                     .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                                     .build(),
@@ -153,7 +191,7 @@ object Alerts {
             provider.windows.forEach { window ->
                 if (window.id !in settings.resetWindows) return@forEach
                 val reset =
-                    window.resetsAt?.let { runCatching { Instant.parse(it) }.getOrNull() }
+                    instant(window.resetsAt)
                         ?: return@forEach
                 if (reset.epochSecond - now.epochSecond <= 1 || window.percent < 1.0) return@forEach
                 val uri = alarmUri(provider.identityKey, window.id)
@@ -257,11 +295,12 @@ object Alerts {
                         android.content.pm.PackageManager.PERMISSION_GRANTED
             )
                 return
-            val id = notificationId("reset.$identity.$window")
+            val tag = "$ACCOUNT_RESET_TAG${android.net.Uri.encode(identity)}"
+            val id = notificationId(tag)
             try {
                 NotificationManagerCompat.from(context)
                     .notify(
-                        "$RESET_TAG$identity.$window",
+                        tag,
                         id,
                         NotificationCompat.Builder(context, CHANNEL_RESETS)
                             .setSmallIcon(R.drawable.ic_notification)
@@ -276,6 +315,13 @@ object Alerts {
                             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                             .build(),
                     )
+                val manager = context.getSystemService(NotificationManager::class.java)
+                val previousTags = provider.windows.mapTo(mutableSetOf()) {
+                    "$RESET_TAG$identity.${it.id}"
+                }
+                manager.activeNotifications
+                    .filter { it.tag in previousTags }
+                    .forEach { manager.cancel(it.tag, it.id) }
                 prefs.edit().putLong(dedupKey, cycle).apply()
             } catch (_: SecurityException) {
                 // A permission can be revoked between the check and notify call.
