@@ -41,9 +41,9 @@ class WidgetTextTest {
     }
 
     @Test fun aMissingLimitUsesItsSavedName() {
-        val id = "weekly_fable"
-        assertEquals("Fable weekly", widgetSelectedLimitName(provider(), id, "Fable weekly"))
-        assertEquals("New label weekly", widgetSelectedLimitName(provider(window(id, "New label")), id, "Fable weekly"))
+        val id = "weekly_retired"
+        assertEquals("Retired weekly", widgetSelectedLimitName(provider(), id, "Retired weekly"))
+        assertEquals("New label weekly", widgetSelectedLimitName(provider(window(id, "New label")), id, "Retired weekly"))
         assertEquals("Weekly limit", widgetSelectedLimitName(provider(), "weekly", null))
     }
 
