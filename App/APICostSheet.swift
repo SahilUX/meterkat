@@ -25,6 +25,7 @@ struct APICostSheet: View {
                 .padding(.bottom, 16)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .clearsWindowControls()
         .background(Brand.ground)
         .pinnedPrimaryAction("Done") { dismiss() }
         .presentationDetents([.large])

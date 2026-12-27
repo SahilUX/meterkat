@@ -33,6 +33,7 @@ struct WindowDetailSheet: View {
                 .padding(.bottom, 16)
             }
         }
+        .clearsWindowControls()
         .background(Brand.ground)
         .pinnedPrimaryAction("Done") { dismiss() }
         .presentationDetents([.large])

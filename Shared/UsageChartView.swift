@@ -338,6 +338,7 @@ struct UsageChartView: View {
                 )
                 .foregroundStyle(Brand.amberArea)
                 .interpolationMethod(.linear)
+                .accessibilityHidden(true)
             }
 
             ForEach(plot.evenPace) { point in
