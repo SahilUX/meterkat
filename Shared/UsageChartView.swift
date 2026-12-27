@@ -75,6 +75,12 @@ struct UsageChartView: View {
             case .ready(let plot):
                 chart(plot)
                     .frame(height: plotHeight)
+                if let selectedElapsed {
+                    Text(inspectionText(at: selectedElapsed, plot))
+                        .brandFont(.meta)
+                        .foregroundStyle(Brand.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             if showsHeader, let line = footerLine {
                 Text(line)
@@ -444,11 +450,6 @@ struct UsageChartView: View {
                 _ = haptics.update(step: nil, time: MonotonicTime.now)
             }
         }
-        .overlay(alignment: inspectionAlignment(value: inspectedValue, plot)) {
-            if let inspectedX {
-                inspectionLabel(inspectionText(at: inspectedX, plot))
-            }
-        }
     }
 
     private func inspection(_ plot: Plot) -> InspectionModifier {
@@ -461,11 +462,6 @@ struct UsageChartView: View {
         #endif
     }
 
-    private func inspectionAlignment(value: Double?, _ plot: Plot) -> Alignment {
-        let midpoint = (plot.yDomain.lowerBound + plot.yDomain.upperBound) / 2
-        return value.map { $0 > midpoint } == true ? .bottomLeading : .topLeading
-    }
-
     private func inspectionText(at elapsed: Double, _ plot: Plot) -> String {
         let limit = ChartInspection.limit(nowX: plot.nowX, length: plot.length, hasForecast: !plot.projected.isEmpty)
         let x = min(max(elapsed, 0), limit)
@@ -475,18 +471,6 @@ struct UsageChartView: View {
         let share = plot.hasCycle ? UsageGraphText.timeShare(elapsed: x, length: plot.length, mode: mode) : nil
         let forecast = x > plot.nowX ? "Forecast" : nil
         return [time, forecast, usage, share].compactMap { $0 }.joined(separator: " · ")
-    }
-
-    private func inspectionLabel(_ reading: String) -> some View {
-        Text(reading)
-            .fixedSize(horizontal: false, vertical: true)
-            .brandFont(.meta)
-            .foregroundStyle(Brand.ink)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(Brand.ground, in: RoundedRectangle(cornerRadius: 10))
-            .padding(.leading, 36)
-            .allowsHitTesting(false)
     }
 
     private func value(at elapsed: Double, points: [Point], fallback: Double) -> Double {
