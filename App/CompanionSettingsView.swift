@@ -423,14 +423,14 @@ struct CompanionSettingsView: View {
         Group {
             if isPairing {
                 form
-                    .pinnedPrimaryAction("Scan QR code", isEnabled: !isTesting, action: { showScanner = true }) {
+                    .pinnedPrimaryAction("Scan QR code", isEnabled: !isTesting, isVisible: field == nil, action: { showScanner = true }) {
                         Button("Paste pairing link", action: pastePairingLink)
                             .buttonStyle(PlainActionStyle())
                             .disabled(isTesting)
                     }
             } else {
                 form
-                    .pinnedPrimaryAction("Save & Test", isEnabled: canSave && !isTesting) {
+                    .pinnedPrimaryAction("Save & Test", isEnabled: canSave && !isTesting, isVisible: field == nil) {
                         Task { await saveAndTest() }
                     }
             }
@@ -443,48 +443,53 @@ struct CompanionSettingsView: View {
     }
 
     private var form: some View {
-        List {
-            if isPairing {
-                PageHeader("Pair a client", subtitle: "On a Mac, the Meterkat menu bar app shows a pairing QR code. On Linux, meterkat setup and meterkat pair show one. Scan it, or copy the meterkat:// link and paste it.")
-            } else {
-                PageHeader("Connection", subtitle: client.map { "How this iPhone reaches \($0.name)" })
-            }
-            if message != nil || !routeChecks.isEmpty || isTesting {
-                resultSection
-            }
-            if isPairing {
-                BrandSection(footer: "Optional. A pairing link names the client for you.") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        BrandFieldLabel("Name")
-                        TextField("Client name", text: $nameText)
-                            .textFieldStyle(BrandFieldStyle())
-                            .focused($field, equals: .name)
-                            .submitLabel(.next)
-                            .onSubmit { field = .local }
+        ScrollViewReader { scroll in
+            List {
+                if isPairing {
+                    PageHeader("Pair a client", subtitle: "On a Mac, the Meterkat menu bar app shows a pairing QR code. On Linux, meterkat setup and meterkat pair show one. Scan it, or copy the meterkat:// link and paste it.")
+                } else {
+                    PageHeader("Connection", subtitle: client.map { "How this iPhone reaches \($0.name)" })
+                }
+                if message != nil || !routeChecks.isEmpty || isTesting {
+                    resultSection.id("pairing-result")
+                }
+                if isPairing {
+                    BrandSection(footer: "Optional. A pairing link names the client for you.") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            BrandFieldLabel("Name")
+                            TextField("Client name", text: $nameText)
+                                .textFieldStyle(BrandFieldStyle())
+                                .focused($field, equals: .name)
+                                .submitLabel(.next)
+                                .onSubmit { field = .local }
+                        }
+                    }
+                }
+                connectionSection
+                if isPairing {
+                    BrandSection("Get the companion") {
+                        GetCompanion("Open this page on your computer to install it:")
+                    }
+                }
+                if !isPairing {
+                    // A rotated or revoked token: pair this same client again, keeping its name
+                    // and history (saveAndTest updates it in place rather than adding a client).
+                    BrandSection("Replace pairing", footer: "Use a new pairing link from the companion when this iPhone's token was revoked or replaced.") {
+                        Button("Scan QR code") { showScanner = true }
+                            .buttonStyle(PlainActionStyle())
+                            .disabled(isTesting)
+                        Button("Paste pairing link", action: pastePairingLink)
+                            .buttonStyle(PlainActionStyle())
+                            .disabled(isTesting)
                     }
                 }
             }
-            connectionSection
-            if isPairing {
-                BrandSection("Get the companion") {
-                    GetCompanion("Open this page on your computer to install it:")
-                }
-            }
-            if !isPairing {
-                // A rotated or revoked token: pair this same client again, keeping its name
-                // and history (saveAndTest updates it in place rather than adding a client).
-                BrandSection("Replace pairing", footer: "Use a new pairing link from the companion when this iPhone's token was revoked or replaced.") {
-                    Button("Scan QR code") { showScanner = true }
-                        .buttonStyle(PlainActionStyle())
-                        .disabled(isTesting)
-                    Button("Paste pairing link", action: pastePairingLink)
-                        .buttonStyle(PlainActionStyle())
-                        .disabled(isTesting)
-                }
+            .brandList()
+            .brandHeaderPage(isPairing ? "Pair a client" : "Connection")
+            .onChange(of: message) { _, error in
+                if error != nil { scroll.scrollTo("pairing-result", anchor: .top) }
             }
         }
-        .brandList()
-        .brandHeaderPage(isPairing ? "Pair a client" : "Connection")
     }
 
     private var effectiveClientID: UUID? { clientID ?? addedClientID }
@@ -614,6 +619,7 @@ struct CompanionSettingsView: View {
     /// Saves the fields, or `link` when one was scanned or pasted. The fields can be reset meanwhile, so
     /// a link's addresses and code never come from them.
     private func saveAndTest(link: CompanionConfig? = nil) async {
+        field = nil
         message = nil
         isTesting = true
         var resolvedToken = PairedClient.pairingToken(link: link?.token, saved: client?.config.token, typed: trimmed(tokenText))
@@ -656,14 +662,8 @@ struct CompanionSettingsView: View {
         }
         routeChecks = config.routes.map { RouteCheck(route: $0) }
 
-        // Save + fetch (which updates the dashboard) while each route is probed on its own.
         let editingID = effectiveClientID
         let known = Set(store.clients.map(\.id))
-        async let connecting: String? = {
-            if let editingID { return await store.updateClient(editingID, name: clientName, config: config, owner: grant, fromLink: link != nil) }
-            let error = await store.addClient(config, name: clientName, owner: grant)
-            return error
-        }()
         await withTaskGroup(of: (CompanionRoute, RouteCheck.Status).self) { group in
             for route in config.routes {
                 group.addTask {
@@ -681,7 +681,19 @@ struct CompanionSettingsView: View {
                 }
             }
         }
-        if let error = await connecting { message = error }
+        if !routeChecks.contains(where: { if case .connected = $0.status { return true }; return false }) {
+            message = "Meterkat couldn't reach the companion. Check the addresses and try again."
+            isTesting = false
+            Haptics.play(.error)
+            return
+        }
+        let error: String?
+        if let editingID {
+            error = await store.updateClient(editingID, name: clientName, config: config, owner: grant, fromLink: link != nil)
+        } else {
+            error = await store.addClient(config, name: clientName, owner: grant)
+        }
+        if let error { message = error }
         if clientID == nil, addedClientID == nil, let added = store.clients.last, added.config == config,
            !known.contains(added.id) { addedClientID = added.id }
         isTesting = false

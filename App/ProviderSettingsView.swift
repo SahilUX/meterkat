@@ -114,7 +114,7 @@ private struct AddProviderSheet: View {
                             store.setAdded(true, provider)
                             dismiss()
                         } label: {
-                            SettingsRowLabel(title: provider.displayName, subtitle: provider.setupHint(in: store.snapshot)) {
+                            SettingsRowLabel(title: provider.displayName, subtitle: store.isDemo && store.snapshot?.provider(provider) == nil ? "Unavailable in sample data" : provider.setupHint(in: store.snapshot)) {
                                 ProviderLogo(providerID: provider.rawValue)
                             }
                         }
