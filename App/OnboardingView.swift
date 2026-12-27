@@ -339,6 +339,8 @@ final class PairingModel: ObservableObject {
                 defer { isRedeeming = false }
                 do {
                     switch try await store.redeemPairing(newConfig) {
+                    case .cancelled:
+                        self.message = nil
                     case .ready(let paired, let owner):
                         guard !Task.isCancelled else { return }
                         isRedeeming = false

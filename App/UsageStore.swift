@@ -21,6 +21,25 @@ final class UsageStore: ObservableObject {
     /// Bumped when the Settings tab is tapped while already selected; Settings pops to its home page.
     @Published private(set) var settingsHomeRequests = 0
     @Published var pairingMessage: String?
+    @Published private(set) var pendingComputerReplacement: String?
+    private var replacementResponse: CheckedContinuation<Bool, Never>?
+
+    func answerComputerReplacement(_ accepted: Bool) {
+        let response = replacementResponse
+        replacementResponse = nil
+        pendingComputerReplacement = nil
+        response?.resume(returning: accepted)
+    }
+
+    private func confirmComputerReplacement(_ client: PairedClient) async -> Bool {
+        guard replacementResponse == nil else { return false }
+        let accepted = await withCheckedContinuation { response in
+            replacementResponse = response
+            pendingComputerReplacement = client.name
+        }
+        return accepted && clients.contains { $0.id == client.id && $0.config == client.config }
+    }
+
     @Published var pendingPairing: CompanionConfig?
     /// What the Mac handed over, until the Usage page has opened it.
     @Published var handoff: PendingHandoff?
@@ -199,6 +218,7 @@ final class UsageStore: ObservableObject {
 
     /// What redeeming a pairing link produced.
     enum PairingResult {
+        case cancelled
         /// A usage token for a new or edited client, and the owner access that came with it.
         case ready(CompanionConfig, OwnerGrant?)
         /// The link was for a machine that is already paired, and what changed there.
@@ -228,6 +248,15 @@ final class UsageStore: ObservableObject {
         }
         let companionID = await Self.companionID(routes: routes, token: reply.token)
         let known = PairedClient.paired(in: clients, routes: routes, companionID: companionID, preferring: editing)
+        if editing == nil, let known, Set(known.config.routes).isDisjoint(with: routes) {
+            guard await confirmComputerReplacement(known) else {
+                if reply.role == "owner" {
+                    let grant = OwnerGrant(token: reply.token, deviceID: deviceID, usageDeviceID: nil)
+                    throw await Self.discard(grant, routes: routes, because: "Kept \(known.name).")
+                }
+                return .cancelled
+            }
+        }
         if reply.role == "owner" {
             if let editing, let known, known.id != editing {
                 let grant = OwnerGrant(token: reply.token, deviceID: deviceID, usageDeviceID: nil)
@@ -529,6 +558,8 @@ final class UsageStore: ObservableObject {
         Task {
             do {
                 switch try await redeemPairing(newConfig) {
+                case .cancelled:
+                    return
                 case .updated(let change):
                     pairingMessage = change
                     Haptics.play(.success)
