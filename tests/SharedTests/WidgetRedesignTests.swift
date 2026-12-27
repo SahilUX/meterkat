@@ -121,7 +121,7 @@ final class WidgetRedesignTests: XCTestCase {
 
     func testOverviewAndSummaryKeepAnUrgentModelLimit() {
         let ordinary = ["five_hour", "weekly", "monthly"].map { window(id: $0, percent: 40, resetsAt: in_(3600)) }
-        let model = window(id: "weekly_model", kind: "model", percent: 90, resetsAt: in_(3600))
+        let model = window(id: "custom_model", kind: "other", percent: 90, resetsAt: in_(3600))
         let usage = provider(id: "claude", windows: ordinary + [model])
         XCTAssertEqual(WidgetText.overviewWindow(of: usage, at: now)?.id, model.id)
         XCTAssertEqual(WidgetText.rows(WidgetText.windows(of: usage), count: 3, at: now).map(\.id),
