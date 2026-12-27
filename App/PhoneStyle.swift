@@ -57,29 +57,32 @@ extension View {
     func pinnedPrimaryAction<Secondary: View>(
         _ title: LocalizedStringKey,
         isEnabled: Bool = true,
+        isVisible: Bool = true,
         action: @escaping () -> Void,
         @ViewBuilder secondary: () -> Secondary
     ) -> some View {
         let secondaryView = secondary()
         return safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 4) {
-                Button(action: action) { Text(title) }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .disabled(!isEnabled)
-                secondaryView
-                    .frame(maxWidth: .infinity)
+            if isVisible {
+                VStack(spacing: 4) {
+                    Button(action: action) { Text(title) }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .disabled(!isEnabled)
+                    secondaryView
+                        .frame(maxWidth: .infinity)
+                }
+                .fittingBesideFold(maxWidth: DuoColumn.width - 2 * DuoColumn.padding)
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 8)
+                .background(Brand.ground)
             }
-            .fittingBesideFold(maxWidth: DuoColumn.width - 2 * DuoColumn.padding)
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .padding(.bottom, 8)
-            .background(Brand.ground)
         }
     }
 
-    func pinnedPrimaryAction(_ title: LocalizedStringKey, isEnabled: Bool = true,
+    func pinnedPrimaryAction(_ title: LocalizedStringKey, isEnabled: Bool = true, isVisible: Bool = true,
                              action: @escaping () -> Void) -> some View {
-        pinnedPrimaryAction(title, isEnabled: isEnabled, action: action) { EmptyView() }
+        pinnedPrimaryAction(title, isEnabled: isEnabled, isVisible: isVisible, action: action) { EmptyView() }
     }
 
     /// Pins a page's one destructive action to the bottom, above the tab bar, alone on the
