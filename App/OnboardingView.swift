@@ -130,7 +130,7 @@ struct OnboardingView: View {
 
             Spacer(minLength: 0)
 
-            if SharedStore.hasCompletedOnboarding {
+            if SharedStore.hasCompletedOnboarding || store.isDemo {
                 // Reopened from Settings or the dashboard: no need to step through to the end.
                 Button("Close") { store.showOnboarding = false }
                     .buttonStyle(PlainActionStyle())
@@ -179,7 +179,7 @@ struct OnboardingView: View {
         case .pair:
             if pairing.isChecking { return "Checking the connection" }
             return pairing.isConnected ? "Continue" : "Scan pairing code"
-        case .notifications: return notificationStatus == .notDetermined ? "Allow notifications" : "Continue"
+        case .notifications: return "Continue"
         case .providers: return "Continue"
         case .reading: return "Open Meterkat"
         }
@@ -834,7 +834,9 @@ private struct ReadingStep: View {
         StepScroll {
             StepTitle("Your first reading")
             if let reading {
-                Text("This is a live reading from \(store.snapshot?.host ?? "your computer"). Every limit of every provider you turned on is on the Usage tab, each with its own graph.")
+                Text(store.isDemo
+                     ? "This is a sample reading. The Usage tab shows more sample limits and their graphs."
+                     : "This is a live reading from \(store.snapshot?.host ?? "your computer"). Every limit of every provider you turned on is on the Usage tab, each with its own graph.")
                     .brandFont(.body)
                     .foregroundStyle(Brand.ink)
                 TimelineView(.periodic(from: .now, by: 30)) { context in

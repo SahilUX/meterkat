@@ -10,7 +10,8 @@ struct QRScannerSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var access: AVAuthorizationStatus = AVCaptureDevice.authorizationStatus(for: .video)
-    @State private var hint = "Point the camera at the QR code shown by the Meterkat menu bar app or meterkat pair."
+    private static let scannerHint = "Point the camera at the QR code shown by the Meterkat menu bar app or meterkat pair."
+    @State private var hint = scannerHint
     @State private var didScan = false
 
     var body: some View {
@@ -21,7 +22,8 @@ struct QRScannerSheet: View {
                 content
             }
             .safeAreaInset(edge: .bottom) {
-                Text(hint)
+                if showsCamera {
+                    Text(hint)
                     .brandFont(.body)
                     .multilineTextAlignment(.leading)
                     .foregroundStyle(Brand.ink)
@@ -29,6 +31,7 @@ struct QRScannerSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Brand.ground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .padding(16)
+                }
             }
             .brandNavigationTitle("Scan pairing code")
             .toolbarBackground(.visible, for: .navigationBar)
@@ -63,7 +66,12 @@ struct QRScannerSheet: View {
             ProgressView()
         default:
             VStack(alignment: .leading, spacing: 8) {
-                unavailable("Camera access is off for Meterkat.")
+                unavailable(hint == Self.scannerHint ? "Camera access is off for Meterkat." : hint)
+                PasteButton(payloadType: String.self) { links in
+                    guard let link = links.first else { return }
+                    handle(link)
+                }
+                .padding(.horizontal, 16)
                 Button("Open Settings") {
                     if let url = URL(string: UIApplication.openSettingsURLString) {
                         UIApplication.shared.open(url)

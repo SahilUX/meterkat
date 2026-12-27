@@ -421,7 +421,9 @@ struct CompanionSettingsView: View {
 
     var body: some View {
         Group {
-            if isPairing {
+            if field != nil {
+                form
+            } else if isPairing {
                 form
                     .pinnedPrimaryAction("Scan QR code", isEnabled: !isTesting, action: { showScanner = true }) {
                         Button("Paste pairing link", action: pastePairingLink)
@@ -652,14 +654,8 @@ struct CompanionSettingsView: View {
         }
         routeChecks = config.routes.map { RouteCheck(route: $0) }
 
-        // Save + fetch (which updates the dashboard) while each route is probed on its own.
         let editingID = effectiveClientID
         let known = Set(store.clients.map(\.id))
-        async let connecting: String? = {
-            if let editingID { return await store.updateClient(editingID, name: clientName, config: config, owner: grant, fromLink: link != nil) }
-            let error = await store.addClient(config, name: clientName, owner: grant)
-            return error
-        }()
         await withTaskGroup(of: (CompanionRoute, RouteCheck.Status).self) { group in
             for route in config.routes {
                 group.addTask {
@@ -677,7 +673,19 @@ struct CompanionSettingsView: View {
                 }
             }
         }
-        if let error = await connecting { message = error }
+        if !routeChecks.contains(where: { if case .connected = $0.status { return true }; return false }) {
+            message = "Meterkat couldn't reach the companion. Check the addresses and try again."
+            isTesting = false
+            Haptics.play(.error)
+            return
+        }
+        let error: String?
+        if let editingID {
+            error = await store.updateClient(editingID, name: clientName, config: config, owner: grant, fromLink: link != nil)
+        } else {
+            error = await store.addClient(config, name: clientName, owner: grant)
+        }
+        if let error { message = error }
         if clientID == nil, addedClientID == nil, let added = store.clients.last, added.config == config,
            !known.contains(added.id) { addedClientID = added.id }
         isTesting = false

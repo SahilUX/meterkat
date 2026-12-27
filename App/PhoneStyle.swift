@@ -10,12 +10,14 @@ import UIKit
 /// on one line, full width. Pinned at the bottom with `pinnedPrimaryAction`.
 struct PrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .brandFont(.label)
-            .lineLimit(1)
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
             .minimumScaleFactor(0.8)
+            .multilineTextAlignment(.center)
             .foregroundStyle(Brand.ground)
             .padding(.horizontal, 16)
             .frame(maxWidth: .infinity, minHeight: 52)
