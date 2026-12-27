@@ -73,6 +73,14 @@ enum WidgetText {
         return ordered.first { $0.kind == "session" } ?? ordered.first
     }
 
+    static func overviewWindow(of usage: ProviderUsage?, at date: Date) -> UsageWindow? {
+        guard let headline = headline(of: usage) else { return nil }
+        return windows(of: usage).reduce(headline) { best, candidate in
+            let percent = candidate.effectivePercent(at: date)
+            return percent >= 90 && percent > best.effectivePercent(at: date) ? candidate : best
+        }
+    }
+
     private static func rank(_ window: UsageWindow) -> Int {
         switch window.id {
         case "five_hour": return 0
@@ -241,13 +249,13 @@ enum WidgetText {
         return "No reset time"
     }
 
-    /// The provider and window a widget leads with: the most-used headline window of the
+    /// The provider and window a widget leads with: the most-used overview window of the
     /// visible providers (the one closest to running out), the first on a tie.
     static func leading(snapshot: UsageSnapshot?, settings: UsageSettings, at date: Date)
         -> (id: ProviderID, usage: ProviderUsage, window: UsageWindow)? {
         var best: (id: ProviderID, usage: ProviderUsage, window: UsageWindow)?
         for id in visibleProviders(snapshot: snapshot, settings: settings) {
-            guard let usage = snapshot?.provider(id), let window = headline(of: usage) else { continue }
+            guard let usage = snapshot?.provider(id), let window = overviewWindow(of: usage, at: date) else { continue }
             if best == nil || window.effectivePercent(at: date) > best!.window.effectivePercent(at: date) {
                 best = (id, usage, window)
             }

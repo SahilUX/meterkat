@@ -107,7 +107,7 @@ final class WidgetRedesignTests: XCTestCase {
         XCTAssertNil(line(empty))
     }
 
-    func testLeadingIsTheMostUsedHeadlineWindow() throws {
+    func testLeadingIncludesAWeeklyLimitNearItsCap() throws {
         let snapshot = UsageSnapshot(generatedAt: now, host: nil, companionVersion: nil, providers: [
             provider(id: "claude", windows: [window(percent: 42, resetsAt: in_(3600))]),
             provider(id: "openai", windows: [window(percent: 61, resetsAt: in_(3600)),
@@ -116,8 +116,16 @@ final class WidgetRedesignTests: XCTestCase {
         ])
         let lead = try XCTUnwrap(WidgetText.leading(snapshot: snapshot, settings: UsageSettings(), at: now))
         XCTAssertEqual(lead.id, .openai)
-        // The headline is the session window, not the weekly one that is closer to its cap.
-        XCTAssertEqual(lead.window.id, "five_hour")
+        XCTAssertEqual(lead.window.id, "weekly")
+    }
+
+    func testOverviewAndSummaryKeepAnUrgentModelLimit() {
+        let ordinary = ["five_hour", "weekly", "monthly"].map { window(id: $0, percent: 40, resetsAt: in_(3600)) }
+        let model = window(id: "weekly_model", kind: "model", percent: 90, resetsAt: in_(3600))
+        let usage = provider(id: "claude", windows: ordinary + [model])
+        XCTAssertEqual(WidgetText.overviewWindow(of: usage, at: now)?.id, model.id)
+        XCTAssertEqual(WidgetText.rows(WidgetText.windows(of: usage), count: 3, at: now).map(\.id),
+                       ["five_hour", "weekly", model.id])
     }
 
     func testLeadingTieGoesToTheFirstAndSkipsTurnedOffProviders() throws {

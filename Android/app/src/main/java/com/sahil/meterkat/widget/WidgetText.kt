@@ -41,7 +41,6 @@ internal fun widgetUrgent(window: UsageWindow, now: Instant) = window.effectiveP
 
 /**
  * The limit shown where a provider has room for one: its headline, or the highest one at 90% or more.
- * The iPhone always shows the headline there.
  */
 internal fun widgetFace(provider: ProviderUsage, now: Instant): UsageWindow? {
     val headline = widgetHeadline(provider) ?: return null
