@@ -272,7 +272,7 @@ private fun Sheet.draw(context: Context, state: MeterkatState, selection: Widget
 
     if (kind == WidgetKind.SINGLE || kind == WidgetKind.PROVIDER) {
         fun name(provider: ProviderUsage) = if (kind == WidgetKind.PROVIDER) null
-            else provider.widgetWindow(selection.window)?.let { widgetWindowName(it, provider.id) } ?: selection.windowName ?: selection.window?.let(::widgetFixedName)
+            else widgetSelectedLimitName(provider, selection.window, selection.windowName)
         val provider = enabled.find { it.identityKey == selection.account }
         if (provider == null) {
             val turnedOff = state.providers.find { it.identityKey == selection.account }
