@@ -155,8 +155,9 @@ fun UsageChart(
         if (result != null) ChartFeedback.perform(view, result)
     }
     val reading =
-        remember(cyclePoints, nowEpoch, used, forecast) {
-            ChartReading(cyclePoints.map { it[0] to it[1] } + (nowEpoch to used), forecast)
+        remember(cyclePoints, nowEpoch, used, forecast, start, reset) {
+            val cycle = if (start != null && reset != null) begin..end else null
+            ChartReading(cyclePoints.map { it[0] to it[1] } + (nowEpoch to used), forecast, cycle)
         }
     fun inspect(at: Offset, width: Float) {
         val right = 8.dp.value * density
@@ -175,6 +176,7 @@ fun UsageChart(
     // reads the newest callbacks through these instead of the ones it started with.
     val currentInspect by rememberUpdatedState<(Offset, Float) -> Unit>({ at, w -> inspect(at, w) })
     val currentEnd by rememberUpdatedState<() -> Unit>({ endInspection() })
+    val inspectionLabel = inspectedAt?.let { reading.label(it, remaining, zone) }
     Box(
         modifier.pointerInput(begin, end, gutterPx) {
             detectHorizontalDragGestures(
@@ -186,7 +188,7 @@ fun UsageChart(
                     currentInspect(change.position, size.width.toFloat())
                 },
             )
-        }.clearAndSetSemantics { contentDescription = summary }
+        }.clearAndSetSemantics { contentDescription = inspectionLabel ?: summary }
     ) {
         Canvas(Modifier.fillMaxSize()) {
             val left = gutterPx
@@ -275,9 +277,9 @@ fun UsageChart(
             drawCircle(ink, 6.5.dp.toPx(), Offset(nowX, nowY))
             drawCircle(amber, 4.5.dp.toPx(), Offset(nowX, nowY))
         }
-        inspectedAt?.let { time ->
+        inspectionLabel?.let { labelText ->
             Text(
-                reading.label(time, remaining, zone),
+                labelText,
                 Modifier.layout { measurable, constraints ->
                         val leading = gutterPx.toInt()
                         val label =

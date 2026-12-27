@@ -11,6 +11,18 @@ class ChartReadingTest {
     private val actual = listOf(now - 3600 to 20.0, now - 1800 to 30.0, now to 42.0)
 
     @Test
+    fun `time share follows the reported cycle through an early refill and forecast`() {
+        val start = now - 604800 * 0.38
+        val reset = start + 604800
+        val samples = listOf(now - 3600 to 80.0, now - 1800 to 12.0, now to 42.0)
+        val reading = ChartReading(samples, listOf(now to 42.0, reset to 100.0), start..reset)
+        assertEquals("Dec 24, 2026 at 1:50 PM · 42% used · 38% of week passed", reading.label(now, false, ZoneOffset.UTC))
+        assertEquals("Dec 24, 2026 at 1:50 PM · 58% left · 62% of week left", reading.label(now, true, ZoneOffset.UTC))
+        assertEquals("0% of week left", reading.label(reset, true, ZoneOffset.UTC).substringAfterLast(" · "))
+        assertEquals(null, ChartReading.timeShare(1.0, 0.0, false))
+    }
+
+    @Test
     fun `reads between two samples`() {
         val reading = ChartReading(actual, emptyList())
         assertEquals(25.0, reading.usedAt(now - 2700), 0.001)
