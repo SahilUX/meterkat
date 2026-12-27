@@ -204,6 +204,12 @@ open class WidgetConfigurationActivity : ComponentActivity() {
                                                         if (kind == WidgetKind.SINGLE) windowId
                                                         else null,
                                                         "app",
+                                                        windowName = if (kind == WidgetKind.SINGLE) {
+                                                            selected?.let { provider ->
+                                                                windows.find { it.id == windowId }
+                                                                    ?.let { widgetWindowName(it, provider.id) }
+                                                            }
+                                                        } else null,
                                                     ),
                                                 )
                                                 updateAllWidgets(this@WidgetConfigurationActivity)

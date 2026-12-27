@@ -8,7 +8,11 @@ import java.time.format.DateTimeFormatter
  * What the graph reads at a time under the finger. Points are `(epoch seconds, used percent)`:
  * [actual] ends at Now, and [forecast] starts there or is empty.
  */
-class ChartReading(private val actual: List<Pair<Double, Double>>, private val forecast: List<Pair<Double, Double>>) {
+class ChartReading(
+    private val actual: List<Pair<Double, Double>>,
+    private val forecast: List<Pair<Double, Double>>,
+    private val cycle: ClosedFloatingPointRange<Double>? = null,
+) {
     /** Without a forecast there is nothing to read after Now. */
     fun clamp(time: Double): Double = if (forecast.isEmpty()) minOf(time, actual.last().first) else time
 
@@ -27,10 +31,28 @@ class ChartReading(private val actual: List<Pair<Double, Double>>, private val f
     fun label(time: Double, remaining: Boolean, zone: ZoneId = ZoneId.systemDefault()): String {
         val date = FORMAT.withZone(zone).format(Instant.ofEpochSecond(time.toLong()))
         val shown = String.format(java.util.Locale.US, "%.0f%%", ShownValue.of(usedAt(time), remaining))
-        return "$date · $shown ${if (remaining) "left" else "used"}"
+        val usage = "$shown ${if (remaining) "left" else "used"}"
+        val share = cycle?.let { timeShare(time - it.start, it.endInclusive - it.start, remaining) }
+        val outlook = "Forecast".takeIf { forecast.isNotEmpty() && time > actual.last().first }
+        return listOfNotNull(date, outlook, usage, share).joinToString(" · ")
     }
 
     companion object {
+        fun timeShare(elapsed: Double, length: Double, remaining: Boolean): String? {
+            if (!elapsed.isFinite() || !length.isFinite() || length <= 0) return null
+            val fraction = (elapsed / length).coerceIn(0.0, 1.0)
+            val unit = when (length) {
+                18_000.0 -> "5 hours"
+                86_400.0 -> "day"
+                604_800.0 -> "week"
+                in (28 * 86_400.0)..(31 * 86_400.0) -> "month"
+                else -> "window"
+            }
+            val percent = if (remaining) (1 - fraction) * 100 else fraction * 100
+            val shown = String.format(java.util.Locale.US, "%.0f%%", percent)
+            return "$shown of $unit ${if (remaining) "left" else "passed"}"
+        }
+
         /**
          * The forecast line from Now to the reset, the iPhone's: it stops rising at the limit, or
          * where usage already is past it.

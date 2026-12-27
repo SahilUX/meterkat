@@ -13,6 +13,21 @@ enum UsageGraphText {
     static let resetPassed = "This window has reset. Refresh to see the new one."
     #endif
 
+    static func timeShare(elapsed: Double, length: Double, mode: BarMode) -> String? {
+        guard elapsed.isFinite, length.isFinite, length > 0 else { return nil }
+        let fraction = min(max(elapsed / length, 0), 1)
+        let unit: String
+        switch length {
+        case 18_000: unit = "5 hours"
+        case 86_400: unit = "day"
+        case 604_800: unit = "week"
+        case (28 * 86_400)...(31 * 86_400): unit = "month"
+        default: unit = "window"
+        }
+        let percent = mode == .used ? fraction * 100 : (1 - fraction) * 100
+        return "\(UsageFormat.percent(percent)) of \(unit) \(mode == .used ? "passed" : "left")"
+    }
+
     /// What VoiceOver reads for one graph, e.g. "Claude, weekly limit,
     /// 68 percent used, resets in 3 days, updated 10 minutes ago".
     /// `usedPercent` is the raw value, which may be over 100.

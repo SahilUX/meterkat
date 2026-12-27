@@ -70,6 +70,7 @@ internal data class WidgetSelection(
     val account: String?,
     val window: String?,
     val style: String = "app",
+    val windowName: String? = null,
 )
 
 internal object WidgetSelections {
@@ -81,13 +82,14 @@ internal object WidgetSelections {
             store(context).getString("$id.account", null),
             store(context).getString("$id.window", null),
             store(context).getString("$id.style", "app") ?: "app",
+            store(context).getString("$id.windowName", null),
         )
 
     fun observe(context: Context, id: Int) = callbackFlow {
         val preferences = store(context)
         val listener =
             android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-                if (key == "$id.account" || key == "$id.window" || key == "$id.style")
+                if (key == "$id.account" || key == "$id.window" || key == "$id.style" || key == "$id.windowName")
                     trySend(read(context, id))
             }
         preferences.registerOnSharedPreferenceChangeListener(listener)
@@ -102,11 +104,12 @@ internal object WidgetSelections {
             .putString("$id.account", selection.account)
             .putString("$id.window", selection.window)
             .putString("$id.style", selection.style)
+            .putString("$id.windowName", selection.windowName)
             .apply()
     }
 
     fun delete(context: Context, id: Int) {
-        store(context).edit().remove("$id.account").remove("$id.window").remove("$id.style").apply()
+        store(context).edit().remove("$id.account").remove("$id.window").remove("$id.style").remove("$id.windowName").apply()
     }
 }
 
@@ -269,7 +272,7 @@ private fun Sheet.draw(context: Context, state: MeterkatState, selection: Widget
 
     if (kind == WidgetKind.SINGLE || kind == WidgetKind.PROVIDER) {
         fun name(provider: ProviderUsage) = if (kind == WidgetKind.PROVIDER) null
-            else provider.widgetWindow(selection.window)?.let { widgetWindowName(it, provider.id) } ?: selection.window?.let(::widgetFixedName)
+            else widgetSelectedLimitName(provider, selection.window, selection.windowName)
         val provider = enabled.find { it.identityKey == selection.account }
         if (provider == null) {
             val turnedOff = state.providers.find { it.identityKey == selection.account }

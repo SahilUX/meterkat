@@ -337,7 +337,7 @@ private fun WelcomeStep() {
     )
     StepSection("Where your data stays") {
         Text(
-            "Your provider sign-ins stay on the computer running the companion. Meterkat on this phone only reads usage numbers from it, over your home network or Tailscale.",
+            "The companion sends each provider sign-in only to its own provider to check usage. Meterkat on this phone only reads usage numbers from it, over your home network or Tailscale.",
             style = MaterialTheme.typography.bodyLarge,
             color = colors.ink,
         )
@@ -349,7 +349,7 @@ private fun CompanionStep() {
     val colors = MaterialTheme.meterkat
     StepTitle("Set up the companion")
     Text(
-        "Your numbers come from a small companion on your Mac or Linux machine. It reads the sign-ins already there for Claude Code, Codex, OpenCode, GitHub Copilot, Gemini CLI, Antigravity CLI, Cursor, Kimi Code, MiniMax and Alibaba Model Studio (and OpenRouter, Z.ai, DeepSeek or Token Harbor API keys, if you add them). Your provider tokens never leave that computer.",
+        "Your numbers come from a small companion on your Mac or Linux machine. It reads the sign-ins already there for Claude Code, Codex, OpenCode, GitHub Copilot, Gemini CLI, Antigravity CLI, Cursor, Kimi Code, MiniMax and Alibaba Model Studio (and OpenRouter, Z.ai, DeepSeek or Token Harbor API keys, if you add them). The companion sends each provider sign-in only to its own provider.",
         style = MaterialTheme.typography.bodyLarge,
         color = colors.ink,
     )

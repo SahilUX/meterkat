@@ -40,9 +40,14 @@ def hub_device(entry: MeterkatConfigEntry, coordinator: MeterkatCoordinator) -> 
 
 def async_register_hub(hass: HomeAssistant, entry: MeterkatConfigEntry) -> None:
     """Register the companion's device first, so provider devices can link to it."""
-    device = dr.async_get(hass).async_get_or_create(
-        config_entry_id=entry.entry_id, **hub_device(entry, entry.runtime_data)
-    )
+    registry = dr.async_get(hass)
+    info = hub_device(entry, entry.runtime_data)
+    if hasattr(registry, "async_get_or_create_from_info"):
+        device = registry.async_get_or_create_from_info(
+            config_entry_id=entry.entry_id, device_info=info
+        )
+    else:
+        device = registry.async_get_or_create(config_entry_id=entry.entry_id, **info)
     entry.runtime_data.hub_device_id = device.id
 
 

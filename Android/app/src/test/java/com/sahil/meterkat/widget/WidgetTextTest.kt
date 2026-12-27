@@ -40,6 +40,13 @@ class WidgetTextTest {
         assertEquals("Window_9", widgetWindowName(window("window_9", "", "other"), null))
     }
 
+    @Test fun aMissingLimitUsesItsSavedName() {
+        val id = "weekly_retired"
+        assertEquals("Retired weekly", widgetSelectedLimitName(provider(), id, "Retired weekly"))
+        assertEquals("New label weekly", widgetSelectedLimitName(provider(window(id, "New label")), id, "Retired weekly"))
+        assertEquals("Weekly limit", widgetSelectedLimitName(provider(), "weekly", null))
+    }
+
     @Test fun tinyLabelsMatchTheIphone() {
         for ((id, label, tiny) in listOf(
             Triple("five_hour", "5-hour", "5h"), Triple("weekly", "Weekly", "Wk"), Triple("key_limit", "Key limit", "Key"),

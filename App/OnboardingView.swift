@@ -339,6 +339,8 @@ final class PairingModel: ObservableObject {
                 defer { isRedeeming = false }
                 do {
                     switch try await store.redeemPairing(newConfig) {
+                    case .cancelled:
+                        self.message = nil
                     case .ready(let paired, let owner):
                         guard !Task.isCancelled else { return }
                         isRedeeming = false
@@ -461,7 +463,7 @@ private struct WelcomeStep: View {
                 .foregroundStyle(Brand.ink)
 
             StepSection("Where your data stays") {
-                Text("Your provider sign-ins stay on the computer running the companion. Meterkat on this iPhone only reads usage numbers from it, over your home network or Tailscale.")
+                Text("The companion sends each provider sign-in only to its own provider to check usage. Meterkat on this iPhone only reads usage numbers from it, over your home network or Tailscale.")
             }
         }
     }
@@ -472,7 +474,7 @@ private struct CompanionStep: View {
         StepScroll {
             StepTitle("Set up the companion")
 
-            Text("Your numbers come from a small companion on your Mac or Linux machine. It reads the sign-ins already there for Claude Code, Codex, GitHub Copilot, Gemini CLI, Cursor and others. Your provider tokens never leave that computer.")
+            Text("Your numbers come from a small companion on your Mac or Linux machine. It reads the sign-ins already there for Claude Code, Codex, GitHub Copilot, Gemini CLI, Cursor and others. The companion sends each provider sign-in only to its own provider.")
                 .brandFont(.body)
                 .foregroundStyle(Brand.ink)
 

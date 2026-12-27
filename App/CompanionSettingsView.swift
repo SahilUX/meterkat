@@ -624,6 +624,10 @@ struct CompanionSettingsView: View {
         if let link, link.pairingCode != nil {
             do {
                 switch try await store.redeemPairing(link, editing: effectiveClientID) {
+                case .cancelled:
+                    isTesting = false
+                    clearLink()
+                    return
                 case .ready(let paired, let owner):
                     resolvedToken = paired.token
                     grant = owner

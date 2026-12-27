@@ -399,14 +399,14 @@ extension UpdateController: SPUUserDriver {
         }
         offeredBuild = appcastItem.versionString
         if wantsInstall, infoOnlyURL == nil {
-            flow.handle(.appUpdateFound(whatsNew: whatsNew(from: appcastItem)))
+            flow.handle(.appUpdateFound(whatsNew: whatsNew(from: appcastItem), version: appcastItem.displayVersionString))
             reply(.install)
             return
         }
         foundReply = reply
         // A new reminder (scheduled or asked for) brings the banner back.
         bannerSnoozed = false
-        flow.handle(.appUpdateFound(whatsNew: whatsNew(from: appcastItem)))
+        flow.handle(.appUpdateFound(whatsNew: whatsNew(from: appcastItem), version: appcastItem.displayVersionString))
     }
 
     func showUpdateReleaseNotes(with downloadData: SPUDownloadData) {
@@ -417,7 +417,7 @@ extension UpdateController: SPUUserDriver {
             ?? .utf8
         guard let text = String(data: downloadData.data, encoding: encoding) else { return }
         let format = ReleaseNotes.Format(sparkleFormat: nil, mimeType: downloadData.mimeType, url: downloadData.url)
-        flow.handle(.appUpdateFound(whatsNew: ReleaseNotes.firstParagraph(text, format: format)))
+        flow.handle(.appUpdateFound(whatsNew: ReleaseNotes.firstParagraph(text, format: format), version: offer.version))
     }
 
     func showUpdateReleaseNotesFailedToDownloadWithError(_ error: Error) {

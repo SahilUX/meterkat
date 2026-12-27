@@ -135,6 +135,19 @@ extension View {
                 Text("Pair with \(config.addressList)?")
             }
         )
+        .alert(
+            "Replace saved computer?",
+            isPresented: Binding(
+                get: { isEnabled && store.pendingComputerReplacement != nil },
+                set: { if !$0 { store.answerComputerReplacement(false) } }
+            ),
+            presenting: store.pendingComputerReplacement
+        ) { name in
+            Button("Replace \(name)", role: .destructive) { store.answerComputerReplacement(true) }
+            Button("Cancel", role: .cancel) { store.answerComputerReplacement(false) }
+        } message: { name in
+            Text("Replace the saved connection for \(name) with this one?")
+        }
     }
 }
 
