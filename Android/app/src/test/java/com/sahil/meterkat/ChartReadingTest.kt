@@ -49,7 +49,7 @@ class ChartReadingTest {
         val reading = ChartReading(actual, ChartReading.forecast(now, 42.0, now + 3600, now + 1200, 160.0))
         assertEquals("Dec 24, 2026 at 1:50 PM · 42% used", reading.label(now, false, ZoneOffset.UTC))
         assertEquals("Dec 24, 2026 at 1:50 PM · 58% left", reading.label(now, true, ZoneOffset.UTC))
-        assertEquals("Dec 24, 2026 at 2:50 PM · 100% used", reading.label(now + 3600, false, ZoneOffset.UTC))
+        assertEquals("Dec 24, 2026 at 2:50 PM · Forecast · 100% used", reading.label(now + 3600, false, ZoneOffset.UTC))
     }
 
     @Test

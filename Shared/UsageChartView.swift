@@ -473,7 +473,8 @@ struct UsageChartView: View {
         let value = value(at: x, points: plot.actual + plot.projected.filter { $0.elapsed > plot.nowX }, fallback: plot.nowValue)
         let usage = "\(UsageFormat.percent(max(value, 0))) \(mode == .used ? "used" : "left")"
         let share = plot.hasCycle ? UsageGraphText.timeShare(elapsed: x, length: plot.length, mode: mode) : nil
-        return [time, usage, share].compactMap { $0 }.joined(separator: " · ")
+        let forecast = x > plot.nowX ? "Forecast" : nil
+        return [time, forecast, usage, share].compactMap { $0 }.joined(separator: " · ")
     }
 
     private func inspectionLabel(_ reading: String) -> some View {

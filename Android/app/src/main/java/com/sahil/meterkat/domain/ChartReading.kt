@@ -33,7 +33,8 @@ class ChartReading(
         val shown = String.format(java.util.Locale.US, "%.0f%%", ShownValue.of(usedAt(time), remaining))
         val usage = "$shown ${if (remaining) "left" else "used"}"
         val share = cycle?.let { timeShare(time - it.start, it.endInclusive - it.start, remaining) }
-        return listOfNotNull(date, usage, share).joinToString(" · ")
+        val outlook = "Forecast".takeIf { forecast.isNotEmpty() && time > actual.last().first }
+        return listOfNotNull(date, outlook, usage, share).joinToString(" · ")
     }
 
     companion object {
