@@ -1,10 +1,8 @@
 package com.sahil.meterkat.ui
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -18,7 +16,6 @@ import androidx.compose.ui.platform.LocalView
 import com.sahil.meterkat.domain.ChartHaptics
 import com.sahil.meterkat.domain.ChartReading
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
@@ -134,7 +131,6 @@ fun UsageChart(
     val labelHeightPx = gutterText.first().size.height
     val density = LocalDensity.current.density
     var inspectedAt by remember(window.id) { mutableStateOf<Double?>(null) }
-    var fingerY by remember(window.id) { mutableStateOf(0f) }
     val view = LocalView.current
     val haptics = remember(window.id) { ChartHaptics() }
     // Landmarks that get the stronger tick: Now, the end of the even-pace line, the forecast run-out.
@@ -155,8 +151,9 @@ fun UsageChart(
         if (result != null) ChartFeedback.perform(view, result)
     }
     val reading =
-        remember(cyclePoints, nowEpoch, used, forecast) {
-            ChartReading(cyclePoints.map { it[0] to it[1] } + (nowEpoch to used), forecast)
+        remember(cyclePoints, nowEpoch, used, forecast, start, reset) {
+            val cycle = if (start != null) begin..end else null
+            ChartReading(cyclePoints.map { it[0] to it[1] } + (nowEpoch to used), forecast, cycle)
         }
     fun inspect(at: Offset, width: Float) {
         val right = 8.dp.value * density
@@ -164,7 +161,6 @@ fun UsageChart(
         val fraction = ((at.x - gutterPx) / plotWidth).coerceIn(0f, 1f)
         val time = reading.clamp(begin + (end - begin) * fraction)
         inspectedAt = time
-        fingerY = at.y
         tick(time)
     }
     fun endInspection() {
@@ -175,128 +171,113 @@ fun UsageChart(
     // reads the newest callbacks through these instead of the ones it started with.
     val currentInspect by rememberUpdatedState<(Offset, Float) -> Unit>({ at, w -> inspect(at, w) })
     val currentEnd by rememberUpdatedState<() -> Unit>({ endInspection() })
-    Box(
-        modifier.pointerInput(begin, end, gutterPx) {
-            detectHorizontalDragGestures(
-                onDragStart = { currentInspect(it, size.width.toFloat()) },
-                onDragEnd = { currentEnd() },
-                onDragCancel = { currentEnd() },
-                onHorizontalDrag = { change, _ ->
-                    change.consume()
-                    currentInspect(change.position, size.width.toFloat())
-                },
-            )
-        }.clearAndSetSemantics { contentDescription = summary }
-    ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val left = gutterPx
-            val right = 8.dp.toPx()
-            val top = labelHeightPx / 2f + 2.dp.toPx()
-            val bottomAxis = labelHeightPx + 8.dp.toPx()
-            val width = (size.width - left - right).coerceAtLeast(1f)
-            val height = (size.height - top - bottomAxis).coerceAtLeast(1f)
-            // [usedPercent] is always a used percentage; remaining mode flips it here.
-            fun y(usedPercent: Double): Float {
-                val v = ShownValue.plotted(usedPercent, remaining, scaleMax)
-                return top + height * (1 - v / scaleMax).toFloat()
-            }
-            fun x(epoch: Double) =
-                left + width * ((epoch - begin) / (end - begin)).coerceIn(0.0, 1.0).toFloat()
-            val gridWidth = 1.dp.toPx()
-            // Remaining mode runs from 100% (top) down to 0% (bottom) too.
-            val y100 = top + height * (1 - 100.0 / scaleMax).toFloat()
-            val y0 = top + height
-            listOf(y100, y0).forEach { drawLine(faint, Offset(left, it), Offset(left + width, it), gridWidth) }
-            fun label(text: String, at: Float) {
-                val m = measurer.measure(text, axisStyle)
-                drawText(m, topLeft = Offset(0f, (at - m.size.height / 2f).coerceAtLeast(0f)))
-            }
-            label(limitLabel, y100)
-            label("0%", y0)
-            // Bottom axis: window start, "Now", reset. "Now" is dropped when it would collide.
-            val bottomY = y0 + 6.dp.toPx()
-            val startText = measurer.measure(axisLabel(begin), axisStyle)
-            drawText(startText, topLeft = Offset(left, bottomY))
-            val endText = reset?.let { measurer.measure(axisLabel(end), axisStyle) }
-            endText?.let { drawText(it, topLeft = Offset(left + width - it.size.width, bottomY)) }
-            val nowText = measurer.measure("Now", axisStyle)
-            val nowXc = x(nowEpoch)
-            val nowLeft = (nowXc - nowText.size.width / 2f).coerceIn(left, left + width - nowText.size.width)
-            val gap = 8.dp.toPx()
-            if (nowLeft > left + startText.size.width + gap &&
-                nowLeft + nowText.size.width < left + width - (endText?.size?.width ?: 0) - gap
-            ) drawText(nowText, topLeft = Offset(nowLeft, bottomY))
-
-            if (start != null)
-                drawLine(
-                    secondary,
-                    Offset(x(begin), y(0.0)),
-                    Offset(x(end), y(100.0)),
-                    1.5.dp.toPx(),
-                    cap = StrokeCap.Round,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(0.5.dp.toPx(), 4.dp.toPx())),
+    val inspectionLabel = inspectedAt?.let { reading.label(it, remaining, zone) }
+    Column {
+        Box(
+            modifier.pointerInput(begin, end, gutterPx) {
+                detectHorizontalDragGestures(
+                    onDragStart = { currentInspect(it, size.width.toFloat()) },
+                    onDragEnd = { currentEnd() },
+                    onDragCancel = { currentEnd() },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        currentInspect(change.position, size.width.toFloat())
+                    },
                 )
-
-            val actual =
-                (cyclePoints.map { x(it[0]) to y(it[1]) } +
-                    if (cyclePoints.last()[0] < nowEpoch) listOf(x(nowEpoch) to y(used)) else emptyList())
-            val line = Path().apply { actual.forEachIndexed { i, (px, py) -> if (i == 0) moveTo(px, py) else lineTo(px, py) } }
-            val area = Path().apply {
-                addPath(line)
-                lineTo(actual.last().first, y0)
-                lineTo(actual.first().first, y0)
-                close()
-            }
-            drawPath(area, amber.copy(alpha = areaAlpha))
-            drawPath(line, ink, style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-
-            val nowX = x(nowEpoch)
-            val nowY = y(used)
-            if (forecast.isNotEmpty()) {
-                val dashes = Path().apply {
-                    moveTo(nowX, nowY)
-                    forecast.drop(1).forEach { (time, value) -> lineTo(x(time), y(value)) }
+            }.clearAndSetSemantics { contentDescription = inspectionLabel ?: summary }
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                val left = gutterPx
+                val right = 8.dp.toPx()
+                val top = labelHeightPx / 2f + 2.dp.toPx()
+                val bottomAxis = labelHeightPx + 8.dp.toPx()
+                val width = (size.width - left - right).coerceAtLeast(1f)
+                val height = (size.height - top - bottomAxis).coerceAtLeast(1f)
+                // [usedPercent] is always a used percentage; remaining mode flips it here.
+                fun y(usedPercent: Double): Float {
+                    val v = ShownValue.plotted(usedPercent, remaining, scaleMax)
+                    return top + height * (1 - v / scaleMax).toFloat()
                 }
-                drawPath(
-                    dashes,
-                    ink,
-                    style =
-                        Stroke(
-                            width = 1.5.dp.toPx(),
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx())),
-                        ),
-                )
-            }
-            inspectedAt?.let { time ->
-                val value = reading.usedAt(time)
-                drawLine(secondary, Offset(x(time), top), Offset(x(time), y0), 1.dp.toPx())
-                drawCircle(ink, 4.dp.toPx(), Offset(x(time), y(value)))
-            }
-            drawCircle(ink, 6.5.dp.toPx(), Offset(nowX, nowY))
-            drawCircle(amber, 4.5.dp.toPx(), Offset(nowX, nowY))
-        }
-        inspectedAt?.let { time ->
-            Text(
-                reading.label(time, remaining, zone),
-                Modifier.layout { measurable, constraints ->
-                        val leading = gutterPx.toInt()
-                        val label =
-                            measurable.measure(
-                                constraints.copy(
-                                    minWidth = 0,
-                                    minHeight = 0,
-                                    maxWidth = (constraints.maxWidth - leading).coerceAtLeast(0),
-                                )
-                            )
-                        layout(constraints.maxWidth, constraints.maxHeight) {
-                            // At the top of the graph, or just above it when the finger is there.
-                            val clear = (32.dp.toPx() + label.height).toInt()
-                            label.place(leading, (fingerY.toInt() - clear).coerceIn(-clear, 0))
-                        }
+                fun x(epoch: Double) =
+                    left + width * ((epoch - begin) / (end - begin)).coerceIn(0.0, 1.0).toFloat()
+                val gridWidth = 1.dp.toPx()
+                // Remaining mode runs from 100% (top) down to 0% (bottom) too.
+                val y100 = top + height * (1 - 100.0 / scaleMax).toFloat()
+                val y0 = top + height
+                listOf(y100, y0).forEach { drawLine(faint, Offset(left, it), Offset(left + width, it), gridWidth) }
+                fun label(text: String, at: Float) {
+                    val m = measurer.measure(text, axisStyle)
+                    drawText(m, topLeft = Offset(0f, (at - m.size.height / 2f).coerceAtLeast(0f)))
+                }
+                label(limitLabel, y100)
+                label("0%", y0)
+                // Bottom axis: window start, "Now", reset. "Now" is dropped when it would collide.
+                val bottomY = y0 + 6.dp.toPx()
+                val startText = measurer.measure(axisLabel(begin), axisStyle)
+                drawText(startText, topLeft = Offset(left, bottomY))
+                val endText = reset?.let { measurer.measure(axisLabel(end), axisStyle) }
+                endText?.let { drawText(it, topLeft = Offset(left + width - it.size.width, bottomY)) }
+                val nowText = measurer.measure("Now", axisStyle)
+                val nowXc = x(nowEpoch)
+                val nowLeft = (nowXc - nowText.size.width / 2f).coerceIn(left, left + width - nowText.size.width)
+                val gap = 8.dp.toPx()
+                if (nowLeft > left + startText.size.width + gap &&
+                    nowLeft + nowText.size.width < left + width - (endText?.size?.width ?: 0) - gap
+                ) drawText(nowText, topLeft = Offset(nowLeft, bottomY))
+
+                if (start != null)
+                    drawLine(
+                        secondary,
+                        Offset(x(begin), y(0.0)),
+                        Offset(x(end), y(100.0)),
+                        1.5.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(0.5.dp.toPx(), 4.dp.toPx())),
+                    )
+
+                val actual =
+                    (cyclePoints.map { x(it[0]) to y(it[1]) } +
+                        if (cyclePoints.last()[0] < nowEpoch) listOf(x(nowEpoch) to y(used)) else emptyList())
+                val line = Path().apply { actual.forEachIndexed { i, (px, py) -> if (i == 0) moveTo(px, py) else lineTo(px, py) } }
+                val area = Path().apply {
+                    addPath(line)
+                    lineTo(actual.last().first, y0)
+                    lineTo(actual.first().first, y0)
+                    close()
+                }
+                drawPath(area, amber.copy(alpha = areaAlpha))
+                drawPath(line, ink, style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+
+                val nowX = x(nowEpoch)
+                val nowY = y(used)
+                if (forecast.isNotEmpty()) {
+                    val dashes = Path().apply {
+                        moveTo(nowX, nowY)
+                        forecast.drop(1).forEach { (time, value) -> lineTo(x(time), y(value)) }
                     }
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(colors.ground)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    drawPath(
+                        dashes,
+                        ink,
+                        style =
+                            Stroke(
+                                width = 1.5.dp.toPx(),
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx())),
+                            ),
+                    )
+                }
+                inspectedAt?.let { time ->
+                    val value = reading.usedAt(time)
+                    drawLine(secondary, Offset(x(time), top), Offset(x(time), y0), 1.dp.toPx())
+                    drawCircle(ink, 4.dp.toPx(), Offset(x(time), y(value)))
+                }
+                drawCircle(ink, 6.5.dp.toPx(), Offset(nowX, nowY))
+                drawCircle(amber, 4.5.dp.toPx(), Offset(nowX, nowY))
+            }
+        }
+        inspectionLabel?.let {
+            Text(
+                it,
+                Modifier.padding(start = 8.dp, top = 4.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = ink,
             )

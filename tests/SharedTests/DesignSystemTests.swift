@@ -11,6 +11,13 @@ final class DesignSystemTests: XCTestCase {
 
     // MARK: - Spoken summary
 
+    func testInspectionTimeShareUsesTheReportedCycleAfterRefill() {
+        XCTAssertEqual(UsageGraphText.timeShare(elapsed: 604_800 * 0.38, length: 604_800, mode: .used), "38% of week passed")
+        XCTAssertEqual(UsageGraphText.timeShare(elapsed: 604_800 * 0.38, length: 604_800, mode: .remaining), "62% of week left")
+        XCTAssertEqual(UsageGraphText.timeShare(elapsed: 18_000, length: 18_000, mode: .remaining), "0% of 5 hours left")
+        XCTAssertNil(UsageGraphText.timeShare(elapsed: 1, length: 0, mode: .used))
+    }
+
     func testSpokenSummaryMatchesTheSpecExample() {
         let summary = UsageGraphText.spokenSummary(
             provider: "Claude", window: "Weekly limit", usedPercent: 68, mode: .used,

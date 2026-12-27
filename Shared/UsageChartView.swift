@@ -75,6 +75,12 @@ struct UsageChartView: View {
             case .ready(let plot):
                 chart(plot)
                     .frame(height: plotHeight)
+                if let selectedElapsed {
+                    Text(inspectionText(at: selectedElapsed, plot))
+                        .brandFont(.meta)
+                        .foregroundStyle(Brand.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             if showsHeader, let line = footerLine {
                 Text(line)
@@ -102,6 +108,9 @@ struct UsageChartView: View {
         #endif
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spokenSummary)
+        .accessibilityValue(state.plot.flatMap { plot in
+            selectedElapsed.map { inspectionText(at: $0, plot) }
+        } ?? "")
         .modifier(ChartDescriptorModifier(descriptor: descriptor(for: state)))
     }
 
@@ -441,11 +450,6 @@ struct UsageChartView: View {
                 _ = haptics.update(step: nil, time: MonotonicTime.now)
             }
         }
-        .overlay(alignment: .topLeading) {
-            if let inspectedX, let inspectedValue {
-                inspectionLabel(time: plot.start.addingTimeInterval(inspectedX), value: inspectedValue)
-            }
-        }
     }
 
     private func inspection(_ plot: Plot) -> InspectionModifier {
@@ -458,15 +462,15 @@ struct UsageChartView: View {
         #endif
     }
 
-    private func inspectionLabel(time: Date, value: Double) -> some View {
-        Text("\(time.formatted(date: .abbreviated, time: .shortened)) · \(UsageFormat.percent(max(value, 0))) \(mode == .used ? "used" : "left")")
-            .brandFont(.meta)
-            .foregroundStyle(Brand.ink)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(Brand.ground, in: Capsule())
-            .padding(.leading, 36)
-            .allowsHitTesting(false)
+    private func inspectionText(at elapsed: Double, _ plot: Plot) -> String {
+        let limit = ChartInspection.limit(nowX: plot.nowX, length: plot.length, hasForecast: !plot.projected.isEmpty)
+        let x = min(max(elapsed, 0), limit)
+        let time = plot.start.addingTimeInterval(x).formatted(date: .abbreviated, time: .shortened)
+        let value = value(at: x, points: plot.actual + plot.projected.filter { $0.elapsed > plot.nowX }, fallback: plot.nowValue)
+        let usage = "\(UsageFormat.percent(max(value, 0))) \(mode == .used ? "used" : "left")"
+        let share = plot.hasCycle ? UsageGraphText.timeShare(elapsed: x, length: plot.length, mode: mode) : nil
+        let forecast = x > plot.nowX ? "Forecast" : nil
+        return [time, forecast, usage, share].compactMap { $0 }.joined(separator: " · ")
     }
 
     private func value(at elapsed: Double, points: [Point], fallback: Double) -> Double {
