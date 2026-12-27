@@ -53,7 +53,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.37"
+VERSION = "2.5.38"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -6470,7 +6470,7 @@ def cmd_setup(args, cfg):
 def _setup(args, cfg, interactive):
     setup_screen(1, interactive)
     print("The companion reads the AI tools you're signed in to on this machine and serves your usage")
-    print("to the Meterkat apps. Provider tokens never leave this machine.")
+    print("to the Meterkat apps. Each provider sign-in is sent only to its own provider.")
     print()
     providers = detect_providers(cfg)
     print_detected(providers)
