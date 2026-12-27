@@ -134,17 +134,16 @@ extension View {
                 Text("Pair with \(config.addressList)?")
             }
         )
-        .confirmationDialog(
+        .alert(
             "Replace saved computer?",
             isPresented: Binding(
                 get: { isEnabled && store.pendingComputerReplacement != nil },
                 set: { if !$0 { store.answerComputerReplacement(false) } }
             ),
-            titleVisibility: .visible,
             presenting: store.pendingComputerReplacement
         ) { name in
             Button("Replace \(name)", role: .destructive) { store.answerComputerReplacement(true) }
-            Button("Keep \(name)", role: .cancel) { store.answerComputerReplacement(false) }
+            Button("Cancel", role: .cancel) { store.answerComputerReplacement(false) }
         } message: { name in
             Text("Replace the saved connection for \(name) with this one?")
         }
