@@ -1,10 +1,27 @@
 package com.sahil.meterkat.background
 
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AlertRulesTest {
+    @Test
+    fun resetAndRefillRemoveOnlyTheWarningThatNoLongerApplies() {
+        val now = 1000L
+        assertTrue(AlertRules.shouldClearWarning(1000L, null, true, now))
+        assertFalse(AlertRules.shouldClearWarning(5000L, 5000L, false, now))
+        assertTrue(AlertRules.shouldClearWarning(5000L, null, false, now))
+        assertFalse(AlertRules.shouldClearWarning(5000L, null, true, now))
+        assertTrue(AlertRules.shouldClearWarning(5000L, 8000L, false, now))
+    }
+
+    @Test
+    fun resetTagsKeepAccountsSeparate() {
+        assertNotEquals(AlertRules.resetNotificationTag("claude|one"), AlertRules.resetNotificationTag("claude|two"))
+        assertNotEquals(AlertRules.resetNotificationTag("claude|one"), AlertRules.resetNotificationTag("openai|one"))
+    }
+
     @Test
     fun thresholdKeyRoundTripsIdentitiesContainingSeparators() {
         val identity = "openai|user.name@example.com|work"

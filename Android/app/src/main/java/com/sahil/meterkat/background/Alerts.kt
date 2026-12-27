@@ -95,11 +95,9 @@ object Alerts {
             val tag = active.tag ?: return@forEach
             if (!tag.startsWith(LIMIT_TAG)) return@forEach
             val cycle = active.notification.extras.getLong(EXTRA_CYCLE)
-            val latest = current[tag]
-            val expired = cycle != 0L && cycle <= now.epochSecond
-            val obsolete = if (latest == null) uncertain.none(tag::startsWith)
-                else cycle != 0L && latest != 0L && kotlin.math.abs(latest - cycle) > 300
-            if (expired || obsolete) manager.cancel(tag, active.id)
+            if (AlertRules.shouldClearWarning(cycle, current[tag], uncertain.any(tag::startsWith), now.epochSecond)) {
+                manager.cancel(tag, active.id)
+            }
         }
     }
 
@@ -295,7 +293,7 @@ object Alerts {
                         android.content.pm.PackageManager.PERMISSION_GRANTED
             )
                 return
-            val tag = "$ACCOUNT_RESET_TAG${android.net.Uri.encode(identity)}"
+            val tag = AlertRules.resetNotificationTag(identity)
             val id = notificationId(tag)
             try {
                 NotificationManagerCompat.from(context)

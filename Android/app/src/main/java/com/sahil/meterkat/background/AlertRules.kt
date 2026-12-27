@@ -27,6 +27,14 @@ internal object AlertRules {
     fun shouldFireThreshold(percent: Double, threshold: Double, alreadyCovered: Boolean): Boolean =
         percent >= threshold && !alreadyCovered
 
+    fun shouldClearWarning(postedCycle: Long, currentCycle: Long?, uncertain: Boolean, now: Long): Boolean {
+        if (postedCycle != 0L && postedCycle <= now) return true
+        if (currentCycle == null) return !uncertain
+        return postedCycle != 0L && currentCycle != 0L && abs(postedCycle - currentCycle) > 300
+    }
+
+    fun resetNotificationTag(identity: String): String = "meterkat.reset.account.${encode(identity)}"
+
     fun resetWasFired(previousCycle: Long, cycle: Long): Boolean =
         previousCycle != 0L && abs(previousCycle - cycle) <= 300
 
