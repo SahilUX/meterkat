@@ -107,14 +107,23 @@ enum WidgetText {
     /// The `count` of `windows` a small widget has room for. A limit at 90% or more that would be hidden
     /// takes the place of the last shown one that isn't; the order stays. Mirrors `widgetOrder` on Android.
     static func rows(_ windows: [UsageWindow], count: Int, at date: Date) -> [UsageWindow] {
-        func isUrgent(_ index: Int) -> Bool { windows[index].effectivePercent(at: date) >= 90 }
-        var shown = Array(windows.indices.prefix(count))
-        for index in windows.indices.dropFirst(count) where isUrgent(index) {
-            guard let out = shown.lastIndex(where: { !isUrgent($0) }) else { break }
+        visibleRows(windows, count: count) { $0.effectivePercent(at: date) >= 90 }
+    }
+
+    static func providerRows(_ providers: [ProviderID], count: Int, snapshot: UsageSnapshot?, at date: Date) -> [ProviderID] {
+        visibleRows(providers, count: count) { id in
+            (overviewWindow(of: snapshot?.provider(id), at: date)?.effectivePercent(at: date) ?? 0) >= 90
+        }
+    }
+
+    private static func visibleRows<Row>(_ rows: [Row], count: Int, isUrgent: (Row) -> Bool) -> [Row] {
+        var shown = Array(rows.indices.prefix(count))
+        for index in rows.indices.dropFirst(count) where isUrgent(rows[index]) {
+            guard let out = shown.lastIndex(where: { !isUrgent(rows[$0]) }) else { break }
             shown.remove(at: out)
             shown.append(index)
         }
-        return shown.sorted().map { windows[$0] }
+        return shown.sorted().map { rows[$0] }
     }
 
     /// The limit's name under a Usage Limit widget: the chosen slot's ("5-hour limit") when
