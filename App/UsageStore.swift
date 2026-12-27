@@ -218,6 +218,7 @@ final class UsageStore: ObservableObject {
 
     /// What redeeming a pairing link produced.
     enum PairingResult {
+        case cancelled
         /// A usage token for a new or edited client, and the owner access that came with it.
         case ready(CompanionConfig, OwnerGrant?)
         /// The link was for a machine that is already paired, and what changed there.
@@ -253,7 +254,7 @@ final class UsageStore: ObservableObject {
                     let grant = OwnerGrant(token: reply.token, deviceID: deviceID, usageDeviceID: nil)
                     throw await Self.discard(grant, routes: routes, because: "Kept \(known.name).")
                 }
-                return .updated("Kept \(known.name).")
+                return .cancelled
             }
         }
         if reply.role == "owner" {
@@ -557,6 +558,8 @@ final class UsageStore: ObservableObject {
         Task {
             do {
                 switch try await redeemPairing(newConfig) {
+                case .cancelled:
+                    return
                 case .updated(let change):
                     pairingMessage = change
                     Haptics.play(.success)
