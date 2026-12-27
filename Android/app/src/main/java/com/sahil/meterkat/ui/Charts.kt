@@ -156,7 +156,7 @@ fun UsageChart(
     }
     val reading =
         remember(cyclePoints, nowEpoch, used, forecast, start, reset) {
-            val cycle = if (start != null && reset != null) begin..end else null
+            val cycle = if (start != null) begin..end else null
             ChartReading(cyclePoints.map { it[0] to it[1] } + (nowEpoch to used), forecast, cycle)
         }
     fun inspect(at: Offset, width: Float) {
