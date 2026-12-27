@@ -11,7 +11,7 @@ struct QRScannerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var access: AVAuthorizationStatus = AVCaptureDevice.authorizationStatus(for: .video)
     private static let scannerHint = "Point the camera at the QR code shown by the Meterkat menu bar app or meterkat pair."
-    @State private var hint = scannerHint
+    @State private var hint = QRScannerSheet.scannerHint
     @State private var didScan = false
 
     var body: some View {
@@ -24,13 +24,13 @@ struct QRScannerSheet: View {
             .safeAreaInset(edge: .bottom) {
                 if showsCamera {
                     Text(hint)
-                    .brandFont(.body)
-                    .multilineTextAlignment(.leading)
-                    .foregroundStyle(Brand.ink)
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Brand.ground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .padding(16)
+                        .brandFont(.body)
+                        .multilineTextAlignment(.leading)
+                        .foregroundStyle(Brand.ink)
+                        .padding(16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Brand.ground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .padding(16)
                 }
             }
             .brandNavigationTitle("Scan pairing code")
