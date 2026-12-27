@@ -713,7 +713,7 @@ struct OverviewWidgetLayout: View {
 
     private func layout(lead: (id: ProviderID, usage: ProviderUsage, window: UsageWindow),
                         providers: [ProviderID], limit: Int) -> some View {
-        let shown = Array(providers.prefix(limit))
+        let shown = WidgetText.providerRows(providers, count: limit, snapshot: snapshot, at: date)
         let hidden = providers.count - shown.count
         let windows = WidgetText.windows(of: lead.usage).filter { $0.id != lead.window.id }
         let leadCachedAt = WidgetText.cachedAt([lead.id], snapshot: snapshot, isStale: isStale)
@@ -726,7 +726,7 @@ struct OverviewWidgetLayout: View {
             VStack(alignment: .leading, spacing: 5) {
                 if providers.isEmpty {
                     // A lone provider: its other windows.
-                    ForEach(windows.prefix(Self.maxRows).prefix(limit)) { window in
+                    ForEach(WidgetText.rows(windows, count: limit, at: date)) { window in
                         WidgetWindowRow(window: window, mode: settings.barMode, date: date)
                     }
                 } else {
@@ -755,7 +755,7 @@ private struct OverviewProviderRow: View {
 
     var body: some View {
         let usage = snapshot?.provider(id)
-        let window = WidgetText.headline(of: usage)
+        let window = WidgetText.overviewWindow(of: usage, at: date)
         HStack(spacing: 5) {
             WidgetProviderLogo(providerID: id.rawValue)
                 .frame(width: 12, height: 12)
@@ -869,7 +869,7 @@ struct AllLimitsWidgetLayout: View {
         let shown: [ProviderID]
         switch style {
         case .sections: shown = providers
-        case .summary: shown = isTall ? providers : Array(providers.prefix(Self.maxSummaryRows))
+        case .summary: shown = isTall ? providers : WidgetText.providerRows(providers, count: Self.maxSummaryRows, snapshot: snapshot, at: date)
         }
         return VStack(alignment: .leading, spacing: 10) {
             if let lead {
@@ -938,7 +938,7 @@ private struct ProviderSummaryRow: View {
     var body: some View {
         let usage = snapshot?.provider(id)
         let allWindows = WidgetText.windows(of: usage)
-        let windows = Array(allWindows.prefix(Self.maxWindows))
+        let windows = WidgetText.rows(allWindows, count: Self.maxWindows, at: date)
         HStack(alignment: .top, spacing: 8) {
             HStack(spacing: 4) {
                 WidgetProviderLogo(providerID: id.rawValue)
