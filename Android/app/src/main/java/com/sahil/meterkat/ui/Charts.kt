@@ -134,7 +134,6 @@ fun UsageChart(
     val labelHeightPx = gutterText.first().size.height
     val density = LocalDensity.current.density
     var inspectedAt by remember(window.id) { mutableStateOf<Double?>(null) }
-    var fingerY by remember(window.id) { mutableStateOf(0f) }
     val view = LocalView.current
     val haptics = remember(window.id) { ChartHaptics() }
     // Landmarks that get the stronger tick: Now, the end of the even-pace line, the forecast run-out.
@@ -165,7 +164,6 @@ fun UsageChart(
         val fraction = ((at.x - gutterPx) / plotWidth).coerceIn(0f, 1f)
         val time = reading.clamp(begin + (end - begin) * fraction)
         inspectedAt = time
-        fingerY = at.y
         tick(time)
     }
     fun endInspection() {
@@ -291,9 +289,15 @@ fun UsageChart(
                                 )
                             )
                         layout(constraints.maxWidth, constraints.maxHeight) {
-                            // At the top of the graph, or just above it when the finger is there.
-                            val clear = (32.dp.toPx() + label.height).toInt()
-                            label.place(leading, (fingerY.toInt() - clear).coerceIn(-clear, 0))
+                            val top = labelHeightPx / 2f + 2.dp.toPx()
+                            val bottomAxis = labelHeightPx + 8.dp.toPx()
+                            val plotHeight = (constraints.maxHeight - top - bottomAxis).coerceAtLeast(1f)
+                            val point = ShownValue.plotted(reading.usedAt(inspectedAt ?: nowEpoch), remaining, scaleMax)
+                            val pointY = top + plotHeight * (1 - point / scaleMax).toFloat()
+                            val labelTop = if (pointY < (top + plotHeight / 2)) {
+                                (constraints.maxHeight - bottomAxis - label.height).toInt().coerceAtLeast(0)
+                            } else 0
+                            label.place(leading, labelTop)
                         }
                     }
                     .clip(RoundedCornerShape(12.dp))

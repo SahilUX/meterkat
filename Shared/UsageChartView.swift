@@ -444,7 +444,7 @@ struct UsageChartView: View {
                 _ = haptics.update(step: nil, time: MonotonicTime.now)
             }
         }
-        .overlay(alignment: .topLeading) {
+        .overlay(alignment: inspectionAlignment(value: inspectedValue, plot)) {
             if let inspectedX {
                 inspectionLabel(inspectionText(at: inspectedX, plot))
             }
@@ -459,6 +459,11 @@ struct UsageChartView: View {
         #else
         InspectionModifier(isOn: inspectable, selection: $selectedElapsed, scrubbing: $scrubbing)
         #endif
+    }
+
+    private func inspectionAlignment(value: Double?, _ plot: Plot) -> Alignment {
+        let midpoint = (plot.yDomain.lowerBound + plot.yDomain.upperBound) / 2
+        return value.map { $0 > midpoint } == true ? .bottomLeading : .topLeading
     }
 
     private func inspectionText(at elapsed: Double, _ plot: Plot) -> String {
