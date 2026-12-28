@@ -72,9 +72,12 @@ SH
         ;;
     pairing)
         python3 - "$config_dir" <<'PY'
+import ipaddress
 import json
 import pathlib
+import subprocess
 import sys
+import urllib.parse
 import urllib.request
 
 config = json.loads((pathlib.Path(sys.argv[1]) / "config.json").read_text())
@@ -83,6 +86,13 @@ request = urllib.request.Request("http://127.0.0.1:47300/v1/pairing",
 with urllib.request.urlopen(request, timeout=5) as response:
     data = json.load(response)
 assert data["warning"]
+if subprocess.check_output(["wslinfo", "--networking-mode"], text=True).strip() == "mirrored":
+    interfaces = json.loads(subprocess.check_output(["ip", "-j", "-4", "addr", "show", "scope", "global"]))
+    addresses = {item["local"] for interface in interfaces for item in interface["addr_info"]
+                 if ipaddress.ip_address(item["local"]).is_private}
+    candidates = {urllib.parse.urlsplit(candidate["url"]).hostname for candidate in data["candidates"]
+                  if candidate["kind"] == "local"}
+    assert addresses <= candidates, "Mirrored pairing omitted a private IPv4 interface"
 print(json.dumps(data))
 PY
         ;;
