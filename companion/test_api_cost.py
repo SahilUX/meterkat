@@ -82,6 +82,33 @@ class APICostTests(unittest.TestCase):
                     tokens[i] = 1_000_000
                     self.assertAlmostEqual(api_cost.claude_cost(name, tokens), rate, msg=f"{name} {i}")
 
+    def test_impossible_token_counts_are_dropped(self):
+        for bad in (10 ** 400, 1e300, 1e12 + 1, -5, float("nan"), float("inf"), float("-inf"), "x", None, True, [], {}):
+            self.assertEqual(api_cost.count(bad), 0, bad)
+        self.assertEqual(api_cost.count(1e12), 1e12)
+        self.assertEqual(api_cost.count("12"), 12)
+        self.assertAlmostEqual(api_cost.claude_cost("claude-opus-5-6", api_cost.claude_tokens(
+            {"input_tokens": 10 ** 400, "output_tokens": 1_000_000})), 20)
+
+    def codex_parts(self, *totals):
+        """(input, output, cache read, cache write) counted from a log of these running totals."""
+        with tempfile.TemporaryDirectory() as root:
+            write_rows(root, "rollout.jsonl", [{"type": "event_msg", "timestamp": "2026-09-30T00:00:00Z", "payload": {
+                "type": "token_count", "info": {"total_token_usage": t}}} for t in totals])
+            entries = api_cost.codex_file_entries(os.path.join(root, "rollout.jsonl"))
+        return tuple(sum(e[3][i] for e in entries) for i in range(4))
+
+    def test_an_unusable_codex_total_keeps_the_previous_one(self):
+        for bad in (10 ** 400, 1e12 + 1, -5, float("nan"), float("inf"), "x", None, True, []):
+            with self.subTest(bad=str(bad)[:20]):
+                rows = [{"input_tokens": n, "output_tokens": 100 + i} for i, n in enumerate((1_000_000, bad, 1_100_000))]
+                self.assertEqual(self.codex_parts(*rows), (1_100_000, 102, 0, 0))
+        self.assertEqual(self.codex_parts({"output_tokens": 5}, {}, {"output_tokens": 7})[1], 7)
+
+    def test_a_smaller_codex_total_starts_a_new_count(self):
+        self.assertEqual(self.codex_parts({"input_tokens": 1000}, {"input_tokens": 200}, {"input_tokens": 500})[0], 1300)
+        self.assertEqual(self.codex_parts({"input_tokens": 1000}, {"input_tokens": 0}, {"input_tokens": 500})[0], 1500)
+
     def test_price_key_only_strips_date_suffixes(self):
         rates = api_cost.CLAUDE_RATES
         self.assertEqual(api_cost.price_key("claude-haiku-4-5-20251001", rates), "claude-haiku-4-5")
