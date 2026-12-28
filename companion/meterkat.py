@@ -53,7 +53,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.39"
+VERSION = "2.5.40"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -5223,33 +5223,63 @@ def cmd_usage(args, cfg):
     return 0
 
 
+def _plain_number(value):
+    """A finite JSON number as a float. None for anything else, a numeric string included."""
+    return _finite_number(value) if isinstance(value, (int, float)) else None
+
+
+def window_pace(provider, window, now):
+    """Usage against an even pace: {"percent": share of the window's time gone when the provider was
+    read, "delta": percent used minus that, in points}. None without a live reset time, a length and a
+    current reading. `paceDelta` in Shared/UsageModels.swift and `Pace` in Android's UsageMath.kt do the
+    same sum with the time gone by now, so there an old reading drifts towards under pace."""
+    if provider.get("status") != "ok" or provider.get("stale"):
+        return None
+    used, seconds = _plain_number(window.get("percent")), _plain_number(window.get("windowSeconds"))
+    resets = epoch_seconds(window.get("resetsAt"))
+    if used is None or seconds is None or seconds <= 0 or resets is None or resets <= now:
+        return None
+    fetched = epoch_seconds(provider.get("fetchedAt"))
+    read = fetched if fetched is not None and fetched <= now else now
+    gone = min(max(1 - (resets - read) / seconds, 0), 1) * 100
+    delta = round(min(max(used, 0), 100) - gone, 1)
+    return {"percent": round(gone, 1), "delta": delta or 0.0}  # `or`: no -0.0
+
+
 def usage_with_predictions(snapshot, port, token, provider=None):
-    """CLI output only: add `prediction` (ratePerHour, runsOutAt, projectedAtReset, copied from
-    /v1/history) to each window that has one. Any history failure returns the snapshot unchanged."""
+    """CLI output only: add `pace` (window_pace) and `prediction` (ratePerHour, runsOutAt,
+    projectedAtReset, copied from /v1/history) to each window that has one. A history failure
+    leaves out only the predictions."""
+    if not isinstance(snapshot.get("providers"), list):
+        return snapshot
     path = "/v1/history"
     if provider:
         path += "?" + urllib.parse.urlencode([("provider", provider)])
     try:
         code, history = local_get(port, path, token, timeout=HTTP_TIMEOUT + 5)
     except Exception:
-        return snapshot
-    if code != 200 or not isinstance(history, dict) or not isinstance(history.get("series"), list):
-        return snapshot
+        code, history = None, None
+    series = history.get("series") if code == 200 and isinstance(history, dict) else None
     found = {}
-    for s in history["series"]:
+    for s in series if isinstance(series, list) else []:
         if isinstance(s, dict) and isinstance(s.get("prediction"), dict):
             found[(s.get("provider"), s.get("window"))] = s["prediction"]
-    if not found:
-        return snapshot
+    now = time.time()
     providers = []
-    for p in snapshot.get("providers") or []:
-        windows = []
-        for w in p.get("windows") or []:
-            pred = found.get((p.get("id"), w.get("id"))) if isinstance(w, dict) else None
-            if pred is not None:
-                w = dict(w, prediction={k: pred.get(k) for k in ("ratePerHour", "runsOutAt", "projectedAtReset")})
-            windows.append(w)
-        providers.append(dict(p, windows=windows) if "windows" in p else p)
+    for p in snapshot["providers"]:
+        if isinstance(p.get("windows"), list):
+            windows = []
+            for w in p["windows"]:
+                if isinstance(w, dict):
+                    pace, pred = window_pace(p, w, now), found.get((p.get("id"), w.get("id")))
+                    if pace is not None:
+                        w = dict(w, pace=pace)
+                    if pred is not None:
+                        w = dict(w, prediction={k: pred.get(k)
+                                                for k in ("ratePerHour", "runsOutAt", "projectedAtReset")})
+                windows.append(w)
+            p = dict(p, windows=windows)
+        providers.append(p)
     return dict(snapshot, providers=providers)
 
 
@@ -5496,13 +5526,17 @@ WATCH_DEFAULT_OTHER = 95.0
 WATCH_LIMIT_EXIT = 3
 WATCH_NO_READING_EXIT = 4
 WATCH_RATE_EXIT = 5
+WATCH_PACE_EXIT = 6
+WATCH_PACE_KINDS = ("session", "weekly")
+WATCH_PACE_DEFAULT = 10
+WATCH_SAME_CYCLE = 300  # seconds a provider's reset time may drift between readings; the apps use the same
 WATCH_WAIT_SECONDS = 300
 WATCH_MAX_READING_AGE = 15 * 60  # older provider data is no usable reading
 WATCH_FALLBACK_SLEEP = 30  # an old companion without long-poll answers at once
 
 
 def parse_thresholds(specs):
-    """`--at 85` sets every kind; `--at session=80 --at model=off` sets one.
+    """`--at 85` sets every kind; `--at session=90 --at model=off` sets one.
     Returns {kind: percent or None (off)}, with "*" for every other kind."""
     out = dict(WATCH_DEFAULTS, **{"*": WATCH_DEFAULT_OTHER})
     for spec in specs or []:
@@ -5566,6 +5600,19 @@ def parse_rates(specs):
     return out
 
 
+def parse_pace(value):
+    """`--pace [POINTS]` -> the tolerance in percent points, or None when the flag isn't given."""
+    if value is None:
+        return None
+    try:
+        points = float(value)
+    except ValueError:
+        points = None
+    if points is None or not 0 <= points <= 100:
+        raise ValueError("bad pace %r: give the points allowed above even pace, from 0 to 100" % value)
+    return points or 0.0  # `or`: no -0.0
+
+
 def watch_rise(points, minutes, now):
     """Percent points gained in the last `minutes` of one window's history: the latest percent minus
     the lowest within the span, counting only points after the most recent reset. When no point falls
@@ -5627,12 +5674,62 @@ def watch_rate_check(snapshot, history, provider_id, rates, now=None):
     return verdicts, trips
 
 
+def watch_pace_check(snapshot, provider_id, tolerance, state=None, now=None, max_age=WATCH_MAX_READING_AGE):
+    """One poll -> (state, events); pass the last poll's state back in. `over` in it holds the windows
+    more than `tolerance` points above even pace ({window id: reset epoch}) and `unknown` those that may
+    be, with no reset time or length to tell. events: PACE for a window that went over, is over again in
+    a new cycle, or came back within; WARN for one that became unknown. Only a new, usable reading of a
+    window changes its state, so an episode outlives a gap in the readings and always ends with a line."""
+    now = now if now is not None else time.time()
+    state = state or {"fetched": None, "over": {}, "unknown": set()}
+    p = next((x for x in snapshot.get("providers") or [] if x.get("id") == provider_id), None)
+    if p is None or watch_no_reading(snapshot, provider_id, max_age, now):
+        return state, []
+    fetched = epoch_seconds(p.get("fetchedAt"))
+    if fetched is not None and fetched == state["fetched"]:
+        return state, []
+    over, unknown, events = dict(state["over"]), set(state["unknown"]), []
+    for w in p.get("windows") or []:
+        kind, wid, label, resets = w.get("kind"), w.get("id"), w.get("label") or w.get("id"), w.get("resetsAt")
+        pct, reset_epoch = _plain_number(w.get("percent")), epoch_seconds(resets)
+        if kind not in WATCH_PACE_KINDS or pct is None or (reset_epoch is not None and reset_epoch <= now):
+            continue
+        event = {"provider": provider_id, "generatedAt": snapshot.get("generatedAt"), "kind": kind,
+                 "windowId": wid, "label": label, "percent": pct, "resetsAt": resets}
+        name = "%s %s (%s)" % (provider_id, kind, label)
+        pace = window_pace(p, w, now)
+        if pace is None and pct > tolerance:
+            if wid not in unknown:
+                unknown.add(wid)
+                events.append(dict(event, event="WARN", message="WARN %s pace unknown: %g%% used, no reset time "
+                                                                "or window length" % (name, round(pct, 1))))
+            continue
+        unknown.discard(wid)
+        is_over, was_over = pace is not None and pace["delta"] > tolerance, wid in over
+        new_cycle = is_over and was_over and abs(reset_epoch - over[wid]) > WATCH_SAME_CYCLE
+        if is_over:
+            over[wid] = reset_epoch
+        else:
+            over.pop(wid, None)
+        if is_over == was_over and not new_cycle:
+            continue
+        gone, delta = (pace["percent"], pace["delta"]) if pace else (None, None)
+        message = "PACE %s %g%% used, " % (name, round(pct, 1))
+        if pace:
+            message += "%g%% of the window gone, %s " % (gone, "%+g" % delta if delta else "0")
+        message += ("over by more than %g" if is_over else "back within %g") % tolerance
+        message += " (no reset time)" if reset_epoch is None else " (resets %s)" % local_time(resets)
+        events.append(dict(event, event="PACE", over=is_over, elapsedPercent=gone, delta=delta,
+                           tolerancePoints=tolerance, message=message))
+    return {"fetched": fetched, "over": over, "unknown": unknown}, events
+
+
 def local_time(iso):
     try:
-        t = datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    except (TypeError, ValueError):
+        t = datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).astimezone()
+    except (TypeError, ValueError, OverflowError):
         return "no reset time"
-    return t.astimezone().strftime("%Y-%m-%d %H:%M %Z")
+    return t.strftime("%Y-%m-%d %H:%M %Z")
 
 
 def watch_reading_age(provider, now):
@@ -5706,13 +5803,13 @@ def watch_check(snapshot, provider_id, thresholds, now=None, max_age=WATCH_MAX_R
                                                               windows=readings, message=msg)]
 
 
-def watch_no_reading(snapshot, provider_id, max_age=WATCH_MAX_READING_AGE):
+def watch_no_reading(snapshot, provider_id, max_age=WATCH_MAX_READING_AGE, now=None):
     """True when the snapshot can't show this provider is below its limits:
     absent, status not ok, stale, no windows, or every window already reset."""
     p = next((x for x in snapshot.get("providers") or [] if x.get("id") == provider_id), None)
     if p is None or p.get("status") != "ok" or p.get("stale"):
         return True
-    now = time.time()
+    now = now if now is not None else time.time()
     age = watch_reading_age(p, now)
     if max_age is not None and age is not None and age > max_age:
         return True
@@ -5753,7 +5850,8 @@ WATCH_STOP_SIGNALS = ("SIGINT", "SIGTERM", "SIGHUP")
 def cmd_watch(args, cfg):
     """Run the watch; on SIGINT/SIGTERM/SIGHUP exit 128+signal with one stderr line, never a traceback.
 
-    A reader that went away (BrokenPipeError on stdout) exits 141 quietly. Exit codes 0 to 4 are unchanged; 5 is new (`--once` over a `--rate` threshold).
+    A reader that went away (BrokenPipeError on stdout) exits 141 quietly. With `--once`, exit 5
+    means over a `--rate` threshold and 6 over `--pace`.
     """
     def on_signal(signum, frame):
         raise WatchStopped(signum)
@@ -5798,12 +5896,14 @@ def _watch_loop(args, cfg):
         return 2
     try:
         rates = parse_rates(args.rate)
+        pace_tolerance = parse_pace(args.pace)
     except ValueError as e:
         print("meterkat watch: %s" % e, file=sys.stderr)
         return 2
     rate_on = any(v is not None for v in rates.values())
     rate_over = set()     # (provider, window id) currently over a rate threshold: RATE printed once per episode
     rate_failed = False
+    pace_states = {}      # provider -> watch_pace_check's state after the last poll
     providers = watch_providers(args)
     label = ",".join(providers)
     port = args.port or cfg["port"]
@@ -5888,11 +5988,23 @@ def _watch_loop(args, cfg):
                         (pid, wid) for wid, over in verdicts.items() if over}
                     any_rate = any_rate or any(verdicts.values())
                     emit(fresh)
+        any_pace = False
+        if pace_tolerance is not None:
+            for pid in providers:
+                if pid in tripped:
+                    continue
+                pace_states[pid], events = watch_pace_check(snapshot, pid, pace_tolerance, pace_states.get(pid),
+                                                            max_age=max_age)
+                any_pace = any_pace or bool(pace_states[pid]["over"])
+                any_no_reading = any_no_reading or bool(pace_states[pid]["unknown"])
+                emit(events)
         if args.once:
             if any_limit:
                 return WATCH_LIMIT_EXIT
             if any_rate:
                 return WATCH_RATE_EXIT
+            if any_pace:
+                return WATCH_PACE_EXIT
             return WATCH_NO_READING_EXIT if any_no_reading else 0
         if len(tripped) == len(providers) or (any_limit and args.exit_on_any):
             return WATCH_LIMIT_EXIT
@@ -6865,7 +6977,10 @@ def build_parser():
     d.add_argument("device", help="the ID or name shown by `meterkat devices`")
     d.add_argument("--yes", "-y", action="store_true", help="don't ask for confirmation")
     sub.add_parser("once", help="fetch usage once and print the JSON snapshot")
-    p = sub.add_parser("usage", parents=[common], help="print the running companion's usage JSON")
+    p = sub.add_parser("usage", parents=[common], help="print the running companion's usage JSON",
+                       description="Print the running companion's usage JSON. Windows also get `pace` (percent: "
+                                   "share of the window's time gone; delta: percent used minus that, in points) "
+                                   "and `prediction`, each left out when it can't be worked out.")
     p.add_argument("--provider", choices=PROVIDER_IDS, help="include only this provider in the output")
     p.add_argument("--refresh", action="store_true", help="request a fresh snapshot (rate-limited by the service)")
     p = sub.add_parser("history", parents=[common],
@@ -6886,9 +7001,16 @@ def build_parser():
                    help="burn-rate threshold: 10/10m trips on a rise of 10 points in 10 minutes for every "
                         "kind, or session=10/10m, model=off; repeatable (default: no rate check). Prints "
                         "RATE once per episode and never ends a continuous watch")
+    p.add_argument("--pace", nargs="?", const=WATCH_PACE_DEFAULT, metavar="POINTS",
+                   help="compare 5-hour (session) and weekly windows, and no others, with an even pace "
+                        "(percent used equal to the share of the window's time gone) and print PACE when one "
+                        "goes more than POINTS above it, 0 to 100 (default %(const)s), and again when it is "
+                        "back within. Never ends a continuous watch (default: no pace check). For agent runs: "
+                        "--pace --at 90 --rate 10/10m")
     p.add_argument("--once", action="store_true", help="check once, one line per provider: exit 3 if any is at a "
                                                          "threshold, else 5 if any is over a --rate threshold, "
-                                                         "else 4 if any has no usable reading, else 0")
+                                                         "else 6 if any is over --pace, else 4 if any has no usable "
+                                                         "reading or a pace that can't be worked out, else 0")
     p.add_argument("--exit-on-any", action="store_true",
                    help="with several providers, exit 3 on the first LIMIT (default: keep watching the others "
                         "and exit 3 when every provider has tripped)")
