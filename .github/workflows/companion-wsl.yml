@@ -60,7 +60,7 @@ jobs:
           Set-WslMode nat
           $sourceDir = (Invoke-Ubuntu --exec wslpath -a ($env:GITHUB_WORKSPACE -replace '\\', '/')).Trim() + "/companion"
           # Use a normal Linux user for the systemd user service.
-          Invoke-Ubuntu -u root --exec useradd --create-home --shell /bin/bash meterkat-ci
+          Invoke-Ubuntu -u root --exec /usr/sbin/useradd --create-home --shell /bin/bash meterkat-ci
           Invoke-Ubuntu -u root --exec bash "$sourceDir/ci/wsl-smoke.sh" $sourceDir systemd-off
           Set-WslMode nat
           Invoke-Ubuntu -u meterkat-ci --exec bash "$sourceDir/ci/wsl-smoke.sh" $sourceDir foreground
