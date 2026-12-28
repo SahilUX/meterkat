@@ -331,7 +331,7 @@ The calculation uses standard API rates for input, cached input, cache writes, a
 
 For `openai`, only Codex logs are counted. On Plus, Pro and Business, ChatGPT and Codex [share one allowance](https://help.openai.com/en/articles/20001625-understanding-chatgpt-and-codex-usage-limits), so the limit can move more than these totals explain.
 
-The totals estimate what the recorded CLI tokens would cost at standard API rates. They are not plan charges or an invoice. Sessions missing from local logs and charges that token logs cannot identify, such as tool calls or other models' long-context pricing, are excluded. Days that only Claude Code's `/stats` cache still holds have no per-request sizes, so their Haiku 5.5 tokens are priced at the lower rates.
+The totals estimate what the CLI tokens recorded on this computer would cost at standard API rates. On Windows, each companion reports the logs on this PC only. They are not plan charges or an invoice. Sessions missing from local logs and charges that token logs cannot identify, such as tool calls or other models' long-context pricing, are excluded. Days that only Claude Code's `/stats` cache still holds have no per-request sizes, so their Haiku 5.5 tokens are priced at the lower rates.
 
 The companion sends only totals and coverage to the app. It never sends prompts or log paths. It refreshes the estimate at most every five minutes.
 When the iPhone combines reports from paired computers for the same account, it adds their cost estimates and token counts.

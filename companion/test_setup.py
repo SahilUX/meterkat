@@ -91,7 +91,7 @@ class UserBusTests(unittest.TestCase):
     def test_points_at_the_runtime_dir_when_unset(self):
         with mock.patch.dict("os.environ", {}, clear=True), \
                 mock.patch("os.path.isdir", return_value=True), mock.patch("os.path.exists", return_value=True), \
-                mock.patch("os.getuid", return_value=1000):
+                mock.patch("os.getuid", return_value=1000, create=True):
             self.assertTrue(meterkat.ensure_user_bus_env())
             import os
             self.assertEqual(os.environ["XDG_RUNTIME_DIR"], "/run/user/1000")

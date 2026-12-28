@@ -8,13 +8,17 @@ the service notices a revoke by watching the file's stamp, with no restart.
 """
 
 import contextlib
-import fcntl
 import hashlib
 import hmac
 import json
 import os
 import secrets
 import threading
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 import time
 from datetime import datetime, timezone
 
@@ -102,12 +106,15 @@ def clean_name(name):
 # --------------------------------------------------------------------------
 
 @contextlib.contextmanager
-def file_lock(path):
+def file_lock(path, blocking=True):
     """Serializes read-modify-write cycles on config.json across processes."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     fd = os.open(path + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        if os.name == "nt":
+            msvcrt.locking(fd, msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(fd, fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield
     finally:
         os.close(fd)  # releases the lock

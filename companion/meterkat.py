@@ -15,6 +15,7 @@ stores: refreshing would rotate the refresh token and log the CLI out.
 """
 
 import argparse
+import contextlib
 import base64
 import calendar
 import concurrent.futures
@@ -53,7 +54,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.40"
+VERSION = "2.5.42"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -71,6 +72,12 @@ LAST_GOOD_MAX_AGE = 3600  # serve last good provider data on transient errors
 EXPIRED_LAST_GOOD_MAX_AGE = 7 * 86400  # ...and, marked stale, while the CLI's token is expired
 
 CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".config", "meterkat")
+if os.name == "nt":
+    from windows_support import ensure_private_directory, job_process
+
+    CONFIG_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or
+                              os.path.join(os.path.expanduser("~"), "AppData", "Local"), "Meterkat")
+
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 
 LAUNCHD_LABEL = "com.sahil.meterkat.companion"
@@ -135,6 +142,7 @@ HISTORY_MIN_GAP = 600        # record an unchanged percent at most this often
 HISTORY_SERVED_POINTS = 300  # per series in GET /v1/history
 
 IS_MAC = sys.platform == "darwin"
+IS_WINDOWS = os.name == "nt"
 
 
 # --------------------------------------------------------------------------
@@ -1735,7 +1743,13 @@ def read_github_token():
 def gh_login_hint():
     """True when gh's own config (hosts.yml) records a github.com login."""
     env = os.environ.get("GH_CONFIG_DIR")
-    path = os.path.join(os.path.expanduser(env) if env else os.path.join(xdg_config_home(), "gh"), "hosts.yml")
+    if env:
+        directory = os.path.expanduser(env)
+    elif IS_WINDOWS and not os.environ.get("XDG_CONFIG_HOME") and os.environ.get("APPDATA"):
+        directory = os.path.join(os.environ["APPDATA"], "GitHub CLI")
+    else:
+        directory = os.path.join(xdg_config_home(), "gh")
+    path = os.path.join(directory, "hosts.yml")
     try:
         with open(path, "r", encoding="utf-8") as f:
             return re.search(r"(?m)^github\.com:", f.read()) is not None
@@ -2205,6 +2219,8 @@ def antigravity_env(binary):
            if k in ANTIGRAVITY_ENV_KEEP or k.startswith(ANTIGRAVITY_ENV_PREFIXES)}
     path = env.get("PATH") or "/usr/bin:/bin:/usr/sbin:/sbin"
     env["PATH"] = os.pathsep.join([os.path.dirname(os.path.realpath(binary)), path])
+    if os.name == "nt" and os.environ.get("SystemRoot"):
+        env["SystemRoot"] = os.environ["SystemRoot"]
     env.update(ANTIGRAVITY_ENV_FLAGS)
     return env
 
@@ -2229,33 +2245,38 @@ def run_antigravity(binary, args, timeout=ANTIGRAVITY_TIMEOUT):
     started outlives the call. Returns (exit code, or None on timeout; stdout; stderr)."""
     with tempfile.TemporaryDirectory(prefix="meterkat-agy-") as cwd, \
             tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-        try:
-            proc = subprocess.Popen([binary] + args, cwd=cwd, env=antigravity_env(binary),
-                                    stdin=subprocess.DEVNULL, stdout=out, stderr=err, start_new_session=True)
-        except OSError:
-            return 127, "", ""
-        code = None
-        waited = 0.0
-        overflow = False
-        while True:
-            # Wait in short slices so a runaway CLI is stopped once it passes the output cap.
-            step = min(ANTIGRAVITY_POLL_SLICE, max(timeout - waited, 0.0))
+        with contextlib.ExitStack() as stack:
             try:
-                code = proc.wait(timeout=step)
-                break
-            except subprocess.TimeoutExpired:
-                waited += step
-            try:
-                # Verbose logging on stderr gets a larger cap, so it doesn't stop a good run.
-                if os.fstat(out.fileno()).st_size > ANTIGRAVITY_MAX_OUTPUT \
-                        or os.fstat(err.fileno()).st_size > ANTIGRAVITY_MAX_STDERR:
-                    overflow = True
-                    break
+                if IS_WINDOWS:
+                    proc = stack.enter_context(job_process([binary] + args, cwd=cwd, env=antigravity_env(binary),
+                                                           stdout=out, stderr=err))
+                else:
+                    proc = subprocess.Popen([binary] + args, cwd=cwd, env=antigravity_env(binary),
+                                            stdin=subprocess.DEVNULL, stdout=out, stderr=err, start_new_session=True)
+                    stack.callback(_kill_group, proc.pid)
             except OSError:
-                pass
-            if waited >= timeout:
-                break
-        _kill_group(proc.pid)  # on timeout, and any child left running after a normal exit
+                return 127, "", ""
+            code = None
+            waited = 0.0
+            overflow = False
+            while True:
+                # Wait in short slices so a runaway CLI is stopped once it passes the output cap.
+                step = min(ANTIGRAVITY_POLL_SLICE, max(timeout - waited, 0.0))
+                try:
+                    code = proc.wait(timeout=step)
+                    break
+                except subprocess.TimeoutExpired:
+                    waited += step
+                try:
+                    # Verbose logging on stderr gets a larger cap, so it doesn't stop a good run.
+                    if os.fstat(out.fileno()).st_size > ANTIGRAVITY_MAX_OUTPUT \
+                            or os.fstat(err.fileno()).st_size > ANTIGRAVITY_MAX_STDERR:
+                        overflow = True
+                        break
+                except OSError:
+                    pass
+                if waited >= timeout:
+                    break
         if code is None:
             try:
                 proc.wait(timeout=5)
@@ -4285,7 +4306,8 @@ def import_old_config():
 
 
 def load_config():
-    import_old_config()
+    if os.name != "nt":
+        import_old_config()
     cfg = read_json_file(CONFIG_PATH)
     if not isinstance(cfg, dict):
         if os.path.exists(CONFIG_PATH):
@@ -5104,13 +5126,19 @@ def cmd_pair(args, cfg):
     png = os.path.expanduser(png)
     # It contains a pairing code: create it 0600 ourselves (no symlinks).
     try:
-        fd = os.open(png, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        if os.name == "nt":
+            ensure_private_directory(os.path.dirname(os.path.abspath(png)))
+            flags = os.O_EXCL | os.O_BINARY
+        else:
+            flags = os.O_TRUNC | os.O_NOFOLLOW
+        fd = os.open(png, os.O_WRONLY | os.O_CREAT | flags, 0o600)
     except OSError as e:
         print("Cannot write %s: %s" % (png, e.strerror or e))
         return 1
     with os.fdopen(fd, "wb") as f:
         try:
-            os.fchmod(fd, 0o600)  # an existing file keeps its old mode otherwise
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, 0o600)  # an existing file keeps its old mode otherwise
         except OSError:
             pass
         f.write(qr.png(info["link"]))
@@ -5376,18 +5404,11 @@ def cmd_reset(args, cfg):
     if not (sys.stdin.isatty() and sys.stdout.isatty()) or any(os.environ.get(k) for k in AGENT_ENV):
         print("meterkat: a person has to run this in their own terminal.", file=sys.stderr)
         return 2
-    import fcntl  # not on Windows, where the rest of the CLI still loads
-    try:
-        os.makedirs(CONFIG_DIR, mode=0o700, exist_ok=True)
-        lock = open(os.path.join(CONFIG_DIR, "reset.lock"), "a")
-    except OSError:
-        print("meterkat: can't write to %s, so nothing was sent." % CONFIG_DIR, file=sys.stderr)
-        return 1
-    with lock:
+    with contextlib.ExitStack() as stack:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            stack.enter_context(devices.file_lock(os.path.join(CONFIG_DIR, "reset"), blocking=False))
         except OSError:
-            print("meterkat: `meterkat reset` is already open in another terminal.", file=sys.stderr)
+            print("meterkat: couldn't acquire the reset lock. Nothing was sent.", file=sys.stderr)
             return 1
         return _reset_one()
 
@@ -6033,6 +6054,8 @@ def service_state():
         except Exception:
             state = "systemctl unavailable"
         return os.path.exists(SYSTEMD_UNIT), state == "active", "systemd --user %s: %s" % (SYSTEMD_UNIT_NAME, state)
+    if os.name == "nt":
+        return False, False, "Windows foreground mode"
     return False, False, "unsupported platform"
 
 
@@ -7068,6 +7091,12 @@ def main(argv=None):
         if not hasattr(args, name):
             setattr(args, name, default)
             args.defaulted.add(name)
+    if os.name == "nt":
+        try:
+            ensure_private_directory(CONFIG_DIR)
+        except OSError as exc:
+            print("meterkat: %s. Companion stopped before opening its config." % exc, file=sys.stderr)
+            return 1
     cfg = load_config()
     if sys.platform.startswith("linux"):
         ensure_user_bus_env()
