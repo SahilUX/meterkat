@@ -99,14 +99,19 @@ def model_name(model, prices):
     return price_key(model, prices) or (model if isinstance(model, str) and model else "unknown")
 
 
-def count(value):
+def usable_count(value):
+    """`value` as a token count, or None when it can't be one."""
     if isinstance(value, bool):
-        return 0
+        return None
     try:
         number = float(value)
     except (TypeError, ValueError, OverflowError):
-        return 0
-    return max(number, 0) if number <= MAX_TOKENS else 0
+        return None
+    return number if 0 <= number <= MAX_TOKENS else None
+
+
+def count(value):
+    return usable_count(value) or 0
 
 
 def timestamp(value):
@@ -279,7 +284,9 @@ def codex_file_entries(path):
         total = info.get("total_token_usage") if isinstance(info, dict) else None
         if not isinstance(total, dict):
             continue
-        current = {field: count(total.get(field)) for field in fields}
+        # Running totals: 0 for an unusable one would count the whole session again at the next row.
+        current = {field: previous.get(field, 0) if number is None else number
+                   for field, number in ((field, usable_count(total.get(field))) for field in fields)}
         delta = {field: max(0, current[field] - previous.get(field, 0)) for field in fields}
         previous = current
         when = timestamp(row.get("timestamp"))
