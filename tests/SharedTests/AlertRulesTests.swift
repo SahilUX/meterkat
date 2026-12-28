@@ -1,211 +1,349 @@
 import XCTest
 
+/// Android's `AlertScenarioTest` has the same scenarios under the same names.
 final class AlertRulesTests: XCTestCase {
-    private let now = referenceNow
-    private let computer = UUID()
-    private var reset: Date { now.addingTimeInterval(3 * 86_400) }
+    private let a = AlertSimulation.a, b = AlertSimulation.b
+    private let end = AlertSimulation.weekEnd
+    private let day: Double = 86_400
+    private let x = "x@example.com", y = "y@example.com"
 
-    private func snapshot(_ providers: ProviderUsage...) -> UsageSnapshot {
-        UsageSnapshot(generatedAt: now, host: nil, companionVersion: nil, providers: providers)
+    /// Refreshes and checks how many alerts sound and how many warnings are left.
+    private func check(_ sim: inout AlertSimulation, at time: Double, sounds: Int, onScreen: Int, _ message: String = "",
+                       line: UInt = #line) {
+        XCTAssertEqual(sim.refresh(at: time).count, sounds, "sounds \(message)", line: line)
+        XCTAssertEqual(sim.screen.count, onScreen, "on screen \(message)", line: line)
     }
 
-    private func claude(_ percent: Double, account: String? = "user@example.com", resetsAt: Date?,
-                        status: String = "ok", stale: Bool? = nil) -> ProviderUsage {
-        provider(account: account, status: status, windows: [weekly(percent, resetsAt: resetsAt)], stale: stale)
+    // MARK: Who may end a warning
+
+    func testComputersWithoutAccountsDoNotSpeakForEachOther() {
+        var sim = AlertSimulation(a, b)
+        sim.report(a, 90, id: "openrouter", fetched: 0)
+        sim.report(b, 10, id: "openrouter", fetched: 0)
+        check(&sim, at: 0, sounds: 1, onScreen: 1)
+        for round in 1...3 {
+            let time = Double(round) * 1000
+            sim.offline = [a]
+            sim.report(b, 10, id: "openrouter", fetched: time)
+            check(&sim, at: time, sounds: 0, onScreen: 1, "asleep")
+            sim.offline = []
+            sim.report(a, 90, id: "openrouter", fetched: time + 500)
+            check(&sim, at: time + 500, sounds: 0, onScreen: 1, "back")
+        }
+        sim.report(a, 10, id: "openrouter", fetched: 5000)
+        check(&sim, at: 5000, sounds: 0, onScreen: 0)
+        sim.report(a, 90, id: "openrouter", fetched: 6000)
+        check(&sim, at: 6000, sounds: 1, onScreen: 1)
     }
 
-    private func weekly(_ percent: Double, resetsAt: Date?) -> UsageWindow {
-        window(id: "weekly", kind: "weekly", label: "Weekly", percent: percent, resetsAt: resetsAt, windowSeconds: 604_800)
-    }
-
-    private func warning(account: String = "user@example.com", windowID: String = "weekly", cycle: Date?,
-                         computer: UUID?) -> LimitWarning {
-        LimitWarning(identifier: "threshold.x", identityKey: "claude|\(account)", windowID: windowID,
-                     cycle: cycle?.timeIntervalSince1970, computer: computer, fired: [])
-    }
-
-    private func verdict(_ warning: LimitWarning, _ snapshot: UsageSnapshot, settings: UsageSettings = UsageSettings(),
-                         computers: Set<UUID>? = nil, at date: Date? = nil) -> AlertRules.Verdict {
-        AlertRules.verdict(for: warning, snapshot: snapshot, settings: settings,
-                           computers: computers ?? [computer], now: date ?? now)
-    }
-
-    /// One refresh as `NotificationManager.process` runs it. Returns how many alerts it posts.
-    private func pass(_ snapshot: UsageSnapshot, fired: inout Set<String>, settings: UsageSettings = UsageSettings()) -> Int {
-        fired = AlertRules.remainingFired(fired, forgetting: [], snapshot: snapshot, settings: settings, now: now)
-        let due = AlertRules.dueLimits(snapshot, settings: settings, fired: fired, now: now)
-        fired.formUnion(due.map(\.fired.key))
-        return due.count
-    }
-
-    // MARK: Missing accounts
-
-    func testAFailedProviderWithoutAnAccountKeepsTheWarningUntilItsCycleEnds() {
-        let posted = warning(cycle: reset, computer: computer)
+    func testAFailedReadingWithoutAnAccountKeepsTheWarningUntilItsCycleEnds() {
         for status in ["error", "not_signed_in"] {
-            let failed = snapshot(provider(account: nil, status: status))
-            XCTAssertEqual(verdict(posted, failed), .keep)
-            XCTAssertEqual(verdict(posted, failed, at: reset), .clear)
-        }
-        XCTAssertEqual(verdict(posted, snapshot(claude(90, account: nil, resetsAt: reset))), .keep)
-        XCTAssertEqual(verdict(posted, snapshot(claude(10, account: "other@example.com", resetsAt: reset, stale: true))), .keep)
-    }
-
-    func testAFailedOrStaleReadingOfTheAccountKeepsTheWarning() {
-        let posted = warning(cycle: reset, computer: computer)
-        XCTAssertEqual(verdict(posted, snapshot(claude(0, resetsAt: reset, status: "error"))), .keep)
-        XCTAssertEqual(verdict(posted, snapshot(claude(0, resetsAt: reset, stale: true))), .keep)
-    }
-
-    /// Two computers, two accounts: when one computer fails without an account, `ClientMerge` gives it
-    /// the other's, so only the healthy account is left in the snapshot.
-    func testAFailedAccountHiddenByAnotherOneKeepsItsWarning() {
-        let merged = snapshot(claude(10, account: "other@example.com", resetsAt: reset))
-        XCTAssertEqual(verdict(warning(cycle: reset, computer: computer), merged), .keep)
-        XCTAssertEqual(verdict(warning(cycle: reset, computer: nil), merged), .keep)
-        XCTAssertEqual(verdict(warning(cycle: reset, computer: computer), snapshot()), .keep)
-    }
-
-    func testARemovedComputerClearsTheWarning() {
-        let posted = warning(cycle: reset, computer: computer)
-        let other = snapshot(provider(account: nil, status: "not_signed_in"))
-        XCTAssertEqual(verdict(posted, other, computers: [UUID()]), .clearAndForget)
-        XCTAssertEqual(verdict(warning(cycle: reset, computer: nil), other, computers: []), .clearAndForget)
-        // Another computer still reports the account.
-        XCTAssertEqual(verdict(posted, snapshot(claude(90, resetsAt: reset)), computers: [UUID()]), .keep)
-    }
-
-    func testTurningOffTheProviderOrItsAlertsClearsTheWarning() {
-        let posted = warning(cycle: reset, computer: computer)
-        var disabled = UsageSettings(), silent = UsageSettings()
-        disabled[.claude].enabled = false
-        silent[.claude].limitAlerts = false
-        for reading in [snapshot(claude(90, resetsAt: reset)), snapshot(provider(account: nil, status: "error"))] {
-            XCTAssertEqual(verdict(posted, reading, settings: disabled), .clear)
-            XCTAssertEqual(verdict(posted, reading, settings: silent), .clear)
+            var sim = AlertSimulation(a)
+            sim.report(a, 90, account: x, fetched: 0)
+            check(&sim, at: 0, sounds: 1, onScreen: 1)
+            sim.report(a, nil, fetched: 100, status: status)
+            check(&sim, at: 100, sounds: 0, onScreen: 1, status)
+            sim.report(a, 90, account: x, fetched: 200)
+            check(&sim, at: 200, sounds: 0, onScreen: 1, status)
+            sim.report(a, nil, fetched: 300, status: status)
+            check(&sim, at: end + 300, sounds: 0, onScreen: 0, status)
         }
     }
 
-    func testAMissingAccountWithoutAResetTimeGoesOnceTheProviderIsReadAgain() {
-        let posted = warning(cycle: nil, computer: computer)
-        XCTAssertEqual(verdict(posted, snapshot(provider(account: nil, status: "error"))), .keep)
-        XCTAssertEqual(verdict(posted, snapshot(claude(10, account: "other@example.com", resetsAt: reset))), .clearAndForget)
-        XCTAssertEqual(verdict(warning(account: "unknown", cycle: reset, computer: computer),
-                               snapshot(claude(90, resetsAt: reset))), .clearAndForget)
+    func testOnlyACurrentReadingCountsAsARefill() {
+        var sim = AlertSimulation(a)
+        sim.report(a, 90, account: x, fetched: 0)
+        check(&sim, at: 0, sounds: 1, onScreen: 1)
+        sim.report(a, 0, account: x, fetched: 100, stale: true)
+        check(&sim, at: 100, sounds: 0, onScreen: 1)
+        sim.report(a, 0, account: x, fetched: 200, status: "error")
+        check(&sim, at: 200, sounds: 0, onScreen: 1)
+        sim.report(a, 90, account: x, fetched: 300)
+        check(&sim, at: 300, sounds: 0, onScreen: 1)
     }
 
-    // MARK: Readings
-
-    func testA5HourResetKeepsTheWeeklyWarningAndAccountsStaySeparate() {
-        let session = now.addingTimeInterval(18_000)
-        let reading = snapshot(
-            provider(windows: [window(percent: 2, resetsAt: session), weekly(90, resetsAt: reset)]),
-            claude(10, account: "other@example.com", resetsAt: reset))
-        XCTAssertEqual(verdict(warning(cycle: reset, computer: computer), reading), .keep)
-        XCTAssertEqual(verdict(warning(account: "other@example.com", cycle: reset, computer: computer), reading), .clear)
-        XCTAssertEqual(verdict(warning(windowID: "five_hour", cycle: now, computer: computer), reading), .clear)
-        XCTAssertEqual(verdict(warning(windowID: "gone", cycle: reset, computer: computer), reading), .keep)
+    func testAnOlderReadingIsNotARefill() {
+        var sim = AlertSimulation(a, b)
+        sim.report(a, 85, account: x, fetched: 0)
+        sim.report(b, 60, account: x, fetched: -3600)
+        check(&sim, at: 0, sounds: 1, onScreen: 1)
+        sim.report(a, 86, account: x, fetched: 600)
+        check(&sim, at: 600, sounds: 0, onScreen: 1)
+        sim.offline = [a]
+        check(&sim, at: 700, sounds: 0, onScreen: 1)
+        // Newer than the alert, but older than the reading that confirmed it.
+        sim.report(b, 60, account: x, fetched: 300)
+        check(&sim, at: 800, sounds: 0, onScreen: 1)
+        sim.report(b, 60, account: x, fetched: 900)
+        check(&sim, at: 900, sounds: 0, onScreen: 0)
     }
 
-    func testAnotherCycleClearsTheWarning() {
-        let posted = warning(cycle: reset, computer: computer)
-        XCTAssertEqual(verdict(posted, snapshot(claude(90, resetsAt: reset.addingTimeInterval(300)))), .keep)
-        XCTAssertEqual(verdict(posted, snapshot(claude(90, resetsAt: reset.addingTimeInterval(301)))), .clear)
-    }
-
-    func testARefillClearsTheWarningAndAlertsAgainButASmallDipDoesNot() {
-        for cycle in [reset, nil] {
-            let posted = warning(cycle: cycle, computer: computer)
-            var fired = Set<String>()
-            XCTAssertEqual(pass(snapshot(claude(80, resetsAt: cycle)), fired: &fired), 1)
-            let dip = snapshot(claude(75.1, resetsAt: cycle))
-            XCTAssertEqual(verdict(posted, dip), .keep)
-            XCTAssertEqual(pass(dip, fired: &fired), 0)
-            XCTAssertEqual(pass(snapshot(claude(81, resetsAt: cycle)), fired: &fired), 0)
-            let refill = snapshot(claude(75, resetsAt: cycle))
-            XCTAssertEqual(verdict(posted, refill), .clear)
-            XCTAssertEqual(pass(refill, fired: &fired), 0)
-            XCTAssertEqual(pass(snapshot(claude(81, resetsAt: cycle)), fired: &fired), 1)
+    func testAPartialReadingKeepsTheWarning() {
+        for reset in [nil, end] {
+            var sim = AlertSimulation(a, b)
+            sim.report(a, 90, account: x, reset: reset, fetched: 0)
+            sim.report(b, 10, account: y, fetched: 0)
+            check(&sim, at: 0, sounds: 1, onScreen: 1)
+            sim.report(a, nil, account: x, fetched: 100)
+            check(&sim, at: 100, sounds: 0, onScreen: 1, "window missing")
+            sim.report(a, nil, fetched: 200, status: "error")
+            check(&sim, at: 200, sounds: 0, onScreen: 1, "account hidden by another one")
+            sim.clients[0].snapshot = nil
+            check(&sim, at: 300, sounds: 0, onScreen: 1, "no snapshot yet")
+            sim.report(a, 90, account: x, reset: reset, fetched: 400)
+            check(&sim, at: 400, sounds: 0, onScreen: 1, "back")
         }
     }
 
-    func testOnlyATrustworthyRefillForgetsTheAlert() {
-        var fired = Set<String>()
-        XCTAssertEqual(pass(snapshot(claude(90, resetsAt: reset)), fired: &fired), 1)
-        XCTAssertEqual(pass(snapshot(claude(0, resetsAt: reset, stale: true)), fired: &fired), 0)
-        XCTAssertEqual(pass(snapshot(claude(0, resetsAt: reset, status: "error")), fired: &fired), 0)
-        XCTAssertEqual(pass(snapshot(claude(0, account: "other@example.com", resetsAt: reset)), fired: &fired), 0)
-        XCTAssertEqual(pass(snapshot(claude(90, resetsAt: reset)), fired: &fired), 0)
+    func testAComputerWithoutAnAccountDoesNotEndAnotherAccountsWarning() {
+        var sim = AlertSimulation(a, b)
+        sim.report(a, 90, account: x, fetched: 0)
+        sim.report(b, 10, fetched: 0)
+        check(&sim, at: 0, sounds: 1, onScreen: 1)
+        sim.offline = [a]
+        // `ClientMerge` shows this reading under the only known account.
+        sim.report(b, 10, fetched: 100)
+        check(&sim, at: 100, sounds: 0, onScreen: 1)
     }
 
-    func testMovingTheThresholdNeverAlertsOnFallingUsage() {
-        var high = UsageSettings()
-        high[.claude].limitThreshold = 95
-        var fired = Set<String>()
-        XCTAssertEqual(pass(snapshot(claude(96, resetsAt: reset)), fired: &fired, settings: high), 1)
-        XCTAssertEqual(pass(snapshot(claude(88, resetsAt: reset)), fired: &fired), 0)
-
-        fired = []
-        XCTAssertEqual(pass(snapshot(claude(85, resetsAt: reset)), fired: &fired), 1)
-        XCTAssertEqual(pass(snapshot(claude(85, resetsAt: reset)), fired: &fired, settings: high), 0)
-        XCTAssertEqual(pass(snapshot(claude(85, resetsAt: reset)), fired: &fired), 0)
+    func testRemovingTheComputerOrTurningAlertsOffClearsTheWarning() {
+        var sim = AlertSimulation(a, b)
+        sim.report(a, 90, account: x, fetched: 0)
+        sim.report(b, nil, fetched: 0, status: "not_signed_in")
+        check(&sim, at: 0, sounds: 1, onScreen: 1)
+        var removed = sim
+        removed.clients.removeFirst()
+        check(&removed, at: 100, sounds: 0, onScreen: 0)
+        var shared = sim
+        shared.report(b, 90, account: x, fetched: 100)
+        shared.clients.removeFirst()
+        check(&shared, at: 100, sounds: 0, onScreen: 1, "another computer has the account")
+        var disabled = sim, silent = sim, none = sim
+        disabled.settings[.claude].enabled = false
+        check(&disabled, at: 100, sounds: 0, onScreen: 0)
+        silent.settings[.claude].limitAlerts = false
+        check(&silent, at: 100, sounds: 0, onScreen: 0)
+        none.clients = []
+        check(&none, at: 100, sounds: 0, onScreen: 0)
+        XCTAssertEqual(none.fired, [])
     }
 
-    func testForgettingAWarningKeepsOtherAccountsAndWindows() {
-        let gone = warning(cycle: reset, computer: computer)
-        let epoch = Int(reset.timeIntervalSince1970)
-        let mine = FiredLimit(alertID: gone.alertID, windowID: "weekly", epoch: epoch, threshold: 80).key
-        let session = FiredLimit(alertID: gone.alertID, windowID: "five_hour", epoch: epoch, threshold: 80).key
-        let other = FiredLimit(alertID: claude(0, account: "other@example.com", resetsAt: nil).alertID,
-                               windowID: "weekly", epoch: epoch, threshold: 80).key
-        let left = AlertRules.remainingFired([mine, session, other], forgetting: [gone], snapshot: snapshot(),
-                                             settings: UsageSettings(), now: now)
-        XCTAssertEqual(left, [session, other])
-    }
+    // MARK: When it ends
 
-    // MARK: Drift
-
-    func testSmallDriftsOfTheResetTimeDoNotChain() {
-        var fired = Set<String>()
-        XCTAssertEqual(pass(snapshot(claude(90, resetsAt: reset)), fired: &fired), 1)
-        for drift in [100.0, 200, 300] {
-            XCTAssertEqual(pass(snapshot(claude(90, resetsAt: reset.addingTimeInterval(drift))), fired: &fired), 0)
-            XCTAssertEqual(fired.count, 1)
+    func testAWarningWithoutAResetTimeEnds() {
+        for status in ["not_signed_in", "error"] {
+            var sim = AlertSimulation(a)
+            sim.report(a, 90, account: x, reset: nil, fetched: 0)
+            check(&sim, at: 0, sounds: 1, onScreen: 1)
+            sim.report(a, nil, account: x, fetched: 100, status: status)
+            check(&sim, at: 30 * day, sounds: 0, onScreen: 1, status)
+            check(&sim, at: 31 * day, sounds: 0, onScreen: 0, status)
         }
-        // The posted warning is cleared as another cycle here, so a new one has to replace it.
-        let moved = snapshot(claude(90, resetsAt: reset.addingTimeInterval(400)))
-        XCTAssertEqual(verdict(warning(cycle: reset, computer: computer), moved), .clear)
-        XCTAssertEqual(pass(moved, fired: &fired), 1)
+        for account in [x, nil] {
+            var sim = AlertSimulation(a)
+            sim.report(a, 90, account: account, reset: nil, fetched: 0)
+            check(&sim, at: 0, sounds: 1, onScreen: 1)
+            sim.report(a, nil, account: account, fetched: 100, status: "no_plan")
+            check(&sim, at: 100, sounds: 0, onScreen: 0, "no plan")
+        }
+        // Still over after a month: the warning goes, and nothing sounds again.
+        var sim = AlertSimulation(a)
+        for round in 0...40 {
+            sim.report(a, 90, account: x, reset: nil, fetched: Double(round) * day)
+            check(&sim, at: Double(round) * day, sounds: round == 0 ? 1 : 0, onScreen: round < 31 ? 1 : 0)
+        }
+    }
+
+    func testAResetTimeThatMovesLaterDoesNotAlertTwice() {
+        var sim = AlertSimulation(a)
+        sim.report(a, 90, account: x, reset: 1000, fetched: 0)
+        check(&sim, at: 0, sounds: 1, onScreen: 1)
+        sim.report(a, 90, account: x, reset: 1200, fetched: 1001)
+        check(&sim, at: 1001, sounds: 0, onScreen: 1)
+        check(&sim, at: 1299, sounds: 0, onScreen: 1)
+        sim.report(a, 2, account: x, reset: 1200 + 7 * day, fetched: 1300)
+        check(&sim, at: 1300, sounds: 0, onScreen: 0)
+    }
+
+    func testAResetTimeThatJumpsAndComesBackKeepsAWarning() {
+        var sim = AlertSimulation(a)
+        sim.report(a, 90, account: x, fetched: 0)
+        check(&sim, at: 0, sounds: 1, onScreen: 1)
+        sim.report(a, 90, account: x, reset: end + 400, fetched: 100)
+        check(&sim, at: 100, sounds: 1, onScreen: 1, "another cycle")
+        sim.report(a, 90, account: x, fetched: 200)
+        check(&sim, at: 200, sounds: 0, onScreen: 1, "back")
+        sim.report(a, 77, account: x, reset: end + 900, fetched: 300)
+        check(&sim, at: 300, sounds: 0, onScreen: 1, "nothing to replace it")
+    }
+
+    func testSmallDriftsOfTheResetTimeDoNotAlert() {
+        var sim = AlertSimulation(a)
+        sim.report(a, 90, account: x, fetched: 0)
+        check(&sim, at: 0, sounds: 1, onScreen: 1)
+        for drift in [100.0, 200, 300, -300] {
+            sim.report(a, 90, account: x, reset: end + drift, fetched: 10 + abs(drift))
+            check(&sim, at: 400, sounds: 0, onScreen: 1)
+        }
+        sim.report(a, 90, account: x, reset: end + 301, fetched: 500)
+        check(&sim, at: 500, sounds: 1, onScreen: 1)
+    }
+
+    // MARK: Refills
+
+    func testARefillAlertsAgainButASmallDipDoesNot() {
+        for reset in [end, nil] {
+            var sim = AlertSimulation(a)
+            for (step, (percent, sounds, onScreen)) in [(80.0, 1, 1), (75.1, 0, 1), (81, 0, 1), (75, 0, 0), (81, 1, 1)].enumerated() {
+                sim.report(a, percent, account: x, reset: reset, fetched: Double(step))
+                check(&sim, at: Double(step), sounds: sounds, onScreen: onScreen, "\(percent)%")
+            }
+        }
+    }
+
+    func testMovingTheThresholdUpAndBackKeepsTheWarning() {
+        var sim = AlertSimulation(a)
+        sim.report(a, 85, account: x, fetched: 0)
+        check(&sim, at: 0, sounds: 1, onScreen: 1)
+        for (step, threshold) in [95.0, 80, 95, 80].enumerated() {
+            sim.settings[.claude].limitThreshold = threshold
+            sim.report(a, 85, account: x, fetched: Double(step + 1))
+            check(&sim, at: Double(step + 1), sounds: 0, onScreen: 1, "\(threshold)")
+        }
+    }
+
+    func testLoweringTheThresholdNeverAlertsOnFallingUsage() {
+        var sim = AlertSimulation(a)
+        sim.settings[.claude].limitThreshold = 95
+        sim.report(a, 96, account: x, fetched: 0)
+        check(&sim, at: 0, sounds: 1, onScreen: 1)
+        sim.settings[.claude].limitThreshold = 80
+        sim.report(a, 88, account: x, fetched: 1)
+        check(&sim, at: 1, sounds: 0, onScreen: 1)
+    }
+
+    func testAHigherThresholdReplacesTheWarning() {
+        var sim = AlertSimulation(a)
+        sim.report(a, 85, account: x, fetched: 0)
+        check(&sim, at: 0, sounds: 1, onScreen: 1)
+        sim.settings[.claude].limitThreshold = 95
+        sim.report(a, 96, account: x, fetched: 1)
+        check(&sim, at: 1, sounds: 1, onScreen: 1)
+    }
+
+    // MARK: One limit, one alert
+
+    func testOneReadingWithoutAResetTimeOrAccountDoesNotAlertAgain() {
+        var sim = AlertSimulation(a)
+        let readings: [(String?, Double?)] = [(x, end), (x, nil), (x, end), (nil, end), (nil, nil), (x, end)]
+        for (step, reading) in readings.enumerated() {
+            sim.report(a, 90, account: reading.0, reset: reading.1, fetched: Double(step))
+            check(&sim, at: Double(step), sounds: step == 0 ? 1 : 0, onScreen: 1, "\(step)")
+        }
+        // The other way round: the account and the reset time arrive after the alert.
+        var late = AlertSimulation(a)
+        for (step, reading) in readings.reversed().dropFirst().enumerated() {
+            late.report(a, 90, account: reading.0, reset: reading.1, fetched: Double(step))
+            check(&late, at: Double(step), sounds: step == 0 ? 1 : 0, onScreen: 1, "late \(step)")
+        }
+        late.report(a, 10, account: x, fetched: 100)
+        check(&late, at: 100, sounds: 0, onScreen: 0)
+    }
+
+    func testDifferentAccountsAndProvidersAlertSeparately() {
+        for reset in [end, nil] {
+            var sim = AlertSimulation(a, b)
+            sim.report(a, 90, account: x, reset: reset, fetched: 0)
+            sim.report(b, 10, account: y, reset: reset, fetched: 0)
+            check(&sim, at: 0, sounds: 1, onScreen: 1)
+            sim.report(b, 90, account: y, reset: reset, fetched: 1)
+            check(&sim, at: 1, sounds: 1, onScreen: 2, "another account")
+            sim.report(a, 10, account: x, reset: reset, fetched: 2)
+            check(&sim, at: 2, sounds: 0, onScreen: 1, "only its own")
+            sim.report(a, 90, id: "openai", reset: reset, fetched: 3)
+            check(&sim, at: 3, sounds: 1, onScreen: 2, "another provider")
+        }
+        // An unknown account on another computer may be a different one.
+        var sim = AlertSimulation(a, b)
+        sim.report(a, 90, account: x, fetched: 0)
+        check(&sim, at: 0, sounds: 1, onScreen: 1)
+        sim.offline = [a]
+        sim.report(b, 90, reset: end + 4000, fetched: 1)
+        check(&sim, at: 1, sounds: 1, onScreen: 2)
     }
 
     // MARK: Alerts from 2.11.0
 
-    func testAWarningFrom2_11_0ReadsItsWindowAndCycleFromTheHistory() {
-        let usage = claude(90, resetsAt: reset)
-        let epoch = Int(reset.timeIntervalSince1970)
-        func old(_ fired: Set<String>) -> LimitWarning {
-            LimitWarning(identifier: "threshold.\(usage.alertID).weekly.80", identityKey: usage.identityKey,
-                         windowID: nil, cycle: nil, computer: nil, fired: fired)
+    func testAWarningFrom2_11_0KeepsWorking() {
+        let known = ProviderUsage.alertID(providerID: "claude", identityKey: "claude|\(x)")
+        let epoch = Int(referenceNow.timeIntervalSince1970 + end)
+        let identifier = "threshold.\(known).weekly.80"
+        XCTAssertEqual(LimitWarning.windowID(inOldIdentifier: identifier, alertID: known), "weekly")
+        func old(_ alertID: String, _ epoch: Int, _ computers: Int) -> AlertSimulation {
+            var sim = computers == 1 ? AlertSimulation(a) : AlertSimulation(a, b)
+            sim.fired = ["\(alertID)|weekly|\(epoch)|80", "\(alertID)|weekly|\(epoch - (epoch == 0 ? 0 : 200))|80", "damaged"]
+            sim.screen = [LimitWarning(identifier: "threshold.\(alertID).weekly.80", alertID: alertID, windowID: "weekly", date: referenceNow)]
+            return sim
         }
-        let history: Set<String> = ["\(usage.alertID)|weekly|\(epoch - 200)|80", "\(usage.alertID)|weekly|\(epoch)|80",
-                                    "\(usage.alertID)|five_hour|\(epoch + 900)|80", "\(usage.alertID)|weekly|\(epoch + 900)|90"]
-        XCTAssertEqual(old(history).windowID, "weekly")
-        XCTAssertEqual(old(history).cycle, reset.timeIntervalSince1970)
-        XCTAssertEqual(verdict(old(history), snapshot(provider(account: nil, status: "error"))), .keep)
-        XCTAssertEqual(verdict(old(history), snapshot(provider(account: nil, status: "error")), at: reset), .clear)
-        XCTAssertEqual(verdict(old(history), snapshot(usage)), .keep)
-        // 2.11.0 dropped the key when the cycle ended but left the warning.
-        XCTAssertTrue(old([]).isOver(at: now))
-        let noReset = old(["\(usage.alertID)|weekly|0|80"])
-        XCTAssertNil(noReset.cycle)
-        XCTAssertFalse(noReset.isOver(at: now))
+        for epoch in [epoch, 0] {
+            var sim = old(known, epoch, 1)
+            sim.report(a, nil, fetched: 0, status: "error")
+            check(&sim, at: 0, sounds: 0, onScreen: 1)
+            sim.report(a, 90, account: x, fetched: 1)
+            check(&sim, at: 1, sounds: 0, onScreen: 1)
+            sim.report(a, 10, account: x, fetched: 2)
+            check(&sim, at: 2, sounds: 0, onScreen: 0)
+        }
+        var ended = old(known, Int(referenceNow.timeIntervalSince1970) - 300, 1)
+        check(&ended, at: 0, sounds: 0, onScreen: 0)
+        // It dropped the key when the cycle ended but left the warning.
+        ended = old(known, epoch, 1)
+        ended.fired = []
+        check(&ended, at: 0, sounds: 0, onScreen: 0)
+
+        var unknown = old(ProviderUsage.unknownAlertID(providerID: "openrouter"), epoch, 2)
+        unknown.offline = [a]
+        unknown.report(a, 90, id: "openrouter", fetched: 0)
+        unknown.report(b, 10, id: "openrouter", fetched: 1)
+        check(&unknown, at: 1, sounds: 0, onScreen: 1)
+        unknown.offline = []
+        unknown.report(a, 90, id: "openrouter", fetched: 2)
+        check(&unknown, at: 2, sounds: 0, onScreen: 1)
+        unknown.report(a, 10, id: "openrouter", fetched: 3)
+        check(&unknown, at: 3, sounds: 0, onScreen: 0)
+    }
+
+    func testAnExtremeResetDateNeitherCrashesNorStaysForever() {
+        var sim = AlertSimulation(a)
+        sim.report(a, 90, account: x, reset: 1e14, fetched: 0)
+        check(&sim, at: 0, sounds: 1, onScreen: 1)
+        check(&sim, at: 31 * day - 1, sounds: 0, onScreen: 1)
+        sim.clients[0].snapshot = nil
+        check(&sim, at: 31 * day, sounds: 0, onScreen: 0)
     }
 
     // MARK: Reset reminders
 
+    func testAScheduledReminderSurvivesAFailedReading() {
+        var sim = AlertSimulation(a, b)
+        sim.report(a, nil, fetched: 0, status: "error")
+        let id = ProviderUsage.alertID(providerID: "claude", identityKey: "claude|\(x)")
+        func keeps(_ computer: UUID?) -> Bool {
+            AlertRules.keepsReminder(alertID: id, computer: computer, snapshot: sim.merged, computers: Set(sim.clients.map(\.id)))
+        }
+        XCTAssertTrue(keeps(a))
+        XCTAssertTrue(keeps(nil))
+        XCTAssertFalse(keeps(UUID()), "computer removed")
+        sim.report(b, 10, account: y, fetched: 0)
+        XCTAssertTrue(keeps(a), "hidden by another account")
+        XCTAssertFalse(keeps(nil))
+        sim.report(a, 0, account: x, fetched: 1)
+        XCTAssertFalse(keeps(a), "read again without a reset to announce")
+    }
+
     func testOnlyEarlierRemindersOfTheSameAccountAreSuperseded() {
         func reminder(_ id: String, _ offset: Double, account: String = "claude|a") -> AlertRules.ResetReminder {
-            .init(identifier: id, identityKey: account, date: now.addingTimeInterval(offset))
+            .init(identifier: id, identityKey: account, date: referenceNow.addingTimeInterval(offset))
         }
         let first = reminder("reset.five_hour", 0), second = reminder("reset.weekly", 1)
         // Each of two reminders firing together runs its own clean-up. One must survive both.
@@ -220,5 +358,101 @@ final class AlertRulesTests: XCTestCase {
         // The list still holds last cycle's reminder under the identifier being shown.
         XCTAssertEqual(AlertRules.supersededReminders([first, reminder("reset.weekly", -9)], presenting: second), [first.identifier])
         XCTAssertEqual(AlertRules.supersededReminders([reminder("reset.weekly", -9)], presenting: second), [])
+    }
+
+    // MARK: Random sequences
+
+    func testRandomSequencesOfReadings() {
+        for seed in 0..<600 {
+            if let failure = AlertFuzz.run(seed: UInt64(seed)) { return XCTFail("seed \(seed): \(failure)") }
+        }
+    }
+}
+
+/// Two computers with their own usage, or with one shared account, reporting for 60 refreshes. Readings
+/// go missing, lose their account or reset time, drift, or come from the companion's cache.
+enum AlertFuzz {
+    private static let length: Double = 5 * 3600
+
+    private struct Reading {
+        var computer: UUID, account: String?, percent: Double, reset: Double?, fetched: Double, cycle: Int
+    }
+
+    static func run(seed: UInt64) -> String? {
+        var random = SeededGenerator(state: seed)
+        func chance(_ percent: Int) -> Bool { Int(random.next() % 100) < percent }
+        func number(_ range: ClosedRange<Int>) -> Double { Double(range.lowerBound + Int(random.next() % UInt64(range.count))) }
+
+        let computers = [AlertSimulation.a, AlertSimulation.b]
+        let world = seed % 3 // 0: no accounts, 1: two accounts, 2: one shared account
+        let accounts: [String?] = world == 0 ? [nil, nil] : ["x@example.com", world == 1 ? "y@example.com" : "x@example.com"]
+        var sim = AlertSimulation(computers[0], computers[1])
+        var usage = [number(0...90), number(0...90)], cycle = 0, time = 0.0
+        var last: [Reading?] = [nil, nil]
+        var readings: [Reading] = []
+        /// Alerts since the last clear drop, by cycle and by computer or known account.
+        var sounded = Set<String>()
+
+        for step in 0..<60 {
+            time += number(60...2400)
+            if Int(time / length) != cycle { cycle = Int(time / length); usage = [0, 0] }
+            for index in 0..<(world == 2 ? 1 : 2) {
+                usage[index] = chance(8) ? number(0...100) : min(usage[index] + number(0...15), 100)
+            }
+            if world == 2 { usage[1] = usage[0] }
+
+            sim.offline = []
+            for index in 0..<2 {
+                let computer = computers[index]
+                if chance(20) { sim.offline.insert(computer); continue }
+                if chance(10) {
+                    sim.report(computer, nil, account: chance(50) ? accounts[index] : nil, fetched: time, status: "error")
+                    continue
+                }
+                var reading = Reading(computer: computer, account: accounts[index], percent: usage[index],
+                                      reset: Double(cycle + 1) * length + number(-140...140), fetched: time, cycle: cycle)
+                // Without both, nothing tells that a shared account is the same one, so it may alert twice.
+                let losesReset = world != 2 || seed % 2 == 0, losesAccount = world != 2 || seed % 2 == 1
+                if losesReset, chance(10) { reading.reset = nil } else if losesAccount, chance(10) { reading.account = nil }
+                // A cached reading without a reset time can't be told from a new one once its cycle is over.
+                if let cached = last[index], chance(15), cached.reset != nil || cached.cycle == cycle { reading = cached }
+                last[index] = reading
+                sim.report(computer, reading.percent, account: reading.account, reset: reading.reset, fetched: reading.fetched)
+                readings.append(reading)
+                if reading.percent <= 75 {
+                    // A drop of the shared account counts for both computers.
+                    if world == 2, reading.account != nil { sounded = [] }
+                    sounded = sounded.filter { key in
+                        !key.hasSuffix(computer.uuidString) && !(reading.account.map(key.hasSuffix) ?? false)
+                    }
+                }
+            }
+
+            let before = sim.screen
+            let due = sim.refresh(at: time)
+            let now = referenceNow.addingTimeInterval(time).timeIntervalSince1970
+            for alert in due {
+                guard let source = readings.last(where: { $0.computer == alert.provider.sourceClientID }) else { return "step \(step): no source" }
+                var keys = ["\(source.cycle) \(source.computer.uuidString)"]
+                if let account = source.account { keys.append("\(source.cycle) \(account)") }
+                if keys.contains(where: sounded.contains) { return "step \(step): alerted twice" }
+                sounded.formUnion(keys)
+            }
+            for warning in sim.screen {
+                let limit = warning.cycle.map { $0 + 300 } ?? warning.date.timeIntervalSince1970 + 31 * 86_400
+                if limit <= now { return "step \(step): outlived its cycle" }
+            }
+            for warning in before where !sim.screen.contains(where: { $0.identifier == warning.identifier }) {
+                let isKnown = warning.alertID != ProviderUsage.unknownAlertID(providerID: "claude")
+                let own = readings.filter { reading in
+                    isKnown ? reading.account.map { ProviderUsage.alertID(providerID: "claude", identityKey: "claude|\($0)") } == warning.alertID
+                        : reading.computer == warning.computer
+                }.max { $0.fetched < $1.fetched }
+                guard let own, own.cycle == cycle, own.percent >= 80 else { continue }
+                if warning.date < referenceNow.addingTimeInterval(Double(cycle) * length) { continue }
+                return "step \(step): cleared at \(own.percent)%"
+            }
+        }
+        return nil
     }
 }

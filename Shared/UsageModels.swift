@@ -103,6 +103,8 @@ struct ProviderUsage: Codable, Equatable, Identifiable {
     var sourceClientID: UUID? = nil
     var sourceClientName: String? = nil
     var sourceIsStale: Bool? = nil
+    /// The computer reported no account, and `ClientMerge` filled in the only one the others report.
+    var accountIsAssumed: Bool? = nil
 
     /// Opens the app on this provider's page, or on the first page once the provider has gone.
     var appURL: URL? { Self.appURL(identityKey: identityKey) }
@@ -125,11 +127,16 @@ struct ProviderUsage: Codable, Equatable, Identifiable {
         return accountKey.isEmpty ? Self.unknownIdentityKey(providerID: id) : "\(id)|\(accountKey)"
     }
 
-    static func unknownIdentityKey(providerID: String) -> String { "\(providerID)|unknown" }
-
-    var hasUnknownAccount: Bool { identityKey == Self.unknownIdentityKey(providerID: id) }
+    private static func unknownIdentityKey(providerID: String) -> String { "\(providerID)|unknown" }
 
     var alertID: String { Self.alertID(providerID: id, identityKey: identityKey) }
+
+    /// The account a limit alert is about. An assumed account may be someone else's, so it counts as unknown.
+    var limitAlertID: String { accountIsAssumed == true ? Self.unknownAlertID(providerID: id) : alertID }
+
+    static func unknownAlertID(providerID: String) -> String {
+        alertID(providerID: providerID, identityKey: unknownIdentityKey(providerID: providerID))
+    }
 
     static func alertID(providerID: String, identityKey: String) -> String {
         providerID + "_" + identityKey.utf8.map { String(format: "%02x", $0) }.joined()

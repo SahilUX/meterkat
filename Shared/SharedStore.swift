@@ -329,6 +329,7 @@ enum ClientMerge {
                 if usage.identityKey.hasSuffix("|unknown"), usage.status != "not_signed_in",
                    let known = accounts[usage.id], known.count == 1 {
                     usage.account = known.first
+                    usage.accountIsAssumed = true
                 }
                 let key = usage.identityKey
                 if var cost = usage.apiCost {
@@ -703,7 +704,7 @@ enum SharedStore {
         set { encode(newValue, key: historyKey) }
     }
 
-    /// Keys of limit alerts already delivered, e.g. "claude|five_hour|<resetEpoch>|80".
+    /// Keys of limit alerts already delivered, as `FiredLimit.key`.
     static var firedThresholds: Set<String> {
         get { Set(defaults.stringArray(forKey: firedThresholdsKey) ?? []) }
         set { defaults.set(Array(newValue), forKey: firedThresholdsKey) }

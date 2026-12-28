@@ -26,11 +26,14 @@ object ClientMerge {
                 }
         val candidates = clients.flatMap { c ->
             c.snapshot?.providers.orEmpty().map { p ->
-                val known = accounts[p.id].orEmpty()
+                val reported = p.account?.takeIf { it.isNotBlank() }
+                val assumed =
+                    accounts[p.id].orEmpty().singleOrNull()?.takeIf {
+                        reported == null && p.status != "not_signed_in"
+                    }
                 p.copy(
-                    account =
-                        p.account?.takeIf { it.isNotBlank() }
-                            ?: known.singleOrNull()?.takeIf { p.status != "not_signed_in" },
+                    account = reported ?: assumed,
+                    accountIsAssumed = assumed != null,
                     sourceClientId = c.id,
                     sourceClientName = c.name,
                     sourceIsStale = c.error != null,

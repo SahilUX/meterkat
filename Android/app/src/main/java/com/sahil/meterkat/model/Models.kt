@@ -45,6 +45,8 @@ data class ProviderUsage(
     val sourceClientId: String? = null,
     val sourceClientName: String? = null,
     val sourceIsStale: Boolean = false,
+    /** The computer reported no account, and `ClientMerge` filled in the only one the others report. */
+    val accountIsAssumed: Boolean = false,
 ) {
     /** The plan as shown: [planName] as written, else [plan] with a capital first letter. */
     val planLabel: String?

@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.os.Build
 import android.os.Bundle
 import androidx.core.app.NotificationCompat
@@ -33,10 +34,12 @@ object Alerts {
     private const val EXTRA_WINDOW = "window"
     private const val EXTRA_IDENTITY = "identity"
     private const val EXTRA_CYCLE = "cycle"
-    private const val EXTRA_COMPUTER = "computer"
 
     @Synchronized
     fun process(context: Context, state: MeterkatState) {
+        // Before the saved computers are read, an empty list doesn't mean they were removed.
+        if (!state.loaded) return
+        if (state.clients.isEmpty()) return clear(context)
         createChannels(context)
         val now = Instant.now()
         clearObsoleteWarnings(context, state, now)
@@ -47,6 +50,7 @@ object Alerts {
 
     @Synchronized
     fun reschedule(context: Context, state: MeterkatState) {
+        if (!state.loaded) return
         createChannels(context)
         reconcileResetAlarms(context, state, Instant.now())
     }
@@ -75,33 +79,21 @@ object Alerts {
     private fun clearObsoleteWarnings(context: Context, state: MeterkatState, now: Instant) {
         val manager = context.getSystemService(NotificationManager::class.java)
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val fired = prefs.getStringSet(FIRED, emptySet()).orEmpty()
-        val forgotten = mutableListOf<AlertRules.LimitWarning>()
+        val limits = AlertRules.updated(liveLimits(prefs, now), state, now)
+        saveLimits(prefs, limits)
         manager.activeNotifications.forEach { active ->
             val tag = active.tag?.takeIf { it.startsWith(AlertRules.LIMIT_TAG) } ?: return@forEach
-            val extras = active.notification.extras
-            val identity = extras.getString(EXTRA_IDENTITY)
-            val window = extras.getString(EXTRA_WINDOW)
-            val warning =
-                if (identity != null && window != null)
-                    AlertRules.LimitWarning(
-                        identity,
-                        window,
-                        extras.getLong(EXTRA_CYCLE),
-                        extras.getString(EXTRA_COMPUTER),
-                    )
-                else AlertRules.oldWarning(tag, fired)
-            val verdict =
-                warning?.let { AlertRules.verdict(it, state, now) } ?: AlertRules.Verdict.Clear
-            if (verdict == AlertRules.Verdict.Keep) return@forEach
-            manager.cancel(tag, active.id)
-            if (warning != null && verdict == AlertRules.Verdict.ClearAndForget) forgotten += warning
+            val cycle = active.notification.extras.getLong(EXTRA_CYCLE)
+            if (!AlertRules.keeps(tag, cycle, active.postTime / 1000, limits, state, now))
+                manager.cancel(tag, active.id)
         }
-        prefs
-            .edit()
-            .putStringSet(FIRED, AlertRules.remainingFired(fired, forgotten, state, now))
-            .apply()
     }
+
+    private fun liveLimits(prefs: SharedPreferences, now: Instant): Set<AlertRules.FiredLimit> =
+        AlertRules.live(prefs.getStringSet(FIRED, emptySet()).orEmpty(), now)
+
+    private fun saveLimits(prefs: SharedPreferences, limits: Set<AlertRules.FiredLimit>) =
+        prefs.edit().putStringSet(FIRED, limits.mapTo(mutableSetOf()) { it.key }).apply()
 
     /** Keeps the newest reset reminder of each account, including those posted by 2.11.0. */
     private fun combineResetReminders(context: Context, state: MeterkatState) {
@@ -124,87 +116,54 @@ object Alerts {
     private fun deliverThresholdWarnings(context: Context, state: MeterkatState, now: Instant) {
         if (!notificationsAllowed(context, CHANNEL_LIMITS)) return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val fired = prefs.getStringSet(FIRED, emptySet()).orEmpty().toMutableSet()
-        state.providers.forEach { provider ->
-            val settings = state.preferences.providers[provider.id] ?: ProviderPreferences()
-            if (
-                !settings.enabled ||
-                    !settings.limitAlerts ||
-                    provider.status != "ok" ||
-                    provider.stale ||
-                    provider.sourceIsStale
-            )
-                return@forEach
-            provider.windows.forEach { window ->
-                val threshold = settings.limitThreshold.toInt()
-                val reset = instant(window.resetsAt)
-                val epoch = reset?.epochSecond ?: 0L
-                val key = AlertRules.thresholdKey(provider.identityKey, window.id, epoch, threshold)
-                val percent = window.effectivePercent(now)
-                val covered = fired.any {
-                    AlertRules.covers(it, provider.identityKey, window.id, epoch, threshold)
-                }
-                if (AlertRules.shouldFireThreshold(percent, settings.limitThreshold, covered)) {
-                    val deepLink =
-                        deepLinkIntent(
-                            context,
-                            provider.identityKey,
-                            window.id,
-                            "limit.${provider.identityKey}.${window.id}",
-                        )
-                    val shownPercent = if (state.preferences.remaining) 100.0 - percent else percent
-                    val body = buildString {
-                        append(
-                            "${window.label}: ${shownPercent.toInt()}% ${if (state.preferences.remaining) "left" else "used"}"
-                        )
-                        if (reset != null && reset > now)
-                            append(" · resets ${resetText(reset, now)}")
-                    }
-                    try {
-                        NotificationManagerCompat.from(context)
-                            .notify(
-                                AlertRules.limitTag(provider.identityKey, window.id),
-                                notificationId("limit.${provider.identityKey}.${window.id}"),
-                                NotificationCompat.Builder(context, CHANNEL_LIMITS)
-                                    .setSmallIcon(R.drawable.ic_notification)
-                                    .setContentTitle("${provider.name} is nearing a limit")
-                                    .setContentText(body)
-                                    .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-                                    .setContentIntent(deepLink)
-                                    .addExtras(
-                                        Bundle().apply {
-                                            putString(EXTRA_IDENTITY, provider.identityKey)
-                                            putString(EXTRA_WINDOW, window.id)
-                                            putLong(EXTRA_CYCLE, epoch)
-                                            putString(EXTRA_COMPUTER, provider.sourceClientId)
-                                        }
-                                    )
-                                    .apply {
-                                        reset
-                                            ?.let { AlertRules.timeoutMillis(now, it) }
-                                            ?.let(::setTimeoutAfter)
-                                    }
-                                    .setAutoCancel(true)
-                                    .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-                                    .build(),
-                            )
-                        fired += key
-                    } catch (_: SecurityException) {
-                        // A permission can be revoked between the check and notify call.
-                    }
-                }
+        val limits = liveLimits(prefs, now)
+        val posted = mutableSetOf<AlertRules.FiredLimit>()
+        AlertRules.dueLimits(state, limits, now).forEach { due ->
+            val (provider, window, percent) = due
+            val reset = instant(window.resetsAt)
+            val deepLink =
+                deepLinkIntent(
+                    context,
+                    provider.identityKey,
+                    window.id,
+                    "limit.${provider.identityKey}.${window.id}",
+                )
+            val shownPercent = if (state.preferences.remaining) 100.0 - percent else percent
+            val body = buildString {
+                append(
+                    "${window.label}: ${shownPercent.toInt()}% ${if (state.preferences.remaining) "left" else "used"}"
+                )
+                if (reset != null && reset > now)
+                    append(" · resets ${resetText(reset, now)}")
+            }
+            try {
+                NotificationManagerCompat.from(context)
+                    .notify(
+                        due.fired.tag,
+                        notificationId("limit.${due.fired.identity}.${window.id}"),
+                        NotificationCompat.Builder(context, CHANNEL_LIMITS)
+                            .setSmallIcon(R.drawable.ic_notification)
+                            .setContentTitle("${provider.name} is nearing a limit")
+                            .setContentText(body)
+                            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                            .setContentIntent(deepLink)
+                            .addExtras(Bundle().apply { putLong(EXTRA_CYCLE, due.fired.epoch) })
+                            .setTimeoutAfter(AlertRules.timeoutMillis(now, due.fired.epoch))
+                            .setAutoCancel(true)
+                            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                            .build(),
+                    )
+                posted += due.fired
+            } catch (_: SecurityException) {
+                // A permission can be revoked between the check and notify call.
             }
         }
-        prefs.edit().putStringSet(FIRED, fired).apply()
+        saveLimits(prefs, limits + posted)
     }
 
     private fun reconcileResetAlarms(context: Context, state: MeterkatState, now: Instant) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val wanted = mutableMapOf<String, Long>()
-        val knownBad =
-            state.providers
-                .filter { it.status != "ok" || it.stale || it.sourceIsStale }
-                .mapTo(mutableSetOf()) { it.identityKey }
         state.providers.forEach { provider ->
             val settings = state.preferences.providers[provider.id] ?: ProviderPreferences()
             if (!settings.enabled) return@forEach
@@ -231,49 +190,15 @@ object Alerts {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         // Store known alarms so clear() can cancel them. Leave schedules for failed providers
         // intact.
-        val existing = prefs.all.keys.filter { it.startsWith(RESET_PREFIX) }
-        existing
-            .filter { uri ->
-                uri !in wanted &&
-                    run {
-                        val identity =
-                            android.net.Uri.decode(
-                                uri.removePrefix(RESET_PREFIX).substringBeforeLast('/')
-                            )
-                        val provider = state.providers.firstOrNull { it.identityKey == identity }
-                        val window = android.net.Uri.decode(uri.substringAfterLast('/'))
-                        val prefsForProvider = provider?.let {
-                            state.preferences.providers[it.id] ?: ProviderPreferences()
-                        }
-                        !AlertRules.keepResetAlarm(
-                            providerPresent = provider != null,
-                            providerEnabled = prefsForProvider?.enabled == true,
-                            windowEnabled =
-                                prefsForProvider?.resetWindows?.contains(window) == true,
-                        )
-                    }
-            }
-            .forEach { cancelReset(context, it) }
-        // AlarmManager drops alarms during reboot. Restore schedules saved before a failed
-        // refresh; the receiver checks a fresh cached report again before delivering.
-        existing
-            .filter {
-                it !in wanted &&
-                    run {
-                        val identity =
-                            android.net.Uri.decode(
-                                it.removePrefix(RESET_PREFIX).substringBeforeLast('/')
-                            )
-                        val cycle = prefs.getLong(it, 0L)
-                        identity in knownBad && cycle > now.epochSecond
-                    }
-            }
-            .forEach { uri ->
-                val identity =
-                    android.net.Uri.decode(uri.removePrefix(RESET_PREFIX).substringBeforeLast('/'))
-                val window = android.net.Uri.decode(uri.substringAfterLast('/'))
-                scheduleReset(context, alarmManager, uri, identity, window, prefs.getLong(uri, 0L))
-            }
+        prefs.all.keys.filter { it.startsWith(RESET_PREFIX) && it !in wanted }.forEach { uri ->
+            val identity =
+                android.net.Uri.decode(uri.removePrefix(RESET_PREFIX).substringBeforeLast('/'))
+            val window = android.net.Uri.decode(uri.substringAfterLast('/'))
+            val cycle = prefs.getLong(uri, 0L)
+            if (!AlertRules.keepsResetAlarm(identity, window, cycle, state, now)) cancelReset(context, uri)
+            else if (AlertRules.restoresResetAlarm(identity, cycle, state, now))
+                scheduleReset(context, alarmManager, uri, identity, window, cycle)
+        }
         wanted.forEach { (uri, cycle) -> prefs.edit().putLong(uri, cycle).apply() }
     }
 

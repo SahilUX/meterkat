@@ -3,12 +3,20 @@ package com.sahil.meterkat.background
 import com.sahil.meterkat.model.MeterkatState
 import com.sahil.meterkat.model.ProviderPreferences
 import com.sahil.meterkat.model.ProviderUsage
+import com.sahil.meterkat.model.UsageWindow
 import com.sahil.meterkat.model.instant
 import java.time.Instant
 import java.util.Base64
 import kotlin.math.abs
 
-/** Pure key and reconciliation rules shared by alert delivery and JVM tests. */
+/**
+ * Which alerts to post, keep and clear. No system calls, so JVM tests can check it. The iPhone's
+ * `AlertRules` follows the same rules.
+ *
+ * Each delivered limit alert has a [FiredLimit]. It ends with its cycle, or early when a newer
+ * reading of the same account or computer is clearly below the threshold. A warning stays while it
+ * has a live entry.
+ */
 internal object AlertRules {
     private const val PREFIX = "v1"
     const val LIMIT_TAG = "meterkat.limit."
@@ -17,148 +25,219 @@ internal object AlertRules {
     const val ACCOUNT_RESET_TAG = "meterkat.reset.account."
     private const val RESET_FIRED = "reset_fired."
     /** Reset times jitter between fetches. Within this many seconds they are the same cycle. */
-    private const val CYCLE_TOLERANCE = 300L
+    const val CYCLE_TOLERANCE = 300L
     /**
      * Usage must fall this many points below the threshold to count as a refill. A smaller dip
      * keeps the warning, so usage hovering around the threshold doesn't alert again.
      */
     const val REFILL_MARGIN = 5.0
-    private const val MAX_TIMEOUT_SECONDS = 366L * 86_400
+    /** The end of a warning without a usable reset time, and of an entry no reading has confirmed since. */
+    const val MAXIMUM_AGE = 31L * 86_400
 
-    /** A limit warning that is on screen, as read back from its notification. */
-    data class LimitWarning(
+    /** A limit alert already delivered. While it is live, the window doesn't alert again. */
+    data class FiredLimit(
         val identity: String,
         val window: String,
-        /** When the window it warns about resets, or 0 when unknown. */
-        val cycle: Long,
-        /** The computer that reported the usage. Null on warnings posted by 2.11.0 and earlier. */
-        val computer: String?,
+        /** The cycle's reset time, or 0 when unknown. */
+        val epoch: Long,
+        val threshold: Int,
+        /** The computer whose reading raised or last confirmed it. Null in entries from 2.11.0 and earlier. */
+        val computer: String? = null,
+        /** When the newest reading behind it was fetched. Only a newer one can end it early. */
+        val asOf: Long? = null,
     ) {
         val providerId: String
             get() = identity.substringBefore('|')
+
+        /** Raised without an account, so only its computer tells it from another computer's. */
+        val hasUnknownAccount: Boolean
+            get() = identity == "$providerId|unknown" || (computer != null && identity == unknownIdentity(providerId, computer))
+
+        val key: String
+            get() =
+                "$PREFIX.${encode(identity)}.${encode(window)}.$epoch.$threshold.${encode(computer.orEmpty())}.${asOf ?: ""}"
+
+        val tag: String
+            get() = "$LIMIT_TAG$identity.$window"
+
+        fun isSameCycle(other: Long): Boolean =
+            epoch == 0L || other == 0L || abs(epoch - other) <= CYCLE_TOLERANCE
     }
 
-    enum class Verdict {
-        Keep,
-        Clear,
-        /** Clears it and lets the same cycle alert again if the account comes back over the limit. */
-        ClearAndForget,
-    }
+    private fun unknownIdentity(providerId: String, computer: String?): String =
+        "$providerId|unknown${computer?.let { "@$it" }.orEmpty()}"
 
-    fun thresholdKey(identity: String, window: String, epoch: Long, threshold: Int): String =
-        "$PREFIX.${encode(identity)}.${encode(window)}.$epoch.$threshold"
+    /** The account a limit alert is about. An assumed account may be someone else's, so it counts as unknown. */
+    private fun limitIdentity(provider: ProviderUsage): String =
+        if (provider.accountIsAssumed) unknownIdentity(provider.id, provider.sourceClientId)
+        else provider.identityKey
 
-    fun covers(
-        existingKey: String,
-        identity: String,
-        window: String,
-        epoch: Long,
-        threshold: Int,
-    ): Boolean {
-        val parsed = parse(existingKey) ?: return false
-        return parsed.identity == identity &&
-            parsed.window == window &&
-            parsed.threshold >= threshold &&
-            abs(parsed.epoch - epoch) <= CYCLE_TOLERANCE
-    }
+    private fun settings(state: MeterkatState, providerId: String): ProviderPreferences =
+        state.preferences.providers[providerId] ?: ProviderPreferences()
 
-    fun shouldFireThreshold(percent: Double, threshold: Double, alreadyCovered: Boolean): Boolean =
-        percent >= threshold && !alreadyCovered
-
-    fun limitTag(identity: String, window: String): String = "$LIMIT_TAG$identity.$window"
-
-    /**
-     * The warning behind a [tag] posted by 2.11.0 or earlier, which stored nothing else in the
-     * notification. Its fired key has the exact account and window; the tag alone can't tell
-     * `me@example.co` from `me@example.co.uk`. Null when there is no key: that version dropped it
-     * once the cycle ended.
-     */
-    fun oldWarning(tag: String, fired: Set<String>): LimitWarning? =
-        fired.mapNotNull(::parse)
-            .filter { limitTag(it.identity, it.window) == tag }
-            .maxByOrNull { it.epoch }
-            ?.let { LimitWarning(it.identity, it.window, it.epoch, computer = null) }
-
-    fun verdict(warning: LimitWarning, state: MeterkatState, now: Instant): Verdict {
-        val settings = state.preferences.providers[warning.providerId] ?: ProviderPreferences()
-        if (!settings.enabled || !settings.limitAlerts) return Verdict.Clear
-        if (warning.cycle != 0L && warning.cycle <= now.epochSecond) return Verdict.Clear
-        val provider =
-            state.providers.firstOrNull { it.identityKey == warning.identity }
-                ?: return verdictForMissingAccount(warning, state)
-        if (!isCurrent(provider)) return Verdict.Keep
-        val window =
-            provider.windows.firstOrNull { it.id == warning.window }
-                ?: return if (warning.cycle == 0L) Verdict.ClearAndForget else Verdict.Keep
-        val reset = instant(window.resetsAt)
-        if (reset != null) {
-            if (reset <= now) return Verdict.Clear
-            if (warning.cycle != 0L && abs(warning.cycle - reset.epochSecond) > CYCLE_TOLERANCE)
-                return Verdict.Clear
-        }
-        return if (window.effectivePercent(now) <= settings.limitThreshold - REFILL_MARGIN) Verdict.Clear
-        else Verdict.Keep
-    }
-
-    /**
-     * A missing account doesn't mean its limit reset: a provider that fails right after its
-     * companion restarts is reported without an account.
-     */
-    private fun verdictForMissingAccount(warning: LimitWarning, state: MeterkatState): Verdict {
-        val computers = state.clients.map { it.id }
-        if (computers.isEmpty()) return Verdict.ClearAndForget
-        if (warning.computer != null && warning.computer !in computers) return Verdict.ClearAndForget
-        val mayBeTheAccount =
-            state.providers.any {
-                it.id == warning.providerId && (!isCurrent(it) || it.account.isNullOrBlank())
+    /** Keys from 2.11.0 and earlier have the first five parts. */
+    fun parse(key: String): FiredLimit? {
+        val parts = key.split('.')
+        if ((parts.size != 5 && parts.size != 7) || parts[0] != PREFIX) return null
+        return runCatching {
+                FiredLimit(
+                    decode(parts[1]),
+                    decode(parts[2]),
+                    parts[3].toLong(),
+                    parts[4].toInt(),
+                    parts.getOrNull(5)?.let(::decode)?.ifEmpty { null },
+                    parts.getOrNull(6)?.toLongOrNull(),
+                )
             }
-        if (mayBeTheAccount) return Verdict.Keep
-        // A warning without an account is superseded once the account is known, and one without a
-        // reset time would otherwise stay forever.
-        val account = warning.identity.substringAfter('|')
-        val isUnknown = account == "unknown" || account.startsWith("unknown@")
-        return if (warning.cycle == 0L || isUnknown) Verdict.ClearAndForget else Verdict.Keep
+            .getOrNull()
     }
 
-    fun isCurrent(provider: ProviderUsage): Boolean =
-        provider.status == "ok" && !provider.stale && !provider.sourceIsStale
+    /** The entries whose time isn't up. */
+    fun live(fired: Set<String>, now: Instant): Set<FiredLimit> =
+        fired.mapNotNull(::parse).filterTo(mutableSetOf()) { limit ->
+            (limit.epoch == 0L || limit.epoch + CYCLE_TOLERANCE > now.epochSecond) &&
+                (limit.asOf == null || limit.asOf + MAXIMUM_AGE > now.epochSecond)
+        }
+
+    /** The live entries after a refresh. */
+    fun updated(limits: Set<FiredLimit>, state: MeterkatState, now: Instant): Set<FiredLimit> {
+        val computers = state.clients.mapTo(mutableSetOf()) { it.id }
+        if (computers.isEmpty()) return emptySet()
+        return limits.mapNotNullTo(mutableSetOf()) { updated(it, state, computers, now) }
+    }
+
+    private fun updated(
+        fired: FiredLimit,
+        state: MeterkatState,
+        computers: Set<String>,
+        now: Instant,
+    ): FiredLimit? {
+        val computerRemoved = fired.computer != null && fired.computer !in computers
+        if (
+            computerRemoved &&
+                (fired.hasUnknownAccount ||
+                    state.providers.none { limitIdentity(it) == fired.identity })
+        )
+            return null
+        var limit = fired
+        state.providers.forEach { provider ->
+            val noPlan = provider.status == "no_plan"
+            if (provider.id != limit.providerId || !(isCurrent(provider) || (noPlan && !isStale(provider))))
+                return@forEach
+            val fetched = asOf(provider, now)
+            if (fetched <= (limit.asOf ?: Long.MIN_VALUE) || !speaks(provider, limit)) return@forEach
+            if (noPlan) return null
+            // Missing from one reading or past its reset time, a window says nothing about this cycle.
+            val window = provider.windows.firstOrNull { it.id == limit.window } ?: return@forEach
+            val reset = instant(window.resetsAt)
+            if (reset != null && reset <= now) return@forEach
+            // The lower of the two, so moving the slider up and back doesn't lose the warning.
+            val threshold =
+                minOf(limit.threshold.toDouble(), settings(state, provider.id).limitThreshold)
+            if (window.effectivePercent(now) <= threshold - REFILL_MARGIN) return null
+            limit =
+                limit.copy(
+                    asOf = fetched,
+                    computer = provider.sourceClientId,
+                    epoch = if (limit.epoch == 0L) reset?.epochSecond ?: 0L else limit.epoch,
+                )
+        }
+        return limit
+    }
 
     /**
-     * The fired keys that still apply: without cycles that ended, warnings cleared with
-     * [Verdict.ClearAndForget], and windows that refilled.
+     * Whether a reading is about the same usage as the limit: the same known account, or the same
+     * computer when the limit was raised without an account.
      */
-    fun remainingFired(
-        fired: Set<String>,
-        forgotten: List<LimitWarning>,
+    private fun speaks(provider: ProviderUsage, limit: FiredLimit): Boolean =
+        limitIdentity(provider) == limit.identity ||
+            (limit.hasUnknownAccount && limit.computer != null && limit.computer == provider.sourceClientId)
+
+    // A computer whose clock is ahead mustn't make later readings look old.
+    private fun asOf(provider: ProviderUsage, now: Instant): Long =
+        minOf(instant(provider.fetchedAt) ?: now, now).epochSecond
+
+    private fun isStale(provider: ProviderUsage): Boolean = provider.stale || provider.sourceIsStale
+
+    fun isCurrent(provider: ProviderUsage): Boolean = provider.status == "ok" && !isStale(provider)
+
+    /**
+     * Whether the warning with this [tag] stays on screen. [cycle] is 0 when unknown. The whole tag is
+     * compared: a prefix can't tell `me@example.co` from `me@example.co.uk`.
+     */
+    fun keeps(
+        tag: String,
+        cycle: Long,
+        postedAt: Long,
+        limits: Set<FiredLimit>,
         state: MeterkatState,
         now: Instant,
-    ): Set<String> =
-        fired.filterTo(mutableSetOf()) { key ->
-            val limit = parse(key) ?: return@filterTo false
-            if (limit.epoch != 0L && limit.epoch <= now.epochSecond) return@filterTo false
-            if (forgotten.any { it.identity == limit.identity && it.window == limit.window })
-                return@filterTo false
-            val provider =
-                state.providers.firstOrNull { it.identityKey == limit.identity && isCurrent(it) }
-                    ?: return@filterTo true
-            val window =
-                provider.windows.firstOrNull { it.id == limit.window } ?: return@filterTo true
-            if (instant(window.resetsAt)?.let { it <= now } == true) return@filterTo true
-            val settings = state.preferences.providers[provider.id] ?: ProviderPreferences()
-            // The lower of the two thresholds: a key for 95% still silences an 80% alert after the
-            // slider moved down, so usage falling to 88% must not drop it.
-            val threshold = minOf(limit.threshold.toDouble(), settings.limitThreshold)
-            window.effectivePercent(now) > threshold - REFILL_MARGIN
+    ): Boolean {
+        val limit = limits.firstOrNull { it.tag == tag } ?: return false
+        val settings = settings(state, limit.providerId)
+        return settings.enabled &&
+            settings.limitAlerts &&
+            postedAt + MAXIMUM_AGE > now.epochSecond &&
+            (cycle == 0L || cycle + CYCLE_TOLERANCE > now.epochSecond)
+    }
+
+    data class DueLimit(
+        val provider: ProviderUsage,
+        val window: UsageWindow,
+        val percent: Double,
+        val fired: FiredLimit,
+    )
+
+    fun dueLimits(state: MeterkatState, limits: Set<FiredLimit>, now: Instant): List<DueLimit> =
+        state.providers.filter(::isCurrent).flatMap { provider ->
+            val settings = settings(state, provider.id)
+            if (!settings.enabled || !settings.limitAlerts) return@flatMap emptyList()
+            provider.windows.mapNotNull { window ->
+                val percent = window.effectivePercent(now)
+                val due =
+                    FiredLimit(
+                        limitIdentity(provider),
+                        window.id,
+                        instant(window.resetsAt)?.epochSecond ?: 0L,
+                        settings.limitThreshold.toInt(),
+                        provider.sourceClientId,
+                        asOf(provider, now),
+                    )
+                DueLimit(provider, window, percent, due).takeIf {
+                    percent >= settings.limitThreshold && limits.none { covers(it, due) }
+                }
+            }
         }
 
     /**
-     * How long until a warning should expire on its own, or null to skip the timeout: a reset date
-     * that far away is a bad reading, and its milliseconds may not fit in a Long.
+     * Whether a delivered alert already told the user about [due]. A higher threshold covers a lower
+     * one, so lowering the slider doesn't alert again.
      */
-    fun timeoutMillis(now: Instant, reset: Instant): Long? {
-        val seconds = reset.epochSecond - now.epochSecond
-        if (reset <= now || seconds > MAX_TIMEOUT_SECONDS) return null
-        return (reset.toEpochMilli() - now.toEpochMilli()).coerceAtLeast(1)
+    private fun covers(limit: FiredLimit, due: FiredLimit): Boolean {
+        if (
+            limit.providerId != due.providerId ||
+                limit.window != due.window ||
+                limit.threshold < due.threshold ||
+                !limit.isSameCycle(due.epoch)
+        )
+            return false
+        val sameComputer = limit.computer != null && limit.computer == due.computer
+        // One computer that lost or found its account between two readings.
+        if (sameComputer && (limit.hasUnknownAccount || due.hasUnknownAccount)) return true
+        if (limit.identity == due.identity) return true
+        if (limit.hasUnknownAccount) return false
+        // A reading that lost its account, with the reset time of a known account's alert, is most
+        // likely that account. If it isn't, it alerts once its account is reported again.
+        return due.hasUnknownAccount && limit.epoch != 0L && due.epoch != 0L
+    }
+
+    /**
+     * How long until a warning expires on its own. A reset date too far away is a bad reading, and
+     * its milliseconds may not fit in a Long.
+     */
+    fun timeoutMillis(now: Instant, epoch: Long): Long {
+        val seconds = if (epoch == 0L) MAXIMUM_AGE else epoch + CYCLE_TOLERANCE - now.epochSecond
+        return seconds.coerceIn(1, MAXIMUM_AGE) * 1000
     }
 
     /** An alarm time that can't overflow into the past. */
@@ -201,28 +280,21 @@ internal object AlertRules {
     fun resetDeliveryPreferenceKey(identity: String, window: String): String =
         "$RESET_FIRED${encode(identity)}.${encode(window)}"
 
-    /** Failed providers retain an existing reminder unless current settings disable it. */
-    fun keepResetAlarm(
-        providerPresent: Boolean,
-        providerEnabled: Boolean,
-        windowEnabled: Boolean,
-    ): Boolean = providerPresent && providerEnabled && windowEnabled
-
-    private data class ThresholdKey(
-        val identity: String,
-        val window: String,
-        val epoch: Long,
-        val threshold: Int,
-    )
-
-    private fun parse(key: String): ThresholdKey? {
-        val parts = key.split('.')
-        if (parts.size != 5 || parts[0] != PREFIX) return null
-        return runCatching {
-            ThresholdKey(decode(parts[1]), decode(parts[2]), parts[3].toLong(), parts[4].toInt())
-        }
-            .getOrNull()
+    /**
+     * Whether an alarm that this refresh didn't renew should stay. A missing account may only be
+     * behind a failed reading, and delivery checks again that it is back. An alarm can go off late,
+     * so one for a missing account is dropped a day after its [cycle].
+     */
+    fun keepsResetAlarm(identity: String, window: String, cycle: Long, state: MeterkatState, now: Instant): Boolean {
+        val settings = settings(state, identity.substringBefore('|'))
+        return settings.enabled &&
+            window in settings.resetWindows &&
+            (state.providers.any { it.identityKey == identity } || cycle + 86_400 > now.epochSecond)
     }
+
+    /** Whether a kept alarm must be set again, because no current reading does: a reboot drops it. */
+    fun restoresResetAlarm(identity: String, cycle: Long, state: MeterkatState, now: Instant): Boolean =
+        cycle > now.epochSecond && state.providers.none { it.identityKey == identity && isCurrent(it) }
 
     private fun encode(value: String): String =
         Base64.getUrlEncoder().withoutPadding().encodeToString(value.toByteArray(Charsets.UTF_8))

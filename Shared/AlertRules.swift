@@ -1,184 +1,193 @@
 import Foundation
 
+/// A limit alert already delivered: an entry in `SharedStore.firedThresholds`. While it is live, the
+/// window doesn't alert again and its warning stays on screen.
+struct FiredLimit: Hashable {
+    var alertID: String
+    var windowID: String
+    /// The cycle's reset time in Unix seconds, or 0 when unknown.
+    var epoch: Int
+    var threshold: Int
+    /// The computer whose reading raised or last confirmed it. Nil in entries from 2.11.0 and earlier.
+    var computer: UUID? = nil
+    /// When the newest reading behind it was fetched, in Unix seconds. Only a newer one can end it early.
+    var asOf: Int? = nil
+
+    var key: String {
+        "\(alertID)|\(windowID)|\(epoch)|\(threshold)|\(computer?.uuidString ?? "")|\(asOf.map(String.init) ?? "")"
+    }
+
+    var providerID: String { alertID.lastIndex(of: "_").map { String(alertID[..<$0]) } ?? alertID }
+
+    /// Raised without an account, so only its computer tells it from another computer's.
+    var hasUnknownAccount: Bool { alertID == ProviderUsage.unknownAlertID(providerID: providerID) }
+
+    func isSameCycle(as epoch: Int) -> Bool {
+        self.epoch == 0 || epoch == 0 || abs(self.epoch - epoch) <= AlertRules.cycleTolerance
+    }
+}
+
+extension FiredLimit {
+    /// Keys from 2.11.0 and earlier have the first four parts.
+    init?(_ key: String) {
+        let parts = key.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 4 || parts.count == 6, let epoch = Int(parts[2]), let threshold = Int(parts[3]) else { return nil }
+        self.init(alertID: parts[0], windowID: parts[1], epoch: epoch, threshold: threshold,
+                  computer: parts.count == 6 ? UUID(uuidString: parts[4]) : nil, asOf: parts.count == 6 ? Int(parts[5]) : nil)
+    }
+}
+
 /// A limit warning that is on screen, as read back from its delivered notification.
 struct LimitWarning: Equatable {
     static let identifierPrefix = "threshold."
 
     var identifier: String
-    /// The provider's `identityKey` when the warning was posted.
-    var identityKey: String
-    var windowID: String
-    /// When the window it warns about resets, in Unix seconds. Nil when unknown.
-    var cycle: Double?
-    /// The computer that reported the usage. Nil on warnings posted by 2.11.0 and earlier.
-    var computer: UUID?
-    /// Posted by 2.11.0 or earlier, and its fired key was pruned, which happens once its cycle ended.
-    var lostItsCycle = false
-
-    var providerID: String { String(identityKey.prefix { $0 != "|" }) }
-    var alertID: String { ProviderUsage.alertID(providerID: providerID, identityKey: identityKey) }
-
-    /// 2.11.0 stored neither the window nor the cycle in the notification. Its identifier names the
-    /// window, and `fired` has a key for the cycle.
-    init(identifier: String, identityKey: String, windowID: String?, cycle: Double?, computer: UUID?, fired: Set<String>) {
-        self.identifier = identifier
-        self.identityKey = identityKey
-        self.cycle = cycle
-        self.computer = computer
-        if let windowID {
-            self.windowID = windowID
-            return
-        }
-        self.windowID = ""
-        let parts = identifier.dropFirst("\(Self.identifierPrefix)\(alertID).".count).split(separator: ".")
-        self.windowID = parts.dropLast().joined(separator: ".")
-        let epochs = fired.compactMap(FiredLimit.init).filter {
-            $0.alertID == alertID && $0.windowID == self.windowID && String($0.threshold) == parts.last.map(String.init)
-        }.map(\.epoch)
-        lostItsCycle = epochs.isEmpty
-        // 2.11.0 added a key on every refresh, so the newest one is the latest reset time it saw.
-        self.cycle = epochs.filter { $0 > 0 }.max().map(Double.init)
-    }
-
-    func isOver(at now: Date) -> Bool {
-        lostItsCycle || cycle.map { $0 <= now.timeIntervalSince1970 } == true
-    }
-}
-
-/// A key in `SharedStore.firedThresholds`: a limit alert already delivered.
-struct FiredLimit: Equatable {
     var alertID: String
     var windowID: String
-    /// The cycle's reset time in Unix seconds, or 0 when the window has none.
-    var epoch: Int
-    var threshold: Int
+    /// When the window it warns about resets, in Unix seconds. Nil when unknown.
+    var cycle: Double? = nil
+    var computer: UUID? = nil
+    var date: Date
 
-    var key: String { "\(alertID)|\(windowID)|\(epoch)|\(threshold)" }
-
-    init(alertID: String, windowID: String, epoch: Int, threshold: Int) {
-        self.alertID = alertID
-        self.windowID = windowID
-        self.epoch = epoch
-        self.threshold = threshold
+    /// The window named by an identifier from 2.11.0, which ends with the threshold.
+    static func windowID(inOldIdentifier identifier: String, alertID: String) -> String {
+        identifier.dropFirst("\(identifierPrefix)\(alertID).".count).split(separator: ".").dropLast().joined(separator: ".")
     }
 
-    init?(_ key: String) {
-        let parts = key.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count == 4, let epoch = Int(parts[2]), let threshold = Int(parts[3]) else { return nil }
-        self.init(alertID: parts[0], windowID: parts[1], epoch: epoch, threshold: threshold)
-    }
-
-    /// An alert at this threshold or a higher one covers the cycle, so lowering the slider
-    /// doesn't alert again.
-    func covers(_ other: FiredLimit) -> Bool {
-        alertID == other.alertID && windowID == other.windowID && threshold >= other.threshold
-            && Double(abs(epoch - other.epoch)) <= AlertRules.cycleTolerance
+    func isAbout(_ limit: FiredLimit) -> Bool {
+        alertID == limit.alertID && windowID == limit.windowID
+            && (!limit.hasUnknownAccount || computer == nil || limit.computer == nil || computer == limit.computer)
     }
 }
 
-/// Which alerts to post, keep and clear. No system calls, so SharedTests can check it.
+/// Which alerts to post, keep and clear. No system calls, so SharedTests can check it. Android's
+/// `AlertRules` follows the same rules.
+///
+/// Each delivered alert has a `FiredLimit`. It ends with its cycle, or early when a newer reading of the
+/// same account or computer is clearly below the threshold. A warning stays while it has a live entry.
 enum AlertRules {
     /// Reset times jitter between fetches. Within this many seconds they are the same cycle.
-    static let cycleTolerance: Double = 300
+    static let cycleTolerance = 300
     /// Usage must fall this many points below the threshold to count as a refill. A smaller dip
     /// keeps the warning, so usage hovering around the threshold doesn't alert again.
     static let refillMargin: Double = 5
+    /// The end of a warning without a usable reset time, and of an entry no reading has confirmed since.
+    static let maximumAge = 31 * 86_400
 
-    enum Verdict: Equatable {
-        case keep
-        case clear
-        /// Clears it and lets the same cycle alert again if the account comes back over the limit.
-        case clearAndForget
-    }
-
-    /// Enabled providers with a current reading, with their settings.
     static func alertingProviders(_ snapshot: UsageSnapshot, settings: UsageSettings) -> [(ProviderUsage, ProviderSettings)] {
         snapshot.providers.compactMap { provider in
-            guard isCurrent(provider), settings.isEnabled(provider.id), let id = provider.providerID else { return nil }
+            guard provider.isOK, !provider.isStale, settings.isEnabled(provider.id), let id = provider.providerID else { return nil }
             return (provider, settings[id])
         }
     }
 
-    /// `computers` are the ids of the paired computers.
-    static func verdict(for warning: LimitWarning, snapshot: UsageSnapshot, settings: UsageSettings,
-                        computers: Set<UUID>, now: Date) -> Verdict {
-        guard let id = ProviderID(rawValue: warning.providerID),
-              settings.isEnabled(id.rawValue), settings[id].limitAlerts else { return .clear }
-        if warning.isOver(at: now) { return .clear }
-        guard let provider = snapshot.providers.first(where: { $0.identityKey == warning.identityKey }) else {
-            return verdictForMissingAccount(warning, snapshot: snapshot, computers: computers)
-        }
-        guard isCurrent(provider) else { return .keep }
-        guard let window = provider.windows.first(where: { $0.id == warning.windowID }) else {
-            return warning.cycle == nil ? .clearAndForget : .keep
-        }
-        if window.isReset(at: now) { return .clear }
-        if let cycle = warning.cycle, let reset = window.resetsAt,
-           abs(cycle - reset.timeIntervalSince1970) > cycleTolerance { return .clear }
-        return window.effectivePercent(at: now) <= settings[id].limitThreshold - refillMargin ? .clear : .keep
+    // MARK: Fired limits
+
+    /// The entries whose time isn't up.
+    static func live(_ fired: Set<String>, at now: Date) -> Set<FiredLimit> {
+        Set(fired.compactMap(FiredLimit.init).filter { limit in
+            let end = limit.epoch == 0 ? nil : limit.epoch + cycleTolerance
+            let unconfirmed = limit.asOf.map { $0 + maximumAge }
+            return [end, unconfirmed].allSatisfy { $0.map { Double($0) > now.timeIntervalSince1970 } ?? true }
+        })
     }
 
-    /// A missing account doesn't mean its limit reset: a provider that fails right after its companion
-    /// restarts is reported without an account.
-    private static func verdictForMissingAccount(_ warning: LimitWarning, snapshot: UsageSnapshot,
-                                                 computers: Set<UUID>) -> Verdict {
-        if computers.isEmpty { return .clearAndForget }
-        if let computer = warning.computer, !computers.contains(computer) { return .clearAndForget }
-        let mayBeTheAccount = snapshot.providers.contains {
-            $0.id == warning.providerID && (!isCurrent($0) || $0.hasUnknownAccount)
-        }
-        if mayBeTheAccount { return .keep }
-        // A warning without an account is superseded once the account is known, and one without a
-        // reset time would otherwise stay forever.
-        let isUnknown = warning.identityKey == ProviderUsage.unknownIdentityKey(providerID: warning.providerID)
-        return warning.cycle == nil || isUnknown ? .clearAndForget : .keep
+    /// The live entries after a refresh. `computers` are the ids of the paired computers.
+    static func updated(_ limits: Set<FiredLimit>, snapshot: UsageSnapshot, settings: UsageSettings,
+                        computers: Set<UUID>, now: Date) -> Set<FiredLimit> {
+        Set(limits.compactMap { limit in
+            if computers.isEmpty { return nil }
+            if let computer = limit.computer, !computers.contains(computer),
+               limit.hasUnknownAccount || !snapshot.providers.contains(where: { $0.limitAlertID == limit.alertID }) { return nil }
+            var limit = limit
+            for provider in snapshot.providers where provider.id == limit.providerID && (provider.isOK || provider.isNoPlan) && !provider.isStale {
+                let fetched = asOf(provider, now: now)
+                guard fetched > limit.asOf ?? .min else { continue }
+                let setting = provider.providerID.map { settings[$0].limitThreshold } ?? 100
+                // The lower of the two, so moving the slider up and back doesn't lose the warning.
+                let refillLine = min(Double(limit.threshold), setting) - refillMargin
+                let window = provider.windows.first { $0.id == limit.windowID }
+                // Missing from one reading or past its reset time, a window says nothing about this cycle.
+                if !provider.isNoPlan, window?.isReset(at: now) ?? true { continue }
+                let refilled = provider.isNoPlan || (window?.effectivePercent(at: now) ?? 0) <= refillLine
+                guard speaks(provider, for: limit, computers: computers, refilled: refilled) else { continue }
+                if refilled { return nil }
+                limit.asOf = fetched
+                limit.computer = provider.sourceClientID
+                if limit.epoch == 0 { limit.epoch = window.map(epoch) ?? 0 }
+            }
+            return limit
+        })
     }
 
-    private static func isCurrent(_ provider: ProviderUsage) -> Bool { provider.isOK && !provider.isStale }
+    /// Whether a reading is about the same usage as the limit: the same known account, or the same
+    /// computer when the limit was raised without an account.
+    private static func speaks(_ provider: ProviderUsage, for limit: FiredLimit, computers: Set<UUID>, refilled: Bool) -> Bool {
+        guard limit.hasUnknownAccount else { return provider.limitAlertID == limit.alertID }
+        if let computer = limit.computer { return computer == provider.sourceClientID }
+        // From 2.11.0: any computer may claim it, but with several, low usage may be another one's.
+        return provider.limitAlertID == limit.alertID && (computers.count == 1 || !refilled)
+    }
 
-    /// The fired keys that still apply: without cycles that ended, warnings cleared with
-    /// `clearAndForget`, and windows that refilled.
-    static func remainingFired(_ fired: Set<String>, forgetting cleared: [LimitWarning], snapshot: UsageSnapshot,
-                               settings: UsageSettings, now: Date) -> Set<String> {
-        let readings = alertingProviders(snapshot, settings: settings)
-        return fired.filter { key in
-            guard let limit = FiredLimit(key),
-                  limit.epoch == 0 || Double(limit.epoch) > now.timeIntervalSince1970,
-                  !cleared.contains(where: { $0.alertID == limit.alertID && $0.windowID == limit.windowID })
-            else { return false }
-            guard let (provider, providerSettings) = readings.first(where: { $0.0.alertID == limit.alertID }),
-                  let window = provider.windows.first(where: { $0.id == limit.windowID }),
-                  !window.isReset(at: now) else { return true }
-            // The lower of the two thresholds: a key for 95% still silences an 80% alert after the
-            // slider moved down, so usage falling to 88% must not drop it.
-            let threshold = min(Double(limit.threshold), providerSettings.limitThreshold)
-            return window.effectivePercent(at: now) > threshold - refillMargin
-        }
+    private static func asOf(_ provider: ProviderUsage, now: Date) -> Int {
+        // A computer whose clock is ahead mustn't make later readings look old.
+        SafeNumber.int(min(provider.fetchedAt ?? now, now).timeIntervalSince1970)
+    }
+
+    private static func epoch(_ window: UsageWindow) -> Int { SafeNumber.int(window.resetsAt?.timeIntervalSince1970 ?? 0) }
+
+    // MARK: Warnings
+
+    static func keeps(_ warning: LimitWarning, live limits: Set<FiredLimit>, settings: UsageSettings, now: Date) -> Bool {
+        let time = now.timeIntervalSince1970
+        guard let limit = limits.first(where: warning.isAbout), let id = ProviderID(rawValue: limit.providerID) else { return false }
+        return settings.isEnabled(id.rawValue) && settings[id].limitAlerts
+            && warning.date.timeIntervalSince1970 + Double(maximumAge) > time
+            && warning.cycle.map { $0 + Double(cycleTolerance) > time } ?? true
     }
 
     struct DueLimit {
         var provider: ProviderUsage
         var window: UsageWindow
         var percent: Double
-        /// To store in the fired history once the alert is posted, and only then. Adding later
-        /// reset times of the same cycle would let small drifts chain into another cycle.
         var fired: FiredLimit
+
+        var identifier: String {
+            let computer = fired.hasUnknownAccount ? fired.computer.map { "@\($0.uuidString)" } ?? "" : ""
+            return "\(LimitWarning.identifierPrefix)\(fired.alertID).\(fired.windowID)\(computer)"
+        }
     }
 
-    static func dueLimits(_ snapshot: UsageSnapshot, settings: UsageSettings, fired: Set<String>, now: Date) -> [DueLimit] {
-        let existing = fired.compactMap(FiredLimit.init)
-        return alertingProviders(snapshot, settings: settings).filter { $0.1.limitAlerts }.flatMap { provider, providerSettings in
+    static func dueLimits(_ snapshot: UsageSnapshot, settings: UsageSettings, live limits: Set<FiredLimit>, now: Date) -> [DueLimit] {
+        alertingProviders(snapshot, settings: settings).filter { $0.1.limitAlerts }.flatMap { provider, providerSettings in
             provider.windows.compactMap { window -> DueLimit? in
                 let percent = window.effectivePercent(at: now)
                 guard percent >= providerSettings.limitThreshold else { return nil }
-                let limit = FiredLimit(alertID: provider.alertID, windowID: window.id,
-                                       epoch: SafeNumber.int(window.resetsAt?.timeIntervalSince1970 ?? 0),
-                                       threshold: Int(providerSettings.limitThreshold))
-                guard !existing.contains(where: { $0.covers(limit) }) else { return nil }
-                return DueLimit(provider: provider, window: window, percent: percent, fired: limit)
+                let due = FiredLimit(alertID: provider.limitAlertID, windowID: window.id, epoch: epoch(window),
+                                     threshold: Int(providerSettings.limitThreshold),
+                                     computer: provider.sourceClientID, asOf: asOf(provider, now: now))
+                guard !limits.contains(where: { covers($0, due) }) else { return nil }
+                return DueLimit(provider: provider, window: window, percent: percent, fired: due)
             }
         }
     }
+
+    /// Whether a delivered alert already told the user about `due`. A higher threshold covers a lower
+    /// one, so lowering the slider doesn't alert again.
+    private static func covers(_ limit: FiredLimit, _ due: FiredLimit) -> Bool {
+        guard limit.providerID == due.providerID, limit.windowID == due.windowID,
+              limit.threshold >= due.threshold, limit.isSameCycle(as: due.epoch) else { return false }
+        let sameComputer = limit.computer != nil && limit.computer == due.computer
+        // One computer that lost or found its account between two readings.
+        if sameComputer, limit.hasUnknownAccount || due.hasUnknownAccount { return true }
+        if limit.alertID == due.alertID { return !limit.hasUnknownAccount || limit.computer == nil }
+        if limit.hasUnknownAccount { return false }
+        // A reading that lost its account, with the reset time of a known account's alert, is most likely
+        // that account. If it isn't, it alerts once its account is reported again.
+        return due.hasUnknownAccount && limit.epoch != 0 && due.epoch != 0
+    }
+
+    // MARK: Reset reminders
 
     struct ResetReminder: Equatable {
         var identifier: String
@@ -195,5 +204,16 @@ enum AlertRules {
         return reminders.filter { reminder in
             newest[reminder.identityKey].map { reminder.date < $0 } == true
         }.map(\.identifier)
+    }
+
+    /// Whether a scheduled reminder that this refresh didn't renew should stay, because its account
+    /// may only be missing from a failed reading. `computer` is nil on reminders from 2.11.0.
+    static func keepsReminder(alertID: String, computer: UUID?, snapshot: UsageSnapshot, computers: Set<UUID>) -> Bool {
+        if let provider = snapshot.providers.first(where: { $0.alertID == alertID }) { return !provider.isOK || provider.isStale }
+        if let computer { return computers.contains(computer) }
+        let id = alertID.lastIndex(of: "_").map { String(alertID[..<$0]) }
+        return snapshot.providers.contains {
+            $0.id == id && (!$0.isOK || $0.isStale || $0.limitAlertID == ProviderUsage.unknownAlertID(providerID: $0.id))
+        }
     }
 }

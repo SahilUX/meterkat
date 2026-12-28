@@ -104,7 +104,8 @@ final class UsageStore: ObservableObject {
         if isDemo { return }
         SharedStore.usageSettings = newSettings
         WidgetCenter.shared.reloadAllTimelines()
-        if let snapshot { processAlerts(snapshot) }
+        // A background refresh saves a newer snapshot than the one this screen still shows.
+        if let latest = SharedStore.lastSnapshot ?? snapshot { processAlerts(latest) }
     }
 
     /// Fetches from the companion unless a fetch is already running.
