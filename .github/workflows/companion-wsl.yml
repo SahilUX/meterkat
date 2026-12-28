@@ -32,3 +32,69 @@ jobs:
           $kernel = ($kernel -replace "\x00", "").Trim()
           Write-Host $kernel
           if ($kernel -cnotmatch 'microsoft-standard-WSL2$') { throw "Expected a WSL 2 kernel" }
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test install, foreground CLI, service and host pairing
+        shell: pwsh
+        run: |
+          function Invoke-Ubuntu {
+            wsl.exe -d Ubuntu @args
+            if ($LASTEXITCODE -ne 0) { throw "Ubuntu smoke step failed" }
+          }
+          function Test-CompanionHealth {
+            try {
+              return (Invoke-RestMethod http://127.0.0.1:47300/health -TimeoutSec 2).ok -eq $true
+            } catch {
+              return $false
+            }
+          }
+          function Set-WslMode($mode) {
+            Set-Content -Path "$HOME/.wslconfig" -Value "[wsl2]`nnetworkingMode=$mode"
+            wsl.exe --shutdown
+            if ($LASTEXITCODE -ne 0) { throw "Could not stop WSL" }
+          }
+
+          Set-WslMode nat
+          $sourceDir = (Invoke-Ubuntu -- wslpath -a "$env:GITHUB_WORKSPACE").Trim() + "/companion"
+          # Use a normal Linux user for the systemd user service.
+          Invoke-Ubuntu -u root -- useradd --create-home --shell /bin/bash meterkat-ci
+          Invoke-Ubuntu -u root -- bash -c "printf '[boot]\nsystemd=false\n' > /etc/wsl.conf"
+          Set-WslMode nat
+          Invoke-Ubuntu -u meterkat-ci -- bash "$sourceDir/ci/wsl-smoke.sh" $sourceDir foreground
+
+          Invoke-Ubuntu -u root -- bash -c "printf '[boot]\nsystemd=true\n' > /etc/wsl.conf"
+          Set-WslMode nat
+          Invoke-Ubuntu -u root -- loginctl enable-linger meterkat-ci
+          Invoke-Ubuntu -u meterkat-ci -- bash "$sourceDir/ci/wsl-smoke.sh" $sourceDir service
+          $pairing = Invoke-Ubuntu -u meterkat-ci -- bash "$sourceDir/ci/wsl-smoke.sh" $sourceDir pairing | ConvertFrom-Json
+          if ($pairing.candidates.Count -ne 0 -or !$pairing.warning) { throw "Unexpected NAT pairing candidates" }
+          Write-Host "NAT pairing offers no auto-detected guest addresses"
+          $code = [regex]::Match($pairing.link, '[?&]code=([^&]+)').Groups[1].Value
+          $body = @{ code = $code; name = "Windows smoke client" } | ConvertTo-Json
+          try {
+            $client = Invoke-RestMethod http://127.0.0.1:47300/v1/pair -Method Post -ContentType application/json -Body $body
+            $usage = Invoke-RestMethod http://127.0.0.1:47300/v1/usage -Headers @{ Authorization = "Bearer $($client.token)" }
+          } catch {
+            throw "Windows host pairing or authenticated usage failed"
+          }
+          if ($client.role -ne 'viewer' -or $usage.providers[0].windows[0].percent -ne 11) { throw "Unexpected paired usage" }
+
+          # No wsl.exe process is attached during this wait. Microsoft does not promise
+          # that a service keeps the distribution alive.
+          Start-Sleep -Seconds 30
+          Write-Host "Healthy after the last WSL command exited and 30 seconds elapsed: $(Test-CompanionHealth)"
+          Set-WslMode nat
+          if (Test-CompanionHealth) { throw "Companion unexpectedly reachable after wsl --shutdown" }
+          Invoke-Ubuntu -u meterkat-ci -- bash "$sourceDir/ci/wsl-smoke.sh" $sourceDir restart
+
+          Set-WslMode mirrored
+          $mode = (Invoke-Ubuntu -- wslinfo --networking-mode).Trim()
+          if ($mode -ne 'mirrored') {
+            Write-Host "Mirrored networking unavailable on this runner (actual mode: $mode)"
+          } else {
+            Invoke-Ubuntu -u meterkat-ci -- bash "$sourceDir/ci/wsl-smoke.sh" $sourceDir restart
+            $mirrored = Invoke-Ubuntu -u meterkat-ci -- bash "$sourceDir/ci/wsl-smoke.sh" $sourceDir pairing | ConvertFrom-Json
+            if (!$mirrored.warning) { throw "Mirrored pairing must explain the firewall requirement" }
+            Write-Host "Mirrored pairing candidate kinds: $($mirrored.candidates.kind -join ', ')"
+          }
