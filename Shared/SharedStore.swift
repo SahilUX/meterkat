@@ -228,6 +228,12 @@ struct PairedClient: Codable, Equatable, Identifiable {
         return (before.isEmpty && after.isEmpty) || overlap(before, after)
     }
 
+    /// Whether `companionID` is known to be another computer's.
+    func isOther(than companionID: String?) -> Bool {
+        guard let known = snapshot?.companionId, let companionID else { return false }
+        return known != companionID
+    }
+
     /// Owner requests go to the client's addresses, so its owner token may stay only when a new
     /// pairing adds none. A matching companion id isn't enough: it's announced on the network, and
     /// another machine can claim it.
@@ -266,6 +272,11 @@ struct PairedClient: Codable, Equatable, Identifiable {
         guard trimmed.hasPrefix("Client ") else { return false }
         let number = trimmed.dropFirst("Client ".count)
         return !number.isEmpty && number.allSatisfy(\.isNumber)
+    }
+
+    /// The name for a pairing: the one the user typed, else the link's.
+    static func pairingName(typed: String, link: String?) -> String {
+        isPlaceholderName(typed) ? link ?? typed : typed
     }
 
     /// Replaces a placeholder name with `host`, if there is one.

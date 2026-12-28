@@ -322,47 +322,52 @@ final class PairingModel: ObservableObject {
         CompanionConfig(localURL: localURL, remoteURL: remoteURL, token: token).isComplete
     }
 
-    /// Tests every route at once and saves the config: before the test for a redeemed code or the first
-    /// computer, otherwise after it, as `UsageStore.saveTested` decides. `announce` plays the result's
-    /// haptic: not for a status check, nor for a link that `UsageStore.acceptPairing` already answers for.
+    /// Redeems a one-time code, or tests every route at once and then saves the config if it connects.
+    /// `announce` plays the result's haptic: not for a status check, nor for a link that
+    /// `UsageStore.acceptPairing` already answers for.
     func adopt(_ newConfig: CompanionConfig, store: UsageStore, fromLink: Bool = true, announce: Bool = true) {
         guard newConfig.isComplete else {
             message = "Add a token and at least one address."
             return
         }
         guard !isRedeeming else { return }
-        self.fromLink = fromLink
-        if newConfig.pairingCode != nil {
-            config = newConfig
-            localURL = newConfig.localURL ?? ""
-            remoteURL = newConfig.remoteURL ?? ""
-            // An earlier machine's token mustn't go to this link's addresses.
-            token = ""
-            message = "Redeeming one-time pairing code…"
-            probeTask?.cancel()
-            isRedeeming = true
-            probeTask = Task {
-                defer { isRedeeming = false }
-                do {
-                    switch try await store.redeemPairing(newConfig) {
-                    case .cancelled:
-                        self.message = nil
-                    case .ready(let paired, let owner):
-                        store.addPairing(paired, owner: owner)
-                        self.check(paired, store: store, announce: true)
-                    case .updated(let change):
-                        self.message = change
-                        Haptics.play(.success)
-                    }
-                } catch {
-                    self.message = error.localizedDescription
-                    Haptics.play(.error)
-                }
-            }
-            return
+        guard newConfig.pairingCode != nil else {
+            self.fromLink = fromLink
+            return check(newConfig, store: store, announce: announce)
         }
-        if store.clients.isEmpty { store.addPairing(newConfig) }
-        check(newConfig, store: store, announce: announce)
+        message = "Redeeming one-time pairing code…"
+        probeTask?.cancel()
+        if isChecking {
+            results = []
+            host = nil
+        }
+        isRedeeming = true
+        probeTask = Task {
+            defer { isRedeeming = false }
+            do {
+                let id: UUID
+                var change: String?
+                switch try await store.redeem(newConfig) {
+                case .saved(let added): id = added
+                case .updated(let known, let text): (id, change) = (known, text)
+                }
+                // The link is spent: from here on the step shows the saved client.
+                if let saved = store.clients.first(where: { $0.id == id })?.config {
+                    self.fromLink = true
+                    check(saved, store: store, announce: true)
+                }
+                report(change, store: store)
+            } catch {
+                report(error.localizedDescription, store: store)
+                Haptics.play(.error)
+            }
+        }
+    }
+
+    /// Shows a result here, or as an alert once the guide has closed.
+    private func report(_ text: String?, store: UsageStore) {
+        message = text
+        if let text, !store.showOnboarding { store.pairingMessage = text }
     }
 
     private func check(_ newConfig: CompanionConfig, store: UsageStore, announce: Bool) {
@@ -410,10 +415,10 @@ final class PairingModel: ObservableObject {
         guard !Task.isCancelled else { return }
         if !store.clients.contains(where: { $0.config == config }) {
             switch await store.saveTested(config, fromLink: fromLink, test: test) {
-            case .saved(let note):
-                message = note
+            case .saved(_, let note):
+                report(note, store: store)
             case .notSaved(let reason):
-                message = reason
+                report(reason, store: store)
                 // It answered but isn't paired, so the step mustn't say it is.
                 if test.reached {
                     results = []

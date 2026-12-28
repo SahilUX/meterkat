@@ -315,8 +315,7 @@ struct ClientRenameSheet: View {
     private func save() {
         guard let client, !trimmed.isEmpty else { return }
         let newName = trimmed
-        // `updateClient` renames at once, then refetches with the unchanged config.
-        Task { _ = await store.updateClient(client.id, name: newName, config: client.config, fromLink: false) }
+        Task { await store.renameClient(client.id, to: newName) }
         dismiss()
     }
 }
@@ -401,7 +400,7 @@ struct CompanionSettingsView: View {
     @EnvironmentObject private var store: UsageStore
     @Environment(\.dismiss) private var dismiss
     var clientID: UUID? = nil
-    @State private var addedClientID: UUID?
+    @State private var isOnScreen = false
 
     @State private var nameText = ""
     @State private var localText = ""
@@ -440,11 +439,15 @@ struct CompanionSettingsView: View {
         .sheet(isPresented: $showScanner, onDismiss: {
             guard let link = scannedLink else { return }
             scannedLink = nil
-            apply(link)
+            Task { await saveAndTest(link: link) }
         }) {
             QRScannerSheet { scannedLink = $0 }
         }
-        .onAppear { loadConfig() }
+        .onAppear {
+            isOnScreen = true
+            if !isTesting { loadConfig() }
+        }
+        .onDisappear { isOnScreen = false }
         // Not on every refresh, and not during a test: either would drop what was typed.
         .onChange(of: client?.config) { _, _ in if !isTesting { loadConfig() } }
         .onChange(of: client?.name) { _, name in if let name, !isTesting { nameText = name } }
@@ -500,8 +503,7 @@ struct CompanionSettingsView: View {
         }
     }
 
-    private var effectiveClientID: UUID? { clientID ?? addedClientID }
-    private var client: PairedClient? { store.clients.first { $0.id == effectiveClientID } }
+    private var client: PairedClient? { store.clients.first { $0.id == clientID } }
 
     // MARK: Sections
 
@@ -613,66 +615,47 @@ struct CompanionSettingsView: View {
         nameText = client.name
         localText = client.config.localURL ?? ""
         remoteText = client.config.remoteURL ?? ""
-        // Typed on the pairing page: kept, so a wrong token can be corrected after a failed try.
-        if !isPairing { tokenText = "" }
     }
 
     private var canSave: Bool {
         (client != nil || !trimmed(tokenText).isEmpty) && !(trimmed(localText).isEmpty && trimmed(remoteText).isEmpty)
     }
 
-    /// Saves the fields, or `link` when one was scanned or pasted. The fields can be reset meanwhile, so
-    /// a link's addresses and code never come from them.
+    /// Tests and saves the fields, or `link` when one was scanned or pasted. A link never goes into the
+    /// fields: a later "Save & Test" would send the saved token to its addresses.
     private func saveAndTest(link: CompanionConfig? = nil) async {
         field = nil
         message = nil
         routeChecks = []
         isTesting = true
         defer { isTesting = false }
-        // On the pairing page a link may be for another computer than the one just added there.
-        let editingID = link == nil ? effectiveClientID : clientID
-        let clientName = nameText
-        var config = CompanionConfig(
-            localURL: link == nil ? localText : link?.localURL,
-            remoteURL: link == nil ? remoteText : link?.remoteURL,
-            token: PairedClient.pairingToken(link: link?.token, saved: client?.config.token, typed: trimmed(tokenText)))
-        config.name = link?.name
-        let redeemed = link?.pairingCode != nil
-        var savedID: UUID?
-        if let link, redeemed {
+        let name = PairedClient.pairingName(typed: nameText, link: link?.name)
+        var config = link ?? CompanionConfig(
+            localURL: localText, remoteURL: remoteText,
+            token: PairedClient.pairingToken(link: nil, saved: client?.config.token, typed: trimmed(tokenText)))
+        var redeemedID: UUID?
+        if let link, link.pairingCode != nil {
             do {
-                switch try await store.redeemPairing(link, editing: editingID) {
-                case .cancelled:
-                    clearLink()
-                    return
-                case .ready(let paired, let owner):
-                    config = paired
-                    // Saved before the test: the code is spent, so this pairing can't be made again.
-                    if let editingID {
-                        store.updatePairing(editingID, name: clientName, config: paired, owner: owner, fromLink: true)
-                        savedID = editingID
-                    } else {
-                        savedID = store.addPairing(paired, name: clientName, owner: owner)
-                        addedClientID = savedID
-                    }
-                    clearLink()
-                case .updated(let change):
+                switch try await store.redeem(link, name: name, editing: clientID) {
+                case .updated(_, let change):
                     store.pairingMessage = change
-                    Haptics.play(.success)
-                    if clientID == nil { dismiss() }
-                    clearLink()
+                    loadConfig()
+                    finish(nil)
                     return
+                case .saved(let id):
+                    guard let saved = store.clients.first(where: { $0.id == id }) else { return }
+                    redeemedID = id
+                    config = saved.config
+                    // That name is used; the next computer paired here needs its own.
+                    if isPairing { nameText = "" }
                 }
             } catch {
-                message = error.localizedDescription
-                Haptics.play(.error)
-                clearLink()
+                finish(error.localizedDescription)
                 return
             }
         }
         guard config.isComplete else {
-            message = "Enter the token and at least one URL."
-            if link != nil { clearLink() }
+            finish("Enter the token and at least one URL.")
             return
         }
         routeChecks = config.routes.map { RouteCheck(route: $0) }
@@ -683,47 +666,38 @@ struct CompanionSettingsView: View {
             case .failure(let error): routeChecks[index].status = .failed(error.localizedDescription)
             }
         }
-        guard PairingSave.isSaved(redeemed: redeemed, test: test) else {
-            message = "Meterkat couldn't reach the companion. Check the addresses and try again."
-            Haptics.play(.error)
-            if link != nil { clearLink() }
+        if let redeemedID {
+            loadConfig()
+            if test.reached {
+                finish(await store.fetch(redeemedID))
+            } else {
+                finish("Pairing saved, but the client couldn't be reached. "
+                       + (isPairing ? "You can change its addresses on its page in Clients." : "Check the addresses and try again."))
+                // Not awaited: it would only wait for the same addresses again.
+                Task { await store.fetch(redeemedID) }
+            }
             return
         }
-        if redeemed {
-            if test.reached {
-                if let savedID { message = await store.fetch(savedID) }
-            } else {
-                message = "Pairing saved, but the client couldn't be reached. Check the addresses and try again."
-                // Not awaited: it would only wait for the same addresses again.
-                if let savedID { Task { await store.fetch(savedID) } }
-            }
-        } else if let editingID {
-            message = await store.updateClient(editingID, name: clientName, config: config, fromLink: link != nil)
-        } else {
-            message = await store.addClient(config, name: clientName)
-            if let added = store.clients.first(where: { $0.config == config }) { addedClientID = added.id }
+        switch await store.saveTested(config, name: name, fromLink: link != nil, test: test, editing: clientID) {
+        case .notSaved(let reason):
+            finish(reason)
+        case .saved(let id, let note):
+            loadConfig()
+            let error = await store.fetch(id)
+            if error == nil, let note { store.pairingMessage = note }
+            finish(error)
         }
-        clearLink()
-        Haptics.play(message == nil ? .success : .error)
-        if clientID == nil && message == nil { dismiss() }
     }
 
-    /// Fills the fields from a scanned or pasted pairing link, then saves and tests.
-    private func apply(_ config: CompanionConfig) {
-        if PairedClient.isPlaceholderName(nameText), let name = config.name { nameText = name }
-        localText = config.localURL ?? ""
-        remoteText = config.remoteURL ?? ""
-        tokenText = config.token
-        Task { await saveAndTest(link: config) }
-    }
-
-    /// Puts the saved pairing back in the fields. A link's addresses mustn't stay there when it fails: the
-    /// saved token would go to them.
-    private func clearLink() {
-        localText = ""
-        remoteText = ""
-        tokenText = ""
-        loadConfig()
+    /// Shows the outcome: an error here, or as an alert when the user has left the page.
+    private func finish(_ error: String?) {
+        Haptics.play(error == nil ? .success : .error)
+        guard isOnScreen else {
+            if let error { store.pairingMessage = error }
+            return
+        }
+        message = error
+        if isPairing, error == nil { dismiss() }
     }
 
     private func pastePairingLink() {
@@ -733,7 +707,7 @@ struct CompanionSettingsView: View {
             message = "The clipboard doesn't contain a meterkat://pair link."
             return
         }
-        apply(config)
+        Task { await saveAndTest(link: config) }
     }
 
     private func trimmed(_ value: String) -> String {

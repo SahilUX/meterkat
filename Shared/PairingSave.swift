@@ -34,35 +34,46 @@ struct ConnectionTest {
     }
 }
 
-/// What to do with a pairing that names no saved client: the setup guide's, from typed fields or a
-/// link that carries a token. A redeemed one-time code doesn't come here: `redeemPairing` has already
-/// matched it, and its pairing is always saved.
+/// Where a new pairing is saved. A redeemed one-time code is spent, so its pairing is always saved
+/// unless the user says no. Anything else can be tried again, so it is saved only once it connects.
 enum PairingSave: Equatable {
     case add
     case update(UUID)
-    /// The same computer by its id or token, but at none of its saved addresses: ask first.
+    /// It would replace this client with addresses, or a computer, that aren't saved for it: ask first.
     case confirm(UUID)
-    /// A saved computer that has worked, and the new pairing for it doesn't connect.
-    case keep(UUID)
+    /// Meant for one client, but another one already is this computer.
+    case taken(UUID)
+    /// It didn't connect. The client it is for, if there is one, stays as it is.
+    case keep(UUID?)
 
-    static func decide(_ config: CompanionConfig, fromLink: Bool, clients: [PairedClient], test: ConnectionTest) -> PairingSave {
+    /// A link, whose computer answered with `companionID`. Anyone can put a known address or id in a
+    /// link next to their own address, so an address that isn't saved always needs a yes. `editing` is
+    /// the client whose pairing the user chose to replace.
+    static func match(link routes: [CompanionRoute], companionID: String?, clients: [PairedClient],
+                      editing: UUID? = nil) -> PairingSave {
+        let known = PairedClient.paired(in: clients, routes: routes, companionID: companionID, preferring: editing)
+        if let editing, let known, known.id != editing { return .taken(known.id) }
+        guard let target = known ?? clients.first(where: { $0.id == editing }) else { return .add }
+        let isSaved = Set(routes.map(\.baseURL)).isSubset(of: target.config.routes.map(\.baseURL))
+        return isSaved && !target.isOther(than: companionID) ? .update(target.id) : .confirm(target.id)
+    }
+
+    /// Typed fields, or a link that carries a token.
+    static func decide(_ config: CompanionConfig, fromLink: Bool, clients: [PairedClient], test: ConnectionTest,
+                       editing: UUID? = nil) -> PairingSave {
         // Typed over a saved computer's own token: a new address for that computer. A link can carry
         // a token that is already saved, so there it proves nothing.
         func sharesToken(_ client: PairedClient) -> Bool {
-            guard !fromLink, client.config.token == config.token else { return false }
-            guard let saved = client.snapshot?.companionId, let found = test.companionID else { return true }
-            return saved == found
+            !fromLink && client.config.token == config.token && !client.isOther(than: test.companionID)
         }
-        guard let known = PairedClient.paired(in: clients, routes: config.routes, companionID: test.companionID)
-                ?? clients.first(where: sharesToken) else { return .add }
-        guard test.reached || known.snapshot == nil else { return .keep(known.id) }
+        let known = PairedClient.paired(in: clients, routes: config.routes, companionID: test.companionID, preferring: editing)
+            ?? clients.first(where: sharesToken)
+        guard test.reached else { return .keep(editing ?? known?.id) }
+        if fromLink { return match(link: config.routes, companionID: test.companionID, clients: clients, editing: editing) }
+        if let editing { return .update(editing) }
+        guard let known else { return .add }
         let addresses = Set(known.config.routes.map(\.baseURL))
         if addresses.isDisjoint(with: config.routes.map(\.baseURL)), !sharesToken(known) { return .confirm(known.id) }
         return .update(known.id)
     }
-
-    /// Whether a pairing tested on a client's own page is saved. A one-time code is spent once it is
-    /// redeemed, so its pairing is kept even when no address answers. Anything else can be tried
-    /// again, and mustn't replace a pairing that works.
-    static func isSaved(redeemed: Bool, test: ConnectionTest) -> Bool { redeemed || test.reached }
 }

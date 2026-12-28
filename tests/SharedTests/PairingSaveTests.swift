@@ -25,53 +25,94 @@ final class PairingSaveTests: XCTestCase {
     }
 
     private func decide(_ new: CompanionConfig, fromLink: Bool, clients: [PairedClient],
-                        answers: [String: String?] = [:]) async -> PairingSave {
-        PairingSave.decide(new, fromLink: fromLink, clients: clients, test: await test(new, answers: answers))
+                        answers: [String: String?] = [:], editing: UUID? = nil) async -> PairingSave {
+        PairingSave.decide(new, fromLink: fromLink, clients: clients, test: await test(new, answers: answers), editing: editing)
     }
 
     func testAnotherComputerIsAddedNextToTheSavedOne() async {
         let mac = saved(home)
         for fromLink in [true, false] {
-            let reached = await decide(config(moved, token: "new"), fromLink: fromLink, clients: [mac], answers: [moved: "bbb"])
-            XCTAssertEqual(reached, .add)
-            let unreached = await decide(config(moved, token: "new"), fromLink: fromLink, clients: [mac])
-            XCTAssertEqual(unreached, .add)
+            let elsewhere = await decide(config(moved, token: "new"), fromLink: fromLink, clients: [mac], answers: [moved: "bbb"])
+            XCTAssertEqual(elsewhere, .add)
             let sameAddress = await decide(config(home, token: "new"), fromLink: fromLink, clients: [mac], answers: [home: "bbb"])
             XCTAssertEqual(sameAddress, .add, "Two networks can use the same local address")
+            let first = await decide(config(home, token: "new"), fromLink: fromLink, clients: [], answers: [home: "aaa"])
+            XCTAssertEqual(first, .add)
         }
-        let first = await decide(config(home, token: "new"), fromLink: true, clients: [])
-        XCTAssertEqual(first, .add)
     }
 
-    func testAKnownComputerIsUpdatedOnlyWhenTheNewPairingConnects() async {
+    func testNothingIsSavedUntilItConnects() async {
+        for fromLink in [true, false] {
+            let first = await decide(config(home, token: "typo"), fromLink: fromLink, clients: [])
+            XCTAssertEqual(first, .keep(nil), "A dead first computer would stay ahead of the real one")
+            let mac = saved(home)
+            let working = await decide(config(home, token: "typo"), fromLink: fromLink, clients: [mac])
+            XCTAssertEqual(working, .keep(mac.id))
+        }
+    }
+
+    func testARedeemedPairingThatNeverAnsweredIsNotReplacedByATypo() async {
+        let redeemed = saved(home, worked: false)
+        let typo = await decide(config(home, token: "typo"), fromLink: false, clients: [redeemed])
+        XCTAssertEqual(typo, .keep(redeemed.id), "Its one-time code is spent")
+        let works = await decide(config(home, token: "new"), fromLink: false, clients: [redeemed], answers: [home: "aaa"])
+        XCTAssertEqual(works, .update(redeemed.id))
+        let elsewhere = await decide(config(moved, token: "new"), fromLink: false, clients: [redeemed], answers: [moved: "bbb"])
+        XCTAssertEqual(elsewhere, .add)
+    }
+
+    func testAKnownComputerIsUpdatedNotSavedTwice() async {
         let other = saved(tail, id: "bbb"), mac = saved(home)
-        let works = await decide(config(home, token: "new"), fromLink: false, clients: [other, mac], answers: [home: "aaa"])
-        XCTAssertEqual(works, .update(mac.id), "Not the default client")
-        let rejected = await decide(config(home, token: "wrong"), fromLink: false, clients: [mac])
-        XCTAssertEqual(rejected, .keep(mac.id))
-        let neverWorked = saved(home, worked: false)
-        let corrected = await decide(config(home, token: "new"), fromLink: false, clients: [neverWorked])
-        XCTAssertEqual(corrected, .update(neverWorked.id))
+        for fromLink in [true, false] {
+            let update = await decide(config(home, token: "new"), fromLink: fromLink, clients: [other, mac], answers: [home: "aaa"])
+            XCTAssertEqual(update, .update(mac.id), "Not the default client")
+        }
     }
 
-    func testAKnownComputerAtNewAddressesIsAQuestion() async {
+    func testTypedDetailsAtNewAddresses() async {
         let mac = saved(home)
-        let byID = await decide(config(moved, token: "new"), fromLink: true, clients: [mac], answers: [moved: "aaa"])
+        let byID = await decide(config(moved, token: "new"), fromLink: false, clients: [mac], answers: [moved: "aaa"])
         XCTAssertEqual(byID, .confirm(mac.id), "Another machine can claim the id")
-        let link = await decide(config(moved, token: "saved"), fromLink: true, clients: [mac], answers: [moved: "aaa"])
-        XCTAssertEqual(link, .confirm(mac.id), "A link can carry the saved token")
-        let typed = await decide(config(moved, token: "saved"), fromLink: false, clients: [mac], answers: [moved: "aaa"])
-        XCTAssertEqual(typed, .update(mac.id), "The user typed a new address for the saved token")
+        let sameToken = await decide(config(moved, token: "saved"), fromLink: false, clients: [mac], answers: [moved: "aaa"])
+        XCTAssertEqual(sameToken, .update(mac.id), "The user typed a new address for the saved token")
         let otherID = await decide(config(moved, token: "saved"), fromLink: false, clients: [mac], answers: [moved: "bbb"])
         XCTAssertEqual(otherID, .add)
+        let edited = await decide(config(moved, token: "saved"), fromLink: false, clients: [mac], answers: [moved: "aaa"], editing: mac.id)
+        XCTAssertEqual(edited, .update(mac.id))
     }
 
-    func testARedeemedPairingIsSavedEvenWhenNothingAnswers() async {
-        let failed = await test(config(home, tail, token: "new"))
-        let oneWorks = await test(config(home, tail, token: "new"), answers: [tail: "aaa"])
-        XCTAssertTrue(PairingSave.isSaved(redeemed: true, test: failed))
-        XCTAssertFalse(PairingSave.isSaved(redeemed: false, test: failed), "Typed fields mustn't replace a pairing that works")
-        XCTAssertTrue(PairingSave.isSaved(redeemed: false, test: oneWorks))
+    func testALinkWithAnyNewAddressIsAQuestion() async {
+        let mac = saved(home)
+        func match(_ link: CompanionConfig, _ id: String?) -> PairingSave {
+            PairingSave.match(link: link.routes, companionID: id, clients: [mac])
+        }
+        XCTAssertEqual(match(config(home, token: "new"), "aaa"), .update(mac.id))
+        XCTAssertEqual(match(config(moved, token: "new"), "aaa"), .confirm(mac.id))
+        XCTAssertEqual(match(config(home, tail, token: "new"), "aaa"), .confirm(mac.id),
+                       "Anyone can put a known address in a link next to their own")
+        let token = await decide(config(home, tail, token: "saved"), fromLink: true, clients: [mac], answers: [home: "aaa"])
+        XCTAssertEqual(token, .confirm(mac.id), "A link can carry the saved token")
+    }
+
+    func testReplacingAClientsPairingWithAnotherComputersIsAQuestion() {
+        let mac = saved(home), other = saved(tail, id: "bbb"), old = saved(home, id: nil)
+        func match(_ local: String, _ id: String?, _ client: PairedClient) -> PairingSave {
+            PairingSave.match(link: config(local, token: "new").routes, companionID: id, clients: [other, client], editing: client.id)
+        }
+        XCTAssertEqual(match(home, "aaa", mac), .update(mac.id))
+        XCTAssertEqual(match(home, "ccc", mac), .confirm(mac.id), "The ids differ")
+        XCTAssertEqual(match(moved, "ccc", mac), .confirm(mac.id))
+        XCTAssertEqual(match(moved, nil, old), .confirm(old.id), "No address matches")
+        XCTAssertEqual(match(home, nil, old), .update(old.id))
+        XCTAssertEqual(match(moved, "bbb", mac), .taken(other.id))
+        XCTAssertEqual(match(tail, nil, mac), .taken(other.id), "An older companion has no id, so its address decides")
+    }
+
+    func testAPairingIsNamedByTheUserOrItsOwnLink() {
+        XCTAssertEqual(PairedClient.pairingName(typed: "Work Mac", link: "studio"), "Work Mac")
+        XCTAssertEqual(PairedClient.pairingName(typed: "", link: "studio"), "studio")
+        XCTAssertEqual(PairedClient.pairingName(typed: "Client 2", link: "studio"), "studio")
+        XCTAssertEqual(PairedClient.pairingName(typed: "", link: nil), "")
     }
 
     func testTheResultDoesNotDependOnTheRowsOnScreen() async {

@@ -137,15 +137,19 @@ extension View {
         .alert(
             "Replace saved computer?",
             isPresented: Binding(
-                get: { isEnabled && store.pendingComputerReplacement != nil },
-                set: { if !$0 { store.answerComputerReplacement(false) } }
+                get: { isEnabled && store.replacementQuestion != nil },
+                set: { isPresented in
+                    // One turn later, so a button's own answer counts whichever SwiftUI runs first.
+                    guard !isPresented, let id = store.replacementQuestion?.id else { return }
+                    Task { store.answerReplacement(id, false) }
+                }
             ),
-            presenting: store.pendingComputerReplacement
-        ) { name in
-            Button("Replace \(name)", role: .destructive) { store.answerComputerReplacement(true) }
-            Button("Cancel", role: .cancel) { store.answerComputerReplacement(false) }
-        } message: { name in
-            Text("Replace the saved connection for \(name) with this one?")
+            presenting: store.replacementQuestion
+        ) { question in
+            Button("Replace \(question.name)", role: .destructive) { store.answerReplacement(question.id, true) }
+            Button("Cancel", role: .cancel) { store.answerReplacement(question.id, false) }
+        } message: { question in
+            Text("Replace the saved connection for \(question.name) with \(question.addresses)?")
         }
     }
 }
