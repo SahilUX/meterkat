@@ -41,6 +41,11 @@ class AlertRulesTest {
         val old = limit.copy(computer = null, asOf = null)
         assertEquals(old, AlertRules.parse(old.key))
         assertEquals(old, AlertRules.parse(AlertSimulation.oldKey(old.identity, old.window, old.epoch, old.threshold)))
+        val unknown = AlertRules.parse(AlertSimulation.oldKey("kimi|unknown@mac", "weekly", 0, 80))!!
+        assertEquals("mac", unknown.computer)
+        assertTrue(unknown.hasUnknownAccount)
+        val account = AlertRules.parse(AlertSimulation.oldKey("kimi|unknown@example.com", "weekly", 0, 80))!!
+        assertFalse(account.hasUnknownAccount)
         assertNull(AlertRules.parse("damaged"))
         assertNull(AlertRules.parse("v1.%.%.1.80"))
     }

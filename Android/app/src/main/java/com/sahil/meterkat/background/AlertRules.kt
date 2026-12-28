@@ -80,17 +80,23 @@ internal object AlertRules {
         val parts = key.split('.')
         if ((parts.size != 5 && parts.size != 7) || parts[0] != PREFIX) return null
         return runCatching {
+                val identity = decode(parts[1])
                 FiredLimit(
-                    decode(parts[1]),
+                    identity,
                     decode(parts[2]),
                     parts[3].toLong(),
                     parts[4].toInt(),
-                    parts.getOrNull(5)?.let(::decode)?.ifEmpty { null },
+                    if (parts.size == 5) computerInIdentity(identity)
+                    else decode(parts[5]).ifEmpty { null },
                     parts.getOrNull(6)?.toLongOrNull(),
                 )
             }
             .getOrNull()
     }
+
+    /** A computer's id has no dot, unlike the domain of an account named `unknown@example.com`. */
+    private fun computerInIdentity(identity: String): String? =
+        identity.substringAfter("|unknown@", "").takeIf { it.isNotEmpty() && '.' !in it }
 
     /** The entries whose time isn't up. */
     fun live(fired: Set<String>, now: Instant): Set<FiredLimit> =
@@ -153,9 +159,14 @@ internal object AlertRules {
         limitIdentity(provider) == limit.identity ||
             (limit.hasUnknownAccount && limit.computer != null && limit.computer == provider.sourceClientId)
 
-    // A computer whose clock is ahead mustn't make later readings look old.
-    private fun asOf(provider: ProviderUsage, now: Instant): Long =
-        minOf(instant(provider.fetchedAt) ?: now, now).epochSecond
+    /**
+     * A computer's clock may be wrong. Ahead, it mustn't make later readings look old. Far behind, it
+     * mustn't make an entry look unconfirmed: a reading that isn't stale can't be a day old.
+     */
+    private fun asOf(provider: ProviderUsage, now: Instant): Long {
+        val fetched = instant(provider.fetchedAt)?.epochSecond ?: return now.epochSecond
+        return if (fetched > now.epochSecond - 86_400) minOf(fetched, now.epochSecond) else now.epochSecond
+    }
 
     private fun isStale(provider: ProviderUsage): Boolean = provider.stale || provider.sourceIsStale
 
@@ -225,10 +236,9 @@ internal object AlertRules {
         // One computer that lost or found its account between two readings.
         if (sameComputer && (limit.hasUnknownAccount || due.hasUnknownAccount)) return true
         if (limit.identity == due.identity) return true
-        if (limit.hasUnknownAccount) return false
-        // A reading that lost its account, with the reset time of a known account's alert, is most
-        // likely that account. If it isn't, it alerts once its account is reported again.
-        return due.hasUnknownAccount && limit.epoch != 0L && due.epoch != 0L
+        // When one of two computers reports no account, a matching reset time most likely means the
+        // same login. Two computers without accounts count as two, as in 2.11.0.
+        return limit.hasUnknownAccount != due.hasUnknownAccount && limit.epoch != 0L && due.epoch != 0L
     }
 
     /**

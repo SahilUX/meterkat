@@ -130,8 +130,12 @@ enum AlertRules {
     }
 
     private static func asOf(_ provider: ProviderUsage, now: Date) -> Int {
-        // A computer whose clock is ahead mustn't make later readings look old.
-        SafeNumber.int(min(provider.fetchedAt ?? now, now).timeIntervalSince1970)
+        // A computer's clock may be wrong. Ahead, it mustn't make later readings look old. Far behind,
+        // it mustn't make an entry look unconfirmed: a reading that isn't stale can't be a day old.
+        guard let fetched = provider.fetchedAt, fetched < now, now.timeIntervalSince(fetched) < 86_400 else {
+            return SafeNumber.int(now.timeIntervalSince1970)
+        }
+        return SafeNumber.int(fetched.timeIntervalSince1970)
     }
 
     private static func epoch(_ window: UsageWindow) -> Int { SafeNumber.int(window.resetsAt?.timeIntervalSince1970 ?? 0) }
@@ -180,11 +184,9 @@ enum AlertRules {
         let sameComputer = limit.computer != nil && limit.computer == due.computer
         // One computer that lost or found its account between two readings.
         if sameComputer, limit.hasUnknownAccount || due.hasUnknownAccount { return true }
-        if limit.alertID == due.alertID { return !limit.hasUnknownAccount || limit.computer == nil }
-        if limit.hasUnknownAccount { return false }
-        // A reading that lost its account, with the reset time of a known account's alert, is most likely
-        // that account. If it isn't, it alerts once its account is reported again.
-        return due.hasUnknownAccount && limit.epoch != 0 && due.epoch != 0
+        if limit.alertID == due.alertID, !limit.hasUnknownAccount || limit.computer == nil { return true }
+        // Without an account, a matching reset time on another computer most likely means the same login.
+        return (limit.hasUnknownAccount || due.hasUnknownAccount) && limit.epoch != 0 && due.epoch != 0
     }
 
     // MARK: Reset reminders
@@ -210,8 +212,16 @@ enum AlertRules {
     /// may only be missing from a failed reading. `computer` is nil on reminders from 2.11.0.
     static func keepsReminder(alertID: String, computer: UUID?, snapshot: UsageSnapshot, computers: Set<UUID>) -> Bool {
         if let provider = snapshot.providers.first(where: { $0.alertID == alertID }) { return !provider.isOK || provider.isStale }
-        if let computer { return computers.contains(computer) }
         let id = alertID.lastIndex(of: "_").map { String(alertID[..<$0]) }
+        if let computer {
+            // One computer that lost or found its account has this reset scheduled under the other name.
+            let isRenamed = snapshot.providers.contains {
+                let unknown = ProviderUsage.unknownAlertID(providerID: $0.id)
+                return $0.id == id && $0.sourceClientID == computer && $0.isOK && !$0.isStale
+                    && (alertID == unknown) != ($0.limitAlertID == unknown)
+            }
+            return computers.contains(computer) && !isRenamed
+        }
         return snapshot.providers.contains {
             $0.id == id && (!$0.isOK || $0.isStale || $0.limitAlertID == ProviderUsage.unknownAlertID(providerID: $0.id))
         }

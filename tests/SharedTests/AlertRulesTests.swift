@@ -272,6 +272,101 @@ final class AlertRulesTests: XCTestCase {
         check(&sim, at: 1, sounds: 1, onScreen: 2)
     }
 
+    func testTwoComputersOnOneLoginAlertOnce() {
+        for (first, second) in [(nil, nil), (nil, x), (x, nil)] as [(String?, String?)] {
+            var sim = AlertSimulation(a, b)
+            sim.report(a, 85, account: first, fetched: 0)
+            check(&sim, at: 0, sounds: 1, onScreen: 1)
+            sim.offline = [a]
+            sim.report(b, 85, account: second, reset: end + 2, fetched: 100)
+            check(&sim, at: 100, sounds: 0, onScreen: 1, "\(first ?? "-") \(second ?? "-")")
+            sim.offline = []
+            sim.report(a, 10, account: first, fetched: 200)
+            sim.report(b, 10, account: second, reset: end + 2, fetched: 200)
+            check(&sim, at: 200, sounds: 0, onScreen: 0, "refill")
+        }
+    }
+
+    func testWithoutBothResetTimesAnotherComputerAlertsSeparately() {
+        for (first, second) in [(end, nil), (nil, end)] as [(Double?, Double?)] {
+            var sim = AlertSimulation(a, b)
+            sim.report(a, 90, account: x, reset: first, fetched: 0)
+            check(&sim, at: 0, sounds: 1, onScreen: 1)
+            sim.offline = [a]
+            sim.report(b, 90, reset: second, fetched: 100)
+            check(&sim, at: 100, sounds: 1, onScreen: 2)
+        }
+    }
+
+    func testComputersWithoutAccountsKeepTheirOwnWarnings() {
+        var sim = AlertSimulation(a, b)
+        sim.report(a, 90, id: "openrouter", fetched: 0)
+        check(&sim, at: 0, sounds: 1, onScreen: 1)
+        sim.offline = [a]
+        sim.report(b, 90, id: "openrouter", reset: end + 4000, fetched: 100)
+        check(&sim, at: 100, sounds: 1, onScreen: 2)
+    }
+
+    // MARK: Clocks and ends
+
+    func testAnEntryNoReadingConfirmsEndsAfter31Days() {
+        var sim = AlertSimulation(a)
+        sim.report(a, 90, account: x, reset: nil, fetched: 0)
+        check(&sim, at: 0, sounds: 1, onScreen: 1)
+        sim.report(a, nil, account: x, fetched: 100, status: "error")
+        check(&sim, at: 31 * day - 1, sounds: 0, onScreen: 1)
+        XCTAssertEqual(sim.fired.count, 1)
+        check(&sim, at: 31 * day, sounds: 0, onScreen: 0)
+        XCTAssertEqual(sim.fired, [])
+        sim.report(a, 90, account: x, reset: nil, fetched: 31 * day + 1)
+        check(&sim, at: 31 * day + 1, sounds: 1, onScreen: 1)
+    }
+
+    func testAComputerWithAWrongClockAlertsOnceAndStillRefills() {
+        for wrong in [3600, -40 * day, -400 * day] {
+            var sim = AlertSimulation(a)
+            for round in 0...3 {
+                let time = Double(round) * 1000
+                sim.report(a, 90, account: x, fetched: time + wrong)
+                check(&sim, at: time, sounds: round == 0 ? 1 : 0, onScreen: 1, "\(wrong)")
+            }
+            // The clock is right again.
+            sim.report(a, 10, account: x, fetched: 3100)
+            check(&sim, at: 3100, sounds: 0, onScreen: 0, "\(wrong)")
+        }
+    }
+
+    func testAReadingFetchedAtTheSameTimeIsNotNewer() {
+        var sim = AlertSimulation(a, b)
+        sim.report(a, 90, account: x, fetched: 0)
+        check(&sim, at: 0, sounds: 1, onScreen: 1)
+        sim.offline = [a]
+        sim.report(b, 60, account: x, fetched: 0)
+        check(&sim, at: 100, sounds: 0, onScreen: 1)
+        sim.report(b, 60, account: x, fetched: 1)
+        check(&sim, at: 200, sounds: 0, onScreen: 0)
+    }
+
+    func testAResetTimeThatArrivesLaterEndsTheEntry() {
+        var sim = AlertSimulation(a)
+        sim.report(a, 90, account: x, reset: nil, fetched: 0)
+        check(&sim, at: 0, sounds: 1, onScreen: 1)
+        sim.report(a, 90, account: x, reset: 1000, fetched: 100)
+        check(&sim, at: 100, sounds: 0, onScreen: 1)
+        sim.report(a, 90, account: x, reset: 1000 + 7 * day, fetched: 1300)
+        check(&sim, at: 1300, sounds: 1, onScreen: 1, "next cycle")
+    }
+
+    func testAWarningEndsWithItsOwnCycle() {
+        var sim = AlertSimulation(a)
+        sim.report(a, 90, account: x, reset: 1400, fetched: 0)
+        check(&sim, at: 0, sounds: 1, onScreen: 1)
+        sim.report(a, 90, account: x, reset: 1000, fetched: 100)
+        check(&sim, at: 100, sounds: 1, onScreen: 1)
+        check(&sim, at: 1299, sounds: 0, onScreen: 1)
+        check(&sim, at: 1300, sounds: 0, onScreen: 0)
+    }
+
     // MARK: Alerts from 2.11.0
 
     func testAWarningFrom2_11_0KeepsWorking() {
@@ -339,6 +434,14 @@ final class AlertRulesTests: XCTestCase {
         XCTAssertFalse(keeps(nil))
         sim.report(a, 0, account: x, fetched: 1)
         XCTAssertFalse(keeps(a), "read again without a reset to announce")
+        sim.clients.removeLast()
+        sim.report(a, 90, fetched: 2)
+        XCTAssertFalse(keeps(a), "scheduled again without the account")
+        sim.report(a, 90, account: x, fetched: 3)
+        XCTAssertFalse(AlertRules.keepsReminder(alertID: ProviderUsage.unknownAlertID(providerID: "claude"), computer: a,
+                                                snapshot: sim.merged, computers: [a]), "scheduled again with the account")
+        sim.report(a, nil, fetched: 4, status: "error")
+        XCTAssertTrue(keeps(a))
     }
 
     func testOnlyEarlierRemindersOfTheSameAccountAreSuperseded() {
@@ -369,7 +472,7 @@ final class AlertRulesTests: XCTestCase {
     }
 }
 
-/// Two computers with their own usage, or with one shared account, reporting for 60 refreshes. Readings
+/// Two computers with their own usage, or on one shared login, reporting for 60 refreshes. Readings
 /// go missing, lose their account or reset time, drift, or come from the companion's cache.
 enum AlertFuzz {
     private static let length: Double = 5 * 3600
@@ -384,22 +487,23 @@ enum AlertFuzz {
         func number(_ range: ClosedRange<Int>) -> Double { Double(range.lowerBound + Int(random.next() % UInt64(range.count))) }
 
         let computers = [AlertSimulation.a, AlertSimulation.b]
-        let world = seed % 3 // 0: no accounts, 1: two accounts, 2: one shared account
-        let accounts: [String?] = world == 0 ? [nil, nil] : ["x@example.com", world == 1 ? "y@example.com" : "x@example.com"]
+        // Two logins without or with accounts, then one login that both, one or no computer names.
+        let world = Int(seed % 5), x = "x@example.com", isShared = world >= 2
+        let accounts: [String?] = [[nil, nil], [x, "y@example.com"], [x, x], [nil, x], [nil, nil]][world]
         var sim = AlertSimulation(computers[0], computers[1])
         var usage = [number(0...90), number(0...90)], cycle = 0, time = 0.0
         var last: [Reading?] = [nil, nil]
         var readings: [Reading] = []
-        /// Alerts since the last clear drop, by cycle and by computer or known account.
+        /// Alerts since the last clear drop, by cycle and by computer, known account or shared login.
         var sounded = Set<String>()
 
         for step in 0..<60 {
             time += number(60...2400)
             if Int(time / length) != cycle { cycle = Int(time / length); usage = [0, 0] }
-            for index in 0..<(world == 2 ? 1 : 2) {
+            for index in 0..<(isShared ? 1 : 2) {
                 usage[index] = chance(8) ? number(0...100) : min(usage[index] + number(0...15), 100)
             }
-            if world == 2 { usage[1] = usage[0] }
+            if isShared { usage[1] = usage[0] }
 
             sim.offline = []
             for index in 0..<2 {
@@ -411,8 +515,8 @@ enum AlertFuzz {
                 }
                 var reading = Reading(computer: computer, account: accounts[index], percent: usage[index],
                                       reset: Double(cycle + 1) * length + number(-140...140), fetched: time, cycle: cycle)
-                // Without both, nothing tells that a shared account is the same one, so it may alert twice.
-                let losesReset = world != 2 || seed % 2 == 0, losesAccount = world != 2 || seed % 2 == 1
+                // Without both, nothing tells that a shared login is the same one, so it may alert twice.
+                let losesReset = !isShared || (world == 2 && seed % 2 == 0), losesAccount = !isShared || (world == 2 && seed % 2 == 1)
                 if losesReset, chance(10) { reading.reset = nil } else if losesAccount, chance(10) { reading.account = nil }
                 // A cached reading without a reset time can't be told from a new one once its cycle is over.
                 if let cached = last[index], chance(15), cached.reset != nil || cached.cycle == cycle { reading = cached }
@@ -420,8 +524,7 @@ enum AlertFuzz {
                 sim.report(computer, reading.percent, account: reading.account, reset: reading.reset, fetched: reading.fetched)
                 readings.append(reading)
                 if reading.percent <= 75 {
-                    // A drop of the shared account counts for both computers.
-                    if world == 2, reading.account != nil { sounded = [] }
+                    if isShared { sounded = [] }
                     sounded = sounded.filter { key in
                         !key.hasSuffix(computer.uuidString) && !(reading.account.map(key.hasSuffix) ?? false)
                     }
@@ -434,6 +537,7 @@ enum AlertFuzz {
             for alert in due {
                 guard let source = readings.last(where: { $0.computer == alert.provider.sourceClientID }) else { return "step \(step): no source" }
                 var keys = ["\(source.cycle) \(source.computer.uuidString)"]
+                if isShared { keys.append("\(source.cycle) shared") }
                 if let account = source.account { keys.append("\(source.cycle) \(account)") }
                 if keys.contains(where: sounded.contains) { return "step \(step): alerted twice" }
                 sounded.formUnion(keys)

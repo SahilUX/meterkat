@@ -303,6 +303,109 @@ class AlertScenarioTest {
         sim.check(1, sounds = 1, onScreen = 2)
     }
 
+    @Test
+    fun twoComputersOnOneLoginAlertOnce() {
+        for ((first, second) in listOf(null to x, x to null)) {
+            val sim = AlertSimulation(A, B)
+            sim.report(A, 85.0, account = first, fetched = 0)
+            sim.check(0, sounds = 1, onScreen = 1)
+            sim.offline = setOf(A)
+            sim.report(B, 85.0, account = second, reset = WEEK_END + 2, fetched = 100)
+            sim.check(100, sounds = 0, onScreen = 1, "$first $second")
+            sim.offline = emptySet()
+            sim.report(A, 10.0, account = first, fetched = 200)
+            sim.report(B, 10.0, account = second, reset = WEEK_END + 2, fetched = 200)
+            sim.check(200, sounds = 0, onScreen = 0, "refill")
+        }
+    }
+
+    @Test
+    fun withoutBothResetTimesAnotherComputerAlertsSeparately() {
+        for ((first, second) in listOf(WEEK_END to null, null to WEEK_END)) {
+            val sim = AlertSimulation(A, B)
+            sim.report(A, 90.0, account = x, reset = first, fetched = 0)
+            sim.check(0, sounds = 1, onScreen = 1)
+            sim.offline = setOf(A)
+            sim.report(B, 90.0, reset = second, fetched = 100)
+            sim.check(100, sounds = 1, onScreen = 2)
+        }
+    }
+
+    @Test
+    fun computersWithoutAccountsKeepTheirOwnWarnings() {
+        val sim = AlertSimulation(A, B)
+        sim.report(A, 90.0, id = "openrouter", fetched = 0)
+        sim.check(0, sounds = 1, onScreen = 1)
+        sim.offline = setOf(A)
+        sim.report(B, 90.0, id = "openrouter", reset = WEEK_END + 4000, fetched = 100)
+        sim.check(100, sounds = 1, onScreen = 2)
+    }
+
+    // Clocks and ends
+
+    @Test
+    fun anEntryNoReadingConfirmsEndsAfter31Days() {
+        val sim = AlertSimulation(A)
+        sim.report(A, 90.0, account = x, reset = null, fetched = 0)
+        sim.check(0, sounds = 1, onScreen = 1)
+        sim.report(A, null, account = x, fetched = 100, status = "error")
+        sim.check(31 * day - 1, sounds = 0, onScreen = 1)
+        assertEquals(1, sim.fired.size)
+        sim.check(31 * day, sounds = 0, onScreen = 0)
+        assertTrue(sim.fired.isEmpty())
+        sim.report(A, 90.0, account = x, reset = null, fetched = 31 * day + 1)
+        sim.check(31 * day + 1, sounds = 1, onScreen = 1)
+    }
+
+    @Test
+    fun aComputerWithAWrongClockAlertsOnceAndStillRefills() {
+        for (wrong in listOf(3600L, -40 * day, -400 * day)) {
+            val sim = AlertSimulation(A)
+            for (round in 0L..3L) {
+                val time = round * 1000
+                sim.report(A, 90.0, account = x, fetched = time + wrong)
+                sim.check(time, sounds = if (round == 0L) 1 else 0, onScreen = 1, "$wrong")
+            }
+            // The clock is right again.
+            sim.report(A, 10.0, account = x, fetched = 3100)
+            sim.check(3100, sounds = 0, onScreen = 0, "$wrong")
+        }
+    }
+
+    @Test
+    fun aReadingFetchedAtTheSameTimeIsNotNewer() {
+        val sim = AlertSimulation(A, B)
+        sim.report(A, 90.0, account = x, fetched = 0)
+        sim.check(0, sounds = 1, onScreen = 1)
+        sim.offline = setOf(A)
+        sim.report(B, 60.0, account = x, fetched = 0)
+        sim.check(100, sounds = 0, onScreen = 1)
+        sim.report(B, 60.0, account = x, fetched = 1)
+        sim.check(200, sounds = 0, onScreen = 0)
+    }
+
+    @Test
+    fun aResetTimeThatArrivesLaterEndsTheEntry() {
+        val sim = AlertSimulation(A)
+        sim.report(A, 90.0, account = x, reset = null, fetched = 0)
+        sim.check(0, sounds = 1, onScreen = 1)
+        sim.report(A, 90.0, account = x, reset = 1000, fetched = 100)
+        sim.check(100, sounds = 0, onScreen = 1)
+        sim.report(A, 90.0, account = x, reset = 1000 + 7 * day, fetched = 1300)
+        sim.check(1300, sounds = 1, onScreen = 1, "next cycle")
+    }
+
+    @Test
+    fun aWarningEndsWithItsOwnCycle() {
+        val sim = AlertSimulation(A)
+        sim.report(A, 90.0, account = x, reset = 1400, fetched = 0)
+        sim.check(0, sounds = 1, onScreen = 1)
+        sim.report(A, 90.0, account = x, reset = 1000, fetched = 100)
+        sim.check(100, sounds = 1, onScreen = 1)
+        sim.check(1299, sounds = 0, onScreen = 1)
+        sim.check(1300, sounds = 0, onScreen = 0)
+    }
+
     // Alerts from 2.11.0
 
     @Test
@@ -339,6 +442,12 @@ class AlertScenarioTest {
         unknown.check(2, sounds = 0, onScreen = 1)
         unknown.report(A, 10.0, id = "openrouter", fetched = 3)
         unknown.check(3, sounds = 0, onScreen = 0)
+
+        val removed = old("openrouter|unknown@$A", epoch, A, B)
+        removed.report(B, 90.0, id = "openrouter", fetched = 0)
+        removed.check(0, sounds = 1, onScreen = 2, "another computer")
+        removed.clients = removed.clients.drop(1)
+        removed.check(1, sounds = 0, onScreen = 1, "computer removed")
     }
 
     @Test
@@ -383,7 +492,7 @@ class AlertScenarioTest {
 }
 
 /**
- * Two computers with their own usage, or with one shared account, reporting for 60 refreshes. Readings
+ * Two computers with their own usage, or on one shared login, reporting for 60 refreshes. Readings
  * go missing, lose their account or reset time, drift, or come from the companion's cache.
  */
 private class AlertFuzz(private val seed: Long) {
@@ -405,17 +514,22 @@ private class AlertFuzz(private val seed: Long) {
     fun run(): String? {
         val length = 5 * 3600L
         val computers = listOf(A, B)
-        val world = (seed % 3).toInt() // 0: no accounts, 1: two accounts, 2: one shared account
+        // Two logins without or with accounts, then one login that both or one computer names.
+        val world = (seed % 4).toInt()
+        val x = "x@example.com"
         val accounts =
-            if (world == 0) listOf(null, null)
-            else listOf("x@example.com", if (world == 1) "y@example.com" else "x@example.com")
+            listOf(listOf(null, null), listOf(x, "y@example.com"), listOf(x, x), listOf(null, x))[world]
+        val isShared = world >= 2
+        // Two computers without accounts count as two logins, so only one may lose a shared account.
+        val losesReset = !isShared || (world == 2 && seed % 8 < 4)
+        val mayLoseAccount = !isShared || (world == 2 && seed % 8 >= 4)
         val sim = AlertSimulation(A, B)
         val usage = intArrayOf(number(0..90), number(0..90))
         var cycle = 0L
         var time = 0L
         val last = arrayOfNulls<Reading>(2)
         val readings = mutableListOf<Reading>()
-        /** Alerts since the last clear drop, by cycle and by computer or known account. */
+        /** Alerts since the last clear drop, by cycle and by computer, known account or shared login. */
         val sounded = mutableSetOf<Pair<Long, String>>()
 
         for (step in 0 until 60) {
@@ -427,7 +541,7 @@ private class AlertFuzz(private val seed: Long) {
             for (index in 0..1) {
                 usage[index] = if (chance(8)) number(0..100) else minOf(usage[index] + number(0..15), 100)
             }
-            if (world == 2) usage[1] = usage[0]
+            if (isShared) usage[1] = usage[0]
 
             sim.offline = emptySet()
             for (index in 0..1) {
@@ -449,9 +563,8 @@ private class AlertFuzz(private val seed: Long) {
                         time,
                         cycle,
                     )
-                // Without both, nothing tells that a shared account is the same one, so it may alert twice.
-                val losesReset = world != 2 || seed % 2 == 0L
-                val losesAccount = world != 2 || seed % 2 == 1L
+                // Without both, nothing tells that a shared login is the same one, so it may alert twice.
+                val losesAccount = mayLoseAccount && (!isShared || index == 0)
                 if (losesReset && chance(10)) reading = reading.copy(reset = null)
                 else if (losesAccount && chance(10)) reading = reading.copy(account = null)
                 // A cached reading without a reset time can't be told from a new one once its cycle is over.
@@ -461,8 +574,7 @@ private class AlertFuzz(private val seed: Long) {
                 sim.report(computer, reading.percent, reading.account, reset = reading.reset, fetched = reading.fetched)
                 readings += reading
                 if (reading.percent <= 75) {
-                    // A drop of the shared account counts for both computers.
-                    if (world == 2 && reading.account != null) sounded.clear()
+                    if (isShared) sounded.clear()
                     sounded.removeAll { it.second == computer || it.second == reading.account }
                 }
             }
@@ -472,7 +584,7 @@ private class AlertFuzz(private val seed: Long) {
             val now = START.plusSeconds(time).epochSecond
             for (alert in due) {
                 val source = readings.last { it.computer == alert.provider.sourceClientId }
-                val keys = listOfNotNull(source.computer, source.account).map { source.cycle to it }
+                val keys = listOfNotNull(source.computer, source.account, "shared".takeIf { isShared }).map { source.cycle to it }
                 if (keys.any { it in sounded }) return "step $step: alerted twice"
                 sounded += keys
             }
