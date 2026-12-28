@@ -257,7 +257,12 @@ final class UsageStore: ObservableObject {
         if clients.isEmpty, !isDemo { stopAutoRefresh() }
         persistClients()
         publishMerged()
-        if clients.isEmpty { Task { await NotificationManager.clearAlerts() } }
+        if clients.isEmpty {
+            Task { await NotificationManager.clearAlerts() }
+        } else if !isDemo {
+            // The computers left may not have answered yet. The removed one's alerts still have to go.
+            processAlerts(snapshot ?? UsageSnapshot(generatedAt: .now, host: nil, companionVersion: nil, providers: []))
+        }
     }
 
     func makeDefault(_ id: UUID) {

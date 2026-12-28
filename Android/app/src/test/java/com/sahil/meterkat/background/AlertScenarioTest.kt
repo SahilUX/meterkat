@@ -145,6 +145,32 @@ class AlertScenarioTest {
         assertTrue(none.fired.isEmpty())
     }
 
+    @Test
+    fun removingOneComputerKeepsTheOthersWarnings() {
+        for (account in listOf(y, null)) {
+            val sim = AlertSimulation(A, B)
+            sim.report(A, 90.0, x, fetched = 0)
+            sim.report(B, 90.0, account, reset = WEEK_END + 4000, fetched = 0)
+            sim.offline = setOf(A)
+            sim.check(0, sounds = 1, onScreen = 1)
+            sim.offline = setOf(B)
+            sim.check(1, sounds = 1, onScreen = 2)
+            val other = sim.screen[0]
+            sim.clients = sim.clients.drop(1)
+            sim.check(2, sounds = 0, onScreen = 1, "the other one is offline")
+            assertEquals(listOf(other), sim.screen)
+            sim.offline = emptySet()
+            sim.check(3, sounds = 0, onScreen = 1, "the other one answers")
+            assertEquals(listOf(other), sim.screen)
+        }
+        // The computer left has never answered.
+        val sim = AlertSimulation(A, B)
+        sim.report(A, 90.0, x, fetched = 0)
+        sim.check(0, sounds = 1, onScreen = 1)
+        sim.clients = sim.clients.drop(1)
+        sim.check(1, sounds = 0, onScreen = 0)
+    }
+
     // When it ends
 
     @Test

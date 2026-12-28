@@ -128,6 +128,31 @@ final class AlertRulesTests: XCTestCase {
         XCTAssertEqual(none.fired, [])
     }
 
+    func testRemovingOneComputerKeepsTheOthersWarnings() {
+        for account in [y, nil] {
+            var sim = AlertSimulation(a, b)
+            sim.report(a, 90, account: x, fetched: 0)
+            sim.report(b, 90, account: account, reset: end + 4000, fetched: 0)
+            sim.offline = [a]
+            check(&sim, at: 0, sounds: 1, onScreen: 1)
+            sim.offline = [b]
+            check(&sim, at: 1, sounds: 1, onScreen: 2)
+            let other = sim.screen[0]
+            sim.clients.removeFirst()
+            check(&sim, at: 2, sounds: 0, onScreen: 1, "the other one is offline")
+            XCTAssertEqual(sim.screen, [other])
+            sim.offline = []
+            check(&sim, at: 3, sounds: 0, onScreen: 1, "the other one answers")
+            XCTAssertEqual(sim.screen, [other])
+        }
+        // The computer left has never answered.
+        var sim = AlertSimulation(a, b)
+        sim.report(a, 90, account: x, fetched: 0)
+        check(&sim, at: 0, sounds: 1, onScreen: 1)
+        sim.clients.removeFirst()
+        check(&sim, at: 1, sounds: 0, onScreen: 0)
+    }
+
     // MARK: When it ends
 
     func testAWarningWithoutAResetTimeEnds() {
