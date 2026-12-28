@@ -17,7 +17,6 @@ import com.sahil.meterkat.domain.AlertAccess
 import com.sahil.meterkat.model.MeterkatState
 import com.sahil.meterkat.model.ProviderPreferences
 import com.sahil.meterkat.model.instant
-import java.time.Duration
 import java.time.Instant
 import kotlinx.coroutines.launch
 
@@ -29,20 +28,19 @@ object Alerts {
     const val CHANNEL_RESETS = "reset_reminders"
     private const val RESET_ACTION = "com.sahil.meterkat.RESET_ALARM"
     private const val RESET_PREFIX = "meterkat.reset."
-    private const val LIMIT_TAG = "meterkat.limit."
-    private const val RESET_TAG = "meterkat.reset.notification."
-    private const val ACCOUNT_RESET_TAG = "meterkat.reset.account."
     private val resetDeliveryLock = Any()
     private const val EXTRA_ACCOUNT = "account"
     private const val EXTRA_WINDOW = "window"
     private const val EXTRA_IDENTITY = "identity"
     private const val EXTRA_CYCLE = "cycle"
+    private const val EXTRA_COMPUTER = "computer"
 
     @Synchronized
     fun process(context: Context, state: MeterkatState) {
         createChannels(context)
         val now = Instant.now()
-        clearExpiredWarnings(context, state, now)
+        clearObsoleteWarnings(context, state, now)
+        combineResetReminders(context, state)
         reconcileResetAlarms(context, state, now)
         deliverThresholdWarnings(context, state, now)
     }
@@ -64,9 +62,9 @@ object Alerts {
             context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         notifications.activeNotifications
             .filter {
-                it.tag?.startsWith(LIMIT_TAG) == true ||
-                    it.tag?.startsWith(RESET_TAG) == true ||
-                    it.tag?.startsWith(ACCOUNT_RESET_TAG) == true
+                it.tag?.startsWith(AlertRules.LIMIT_TAG) == true ||
+                    it.tag?.startsWith(AlertRules.OLD_RESET_TAG) == true ||
+                    it.tag?.startsWith(AlertRules.ACCOUNT_RESET_TAG) == true
             }
             .forEach { notifications.cancel(it.tag, it.id) }
         // Cancel all alarms owned by this package whose data uses our reset URI prefix.
@@ -74,30 +72,52 @@ object Alerts {
         known.forEach { cancelReset(context, it) }
     }
 
-    private fun clearExpiredWarnings(context: Context, state: MeterkatState, now: Instant) {
+    private fun clearObsoleteWarnings(context: Context, state: MeterkatState, now: Instant) {
         val manager = context.getSystemService(NotificationManager::class.java)
-        val current = mutableMapOf<String, Long>()
-        val uncertain = mutableSetOf<String>()
-        state.providers.forEach { provider ->
-            val settings = state.preferences.providers[provider.id] ?: ProviderPreferences()
-            if (!settings.enabled || !settings.limitAlerts) return@forEach
-            if (provider.status != "ok" || provider.stale || provider.sourceIsStale) {
-                uncertain += "$LIMIT_TAG${provider.identityKey}."
-                return@forEach
-            }
-            provider.windows.filter { it.effectivePercent(now) >= settings.limitThreshold }
-                .forEach { window ->
-                    val cycle = instant(window.resetsAt)?.epochSecond
-                    current["$LIMIT_TAG${provider.identityKey}.${window.id}"] = cycle ?: 0L
-                }
-        }
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val fired = prefs.getStringSet(FIRED, emptySet()).orEmpty()
+        val forgotten = mutableListOf<AlertRules.LimitWarning>()
         manager.activeNotifications.forEach { active ->
-            val tag = active.tag ?: return@forEach
-            if (!tag.startsWith(LIMIT_TAG)) return@forEach
-            val cycle = active.notification.extras.getLong(EXTRA_CYCLE)
-            if (AlertRules.shouldClearWarning(cycle, current[tag], uncertain.any(tag::startsWith), now.epochSecond)) {
-                manager.cancel(tag, active.id)
-            }
+            val tag = active.tag?.takeIf { it.startsWith(AlertRules.LIMIT_TAG) } ?: return@forEach
+            val extras = active.notification.extras
+            val identity = extras.getString(EXTRA_IDENTITY)
+            val window = extras.getString(EXTRA_WINDOW)
+            val warning =
+                if (identity != null && window != null)
+                    AlertRules.LimitWarning(
+                        identity,
+                        window,
+                        extras.getLong(EXTRA_CYCLE),
+                        extras.getString(EXTRA_COMPUTER),
+                    )
+                else AlertRules.oldWarning(tag, fired)
+            val verdict =
+                warning?.let { AlertRules.verdict(it, state, now) } ?: AlertRules.Verdict.Clear
+            if (verdict == AlertRules.Verdict.Keep) return@forEach
+            manager.cancel(tag, active.id)
+            if (warning != null && verdict == AlertRules.Verdict.ClearAndForget) forgotten += warning
+        }
+        prefs
+            .edit()
+            .putStringSet(FIRED, AlertRules.remainingFired(fired, forgotten, state, now))
+            .apply()
+    }
+
+    /** Keeps the newest reset reminder of each account, including those posted by 2.11.0. */
+    private fun combineResetReminders(context: Context, state: MeterkatState) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val history = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all.keys
+        synchronized(resetDeliveryLock) {
+            val active = manager.activeNotifications
+            val reminders =
+                active.mapNotNull { notification ->
+                    val tag = notification.tag ?: return@mapNotNull null
+                    AlertRules.resetIdentity(tag, history, state)?.let {
+                        AlertRules.ResetReminder(tag, it, notification.postTime)
+                    }
+                }
+            val superseded = AlertRules.supersededReminders(reminders).toSet()
+            active.filter { it.tag in superseded }.forEach { manager.cancel(it.tag, it.id) }
         }
     }
 
@@ -143,7 +163,7 @@ object Alerts {
                     try {
                         NotificationManagerCompat.from(context)
                             .notify(
-                                "$LIMIT_TAG${provider.identityKey}.${window.id}",
+                                AlertRules.limitTag(provider.identityKey, window.id),
                                 notificationId("limit.${provider.identityKey}.${window.id}"),
                                 NotificationCompat.Builder(context, CHANNEL_LIMITS)
                                     .setSmallIcon(R.drawable.ic_notification)
@@ -151,11 +171,18 @@ object Alerts {
                                     .setContentText(body)
                                     .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                                     .setContentIntent(deepLink)
-                                    .addExtras(Bundle().apply { putLong(EXTRA_CYCLE, epoch) })
-                                    .apply {
-                                        if (reset != null && reset > now) {
-                                            setTimeoutAfter(Duration.between(now, reset).toMillis().coerceAtLeast(1))
+                                    .addExtras(
+                                        Bundle().apply {
+                                            putString(EXTRA_IDENTITY, provider.identityKey)
+                                            putString(EXTRA_WINDOW, window.id)
+                                            putLong(EXTRA_CYCLE, epoch)
+                                            putString(EXTRA_COMPUTER, provider.sourceClientId)
                                         }
+                                    )
+                                    .apply {
+                                        reset
+                                            ?.let { AlertRules.timeoutMillis(now, it) }
+                                            ?.let(::setTimeoutAfter)
                                     }
                                     .setAutoCancel(true)
                                     .setPriority(NotificationCompat.PRIORITY_DEFAULT)
@@ -168,10 +195,7 @@ object Alerts {
                 }
             }
         }
-        // Keep only current and future cycles; zero means no known reset cycle.
-        val nowEpoch = now.epochSecond
-        val retained = fired.filterTo(mutableSetOf()) { AlertRules.isCurrentCycle(it, nowEpoch) }
-        prefs.edit().putStringSet(FIRED, retained).apply()
+        prefs.edit().putStringSet(FIRED, fired).apply()
     }
 
     private fun reconcileResetAlarms(context: Context, state: MeterkatState, now: Instant) {
@@ -315,7 +339,7 @@ object Alerts {
                     )
                 val manager = context.getSystemService(NotificationManager::class.java)
                 val previousTags = provider.windows.mapTo(mutableSetOf()) {
-                    "$RESET_TAG$identity.${it.id}"
+                    "${AlertRules.OLD_RESET_TAG}$identity.${it.id}"
                 }
                 manager.activeNotifications
                     .filter { it.tag in previousTags }
@@ -429,7 +453,7 @@ object Alerts {
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-        manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, cycle * 1000, alarm)
+        manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, AlertRules.alarmMillis(cycle), alarm)
     }
 
     private fun alarmUri(identity: String, window: String): String =

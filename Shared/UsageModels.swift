@@ -122,11 +122,17 @@ struct ProviderUsage: Codable, Equatable, Identifiable {
     /// Same provider and account on two computers represent one usage source.
     var identityKey: String {
         let accountKey = account?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
-        return "\(id)|\(accountKey.isEmpty ? "unknown" : accountKey)"
+        return accountKey.isEmpty ? Self.unknownIdentityKey(providerID: id) : "\(id)|\(accountKey)"
     }
 
-    var alertID: String {
-        id + "_" + identityKey.utf8.map { String(format: "%02x", $0) }.joined()
+    static func unknownIdentityKey(providerID: String) -> String { "\(providerID)|unknown" }
+
+    var hasUnknownAccount: Bool { identityKey == Self.unknownIdentityKey(providerID: id) }
+
+    var alertID: String { Self.alertID(providerID: id, identityKey: identityKey) }
+
+    static func alertID(providerID: String, identityKey: String) -> String {
+        providerID + "_" + identityKey.utf8.map { String(format: "%02x", $0) }.joined()
     }
 
     /// The plan as shown: `planName` as the companion wrote it, else `plan` capitalized

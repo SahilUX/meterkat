@@ -289,6 +289,7 @@ targets:
       - path: Mac/SectionRailModel.swift
       - path: Shared/ChartHaptics.swift
       - path: Shared/BarSlide.swift
+      - path: Shared/AlertRules.swift
       - path: Shared/UsageModels.swift
       - path: Shared/UsageProjection.swift
       - path: Shared/PaceHint.swift
