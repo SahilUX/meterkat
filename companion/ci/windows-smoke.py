@@ -91,7 +91,7 @@ def smoke():
         config.update(port=int(port), announce=False)
         config_path.write_text(json.dumps(config), encoding="utf-8")
         process = subprocess.Popen([sys.executable, __file__, port], env=environment,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         try:
             for attempt in range(60):
                 try:
@@ -100,7 +100,8 @@ def smoke():
                     break
                 except OSError:
                     if process.poll() is not None:
-                        raise RuntimeError("Windows foreground server stopped during launch")
+                        detail = process.stderr.read().decode("utf-8", "replace").strip()
+                        raise RuntimeError("Windows foreground server stopped during launch\n" + detail)
                     time.sleep(0.5)
             else:
                 raise RuntimeError("Windows foreground server did not become healthy")
@@ -116,6 +117,7 @@ def smoke():
             with contextlib.suppress(ProcessLookupError):
                 process.terminate()
             process.wait(timeout=10)
+            process.stderr.close()
 
         exercise_lock(config_path, environment)
 
