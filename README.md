@@ -110,6 +110,8 @@ From a checkout, run `py -3 companion/meterkat.py serve` in PowerShell. In
 another window, use the same command with `usage`, `history`, `watch --once`,
 `status`, `pair`, or `devices` in place of `serve`. The companion checks the
 permissions on `%LOCALAPPDATA%\Meterkat` before opening its configuration.
+For `pair --png`, use a new file in that private directory, such as
+`"$env:LOCALAPPDATA\Meterkat\pairing.png"`.
 Automatic startup and a Windows installer are outside this release. CI uses
 fake provider data. Real sign-ins and phone pairing are untested.
 

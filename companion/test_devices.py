@@ -394,7 +394,7 @@ class DeviceApiTests(ServerCase):
         viewer = self.pair("Phone")["token"]
         status, me = self.call("GET", "/v1/me", viewer)
         self.assertEqual(status, 200)
-        self.assertIn(me["platform"], ("linux", "macos", "win32"))
+        self.assertIn(me["platform"], ("linux", "macos", "windows"))
         self.assertIsInstance(me["headless"], bool)
 
     def test_an_owner_lists_devices_and_marks_itself(self):

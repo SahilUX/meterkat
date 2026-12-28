@@ -4649,6 +4649,8 @@ def machine_info():
     global _headless_cache
     if IS_MAC:
         return {"platform": "macos", "headless": False}
+    if sys.platform == "win32":
+        return {"platform": "windows", "headless": False}
     when, cached = _headless_cache
     if cached is None or time.monotonic() - when > 60:
         headless = True
@@ -5127,7 +5129,7 @@ def cmd_pair(args, cfg):
     if not png:
         return 0
     png = os.path.expanduser(png)
-    # It contains a pairing code: create it 0600 ourselves (no symlinks).
+    # The pairing code needs a private file on either platform.
     try:
         if os.name == "nt":
             ensure_private_directory(os.path.dirname(os.path.abspath(png)))

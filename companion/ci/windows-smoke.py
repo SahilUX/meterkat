@@ -119,13 +119,22 @@ def smoke():
 
         exercise_lock(config_path, environment)
 
-        # Changing permissions on a saved token file must prevent the next command from using it.
+        def assert_private_store_refused(message):
+            denied = subprocess.run([sys.executable, str(ROOT / "meterkat.py"), "config", "show"],
+                                    env=environment, capture_output=True, text=True, encoding="utf-8", timeout=30)
+            assert denied.returncode == 1 and not denied.stdout
+            assert message in denied.stderr
+
+        link = directory / "config-hardlink"
+        os.link(config_path, link)
+        try:
+            assert_private_store_refused("hard-linked file")
+        finally:
+            link.unlink()
+
         subprocess.run(["icacls.exe", str(config_path), "/grant", "*S-1-1-0:(R)"],
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        denied = subprocess.run([sys.executable, str(ROOT / "meterkat.py"), "status"], env=environment,
-                                capture_output=True, text=True, encoding="utf-8", timeout=30)
-        assert denied.returncode == 1
-        assert "Could not verify user-only access" in denied.stderr
+        assert_private_store_refused("Could not verify user-only access")
 
 
 if __name__ == "__main__":

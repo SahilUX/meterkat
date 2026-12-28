@@ -20,7 +20,7 @@ if (![IO.Directory]::Exists($path)) {
 }
 function Test-Private($item) {
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse point' }
-    $acl = Get-Acl -LiteralPath $item.FullName
+    $acl = $item.GetAccessControl()
     if ($acl.GetOwner([Security.Principal.SecurityIdentifier]) -ne $sid) { throw 'Unexpected owner' }
     $rules = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
     if ($rules.Count -ne 1 -or $rules[0].IdentityReference -ne $sid -or
@@ -44,7 +44,7 @@ Get-ChildItem -LiteralPath $path -Force | ForEach-Object { Test-Private $_ }
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                        timeout=20, check=True)
         for entry in os.scandir(path):
-            if entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_nlink != 1:
+            if entry.is_file(follow_symlinks=False) and os.stat(entry.path, follow_symlinks=False).st_nlink != 1:
                 raise OSError("private directory contains a hard-linked file")
     except subprocess.CalledProcessError as exc:
         detail = exc.stderr.decode("utf-8", "replace").strip().splitlines()
