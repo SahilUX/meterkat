@@ -24,6 +24,48 @@ def fake_server(port):
     return meterkat.main(["serve", "--host", "127.0.0.1", "--port", port])
 
 
+def exercise_process_tree():
+    from windows_support import job_process
+
+    import ctypes
+    from ctypes import wintypes
+
+    launcher = ("import subprocess, sys; "
+                "child = subprocess.Popen([sys.executable, '-I', '-c', 'import time; time.sleep(60)']); "
+                "print(child.pid, flush=True)")
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    child = None
+    try:
+        with tempfile.TemporaryFile() as output:
+            with job_process([sys.executable, "-I", "-c", launcher], stdout=output, stderr=output) as process:
+                assert process.wait(timeout=10) == 0
+                output.seek(0)
+                child = kernel.OpenProcess(0x100000, False, int(output.readline()))
+                assert child and kernel.WaitForSingleObject(child, 0) == 258
+            assert kernel.WaitForSingleObject(child, 5000) == 0
+    finally:
+        if child:
+            kernel.CloseHandle(child)
+
+
+def exercise_lock(path, environment):
+    import devices
+
+    probe = ("import devices, sys; "
+             "lock = devices.file_lock(sys.argv[1], blocking=False); "
+             "lock.__enter__()")
+    command = [sys.executable, "-c", probe, str(path)]
+    with devices.file_lock(str(path)):
+        refused = subprocess.run(command, cwd=ROOT, env=environment, capture_output=True, timeout=10)
+        assert refused.returncode != 0 and (b"OSError" in refused.stderr or b"PermissionError" in refused.stderr)
+    subprocess.run(command, cwd=ROOT, env=environment, check=True, timeout=10)
+
+
 def smoke():
     with tempfile.TemporaryDirectory() as temp:
         environment = dict(os.environ, LOCALAPPDATA=temp, XDG_STATE_HOME=temp, PYTHONUTF8="1")
@@ -72,6 +114,8 @@ def smoke():
                 process.terminate()
             process.wait(timeout=10)
 
+        exercise_lock(config_path, environment)
+
         # Changing permissions on a saved token file must prevent the next command from using it.
         subprocess.run(["icacls.exe", str(config_path), "/grant", "*S-1-1-0:(R)"],
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -85,3 +129,4 @@ if __name__ == "__main__":
     if len(sys.argv) == 2:
         sys.exit(fake_server(sys.argv[1]))
     smoke()
+    exercise_process_tree()

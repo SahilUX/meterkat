@@ -4309,7 +4309,7 @@ def import_old_config():
 
 
 def load_config():
-    if os.name != "nt":
+    if not IS_WINDOWS:
         import_old_config()
     cfg = read_json_file(CONFIG_PATH)
     if not isinstance(cfg, dict):
@@ -5751,7 +5751,7 @@ def watch_pace_check(snapshot, provider_id, tolerance, state=None, now=None, max
 def local_time(iso):
     try:
         t = datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).astimezone()
-    except (TypeError, ValueError, OverflowError):
+    except (TypeError, ValueError, OverflowError, OSError):
         return "no reset time"
     return t.strftime("%Y-%m-%d %H:%M %Z")
 

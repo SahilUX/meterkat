@@ -68,9 +68,13 @@ class StoreTests(StoreCase):
         self.assertNotIn(token, raw)
         self.assertNotIn(token.split("_", 2)[2], raw)
         self.assertIn(devices.hash_token(token), raw)
-        self.assertEqual(oct(os.stat(self.path).st_mode & 0o777), "0o600")
         self.assertEqual(record["role"], "viewer")
         self.assertIsNone(record["lastUsedAt"])
+
+    @unittest.skipIf(os.name == "nt", "Unix file mode; Windows ACLs are tested by the foreground smoke check")
+    def test_config_uses_private_unix_mode(self):
+        self.store.mint("Home Assistant")
+        self.assertEqual(oct(os.stat(self.path).st_mode & 0o777), "0o600")
 
     def test_authenticate(self):
         token, record = self.store.mint("Phone", "owner")
@@ -390,7 +394,7 @@ class DeviceApiTests(ServerCase):
         viewer = self.pair("Phone")["token"]
         status, me = self.call("GET", "/v1/me", viewer)
         self.assertEqual(status, 200)
-        self.assertIn(me["platform"], ("linux", "macos"))
+        self.assertIn(me["platform"], ("linux", "macos", "win32"))
         self.assertIsInstance(me["headless"], bool)
 
     def test_an_owner_lists_devices_and_marks_itself(self):
@@ -609,6 +613,9 @@ class LocalRequestTests(ServerCase):
 
 class ConfigFileTests(unittest.TestCase):
     def setUp(self):
+        verifier = mock.patch.object(meterkat, "ensure_private_directory", create=True)
+        verifier.start()
+        self.addCleanup(verifier.stop)
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
         self.dir = os.path.join(home.name, "meterkat")
@@ -686,6 +693,7 @@ class ConfigFileTests(unittest.TestCase):
                 mock.patch.object(meterkat, "log"):
             self.assertEqual(meterkat.load_config()["token"], "t")
 
+    @mock.patch.object(meterkat, "IS_WINDOWS", False)
     def test_the_old_folder_is_imported_once(self):
         os.makedirs(self.old)
         devices.write_config(os.path.join(self.old, "config.json"), {"token": "old-token", "port": 47311})
@@ -694,6 +702,7 @@ class ConfigFileTests(unittest.TestCase):
         os.remove(self.path)
         self.assertNotEqual(meterkat.load_config()["token"], "old-token")
 
+    @mock.patch.object(meterkat, "IS_WINDOWS", False)
     def test_an_install_that_imported_before_does_not_import_again(self):
         os.makedirs(self.old)
         devices.write_config(os.path.join(self.old, "config.json"), {"token": "old-token"})
@@ -715,6 +724,7 @@ class CliTests(StoreCase):
     def run_cli(self, *argv, stdin_tty=False):
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(meterkat, "CONFIG_PATH", self.path), mock.patch.object(meterkat, "CONFIG_DIR", self.dir.name), \
+                mock.patch.object(meterkat, "ensure_private_directory", create=True), \
                 mock.patch.object(meterkat, "load_config", lambda: {"token": SHARED, "port": 47300}), \
                 mock.patch("sys.stdin.isatty", return_value=stdin_tty), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):

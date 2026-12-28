@@ -14,13 +14,13 @@ import json
 import os
 import secrets
 import threading
+import time
+from datetime import datetime, timezone
 
 if os.name == "nt":
     import msvcrt
 else:
     import fcntl
-import time
-from datetime import datetime, timezone
 
 TOKEN_PREFIX = "mkd"
 ROLES = ("viewer", "owner")
@@ -178,7 +178,18 @@ def write_config(path, cfg):
     with os.fdopen(fd, "w") as f:
         json.dump(cfg, f, indent=2)
     os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+    if os.name == "nt":
+        # A concurrent reader may briefly hold the destination without FILE_SHARE_DELETE.
+        for attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError as exc:
+                if exc.winerror not in (5, 32) or attempt == 4:
+                    raise
+                time.sleep(0.02 * (attempt + 1))
+    else:
+        os.replace(tmp, path)
 
 
 def keep_disk_keys(path, cfg, changing=()):

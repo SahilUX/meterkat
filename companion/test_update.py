@@ -41,6 +41,7 @@ class UpdateTests(unittest.TestCase):
 
 
 
+@unittest.skipIf(os.name == "nt", "launchd is a macOS service manager")
 class LaunchdPriorityTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -161,6 +162,7 @@ class LaunchdPriorityTests(unittest.TestCase):
         self.assertEqual(self.load.call_args[0][0], meterkat.LAUNCHD_LABEL)
 
 
+@unittest.skipIf(os.name == "nt", "launchd is a macOS service manager")
 class AtomicPlistWriteTests(unittest.TestCase):
     def test_load_writes_through_a_temp_file_and_cleans_up_on_error(self):
         with tempfile.TemporaryDirectory() as d:

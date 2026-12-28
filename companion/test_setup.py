@@ -1,4 +1,5 @@
 import builtins
+import sys
 import unittest
 from unittest import mock
 
@@ -87,6 +88,7 @@ class PairingTests(unittest.TestCase):
         self.assertIsNone(codes.redeem(code))
 
 
+@unittest.skipIf(sys.platform == "win32", "systemd user bus is a Linux feature")
 class UserBusTests(unittest.TestCase):
     def test_points_at_the_runtime_dir_when_unset(self):
         with mock.patch.dict("os.environ", {}, clear=True), \

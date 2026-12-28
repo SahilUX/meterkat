@@ -121,7 +121,9 @@ fake provider data. Real sign-ins and phone pairing are untested.
 | GitHub Copilot | Meterkat uses `gh auth token`, a saved key, or the GitHub token environment variables. GitHub CLI normally keeps its configuration under `%APPDATA%\GitHub CLI`. [GitHub CLI environment](https://cli.github.com/manual/gh_help_environment) |
 | Gemini CLI | The legacy OAuth file is `.gemini\oauth_creds.json` under the Windows home or `GEMINI_CLI_HOME`. Meterkat reads that file when available. [Gemini CLI source](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/config/storage.ts) |
 | OpenRouter, Z.ai, DeepSeek, Token Harbor | Use provider API keys through `config set-key`. |
-| Cursor, Kimi Code, MiniMax, Alibaba Coding Plan, Antigravity | Windows sign-in storage and live compatibility are unconfirmed. |
+| Kimi Code | `%USERPROFILE%\.kimi\credentials\kimi-code.json`, or the directory selected by `KIMI_SHARE_DIR`. [Kimi data locations](https://github.com/MoonshotAI/kimi-cli/blob/main/docs/en/configuration/data-locations.md) |
+| MiniMax | `%USERPROFILE%\.mmx\config.json`, or `MMX_CONFIG_DIR`. [MiniMax CLI](https://github.com/MiniMax-AI/cli) |
+| Cursor, Alibaba Coding Plan, Antigravity | The Windows sign-in stores that Meterkat can use are unconfirmed. |
 
 ## What's in the repo
 
