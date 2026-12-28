@@ -25,6 +25,12 @@ PY
 }
 
 case "$phase" in
+    systemd-on)
+        printf '[boot]\nsystemd=true\n' > /etc/wsl.conf
+        ;;
+    systemd-off)
+        printf '[boot]\nsystemd=false\n' > /etc/wsl.conf
+        ;;
     foreground)
         test "$(cat /proc/1/comm)" != systemd
         sh "$source_dir/install.sh" --files-only

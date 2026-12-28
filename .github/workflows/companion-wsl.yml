@@ -2,6 +2,7 @@ name: Companion WSL
 
 on:
   push:
+    branches: [main]
     paths:
       - companion/**
       - install.sh
@@ -32,6 +33,7 @@ jobs:
           $kernel = ($kernel -replace "\x00", "").Trim()
           Write-Host $kernel
           if ($kernel -cnotmatch 'microsoft-standard-WSL2$') { throw "Expected a WSL 2 kernel" }
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
@@ -56,18 +58,18 @@ jobs:
           }
 
           Set-WslMode nat
-          $sourceDir = (Invoke-Ubuntu -- wslpath -a "$env:GITHUB_WORKSPACE").Trim() + "/companion"
+          $sourceDir = (Invoke-Ubuntu --exec wslpath -a ($env:GITHUB_WORKSPACE -replace '\\', '/')).Trim() + "/companion"
           # Use a normal Linux user for the systemd user service.
-          Invoke-Ubuntu -u root -- useradd --create-home --shell /bin/bash meterkat-ci
-          Invoke-Ubuntu -u root -- bash -c "printf '[boot]\nsystemd=false\n' > /etc/wsl.conf"
+          Invoke-Ubuntu -u root --exec useradd --create-home --shell /bin/bash meterkat-ci
+          Invoke-Ubuntu -u root --exec bash "$sourceDir/ci/wsl-smoke.sh" $sourceDir systemd-off
           Set-WslMode nat
-          Invoke-Ubuntu -u meterkat-ci -- bash "$sourceDir/ci/wsl-smoke.sh" $sourceDir foreground
+          Invoke-Ubuntu -u meterkat-ci --exec bash "$sourceDir/ci/wsl-smoke.sh" $sourceDir foreground
 
-          Invoke-Ubuntu -u root -- bash -c "printf '[boot]\nsystemd=true\n' > /etc/wsl.conf"
+          Invoke-Ubuntu -u root --exec bash "$sourceDir/ci/wsl-smoke.sh" $sourceDir systemd-on
           Set-WslMode nat
-          Invoke-Ubuntu -u root -- loginctl enable-linger meterkat-ci
-          Invoke-Ubuntu -u meterkat-ci -- bash "$sourceDir/ci/wsl-smoke.sh" $sourceDir service
-          $pairing = Invoke-Ubuntu -u meterkat-ci -- bash "$sourceDir/ci/wsl-smoke.sh" $sourceDir pairing | ConvertFrom-Json
+          Invoke-Ubuntu -u root --exec loginctl enable-linger meterkat-ci
+          Invoke-Ubuntu -u meterkat-ci --exec bash "$sourceDir/ci/wsl-smoke.sh" $sourceDir service
+          $pairing = Invoke-Ubuntu -u meterkat-ci --exec bash "$sourceDir/ci/wsl-smoke.sh" $sourceDir pairing | ConvertFrom-Json
           if ($pairing.candidates.Count -ne 0 -or !$pairing.warning) { throw "Unexpected NAT pairing candidates" }
           Write-Host "NAT pairing offers no auto-detected guest addresses"
           $code = [regex]::Match($pairing.link, '[?&]code=([^&]+)').Groups[1].Value
@@ -86,15 +88,15 @@ jobs:
           Write-Host "Healthy after the last WSL command exited and 30 seconds elapsed: $(Test-CompanionHealth)"
           Set-WslMode nat
           if (Test-CompanionHealth) { throw "Companion unexpectedly reachable after wsl --shutdown" }
-          Invoke-Ubuntu -u meterkat-ci -- bash "$sourceDir/ci/wsl-smoke.sh" $sourceDir restart
+          Invoke-Ubuntu -u meterkat-ci --exec bash "$sourceDir/ci/wsl-smoke.sh" $sourceDir restart
 
           Set-WslMode mirrored
-          $mode = (Invoke-Ubuntu -- wslinfo --networking-mode).Trim()
+          $mode = (Invoke-Ubuntu --exec wslinfo --networking-mode).Trim()
           if ($mode -ne 'mirrored') {
             Write-Host "Mirrored networking unavailable on this runner (actual mode: $mode)"
           } else {
-            Invoke-Ubuntu -u meterkat-ci -- bash "$sourceDir/ci/wsl-smoke.sh" $sourceDir restart
-            $mirrored = Invoke-Ubuntu -u meterkat-ci -- bash "$sourceDir/ci/wsl-smoke.sh" $sourceDir pairing | ConvertFrom-Json
+            Invoke-Ubuntu -u meterkat-ci --exec bash "$sourceDir/ci/wsl-smoke.sh" $sourceDir restart
+            $mirrored = Invoke-Ubuntu -u meterkat-ci --exec bash "$sourceDir/ci/wsl-smoke.sh" $sourceDir pairing | ConvertFrom-Json
             if (!$mirrored.warning) { throw "Mirrored pairing must explain the firewall requirement" }
             Write-Host "Mirrored pairing candidate kinds: $($mirrored.candidates.kind -join ', ')"
           }
