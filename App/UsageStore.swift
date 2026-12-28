@@ -126,59 +126,28 @@ final class UsageStore: ObservableObject {
         _ = await fetchClients()
     }
 
-    /// Saves the config, fetches with it and returns an error message (nil on success).
+    /// Saves a new client next to any others, without fetching from it.
     @discardableResult
-    func connect(_ newConfig: CompanionConfig, owner: OwnerGrant? = nil) async -> String? {
-        save(config: newConfig, owner: owner)
-        _ = await fetchClients()
-        return clients.first.flatMap { clientErrors[$0.id] }
-    }
-
-    func save(config newConfig: CompanionConfig?, owner: OwnerGrant? = nil, fromLink: Bool = true) {
-        if let newConfig {
-            endDemo(returningToSetup: false)
-            if clients.isEmpty {
-                clients = [PairedClient(name: newConfig.name ?? PairedClient.defaultName, config: newConfig)]
-            } else {
-                if clients[0].config != newConfig {
-                    if owner == nil, !clients[0].keepsOwnerAccess(replacedBy: newConfig, fromLink: fromLink) {
-                        forgetOwnerAccess(clients[0].id)
-                    }
-                    clients[0].snapshot = nil
-                    clients[0].history = nil
-                }
-                clients[0].config = newConfig
-                clients[0].adoptHostName(newConfig.name)
-                if !newConfig.routes.contains(clients[0].lastRoute ?? CompanionRoute(kind: .local, baseURL: "")) {
-                    clients[0].lastRoute = nil
-                }
-            }
-            if let owner, let first = clients.first { attachOrDiscard(owner, to: first.id) }
-            startLoop(refreshFirst: false)
-        } else if !clients.isEmpty {
-            forgetOwnerAccess(clients[0].id)
-            clients.removeFirst()
-        }
-        persistClients()
-    }
-
-    func addClient(_ config: CompanionConfig, name: String, owner: OwnerGrant? = nil) async -> String? {
-        if clients.contains(where: { $0.config == config }) { return "This client is already paired." }
+    func addPairing(_ config: CompanionConfig, name: String = "", owner: OwnerGrant? = nil) -> UUID {
         endDemo(returningToSetup: false)
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fallback = config.name ?? "Client \(clients.count + 1)"
+        let fallback = config.name ?? (clients.isEmpty ? PairedClient.defaultName : "Client \(clients.count + 1)")
         let added = PairedClient(name: trimmed.isEmpty ? fallback : trimmed, config: config)
         clients.append(added)
         if let owner { attachOrDiscard(owner, to: added.id) }
         persistClients()
         startLoop(refreshFirst: false)
-        _ = await fetchClients()
-        return clientErrors[added.id]
+        return added.id
     }
 
-    func updateClient(_ id: UUID, name: String, config: CompanionConfig, owner: OwnerGrant? = nil,
-                      fromLink: Bool) async -> String? {
-        guard let index = clients.firstIndex(where: { $0.id == id }) else { return nil }
+    func addClient(_ config: CompanionConfig, name: String, owner: OwnerGrant? = nil) async -> String? {
+        if clients.contains(where: { $0.config == config }) { return "This client is already paired." }
+        return await fetch(addPairing(config, name: name, owner: owner))
+    }
+
+    /// Replaces a client's pairing, without fetching from it.
+    func updatePairing(_ id: UUID, name: String = "", config: CompanionConfig, owner: OwnerGrant? = nil, fromLink: Bool) {
+        guard let index = clients.firstIndex(where: { $0.id == id }) else { return }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { clients[index].name = trimmed }
         if owner == nil, !clients[index].keepsOwnerAccess(replacedBy: config, fromLink: fromLink) { forgetOwnerAccess(id) }
@@ -190,9 +159,50 @@ final class UsageStore: ObservableObject {
         clients[index].config = config
         if let owner { attachOrDiscard(owner, to: id) }
         persistClients()
+    }
+
+    func updateClient(_ id: UUID, name: String, config: CompanionConfig, owner: OwnerGrant? = nil,
+                      fromLink: Bool) async -> String? {
+        updatePairing(id, name: name, config: config, owner: owner, fromLink: fromLink)
+        return await fetch(id)
+    }
+
+    /// Fetches from every client and returns this one's error message (nil on success).
+    @discardableResult
+    func fetch(_ id: UUID) async -> String? {
         _ = await fetchClients()
         return clientErrors[id]
     }
+
+    enum TestedPairing {
+        case saved(String?)
+        case notSaved(String)
+    }
+
+    /// Saves a tested pairing that names no client, and never replaces another computer's.
+    func saveTested(_ config: CompanionConfig, fromLink: Bool, test: ConnectionTest) async -> TestedPairing {
+        let id: UUID
+        switch PairingSave.decide(config, fromLink: fromLink, clients: clients, test: test) {
+        case .add:
+            addPairing(config)
+            return .saved(nil)
+        case .keep(let known):
+            return .notSaved("Couldn't connect, so \(name(of: known)) keeps its saved pairing. Check the address and token.")
+        case .confirm(let known):
+            guard let client = clients.first(where: { $0.id == known }), await confirmComputerReplacement(client) else {
+                return .notSaved("Kept \(name(of: known)).")
+            }
+            id = known
+        case .update(let known):
+            id = known
+        }
+        guard let client = clients.first(where: { $0.id == id }) else { return .notSaved("That client was removed.") }
+        let losesOwner = client.ownerDeviceID != nil && !client.keepsOwnerAccess(replacedBy: config, fromLink: fromLink)
+        updatePairing(id, config: config, fromLink: fromLink)
+        return .saved("\(client.name) was already paired. Its pairing is updated.\(Self.ownerNote(losesOwner))")
+    }
+
+    private func name(of id: UUID) -> String { clients.first { $0.id == id }?.name ?? "this machine" }
 
     func removeClient(_ id: UUID) {
         OwnerKeychain.delete(id)
@@ -219,7 +229,8 @@ final class UsageStore: ObservableObject {
     /// What redeeming a pairing link produced.
     enum PairingResult {
         case cancelled
-        /// A usage token for a new or edited client, and the owner access that came with it.
+        /// A usage token for the edited client or, with none, for a machine that isn't saved yet, and the
+        /// owner access that came with it. The code is spent, so the caller has to save it.
         case ready(CompanionConfig, OwnerGrant?)
         /// The link was for a machine that is already paired, and what changed there.
         case updated(String)
@@ -242,22 +253,24 @@ final class UsageStore: ObservableObject {
         let reply = try await OwnerAPI.pair(code: code, name: Self.deviceName, routes: routes)
         var paired = CompanionConfig(localURL: config.localURL, remoteURL: config.remoteURL, token: reply.token)
         paired.name = config.name
-        guard let deviceID = reply.deviceId else {
-            if let editing { forgetOwnerAccess(editing) }
+        let deviceID = reply.deviceId
+        if deviceID == nil, let editing {
+            forgetOwnerAccess(editing)
             return .ready(paired, nil)
         }
         let companionID = await Self.companionID(routes: routes, token: reply.token)
         let known = PairedClient.paired(in: clients, routes: routes, companionID: companionID, preferring: editing)
         if editing == nil, let known, Set(known.config.routes).isDisjoint(with: routes) {
             guard await confirmComputerReplacement(known) else {
+                guard let deviceID else { return .cancelled }
                 if reply.role == "owner" {
                     let grant = OwnerGrant(token: reply.token, deviceID: deviceID, usageDeviceID: nil)
                     throw await Self.discard(grant, routes: routes, because: "Kept \(known.name).")
                 }
-                return .cancelled
+                throw OwnerError.http(0, "Kept \(known.name). \(Self.strayDevice(deviceID, role: "a viewer"))")
             }
         }
-        if reply.role == "owner" {
+        if reply.role == "owner", let deviceID {
             if let editing, let known, known.id != editing {
                 let grant = OwnerGrant(token: reply.token, deviceID: deviceID, usageDeviceID: nil)
                 throw await Self.discard(grant, routes: routes, because: "This machine is already paired, as \(known.name).")
@@ -276,7 +289,7 @@ final class UsageStore: ObservableObject {
             if !note.isEmpty { pairingMessage = "\(known.name) has a new pairing.\(note)" }
             return .ready(paired, nil)
         }
-        if editing != nil {
+        if editing != nil, let deviceID {
             // The id comes from the link's server, so it never goes into a revoke made with the owner token.
             throw OwnerError.http(0, "This machine is already paired, as \(known.name). \(Self.strayDevice(deviceID, role: "a viewer"))")
         }
@@ -364,7 +377,7 @@ final class UsageStore: ObservableObject {
     }
 
     /// The device an earlier pairing left on the machine. Only an owner can revoke it there.
-    private static func earlierDevice(_ id: String?, replacedBy new: String) -> String {
+    private static func earlierDevice(_ id: String?, replacedBy new: String?) -> String {
         guard let id, id != new else { return "" }
         return " The machine may still list this iPhone's earlier pairing. To remove it, \(PairedClient.removalHint(deviceID: id))."
     }
@@ -564,9 +577,7 @@ final class UsageStore: ObservableObject {
                     pairingMessage = change
                     Haptics.play(.success)
                 case .ready(let paired, let owner):
-                    let error: String?
-                    if clients.isEmpty { error = await connect(paired, owner: owner) }
-                    else { error = await addClient(paired, name: "", owner: owner) }
+                    let error = await addClient(paired, name: "", owner: owner)
                     Haptics.play(error == nil ? .success : .error)
                     if let error {
                         pairingMessage = "Pairing saved, but the client couldn't be reached: \(error)"

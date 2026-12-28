@@ -307,8 +307,8 @@ final class PairingModel: ObservableObject {
     private var probeTask: Task<Void, Never>?
     /// A one-time code is on its way. A second link would cancel it after the companion may have used it.
     private var isRedeeming = false
-    /// Owner access that came with the pairing link being adopted.
-    private var pendingOwner: OwnerGrant?
+    /// Whether `config` came from a link rather than the typed fields.
+    private var fromLink = true
 
     var isChecking: Bool { results.contains { $0.status == .checking } }
     var isConnected: Bool { results.contains { $0.status == .connected } }
@@ -318,14 +318,16 @@ final class PairingModel: ObservableObject {
         CompanionConfig(localURL: localURL, remoteURL: remoteURL, token: token).isComplete
     }
 
-    /// Saves the config and tests every route at once. `announce` plays the result's haptic: not for a
-    /// status check, nor for a link that `UsageStore.acceptPairing` already answers for.
+    /// Tests every route at once and saves the config: before the test for a redeemed code or the first
+    /// computer, otherwise after it, as `UsageStore.saveTested` decides. `announce` plays the result's
+    /// haptic: not for a status check, nor for a link that `UsageStore.acceptPairing` already answers for.
     func adopt(_ newConfig: CompanionConfig, store: UsageStore, fromLink: Bool = true, announce: Bool = true) {
         guard newConfig.isComplete else {
             message = "Add a token and at least one address."
             return
         }
         guard !isRedeeming else { return }
+        self.fromLink = fromLink
         if newConfig.pairingCode != nil {
             config = newConfig
             localURL = newConfig.localURL ?? ""
@@ -342,10 +344,8 @@ final class PairingModel: ObservableObject {
                     case .cancelled:
                         self.message = nil
                     case .ready(let paired, let owner):
-                        guard !Task.isCancelled else { return }
-                        isRedeeming = false
-                        self.pendingOwner = owner
-                        self.adopt(paired, store: store)
+                        store.addPairing(paired, owner: owner)
+                        self.check(paired, store: store, announce: true)
                     case .updated(let change):
                         self.message = change
                         Haptics.play(.success)
@@ -357,15 +357,17 @@ final class PairingModel: ObservableObject {
             }
             return
         }
+        if store.clients.isEmpty { store.addPairing(newConfig) }
+        check(newConfig, store: store, announce: announce)
+    }
+
+    private func check(_ newConfig: CompanionConfig, store: UsageStore, announce: Bool) {
         config = newConfig
         localURL = newConfig.localURL ?? ""
         remoteURL = newConfig.remoteURL ?? ""
         token = newConfig.token
         message = nil
         host = nil
-        store.save(config: newConfig, owner: pendingOwner, fromLink: fromLink)
-        pendingOwner = nil
-
         probeTask?.cancel()
         results = newConfig.routes.map { RouteResult(route: $0, status: .checking) }
         probeTask = Task { await probe(newConfig, store: store, announce: announce) }
@@ -373,7 +375,7 @@ final class PairingModel: ObservableObject {
 
     func retry(store: UsageStore) {
         guard let config else { return }
-        adopt(config, store: store)
+        adopt(config, store: store, fromLink: fromLink)
     }
 
     func connectManually(store: UsageStore) {
@@ -389,21 +391,32 @@ final class PairingModel: ObservableObject {
     }
 
     private func probe(_ config: CompanionConfig, store: UsageStore, announce: Bool) async {
-        await withTaskGroup(of: (CompanionRoute, Result<UsageSnapshot, Error>).self) { group in
-            for route in config.routes {
-                group.addTask { (route, await CompanionClient.probe(route: route, token: config.token)) }
-            }
-            for await (route, result) in group {
-                guard !Task.isCancelled, let index = results.firstIndex(where: { $0.route == route }) else { continue }
-                withAnimation {
-                    switch result {
-                    case .success(let snapshot):
-                        results[index].status = .connected
-                        host = host ?? snapshot.host ?? "your computer"
-                    case .failure(let error):
-                        results[index].status = .failed(Self.shortMessage(for: error))
-                    }
+        let test = await ConnectionTest.run(config) { route, result in
+            guard !Task.isCancelled, let index = results.firstIndex(where: { $0.route == route }) else { return }
+            withAnimation {
+                switch result {
+                case .success(let snapshot):
+                    results[index].status = .connected
+                    host = host ?? snapshot.host ?? "your computer"
+                case .failure(let error):
+                    results[index].status = .failed(Self.shortMessage(for: error))
                 }
+            }
+        }
+        guard !Task.isCancelled else { return }
+        if !store.clients.contains(where: { $0.config == config }) {
+            switch await store.saveTested(config, fromLink: fromLink, test: test) {
+            case .saved(let note):
+                message = note
+            case .notSaved(let reason):
+                message = reason
+                // It answered but isn't paired, so the step mustn't say it is.
+                if test.reached {
+                    results = []
+                    host = nil
+                }
+                Haptics.play(.error)
+                return
             }
         }
         // Fill the dashboard and widgets now rather than on the next tick. Even if

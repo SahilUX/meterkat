@@ -296,6 +296,7 @@ targets:
       - path: Shared/Formatting.swift
       - path: Shared/SharedStore.swift
       - path: Shared/CompanionClient.swift
+      - path: Shared/PairingSave.swift
       - path: Shared/DemoData.swift
       - path: Shared/WidgetText.swift
       - path: Shared/WatchPayload.swift
