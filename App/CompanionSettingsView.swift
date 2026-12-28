@@ -412,6 +412,7 @@ struct CompanionSettingsView: View {
     @State private var routeChecks: [RouteCheck] = []
     @State private var message: String?
     @State private var showScanner = false
+    @State private var scannedLink: CompanionConfig?
     @FocusState private var field: Field?
 
     /// The text fields, in the order the keyboard's Next key follows.
@@ -435,8 +436,13 @@ struct CompanionSettingsView: View {
                     }
             }
         }
-        .sheet(isPresented: $showScanner) {
-            QRScannerSheet { config in apply(config) }
+        // Pair once the scanner has closed: the "Replace saved computer?" alert can't open over a closing sheet.
+        .sheet(isPresented: $showScanner, onDismiss: {
+            guard let link = scannedLink else { return }
+            scannedLink = nil
+            apply(link)
+        }) {
+            QRScannerSheet { scannedLink = $0 }
         }
         .onAppear { loadConfig() }
         // Not on every refresh, and not during a test: either would drop what was typed.

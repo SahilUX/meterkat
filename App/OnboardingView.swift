@@ -28,6 +28,7 @@ struct OnboardingView: View {
     @State private var movingForward = true
     @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
     @State private var showScanner = false
+    @State private var scannedLink: CompanionConfig?
     /// Providers get switched on to match the paired computer only once.
     @State private var didPresetProviders = false
 
@@ -70,10 +71,13 @@ struct OnboardingView: View {
         .interactiveDismissDisabled()
         .task { await refreshNotificationStatus() }
         .confirmsPairingAddition(store)
-        .fullScreenCover(isPresented: $showScanner) {
-            QRScannerSheet { config in
-                pairing.adopt(config, store: store)
-            }
+        // Pair once the scanner has closed: the "Replace saved computer?" alert can't open over a closing sheet.
+        .fullScreenCover(isPresented: $showScanner, onDismiss: {
+            guard let link = scannedLink else { return }
+            scannedLink = nil
+            pairing.adopt(link, store: store)
+        }) {
+            QRScannerSheet { scannedLink = $0 }
         }
         .onChange(of: scenePhase) { _, phase in
             // Picks up a change made in iOS Settings.
