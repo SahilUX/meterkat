@@ -104,6 +104,34 @@ Later updates come from the watch app. When you open it, it checks GitHub at mos
 
 [`companion/README.md`](companion/README.md) has the full guide: providers, commands, the snapshot format, pairing, safe remote access and Home Assistant.
 
+### Windows Subsystem for Linux (WSL 2)
+
+Install inside Ubuntu with the Linux instructions above. For a background user
+service, [enable systemd](https://learn.microsoft.com/windows/wsl/systemd), then
+run `meterkat install`. Without systemd, install with `--files-only` and run
+`meterkat serve` in an open WSL terminal. WSL can stop after its last session
+ends. `wsl --shutdown` stops the companion until the distribution starts again.
+
+Sign in to your provider CLIs inside Ubuntu. The companion uses the Linux home
+directory and credential stores. For example, Windows Claude Code uses
+`%USERPROFILE%\.claude\.credentials.json`, and Windows Codex can use
+`%USERPROFILE%\.codex\auth.json` or the Windows credential store. WSL does
+not look in those Windows locations automatically.
+
+WSL's default NAT allows the Windows host to use localhost. A phone needs an
+address it can reach, such as Tailscale running inside WSL or a LAN address
+forwarded to WSL and set with `meterkat config set local-url URL`. For
+[mirrored networking](https://learn.microsoft.com/windows/wsl/networking),
+allow inbound traffic on the companion port through the applicable Windows and
+Hyper-V firewalls. The hosted Windows Server runner could not enable mirrored
+networking.
+
+CI verified the install, foreground CLI, health endpoint, systemd service,
+and fake-client pairing from Windows on WSL 2. The service was unreachable 30
+seconds after the last WSL command exited and after `wsl --shutdown`. It
+started again when Ubuntu restarted with the user service enabled. Real phone
+pairing, Tailscale, and operation on a typical Windows PC remain untested.
+
 ## What's in the repo
 
 | Path | What it is |
