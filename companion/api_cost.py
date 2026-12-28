@@ -1,6 +1,6 @@
 """Estimate standard API cost from local Claude Code and Codex token logs.
 
-Prices are USD per million tokens, checked 2026-11-23 against
+Prices are USD per million tokens, checked 2026-12-28 against
 https://platform.claude.com/docs/en/about-claude/pricing (OpenAI: 2026-12-21,
 https://developers.openai.com/api/docs/pricing ).
 """
@@ -21,9 +21,11 @@ CLAUDE_RATES = {
     "claude-fable-5-2": (8, .2, 10, 16, 40),
     "claude-fable-5-1": (10, .25, 12.5, 20, 50),
     "claude-fable-5": (10, 1, 12.5, 20, 50),
+    "claude-opus-5-6": (4, .2, 5, 8, 20),
     "claude-opus-5-5": (4, .2, 5, 8, 20),
     "claude-opus-5": (5, .5, 6.25, 10, 25),
     "claude-opus-4-8": (5, .5, 6.25, 10, 25),
+    "claude-sonnet-5-6": (2, .1, 2.5, 4, 10),
     "claude-sonnet-5-5": (2, .1, 2.5, 4, 10),
     "claude-sonnet-5": (2, .2, 2.5, 4, 10),
     "claude-haiku-5-5": (.1, .01, .125, .2, .5),
