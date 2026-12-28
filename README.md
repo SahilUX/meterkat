@@ -104,6 +104,34 @@ Later updates come from the watch app. When you open it, it checks GitHub at mos
 
 [`companion/README.md`](companion/README.md) has the full guide: providers, commands, the snapshot format, pairing, safe remote access and Home Assistant.
 
+### Windows Subsystem for Linux (WSL 2)
+
+Install inside Ubuntu with the Linux instructions above. For a background user
+service, [enable systemd](https://learn.microsoft.com/windows/wsl/systemd), then
+run `meterkat install`. Without systemd, install with `--files-only` and run
+`meterkat serve` in an open WSL terminal. WSL can stop after its last session
+ends. `wsl --shutdown` stops the companion until the distribution starts again.
+
+Sign in to your provider CLIs inside Ubuntu. The companion uses the Linux home
+directory and credential stores. For example, Windows Claude Code uses
+`%USERPROFILE%\.claude\.credentials.json`, and Windows Codex can use
+`%USERPROFILE%\.codex\auth.json` or the Windows credential store. WSL does
+not look in those Windows locations automatically.
+
+WSL's default NAT allows the Windows host to use localhost. A phone needs an
+address it can reach, such as Tailscale running inside WSL or a LAN address
+forwarded to WSL and set with `meterkat config set local-url URL`. For
+[mirrored networking](https://learn.microsoft.com/windows/wsl/networking),
+allow inbound traffic on the companion port through the applicable Windows and
+Hyper-V firewalls. The hosted Windows Server runner could not enable mirrored
+networking.
+
+CI verified the install, foreground CLI, health endpoint, systemd service,
+and fake-client pairing from Windows on WSL 2. The service was unreachable 30
+seconds after the last WSL command exited and after `wsl --shutdown`. It
+started again when Ubuntu restarted with the user service enabled. Real phone
+pairing, Tailscale, and operation on a typical Windows PC remain untested.
+
 ### Native Windows (experimental)
 
 From a checkout, run `py -3 companion/meterkat.py serve` in PowerShell. In
@@ -125,7 +153,8 @@ fake provider data. Real sign-ins and phone pairing are untested.
 | OpenRouter, Z.ai, DeepSeek, Token Harbor | Use provider API keys through `config set-key`. |
 | Kimi Code | `%USERPROFILE%\.kimi\credentials\kimi-code.json`, or the directory selected by `KIMI_SHARE_DIR`. [Kimi data locations](https://github.com/MoonshotAI/kimi-cli/blob/main/docs/en/configuration/data-locations.md) |
 | MiniMax | `%USERPROFILE%\.mmx\config.json`, or `MMX_CONFIG_DIR`. [MiniMax CLI](https://github.com/MiniMax-AI/cli) |
-| Cursor, Alibaba Coding Plan, Antigravity | The Windows sign-in stores that Meterkat can use are unconfirmed. |
+| Antigravity | The CLI uses the OS keyring. Meterkat calls `agy` and does not open the keyring directly. [Antigravity authentication](https://antigravity.google/docs/install/?tab=cli) |
+| Cursor, Alibaba Coding Plan | The Windows sign-in stores that Meterkat can use are unconfirmed. |
 
 ## What's in the repo
 

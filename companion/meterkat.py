@@ -4540,23 +4540,34 @@ class PairingCodes:
         return redeemed[0] if redeemed else None
 
 
+def wsl_network_mode():
+    if not sys.platform.startswith("linux") or "microsoft" not in platform.release().lower():
+        return None
+    return (run_cmd(["wslinfo", "--networking-mode"], timeout=2) or "").strip().lower() or "unknown"
+
+
 def pairing_candidates(port, bind_host="0.0.0.0"):
     """Addresses the phone may reach us on, Tailscale first: [{label, kind, url}]."""
     cached = _candidates_cache.get((port, bind_host))
     if cached and time.monotonic() - cached[0] < CANDIDATES_TTL:
         return cached[1]
+    wsl_mode = wsl_network_mode()
     cands = []  # (label, kind, host)
     if bind_host not in ("0.0.0.0", "", "::"):
-        cands.append(("Bound address", _address_kind(bind_host), bind_host))
+        kind = _address_kind(bind_host)
+        loopback = bind_host in LOOPBACK or bind_host.startswith("127.") or bind_host.lower() == "localhost"
+        if not wsl_mode or kind == "remote" or (wsl_mode == "mirrored" and not loopback):
+            cands.append(("Bound address", kind, bind_host))
     else:
         ts_ips, ts_dns = tailscale_hosts()
         for ip in ts_ips:
             cands.append(("Tailscale IP", "remote", ip))
         if ts_dns:
             cands.append(("Tailscale MagicDNS", "remote", ts_dns))
-        for ip in lan_ipv4s():
-            cands.append(("LAN", "local", ip))
-        if not cands:
+        if wsl_mode in (None, "mirrored"):
+            for ip in lan_ipv4s():
+                cands.append(("LAN", "local", ip))
+        if not cands and not wsl_mode:
             cands.append(("Hostname", "local", short_hostname() + ".local"))
     result = []
     for label, kind, host in cands:
@@ -4580,7 +4591,15 @@ def pairing_info(cfg, port, bind_host="0.0.0.0", pairing_codes=None, role="viewe
     local = pick("localURL", "local")
     remote = pick("remoteURL", "remote")
     host = short_hostname()
+    mode = wsl_network_mode()
+    warning = {}
+    if mode == "mirrored":
+        warning["warning"] = "WSL mirrored networking requires a reachable host address and an inbound firewall rule for this port."
+    elif mode:
+        warning["warning"] = ("WSL guest addresses may be unreachable from phones. Use Tailscale inside WSL "
+                              "or configure a local URL that forwards to the companion.")
     return {
+        **warning,
         "host": host,
         "port": port,
         "version": VERSION,
@@ -4613,6 +4632,10 @@ def print_pairing(cfg, port, bind_host="0.0.0.0", every_address=True, pairing_co
     for label, value, note in rows:
         print("  %-14s %s%s" % (label, value, paint("  (%s)" % note, DIM) if note else ""))
     print("")
+    if info.get("warning"):
+        print(paint(info["warning"], YELLOW))
+    if not (info["local"] or info["remote"]) and info.get("warning"):
+        return info
     print("Pairing link:")
     print("  %s" % info["link"])
     if every_address and len(info["candidates"]) > 1:
@@ -6847,7 +6870,18 @@ def remove_old_install():
     shutil.rmtree(os.path.join(os.path.expanduser(data), "aiusage"), ignore_errors=True)
 
 
+def wsl_systemd_running():
+    try:
+        with open("/proc/1/comm") as proc:
+            return proc.read().strip() == "systemd"
+    except OSError:
+        return False
+
+
 def install(args, cfg, show_pairing=True):
+    if wsl_network_mode() and not wsl_systemd_running():
+        print("WSL is running without systemd. Run `meterkat serve` in the foreground or enable systemd in /etc/wsl.conf.")
+        return 1
     if sys.platform.startswith("linux") and not shutil.which("systemctl"):
         print("systemd not found. Run `meterkat serve` under your init system (or in tmux) instead.")
         return 1
