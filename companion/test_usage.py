@@ -74,6 +74,45 @@ class UsageTests(unittest.TestCase):
             self.assertEqual(result, 0)
             self.assertEqual(out, self.snapshot)
 
+    def timed_window(self, percent, gone, seconds=18000):
+        resets = time.time() + seconds * (1 - gone / 100.0)
+        return {"id": "five_hour", "kind": "session", "percent": percent, "windowSeconds": seconds,
+                "resetsAt": datetime.fromtimestamp(resets, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+    def test_usage_adds_pace_with_and_without_history(self):
+        self.snapshot["providers"][0]["windows"] = [self.timed_window(62, 40), {"id": "weekly", "percent": 10}]
+        original = json.loads(json.dumps(self.snapshot))
+        pred = {"ratePerHour": 12.0, "runsOutAt": None, "projectedAtReset": 98.0}
+        good = (200, {"series": [{"provider": "claude", "window": "five_hour", "prediction": pred}]})
+        for history in (good, (None, None), (500, None), (200, {"series": None}), (200, [])):
+            with self.subTest(history=history):
+                result, out, paths = self.usage_with_history(history, "--provider", "claude")
+                self.assertEqual((result, len(paths)), (0, 2))
+                first, second = out["providers"][0]["windows"]
+                self.assertEqual(first["pace"], {"percent": 40.0, "delta": 22.0})
+                self.assertEqual("prediction" in first, history is good)
+                self.assertEqual(second, {"id": "weekly", "percent": 10})
+        self.assertEqual(self.snapshot, original)
+
+    def test_usage_adds_pace_when_the_history_call_raises(self):
+        self.snapshot["providers"][0]["windows"] = [self.timed_window(62, 40)]
+        with mock.patch.object(meterkat, "local_get", side_effect=OSError):
+            out = meterkat.usage_with_predictions(self.snapshot, 47301, "t")
+        self.assertEqual(out["providers"][0]["windows"][0]["pace"], {"percent": 40.0, "delta": 22.0})
+
+    def test_usage_has_no_pace_for_stale_or_failed_providers(self):
+        for change in ({"stale": True}, {"status": "error"}, {"status": "no_plan"}, {"status": None}):
+            with self.subTest(change=change):
+                self.snapshot["providers"][0].update({"status": "ok", "stale": False,
+                                                      "windows": [self.timed_window(62, 40)]})
+                self.snapshot["providers"][0].update(change)
+                self.assertEqual(self.usage_with_history((None, None))[1], self.snapshot)
+
+    def test_snapshot_without_a_provider_list_prints_unchanged(self):
+        for snap in ({"generatedAt": "x"}, {"providers": None}, {"providers": [{"id": "claude", "windows": None}]}):
+            with mock.patch.object(meterkat, "local_get", return_value=(None, None)):
+                self.assertEqual(meterkat.usage_with_predictions(snap, 47301, "t"), snap)
+
     def test_unfiltered_usage_keeps_the_full_snapshot(self):
         result, output, error, _ = self.usage()
         self.assertEqual(result, 0)

@@ -8,7 +8,6 @@ https://developers.openai.com/api/docs/pricing ).
 import glob
 import tempfile
 import json
-import math
 import os
 import re
 import sys
@@ -74,6 +73,9 @@ OPENAI_LONG_RATES = {
     "gpt-5.5": (10, 1, 10, 45),
 }
 
+# No single log entry can hold more tokens than this; a larger count is a damaged line.
+MAX_TOKENS = 1e12
+
 DATE_SUFFIX = re.compile(r"-(\d{8}|\d{4}-\d{2}-\d{2})")
 
 
@@ -97,14 +99,19 @@ def model_name(model, prices):
     return price_key(model, prices) or (model if isinstance(model, str) and model else "unknown")
 
 
-def count(value):
+def usable_count(value):
+    """`value` as a token count, or None when it can't be one."""
     if isinstance(value, bool):
-        return 0
+        return None
     try:
         number = float(value)
-        return max(number, 0) if math.isfinite(number) else 0
-    except (TypeError, ValueError):
-        return 0
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if 0 <= number <= MAX_TOKENS else None
+
+
+def count(value):
+    return usable_count(value) or 0
 
 
 def timestamp(value):
@@ -277,7 +284,9 @@ def codex_file_entries(path):
         total = info.get("total_token_usage") if isinstance(info, dict) else None
         if not isinstance(total, dict):
             continue
-        current = {field: count(total.get(field)) for field in fields}
+        # Running totals: 0 for an unusable one would count the whole session again at the next row.
+        current = {field: previous.get(field, 0) if number is None else number
+                   for field, number in ((field, usable_count(total.get(field))) for field in fields)}
         delta = {field: max(0, current[field] - previous.get(field, 0)) for field in fields}
         previous = current
         when = timestamp(row.get("timestamp"))
