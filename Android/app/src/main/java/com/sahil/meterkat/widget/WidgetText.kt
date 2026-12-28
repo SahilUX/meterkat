@@ -80,10 +80,10 @@ internal fun widgetWindowName(window: UsageWindow, providerId: String?): String 
     }.ifBlank { widgetShortLabel(window) }
 }
 
-/** The name of a limit whose id alone says what it is, or null. */
 internal fun widgetSelectedLimitName(provider: ProviderUsage, id: String?, savedName: String?): String? =
     provider.widgetWindow(id)?.let { widgetWindowName(it, provider.id) } ?: savedName ?: id?.let(::widgetFixedName)
 
+/** The name of a limit whose id alone says what it is, or null. */
 internal fun widgetFixedName(id: String): String? =
     when (id) {
         "five_hour" -> "5-hour limit"

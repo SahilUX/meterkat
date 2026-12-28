@@ -124,7 +124,7 @@ struct APICostSheet: View {
     private func costCaption(_ cost: APICost, _ period: APICostPeriod) -> String {
         let machines = cost.machines ?? 1
         let source = machines > 1 ? "CLI tokens from \(machines) computers" : "Local CLI tokens"
-        var text = "\(source), priced at standard API rates (October 2026)."
+        var text = "\(source), priced at standard API rates."
         if period.unpriced > 0 {
             text += " \(period.unpriced.formatted()) requests use models without listed prices."
         }

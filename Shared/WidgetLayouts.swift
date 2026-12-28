@@ -669,8 +669,8 @@ struct ProviderLimitsWidgetLayout: View {
 
 // MARK: - Usage Overview (medium)
 
-/// The leading provider's value on the left, every other provider's headline
-/// value as a compact row on the right.
+/// The leading provider's value on the left, every other provider's overview
+/// window (the headline one, or a higher one at 90% or more) as a compact row on the right.
 struct OverviewWidgetLayout: View {
     let snapshot: UsageSnapshot?
     let date: Date
@@ -745,8 +745,8 @@ struct OverviewWidgetLayout: View {
     }
 }
 
-/// One provider on one line: logo and name, its headline window's short name
-/// and its value.
+/// One provider on one line: logo and name, its overview window's short name
+/// and value: the headline window, or a higher one at 90% or more.
 private struct OverviewProviderRow: View {
     let id: ProviderID
     let snapshot: UsageSnapshot?
