@@ -315,8 +315,7 @@ struct ClientRenameSheet: View {
     private func save() {
         guard let client, !trimmed.isEmpty else { return }
         let newName = trimmed
-        // `updateClient` renames at once, then refetches with the unchanged config.
-        Task { _ = await store.updateClient(client.id, name: newName, config: client.config, fromLink: false) }
+        Task { await store.renameClient(client.id, to: newName) }
         dismiss()
     }
 }
@@ -401,7 +400,7 @@ struct CompanionSettingsView: View {
     @EnvironmentObject private var store: UsageStore
     @Environment(\.dismiss) private var dismiss
     var clientID: UUID? = nil
-    @State private var addedClientID: UUID?
+    @State private var isOnScreen = false
 
     @State private var nameText = ""
     @State private var localText = ""
@@ -412,6 +411,7 @@ struct CompanionSettingsView: View {
     @State private var routeChecks: [RouteCheck] = []
     @State private var message: String?
     @State private var showScanner = false
+    @State private var scannedLink: CompanionConfig?
     @FocusState private var field: Field?
 
     /// The text fields, in the order the keyboard's Next key follows.
@@ -435,11 +435,22 @@ struct CompanionSettingsView: View {
                     }
             }
         }
-        .sheet(isPresented: $showScanner) {
-            QRScannerSheet { config in apply(config) }
+        // Pair once the scanner has closed: the "Replace saved computer?" alert can't open over a closing sheet.
+        .sheet(isPresented: $showScanner, onDismiss: {
+            guard let link = scannedLink else { return }
+            scannedLink = nil
+            Task { await saveAndTest(link: link) }
+        }) {
+            QRScannerSheet { scannedLink = $0 }
         }
-        .onAppear { loadConfig() }
-        .onChange(of: store.clients) { _, _ in loadConfig() }
+        .onAppear {
+            isOnScreen = true
+            if !isTesting { loadConfig() }
+        }
+        .onDisappear { isOnScreen = false }
+        // Not on every refresh, and not during a test: either would drop what was typed.
+        .onChange(of: client?.config) { _, _ in if !isTesting { loadConfig() } }
+        .onChange(of: client?.name) { _, name in if let name, !isTesting { nameText = name } }
     }
 
     private var form: some View {
@@ -492,8 +503,7 @@ struct CompanionSettingsView: View {
         }
     }
 
-    private var effectiveClientID: UUID? { clientID ?? addedClientID }
-    private var client: PairedClient? { store.clients.first { $0.id == effectiveClientID } }
+    private var client: PairedClient? { store.clients.first { $0.id == clientID } }
 
     // MARK: Sections
 
@@ -605,117 +615,89 @@ struct CompanionSettingsView: View {
         nameText = client.name
         localText = client.config.localURL ?? ""
         remoteText = client.config.remoteURL ?? ""
-        // Typed on the pairing page: kept, so a wrong token can be corrected after a failed try.
-        if !isPairing { tokenText = "" }
-        // Drop results for routes that are no longer configured.
-        let routes = client.config.routes
-        routeChecks.removeAll { !routes.contains($0.route) }
     }
 
     private var canSave: Bool {
         (client != nil || !trimmed(tokenText).isEmpty) && !(trimmed(localText).isEmpty && trimmed(remoteText).isEmpty)
     }
 
-    /// Saves the fields, or `link` when one was scanned or pasted. The fields can be reset meanwhile, so
-    /// a link's addresses and code never come from them.
+    /// Tests and saves the fields, or `link` when one was scanned or pasted. A link never goes into the
+    /// fields: a later "Save & Test" would send the saved token to its addresses.
     private func saveAndTest(link: CompanionConfig? = nil) async {
         field = nil
         message = nil
+        routeChecks = []
         isTesting = true
-        var resolvedToken = PairedClient.pairingToken(link: link?.token, saved: client?.config.token, typed: trimmed(tokenText))
-        var grant: OwnerGrant?
-        // Read before the first await: a background refresh can reset the fields.
-        let localURL = link?.localURL ?? (link == nil ? localText : ""), clientName = nameText
-        let remoteURL = link?.remoteURL ?? (link == nil ? remoteText : "")
+        defer { isTesting = false }
+        let name = PairedClient.pairingName(typed: nameText, link: link?.name)
+        var config = link ?? CompanionConfig(
+            localURL: localText, remoteURL: remoteText,
+            token: PairedClient.pairingToken(link: nil, saved: client?.config.token, typed: trimmed(tokenText)))
+        var redeemedID: UUID?
         if let link, link.pairingCode != nil {
             do {
-                switch try await store.redeemPairing(link, editing: effectiveClientID) {
-                case .cancelled:
-                    isTesting = false
-                    clearLink()
-                    return
-                case .ready(let paired, let owner):
-                    resolvedToken = paired.token
-                    grant = owner
-                case .updated(let change):
-                    message = nil
-                    isTesting = false
+                switch try await store.redeem(link, name: name, editing: clientID) {
+                case .updated(_, let change):
                     store.pairingMessage = change
-                    Haptics.play(.success)
-                    if clientID == nil { dismiss() }
+                    loadConfig()
+                    finish(nil)
                     return
+                case .saved(let id):
+                    guard let saved = store.clients.first(where: { $0.id == id }) else { return }
+                    redeemedID = id
+                    config = saved.config
+                    // That name is used; the next computer paired here needs its own.
+                    if isPairing { nameText = "" }
                 }
             } catch {
-                message = error.localizedDescription
-                Haptics.play(.error)
-                isTesting = false
-                clearLink()
+                finish(error.localizedDescription)
                 return
             }
         }
-        let config = CompanionConfig(localURL: localURL, remoteURL: remoteURL, token: resolvedToken)
         guard config.isComplete else {
-            message = "Enter the token and at least one URL."
-            isTesting = false
-            if link != nil { clearLink() }
+            finish("Enter the token and at least one URL.")
             return
         }
         routeChecks = config.routes.map { RouteCheck(route: $0) }
-
-        let editingID = effectiveClientID
-        let known = Set(store.clients.map(\.id))
-        await withTaskGroup(of: (CompanionRoute, RouteCheck.Status).self) { group in
-            for route in config.routes {
-                group.addTask {
-                    switch await CompanionClient.probe(route: route, token: config.token) {
-                    case .success(let snapshot):
-                        return (route, .connected(snapshot.host ?? "companion"))
-                    case .failure(let error):
-                        return (route, .failed(error.localizedDescription))
-                    }
-                }
-            }
-            for await (route, status) in group {
-                if let index = routeChecks.firstIndex(where: { $0.route == route }) {
-                    routeChecks[index].status = status
-                }
+        let test = await ConnectionTest.run(config) { route, result in
+            guard let index = routeChecks.firstIndex(where: { $0.route == route }) else { return }
+            switch result {
+            case .success(let snapshot): routeChecks[index].status = .connected(snapshot.host ?? "companion")
+            case .failure(let error): routeChecks[index].status = .failed(error.localizedDescription)
             }
         }
-        if !routeChecks.contains(where: { if case .connected = $0.status { return true }; return false }) {
-            message = "Meterkat couldn't reach the companion. Check the addresses and try again."
-            isTesting = false
-            Haptics.play(.error)
+        if let redeemedID {
+            loadConfig()
+            if test.reached {
+                finish(await store.fetch(redeemedID))
+            } else {
+                finish("Pairing saved, but the client couldn't be reached. "
+                       + (isPairing ? "You can change its addresses on its page in Clients." : "Check the addresses and try again."))
+                // Not awaited: it would only wait for the same addresses again.
+                Task { await store.fetch(redeemedID) }
+            }
             return
         }
-        let error: String?
-        if let editingID {
-            error = await store.updateClient(editingID, name: clientName, config: config, owner: grant, fromLink: link != nil)
-        } else {
-            error = await store.addClient(config, name: clientName, owner: grant)
+        switch await store.saveTested(config, name: name, fromLink: link != nil, test: test, editing: clientID) {
+        case .notSaved(let reason):
+            finish(reason)
+        case .saved(let id, let note):
+            loadConfig()
+            let error = await store.fetch(id)
+            if error == nil, let note { store.pairingMessage = note }
+            finish(error)
         }
-        if let error { message = error }
-        if clientID == nil, addedClientID == nil, let added = store.clients.last, added.config == config,
-           !known.contains(added.id) { addedClientID = added.id }
-        isTesting = false
-        Haptics.play(message == nil ? .success : .error)
-        if clientID == nil && message == nil { dismiss() }
     }
 
-    /// Fills the fields from a scanned or pasted pairing link, then saves and tests.
-    private func apply(_ config: CompanionConfig) {
-        if PairedClient.isPlaceholderName(nameText), let name = config.name { nameText = name }
-        localText = config.localURL ?? ""
-        remoteText = config.remoteURL ?? ""
-        tokenText = config.token
-        Task { await saveAndTest(link: config) }
-    }
-
-    /// After a link fails, its addresses mustn't stay in the fields: the saved token would go to them.
-    private func clearLink() {
-        localText = ""
-        remoteText = ""
-        tokenText = ""
-        loadConfig()
+    /// Shows the outcome: an error here, or as an alert when the user has left the page.
+    private func finish(_ error: String?) {
+        Haptics.play(error == nil ? .success : .error)
+        guard isOnScreen else {
+            if let error { store.pairingMessage = error }
+            return
+        }
+        message = error
+        if isPairing, error == nil { dismiss() }
     }
 
     private func pastePairingLink() {
@@ -725,7 +707,7 @@ struct CompanionSettingsView: View {
             message = "The clipboard doesn't contain a meterkat://pair link."
             return
         }
-        apply(config)
+        Task { await saveAndTest(link: config) }
     }
 
     private func trimmed(_ value: String) -> String {

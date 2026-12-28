@@ -57,7 +57,7 @@ struct QRScannerSheet: View {
         switch access {
         case .authorized:
             if DataScannerViewController.isSupported, DataScannerViewController.isAvailable {
-                DataScannerRepresentable(onPayload: handle)
+                DataScannerRepresentable { handle($0, otherwise: "That QR code isn't a Meterkat pairing code.") }
                     .ignoresSafeArea()
             } else {
                 unavailable("This device can't scan codes right now. Paste the pairing link instead.")
@@ -69,7 +69,7 @@ struct QRScannerSheet: View {
                 unavailable(hint == Self.scannerHint ? "Camera access is off for Meterkat." : hint)
                 PasteButton(payloadType: String.self) { links in
                     guard let link = links.first else { return }
-                    handle(link)
+                    handle(link, otherwise: "The clipboard doesn't contain a Meterkat pairing link.")
                 }
                 .padding(.horizontal, 16)
                 Button("Open Settings") {
@@ -97,10 +97,10 @@ struct QRScannerSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func handle(_ payload: String) {
+    private func handle(_ payload: String, otherwise rejection: String) {
         guard !didScan else { return }
         guard let config = CompanionConfig(pairingString: payload) else {
-            hint = "That QR code isn't a Meterkat pairing code."
+            hint = rejection
             return
         }
         didScan = true

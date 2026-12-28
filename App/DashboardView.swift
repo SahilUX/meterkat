@@ -435,6 +435,7 @@ struct NoProvidersView: View {
 struct NotPairedView: View {
     @EnvironmentObject private var store: UsageStore
     @State private var showScanner = false
+    @State private var scannedLink: CompanionConfig?
 
     var body: some View {
         ScrollView {
@@ -482,10 +483,13 @@ struct NotPairedView: View {
                     .buttonStyle(PlainActionStyle())
             }
         }
-        .sheet(isPresented: $showScanner) {
-            QRScannerSheet { config in
-                store.acceptPairing(config)
-            }
+        // Pair once the scanner has closed: an alert can't open over a closing sheet.
+        .sheet(isPresented: $showScanner, onDismiss: {
+            guard let link = scannedLink else { return }
+            scannedLink = nil
+            store.acceptPairing(link)
+        }) {
+            QRScannerSheet { scannedLink = $0 }
         }
     }
 }
