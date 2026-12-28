@@ -8,7 +8,6 @@ https://developers.openai.com/api/docs/pricing ).
 import glob
 import tempfile
 import json
-import math
 import os
 import re
 import sys
@@ -74,6 +73,9 @@ OPENAI_LONG_RATES = {
     "gpt-5.5": (10, 1, 10, 45),
 }
 
+# No single log entry can hold more tokens than this; a larger count is a damaged line.
+MAX_TOKENS = 1e12
+
 DATE_SUFFIX = re.compile(r"-(\d{8}|\d{4}-\d{2}-\d{2})")
 
 
@@ -102,9 +104,9 @@ def count(value):
         return 0
     try:
         number = float(value)
-        return max(number, 0) if math.isfinite(number) else 0
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
+    return max(number, 0) if number <= MAX_TOKENS else 0
 
 
 def timestamp(value):

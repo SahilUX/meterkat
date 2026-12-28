@@ -82,6 +82,14 @@ class APICostTests(unittest.TestCase):
                     tokens[i] = 1_000_000
                     self.assertAlmostEqual(api_cost.claude_cost(name, tokens), rate, msg=f"{name} {i}")
 
+    def test_impossible_token_counts_are_dropped(self):
+        for bad in (10 ** 400, 1e300, 1e12 + 1, -5, float("nan"), float("inf"), float("-inf"), "x", None, True, [], {}):
+            self.assertEqual(api_cost.count(bad), 0, bad)
+        self.assertEqual(api_cost.count(1e12), 1e12)
+        self.assertEqual(api_cost.count("12"), 12)
+        self.assertAlmostEqual(api_cost.claude_cost("claude-opus-5-6", api_cost.claude_tokens(
+            {"input_tokens": 10 ** 400, "output_tokens": 1_000_000})), 20)
+
     def test_price_key_only_strips_date_suffixes(self):
         rates = api_cost.CLAUDE_RATES
         self.assertEqual(api_cost.price_key("claude-haiku-4-5-20251001", rates), "claude-haiku-4-5")

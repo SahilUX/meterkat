@@ -884,3 +884,241 @@ class RateCommandTests(unittest.TestCase):
                          (15, 10, 10, 10))
         self.assertEqual((ev["percent"], ev["resetsAt"]), (45, FUTURE))
         self.assertNotIn("message", ev)
+
+
+FIVE_HOURS = 18000
+
+
+def iso(epoch):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
+
+
+def timed(percent, gone, wid="five_hour", kind="session", seconds=FIVE_HOURS, now=None, label="5-hour"):
+    """A window `gone` percent through its time at `now` (default the real one)."""
+    resets = (time.time() if now is None else now) + seconds * (1 - gone / 100.0)
+    return dict(window(wid, kind, percent, resets=iso(resets), label=label), windowSeconds=seconds)
+
+
+class WindowPaceTests(unittest.TestCase):
+    OK = {"id": "claude", "status": "ok", "stale": False}
+
+    def pace(self, provider=None, **changes):
+        return meterkat.window_pace(provider or self.OK, dict(timed(62, 40, now=NOW), **changes), NOW)
+
+    def test_same_maths_as_the_apps(self):
+        for used, gone, delta in ((62, 40, 22.0), (75, 62, 13.0), (10, 50, -40.0), (50, 50, 0.0), (33.3, 12.5, 20.8)):
+            self.assertEqual(meterkat.window_pace(self.OK, timed(used, gone, now=NOW), NOW),
+                             {"percent": gone, "delta": delta})
+
+    def test_edges_of_the_window(self):
+        self.assertEqual(self.pace(resetsAt=iso(NOW + FIVE_HOURS)), {"percent": 0, "delta": 62})
+        self.assertEqual(self.pace(resetsAt=iso(NOW + 1)), {"percent": 100.0, "delta": -38.0})
+        self.assertIsNone(self.pace(resetsAt=iso(NOW)))
+        self.assertIsNone(self.pace(resetsAt=PAST))
+
+    def test_reset_further_away_than_the_length_counts_as_the_start(self):
+        for resets in (iso(NOW + FIVE_HOURS + 60), FUTURE, "9999-12-31T23:59:59Z"):
+            self.assertEqual(self.pace(resetsAt=resets), {"percent": 0, "delta": 62})
+
+    def test_used_is_clamped_like_the_apps(self):
+        self.assertEqual(self.pace(percent=-5)["delta"], -40.0)
+        self.assertEqual(self.pace(percent=1e308)["delta"], 60.0)
+
+    def test_unusable_numbers_have_no_pace(self):
+        bad = (None, "62", "", True, [], {}, float("nan"), float("inf"), float("-inf"), 10 ** 400)
+        for value in bad:
+            with self.subTest(value=str(value)[:20]):
+                self.assertIsNone(self.pace(percent=value))
+                self.assertIsNone(self.pace(windowSeconds=value))
+        for value in (0, -1, -18000.0):
+            self.assertIsNone(self.pace(windowSeconds=value))
+        for value in (None, "", "soon", 1_800_000_100, float("nan"), [], "2099-13-01T00:00:00Z"):
+            self.assertIsNone(self.pace(resetsAt=value))
+        self.assertIsNone(meterkat.window_pace(self.OK, {}, NOW))
+
+    def test_extreme_lengths_stay_finite(self):
+        self.assertEqual(self.pace(windowSeconds=1e308), {"percent": 100.0, "delta": -38.0})
+        self.assertEqual(self.pace(windowSeconds=5e-324), {"percent": 0, "delta": 62})
+
+    def test_only_a_current_ok_reading_has_a_pace(self):
+        for provider in ({}, {"status": "error"}, {"status": "ok", "stale": True}):
+            self.assertIsNone(self.pace(provider=provider or {"id": "claude"}))
+        self.assertIsNotNone(self.pace(provider={"status": "ok"}))  # `stale` is absent on old companions
+
+
+class PaceSpecTests(unittest.TestCase):
+    def points(self, *flags):
+        args = meterkat.build_parser().parse_args(["watch", *flags])
+        return meterkat.parse_pace(args.pace)
+
+    def test_default_and_explicit_tolerance(self):
+        self.assertIsNone(self.points())
+        self.assertEqual(self.points("--pace"), 10)
+        self.assertEqual(self.points("--pace", "--once"), 10)
+        self.assertEqual([self.points("--pace", v) for v in ("0", "7.5", "100")], [0, 7.5, 100])
+
+    def test_rejects_bad_tolerance(self):
+        for value in ("-1", "100.1", "1e999", "nan", "inf", "ten", "", "10/10m", "session=10"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "bad pace"):
+                self.points("--pace=" + value)
+
+
+class PaceCheckTests(unittest.TestCase):
+    def check(self, windows, episodes=None, now=NOW, tolerance=10, **provider):
+        snap = snapshot("t1", windows)
+        snap["providers"][0].update(provider)
+        return meterkat.watch_pace_check(snap, "claude", tolerance, episodes or {}, now=now)
+
+    def test_over_only_beyond_the_tolerance(self):
+        for used, over in ((50, False), (50.1, True), (30, False), (0, False)):
+            episodes, events = self.check([timed(used, 40, now=NOW)])
+            self.assertEqual((bool(episodes), len(events)), (over, int(over)), used)
+
+    def test_start_of_a_window_allows_the_whole_tolerance(self):
+        for gone in (0, 0.1, 1):
+            self.assertEqual(self.check([timed(5, gone, now=NOW)]), ({}, []))
+            self.assertEqual(self.check([timed(10, gone, now=NOW)]), ({}, []))
+            self.assertEqual(len(self.check([timed(12, gone, now=NOW)])[1]), 1)
+
+    def test_only_session_and_weekly_windows(self):
+        windows = [timed(90, 10, wid=k, kind=k, now=NOW) for k in meterkat.WINDOW_KINDS]
+        self.assertEqual(sorted(self.check(windows)[0]), ["session", "weekly"])
+
+    def test_time_passing_brings_a_window_back(self):
+        w = timed(62, 40, now=NOW)
+        episodes, events = self.check([w])
+        self.assertEqual([e["over"] for e in events], [True])
+        episodes, events = self.check([w], episodes, now=NOW + 600)
+        self.assertEqual((bool(episodes), events), (True, []))
+        episodes, events = self.check([w], episodes, now=NOW + 2400)
+        self.assertEqual((episodes, [e["over"] for e in events]), ({}, [False]))
+        self.assertEqual(self.check([w], episodes, now=NOW + 2700), ({}, []))
+
+    def test_a_reset_between_polls_starts_a_new_episode(self):
+        episodes, _ = self.check([timed(90, 60, now=NOW)])
+        later = NOW + 7500
+        new_over, events = self.check([timed(15, 1, now=later)], episodes, now=later)
+        self.assertEqual(([e["over"] for e in events], list(new_over)), ([True], ["five_hour"]))
+        self.assertEqual(self.check([timed(3, 1, now=later)], episodes, now=later), ({}, []))
+        # refilled early: over pace before and after, with a new reset time
+        _, events = self.check([timed(90, 30, now=NOW)], episodes)
+        self.assertEqual([e["over"] for e in events], [True])
+
+    def test_a_drifting_reset_time_is_the_same_cycle(self):
+        episodes, _ = self.check([timed(62, 40, now=NOW)])
+        for drift in (-60, 2, 60):
+            w = dict(timed(62, 40, now=NOW), resetsAt=iso(NOW + FIVE_HOURS * 0.6 + drift))
+            self.assertEqual(self.check([w], episodes)[1], [])
+
+    def test_losing_the_pace_forgets_the_episode(self):
+        over = timed(62, 40, now=NOW)
+        episodes, _ = self.check([over])
+        self.assertTrue(episodes)
+        gone = {
+            "vanished": ([], {}), "null reset": ([dict(over, resetsAt=None)], {}),
+            "expired": ([dict(over, resetsAt=PAST)], {}), "no length": ([dict(over, windowSeconds=None)], {}),
+            "NaN": ([dict(over, percent=float("nan"))], {}), "stale": ([over], {"stale": True}),
+            "error": ([over], {"status": "error"}), "no windows": (None, {}),
+            "old reading": ([over], {"fetchedAt": iso(NOW - 3600)}),
+            "other provider": ([over], {"id": "openai"}),
+        }
+        for name, (windows, provider) in gone.items():
+            with self.subTest(name):
+                self.assertEqual(self.check(windows, episodes, **provider), ({}, []))
+
+
+class PaceCommandTests(unittest.TestCase):
+    run_watch = RateCommandTests.run_watch
+
+    def snap(self, generated, *windows, **provider):
+        s = snapshot(generated, list(windows))
+        s["providers"][0].update(provider)
+        return (200, s)
+
+    def limit(self):
+        return self.snap("end", timed(99, 99))
+
+    def pace_lines(self, snaps, *flags):
+        code, lines, _ = self.run_watch(snaps + [self.limit()], [], "--pace", *flags)
+        self.assertEqual((code, len([l for l in lines if l.startswith("LIMIT")])), (3, 1))
+        return [l for l in lines if l.startswith("PACE")]
+
+    def test_bad_pace_exits_2(self):
+        for value in ("-1", "101", "nan", "abc"):
+            self.assertEqual(self.run_watch([], [], "--pace", value)[0], 2)
+
+    def test_off_by_default(self):
+        code, lines, _ = self.run_watch([self.snap("t1", timed(62, 10))], [], "--once")
+        self.assertEqual((code, len(lines)), (0, 1))
+
+    def test_once_exits_6_and_prints_the_line_without_history(self):
+        w = timed(62, 40)
+        code, lines, calls = self.run_watch([self.snap("t1", w)], [], "--once", "--pace")
+        self.assertEqual(code, 6)
+        self.assertEqual(lines[1:], ["PACE claude session (5-hour) 62% used, 40% of the window gone, "
+                                     "+22 over by more than 10 (resets " + meterkat.local_time(w["resetsAt"]) + ")"])
+        self.assertFalse([c for c in calls if c.startswith("/v1/history")])
+
+    def test_once_within_or_under_pace_exits_0(self):
+        for w in (timed(45, 40), timed(5, 0.5), timed(1, 90)):
+            code, lines, _ = self.run_watch([self.snap("t1", w)], [], "--once", "--pace")
+            self.assertEqual((code, len(lines)), (0, 1))
+        self.assertEqual(self.run_watch([self.snap("t1", timed(62, 40))], [], "--once", "--pace", "25")[0], 0)
+
+    def test_once_a_window_without_pace_is_not_no_reading(self):
+        for w in (window("five_hour", "session", 62), window("weekly", "weekly", 62, resets=None),
+                  timed(62, 40, kind="model")):
+            self.assertEqual(self.run_watch([self.snap("t1", w)], [], "--once", "--pace")[0], 0)
+        self.assertEqual(self.run_watch([self.snap("t1", timed(62, 40), stale=True)], [], "--once", "--pace")[0], 4)
+
+    def test_once_precedence(self):
+        def once(windows, points, openai_status="ok"):
+            snap = {"generatedAt": "t1", "providers": [
+                {"id": "claude", "status": "ok", "stale": False, "windows": windows},
+                {"id": "openai", "status": openai_status, "stale": False, "windows": [timed(5, 40)]}]}
+            return self.run_watch([(200, snap)], [None if points is None else rate_history(points=points)],
+                                  "--once", "--pace", "--rate", "10/10m", "--provider", "claude,openai")[0]
+        self.assertEqual(once([timed(90, 40)], ramp(30, 45), "error"), 3)
+        self.assertEqual(once([timed(62, 40)], ramp(30, 45), "error"), 5)
+        self.assertEqual(once([timed(62, 40)], ramp(40, 41), "error"), 6)
+        self.assertEqual(once([timed(62, 40)], None), 6)
+        self.assertEqual(once([timed(45, 40)], ramp(40, 41), "error"), 4)
+        self.assertEqual(once([timed(45, 40)], ramp(40, 41)), 0)
+
+    def test_continuous_prints_over_and_back_once_each(self):
+        lines = self.pace_lines([self.snap("t%d" % i, timed(used, gone)) for i, (used, gone) in enumerate(
+            [(45, 40), (62, 40), (64, 42), (64, 56), (64, 60), (64, 70), (81, 70.5)])])
+        self.assertEqual([" ".join(l.split(" (resets")[0].split()[4:]) for l in lines], [
+            "62% used, 40% of the window gone, +22 over by more than 10",
+            "64% used, 56% of the window gone, +8 back within 10",
+            "81% used, 70.5% of the window gone, +10.5 over by more than 10"])
+
+    def test_never_ends_a_continuous_watch(self):
+        both = timed(62, 40), timed(70, 20, wid="weekly", kind="weekly", seconds=604800, label="Weekly")
+        lines = self.pace_lines([self.snap("t1", *both), self.snap("t2", *both)], "--exit-on-any")
+        self.assertEqual([l.split()[2] for l in lines], ["session", "weekly"])
+
+    def test_a_reset_or_a_gap_never_leaves_an_episode_stuck(self):
+        over = self.snap("t1", timed(62, 40))
+        gaps = [self.snap("t2", timed(1, 0.5)), self.snap("t2"), self.snap("t2", timed(62, 40), status="error"),
+                self.snap("t2", dict(timed(62, 40), resetsAt=PAST))]
+        for gap in gaps:
+            lines = self.pace_lines([over, gap, self.snap("t3", timed(20, 1)), self.snap("t4", timed(20, 1))])
+            self.assertEqual(["over by" in l for l in lines], [True, True])
+        # reset between two polls, over pace on both sides of it
+        self.assertEqual(len(self.pace_lines([over, self.snap("t2", timed(20, 1))])), 2)
+
+    def test_an_unavailable_service_does_not_repeat_the_line(self):
+        over = self.snap("t1", timed(62, 40))
+        self.assertEqual(len(self.pace_lines([over, (None, None), over])), 1)
+
+    def test_json_event(self):
+        w = timed(62, 40)
+        _, lines, _ = self.run_watch([self.snap("t1", w), self.snap("t2", timed(62, 55)), self.limit()], [],
+                                     "--pace", "--json")
+        events = [e for e in map(json.loads, lines) if e["event"] == "PACE"]
+        self.assertEqual(events[0], {
+            "event": "PACE", "provider": "claude", "generatedAt": "t1", "kind": "session", "windowId": "five_hour",
+            "label": "5-hour", "over": True, "percent": 62, "elapsedPercent": 40, "delta": 22,
+            "tolerancePoints": 10, "resetsAt": w["resetsAt"]})
+        self.assertEqual([(e["over"], e["delta"]) for e in events], [(True, 22), (False, 7)])
