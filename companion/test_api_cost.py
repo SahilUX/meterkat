@@ -74,6 +74,14 @@ class APICostTests(unittest.TestCase):
     def test_sonnet_5_5_cache_read(self):
         self.assertAlmostEqual(api_cost.claude_cost("claude-sonnet-5-5", (0, 1_000_000, 0, 0, 0)), .1)
 
+    def test_opus_and_sonnet_5_6_have_one_rate_at_any_prompt_length(self):
+        for model, rates in (("claude-opus-5-6", (4, .2, 5, 8, 20)), ("claude-sonnet-5-6", (2, .1, 2.5, 4, 10))):
+            for name in (model, model + "-20261221"):
+                for i, rate in enumerate(rates):
+                    tokens = [0] * 5
+                    tokens[i] = 1_000_000
+                    self.assertAlmostEqual(api_cost.claude_cost(name, tokens), rate, msg=f"{name} {i}")
+
     def test_price_key_only_strips_date_suffixes(self):
         rates = api_cost.CLAUDE_RATES
         self.assertEqual(api_cost.price_key("claude-haiku-4-5-20251001", rates), "claude-haiku-4-5")
