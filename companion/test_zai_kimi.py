@@ -162,7 +162,7 @@ class KimiPlanAndCredentialsTests(unittest.TestCase):
                 with open(path, "w") as f:
                     json.dump({"access_token": token}, f)
                 os.utime(path, (mtime, mtime))
-            env = {"HOME": home}
+            env = {"HOME": home, "USERPROFILE": home}
             with mock.patch.dict(os.environ, env), mock.patch.dict(os.environ, {"KIMI_SHARE_DIR": ""}):
                 self.assertIsNone(meterkat.read_kimi_token())
                 self.assertEqual(meterkat._detect_kimi()[0], None)
@@ -188,7 +188,7 @@ class KimiPlanAndCredentialsTests(unittest.TestCase):
             with open(os.path.join(folder, "kimi-code.json"), "w") as f:
                 json.dump({"access_token": "fake-default"}, f)
             custom = os.path.join(home, "custom")
-            with mock.patch.dict(os.environ, {"HOME": home, "KIMI_SHARE_DIR": custom}):
+            with mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home, "KIMI_SHARE_DIR": custom}):
                 self.assertIsNone(meterkat.read_kimi_token())
                 self.assertIsNone(meterkat._detect_kimi()[0])
                 os.makedirs(os.path.join(custom, "credentials"))

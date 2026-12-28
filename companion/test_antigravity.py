@@ -1,6 +1,7 @@
 import json
 import os
 import signal
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -121,9 +122,14 @@ class AntigravityFetchTests(unittest.TestCase):
         self.home = tempfile.mkdtemp()
         os.makedirs(os.path.join(self.home, ".gemini", "antigravity-cli"))
         meterkat._antigravity_cache.clear()
-        patches = [mock.patch.dict(os.environ, {"HOME": self.home, "GEMINI_API_KEY": "fake-key",
+        patches = [mock.patch.dict(os.environ, {"HOME": self.home, "USERPROFILE": self.home, "GEMINI_API_KEY": "fake-key",
                                                 "PATH": "/usr/bin:/bin", "LC_ALL": "en_US.UTF-8"}),
                    mock.patch.object(meterkat, "antigravity_binary", return_value="/fake/bin/agy")]
+        if meterkat.IS_WINDOWS:
+            patches += [mock.patch.object(meterkat, "IS_WINDOWS", False),
+                        mock.patch.object(meterkat.os, "killpg", create=True),
+                        mock.patch.object(signal, "SIGKILL", 9, create=True)]
+        self.addCleanup(shutil.rmtree, self.home)
         for p in patches:
             p.start()
             self.addCleanup(p.stop)

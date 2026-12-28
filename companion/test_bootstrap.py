@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -50,13 +51,28 @@ patch('urllib.request.urlopen', side_effect=fetch).start()
                 (temporary / 'real-temp').mkdir()
                 (temporary / 'linked-temp').symlink_to(temporary / 'real-temp', target_is_directory=True)
                 environment['TMPDIR'] = str(temporary / 'linked-temp')
-            result = subprocess.run(['python3', '-c', prelude + script, '--files-only'],
+            if os.name == "nt":
+                # Exercise archive extraction and the handoff without assuming a Unix installer on Windows.
+                prelude += """
+import subprocess
+def check_installer(command, *, env, check):
+    assert command[0] == '/bin/sh' and command[2:] == ['--files-only']
+    installer = pathlib.Path(command[1])
+    assert installer.is_file() and installer.with_name('meterkat.py').is_file()
+    assert env['METERKAT_INSTALL_SOURCE'] == 'release' and check
+patch('subprocess.run', side_effect=check_installer).start()
+"""
+                if symlinked_temp:
+                    environment["TMP"] = environment["TEMP"] = environment["TMPDIR"]
+            result = subprocess.run([sys.executable, '-c', prelude + script, '--files-only'],
                                     cwd=temporary, env=environment, capture_output=True, text=True)
             if malicious:
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn('Unsafe path', result.stderr)
                 return
             self.assertEqual(result.returncode, 0, result.stderr)
+            if os.name == 'nt':
+                return
             installed = temporary / 'data/meterkat'
             self.assertEqual((installed / 'source').read_text().strip(), 'release')
             self.assertTrue((installed / 'bootstrap.sh').is_file())
