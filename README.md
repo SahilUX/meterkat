@@ -104,6 +104,25 @@ Later updates come from the watch app. When you open it, it checks GitHub at mos
 
 [`companion/README.md`](companion/README.md) has the full guide: providers, commands, the snapshot format, pairing, safe remote access and Home Assistant.
 
+### Native Windows (experimental)
+
+From a checkout, run `py -3 companion/meterkat.py serve` in PowerShell. In
+another window, use the same command with `usage`, `history`, `watch --once`,
+`status`, `pair`, or `devices` in place of `serve`. The companion checks the
+permissions on `%LOCALAPPDATA%\Meterkat` before opening its configuration.
+Automatic startup and a Windows installer are outside this release. CI uses
+fake provider data. Real sign-ins and phone pairing are untested.
+
+| Provider | Windows sign-in location or method |
+| --- | --- |
+| Claude Code | `%USERPROFILE%\.claude\.credentials.json`, or `CLAUDE_CONFIG_DIR`. [Claude Code authentication](https://code.claude.com/docs/en/authentication) |
+| Codex | `%USERPROFILE%\.codex\auth.json` in file mode, or `CODEX_HOME`. Meterkat reads file mode. [Codex authentication](https://developers.openai.com/codex/auth) |
+| OpenCode | OpenCode 1 stores credentials in `auth.json` in its data directory (typically `%USERPROFILE%\.local\share\opencode`). OpenCode 2 uses SQLite. [OpenCode provider storage](https://opencode.ai/docs/cli/providers/) |
+| GitHub Copilot | Meterkat uses `gh auth token`, a saved key, or the GitHub token environment variables. GitHub CLI normally keeps its configuration under `%APPDATA%\GitHub CLI`. [GitHub CLI environment](https://cli.github.com/manual/gh_help_environment) |
+| Gemini CLI | The legacy OAuth file is `.gemini\oauth_creds.json` under the Windows home or `GEMINI_CLI_HOME`. Meterkat reads that file when available. [Gemini CLI source](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/config/storage.ts) |
+| OpenRouter, Z.ai, DeepSeek, Token Harbor | Use provider API keys through `config set-key`. |
+| Cursor, Kimi Code, MiniMax, Alibaba Coding Plan, Antigravity | Windows sign-in storage and live compatibility are unconfirmed. |
+
 ## What's in the repo
 
 | Path | What it is |

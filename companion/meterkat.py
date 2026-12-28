@@ -1927,7 +1927,8 @@ GEMINI_METADATA = {"ideType": "IDE_UNSPECIFIED", "platform": "PLATFORM_UNSPECIFI
 
 
 def gemini_dir():
-    return os.path.join(os.path.expanduser("~"), ".gemini")
+    home = os.environ.get("GEMINI_CLI_HOME") if IS_WINDOWS else None
+    return os.path.join(os.path.expanduser(home or "~"), ".gemini")
 
 
 def gemini_account(creds):
@@ -2458,6 +2459,8 @@ CURSOR_KEYS = ("cursorAuth/accessToken", "cursorAuth/cachedEmail", "cursorAuth/s
 def cursor_state_db():
     if IS_MAC:
         base = os.path.join(os.path.expanduser("~"), "Library", "Application Support")
+    elif IS_WINDOWS and os.environ.get("APPDATA"):
+        base = os.environ["APPDATA"]
     else:
         base = xdg_config_home()
     return os.path.join(base, "Cursor", "User", "globalStorage", "state.vscdb")

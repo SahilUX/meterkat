@@ -20,7 +20,7 @@ class ClaudeKeychainTests(unittest.TestCase):
         self.home = tempfile.TemporaryDirectory()
         self.addCleanup(self.home.cleanup)
         patches = [
-            mock.patch.dict(os.environ, {"HOME": self.home.name}),
+            mock.patch.dict(os.environ, {"HOME": self.home.name, "USERPROFILE": self.home.name}),
             mock.patch.object(meterkat, "IS_MAC", True),
             mock.patch.object(meterkat, "KEYCHAIN_RETRY_DELAY", 0),
             mock.patch.object(meterkat.time, "sleep", lambda s: None),
@@ -193,7 +193,7 @@ class CopilotGhTests(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.TemporaryDirectory()
         self.addCleanup(self.home.cleanup)
-        for p in (mock.patch.dict(os.environ, {"HOME": self.home.name, "XDG_CONFIG_HOME": self.home.name + "/.config"}),
+        for p in (mock.patch.dict(os.environ, {"HOME": self.home.name, "USERPROFILE": self.home.name, "XDG_CONFIG_HOME": self.home.name + "/.config"}),
                   mock.patch.object(meterkat, "KEYCHAIN_RETRY_DELAY", 0),
                   mock.patch.object(meterkat, "gh_binary", lambda: "/fake/gh"),
                   mock.patch.object(meterkat, "saved_api_key", lambda pid: None)):
