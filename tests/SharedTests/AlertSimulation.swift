@@ -1,11 +1,12 @@
 import Foundation
 
-/// Two paired computers and the notifications their readings lead to, with the rules run in the order
+/// Paired computers and the notifications their readings lead to, with the rules run in the order
 /// `NotificationManager.process` runs them. Times are seconds after `referenceNow`.
 /// Android's `AlertSimulation` does the same, so both platforms can run the same scenarios.
 struct AlertSimulation {
     static let a = UUID(uuidString: "00000000-0000-0000-0000-00000000000A")!
     static let b = UUID(uuidString: "00000000-0000-0000-0000-00000000000B")!
+    static let c = UUID(uuidString: "00000000-0000-0000-0000-00000000000C")!
     static let weekEnd: Double = 3 * 86_400
 
     var clients: [PairedClient]

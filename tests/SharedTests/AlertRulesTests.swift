@@ -2,7 +2,7 @@ import XCTest
 
 /// Android's `AlertScenarioTest` has the same scenarios under the same names.
 final class AlertRulesTests: XCTestCase {
-    private let a = AlertSimulation.a, b = AlertSimulation.b
+    private let a = AlertSimulation.a, b = AlertSimulation.b, c = AlertSimulation.c
     private let end = AlertSimulation.weekEnd
     private let day: Double = 86_400
     private let x = "x@example.com", y = "y@example.com"
@@ -78,6 +78,20 @@ final class AlertRulesTests: XCTestCase {
         check(&sim, at: 900, sounds: 0, onScreen: 0)
     }
 
+    func testADaysOldReadingAfterALongSleepIsNotARefill() {
+        var sim = AlertSimulation(a, b)
+        sim.report(a, 85, account: x, fetched: 0)
+        sim.report(b, 60, account: x, fetched: -2 * day)
+        sim.offline = [b]
+        check(&sim, at: 0, sounds: 1, onScreen: 1)
+        sim.offline = [a]
+        check(&sim, at: 100, sounds: 0, onScreen: 1, "the last reading, not marked stale")
+        sim.report(b, 86, account: x, fetched: 200)
+        check(&sim, at: 200, sounds: 0, onScreen: 1, "a new one")
+        sim.report(b, 60, account: x, fetched: 300)
+        check(&sim, at: 300, sounds: 0, onScreen: 0, "a refill")
+    }
+
     func testAPartialReadingKeepsTheWarning() {
         for reset in [nil, end] {
             var sim = AlertSimulation(a, b)
@@ -151,6 +165,49 @@ final class AlertRulesTests: XCTestCase {
         check(&sim, at: 0, sounds: 1, onScreen: 1)
         sim.clients.removeFirst()
         check(&sim, at: 1, sounds: 0, onScreen: 0)
+    }
+
+    func testRemovingAComputerDoesNotMakeASilentOneAlert() {
+        for (first, second) in [(nil, nil), (nil, x), (x, nil)] as [(String?, String?)] {
+            for isOffline in [false, true] {
+                var sim = AlertSimulation(a, b)
+                sim.report(a, 85, account: first, fetched: 0)
+                check(&sim, at: 0, sounds: 1, onScreen: 1)
+                sim.offline = [a]
+                sim.report(b, 85, account: second, reset: end + 2, fetched: 100)
+                check(&sim, at: 100, sounds: 0, onScreen: 1)
+                sim.offline = isOffline ? [b] : []
+                sim.clients.removeFirst()
+                let message = "\(first ?? "-") \(second ?? "-") \(isOffline)"
+                check(&sim, at: 200, sounds: 0, onScreen: 0, message)
+                sim.offline = []
+                sim.report(b, 86, account: second, reset: end + 2, fetched: 300)
+                check(&sim, at: 300, sounds: 0, onScreen: 0, message)
+                sim.report(b, 10, account: second, reset: end + 2, fetched: 400)
+                check(&sim, at: 400, sounds: 0, onScreen: 0, message)
+                sim.report(b, 86, account: second, reset: end + 2, fetched: 500)
+                check(&sim, at: 500, sounds: 1, onScreen: 1, message)
+            }
+        }
+        // Below the threshold, the other one wasn't silent because of the alert.
+        var sim = AlertSimulation(a, b)
+        sim.report(a, 85, fetched: 0)
+        sim.report(b, 79, account: x, fetched: 0)
+        check(&sim, at: 0, sounds: 1, onScreen: 1)
+        sim.clients.removeFirst()
+        check(&sim, at: 100, sounds: 0, onScreen: 0)
+        sim.report(b, 85, account: x, fetched: 200)
+        check(&sim, at: 200, sounds: 1, onScreen: 1)
+        // Without its reset time, nothing tells that the other one is on the same login.
+        sim = AlertSimulation(a, b)
+        sim.report(a, 85, fetched: 0)
+        sim.report(b, 85, account: x, reset: nil, fetched: 0)
+        sim.offline = [b]
+        check(&sim, at: 0, sounds: 1, onScreen: 1)
+        sim.clients.removeFirst()
+        check(&sim, at: 100, sounds: 0, onScreen: 0)
+        sim.offline = []
+        check(&sim, at: 200, sounds: 1, onScreen: 1)
     }
 
     // MARK: When it ends
@@ -312,6 +369,16 @@ final class AlertRulesTests: XCTestCase {
         }
     }
 
+    func testAlertsDueTogetherSoundOncePerAccount() {
+        for accounts in [[nil, x, y], [x, nil, y], [x, y, nil]] {
+            var sim = AlertSimulation(a, b, c)
+            for (computer, account) in zip([a, b, c], accounts) { sim.report(computer, 90, account: account, fetched: 0) }
+            check(&sim, at: 0, sounds: 2, onScreen: 2)
+            XCTAssertFalse(sim.screen.contains { $0.alertID == ProviderUsage.unknownAlertID(providerID: "claude") })
+            check(&sim, at: 100, sounds: 0, onScreen: 2)
+        }
+    }
+
     func testWithoutBothResetTimesAnotherComputerAlertsSeparately() {
         for (first, second) in [(end, nil), (nil, end)] as [(Double?, Double?)] {
             var sim = AlertSimulation(a, b)
@@ -348,7 +415,7 @@ final class AlertRulesTests: XCTestCase {
     }
 
     func testAComputerWithAWrongClockAlertsOnceAndStillRefills() {
-        for wrong in [3600, -40 * day, -400 * day] {
+        for wrong in [3600, -2 * day, -29 * day, -31 * day, -40 * day, -400 * day] {
             var sim = AlertSimulation(a)
             for round in 0...3 {
                 let time = Double(round) * 1000
@@ -457,6 +524,8 @@ final class AlertRulesTests: XCTestCase {
         sim.report(b, 10, account: y, fetched: 0)
         XCTAssertTrue(keeps(a), "hidden by another account")
         XCTAssertFalse(keeps(nil))
+        sim.report(a, 10, account: y, fetched: 0)
+        XCTAssertTrue(keeps(a), "signed in to another account")
         sim.report(a, 0, account: x, fetched: 1)
         XCTAssertFalse(keeps(a), "read again without a reset to announce")
         sim.clients.removeLast()

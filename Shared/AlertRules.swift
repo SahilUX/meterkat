@@ -95,10 +95,14 @@ enum AlertRules {
     /// The live entries after a refresh. `computers` are the ids of the paired computers.
     static func updated(_ limits: Set<FiredLimit>, snapshot: UsageSnapshot, settings: UsageSettings,
                         computers: Set<UUID>, now: Date) -> Set<FiredLimit> {
-        Set(limits.compactMap { limit in
-            if computers.isEmpty { return nil }
-            if let computer = limit.computer, !computers.contains(computer),
-               limit.hasUnknownAccount || !snapshot.providers.contains(where: { $0.limitAlertID == limit.alertID }) { return nil }
+        if computers.isEmpty { return [] }
+        let kept = limits.flatMap { limit -> [FiredLimit] in
+            guard let computer = limit.computer, !computers.contains(computer),
+                  limit.hasUnknownAccount || !snapshot.providers.contains(where: { $0.limitAlertID == limit.alertID })
+            else { return [limit] }
+            return handedOver(limit, snapshot: snapshot, settings: settings, computers: computers, now: now)
+        }
+        return Set(kept.compactMap { limit in
             var limit = limit
             for provider in snapshot.providers where provider.id == limit.providerID && (provider.isOK || provider.isNoPlan) && !provider.isStale {
                 let fetched = asOf(provider, now: now)
@@ -120,6 +124,21 @@ enum AlertRules {
         })
     }
 
+    /// A removed computer's entry, passed to the computers that stayed silent because of it, so they
+    /// don't alert now.
+    private static func handedOver(_ limit: FiredLimit, snapshot: UsageSnapshot, settings: UsageSettings,
+                                   computers: Set<UUID>, now: Date) -> [FiredLimit] {
+        snapshot.providers.filter { $0.sourceClientID.map(computers.contains) ?? false }
+            .flatMap { overLimit($0, settings: settings, now: now) }
+            .filter { covers(limit, $0.fired) }
+            .map {
+                var heir = limit
+                heir.alertID = $0.fired.alertID
+                heir.computer = $0.fired.computer
+                return heir
+            }
+    }
+
     /// Whether a reading is about the same usage as the limit: the same known account, or the same
     /// computer when the limit was raised without an account.
     private static func speaks(_ provider: ProviderUsage, for limit: FiredLimit, computers: Set<UUID>, refilled: Bool) -> Bool {
@@ -131,8 +150,10 @@ enum AlertRules {
 
     private static func asOf(_ provider: ProviderUsage, now: Date) -> Int {
         // A computer's clock may be wrong. Ahead, it mustn't make later readings look old. Far behind,
-        // it mustn't make an entry look unconfirmed: a reading that isn't stale can't be a day old.
-        guard let fetched = provider.fetchedAt, fetched < now, now.timeIntervalSince(fetched) < 86_400 else {
+        // it mustn't make a new entry look a month old. Anything less may be the reading's real age: after
+        // a long sleep the companion first answers with its last reading, days old and not marked stale.
+        guard let fetched = provider.fetchedAt, fetched < now,
+              now.timeIntervalSince(fetched) < Double(maximumAge - 86_400) else {
             return SafeNumber.int(now.timeIntervalSince1970)
         }
         return SafeNumber.int(fetched.timeIntervalSince1970)
@@ -163,16 +184,27 @@ enum AlertRules {
     }
 
     static func dueLimits(_ snapshot: UsageSnapshot, settings: UsageSettings, live limits: Set<FiredLimit>, now: Date) -> [DueLimit] {
-        alertingProviders(snapshot, settings: settings).filter { $0.1.limitAlerts }.flatMap { provider, providerSettings in
-            provider.windows.compactMap { window -> DueLimit? in
-                let percent = window.effectivePercent(at: now)
-                guard percent >= providerSettings.limitThreshold else { return nil }
-                let due = FiredLimit(alertID: provider.limitAlertID, windowID: window.id, epoch: epoch(window),
-                                     threshold: Int(providerSettings.limitThreshold),
-                                     computer: provider.sourceClientID, asOf: asOf(provider, now: now))
-                guard !limits.contains(where: { covers($0, due) }) else { return nil }
-                return DueLimit(provider: provider, window: window, percent: percent, fired: due)
-            }
+        let over = alertingProviders(snapshot, settings: settings).filter { $0.1.limitAlerts }
+            .flatMap { overLimit($0.0, settings: settings, now: now) }
+        var covering = limits
+        // Known accounts first: an unknown one may be any of them, so it mustn't silence two.
+        return (over.filter { !$0.fired.hasUnknownAccount } + over.filter(\.fired.hasUnknownAccount)).filter { due in
+            guard !covering.contains(where: { covers($0, due.fired) }) else { return false }
+            covering.insert(due.fired)
+            return true
+        }
+    }
+
+    /// The provider's windows at or over its threshold, whether or not an alert covers them.
+    private static func overLimit(_ provider: ProviderUsage, settings: UsageSettings, now: Date) -> [DueLimit] {
+        guard let threshold = provider.providerID.map({ settings[$0].limitThreshold }) else { return [] }
+        return provider.windows.compactMap { window in
+            let percent = window.effectivePercent(at: now)
+            guard percent >= threshold else { return nil }
+            return DueLimit(provider: provider, window: window, percent: percent,
+                            fired: FiredLimit(alertID: provider.limitAlertID, windowID: window.id, epoch: epoch(window),
+                                              threshold: Int(threshold), computer: provider.sourceClientID,
+                                              asOf: asOf(provider, now: now)))
         }
     }
 

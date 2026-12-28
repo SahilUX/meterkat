@@ -2,6 +2,7 @@ package com.sahil.meterkat.background
 
 import com.sahil.meterkat.background.AlertSimulation.Companion.A
 import com.sahil.meterkat.background.AlertSimulation.Companion.B
+import com.sahil.meterkat.background.AlertSimulation.Companion.C
 import com.sahil.meterkat.background.AlertSimulation.Companion.START
 import com.sahil.meterkat.background.AlertSimulation.Companion.WEEK_END
 import java.util.Random
@@ -91,6 +92,21 @@ class AlertScenarioTest {
     }
 
     @Test
+    fun aDaysOldReadingAfterALongSleepIsNotARefill() {
+        val sim = AlertSimulation(A, B)
+        sim.report(A, 85.0, x, fetched = 0)
+        sim.report(B, 60.0, x, fetched = -2 * day)
+        sim.offline = setOf(B)
+        sim.check(0, sounds = 1, onScreen = 1)
+        sim.offline = setOf(A)
+        sim.check(100, sounds = 0, onScreen = 1, "the last reading, not marked stale")
+        sim.report(B, 86.0, x, fetched = 200)
+        sim.check(200, sounds = 0, onScreen = 1, "a new one")
+        sim.report(B, 60.0, x, fetched = 300)
+        sim.check(300, sounds = 0, onScreen = 0, "a refill")
+    }
+
+    @Test
     fun aPartialReadingKeepsTheWarning() {
         for (reset in listOf(null, WEEK_END)) {
             val sim = AlertSimulation(A, B)
@@ -169,6 +185,50 @@ class AlertScenarioTest {
         sim.check(0, sounds = 1, onScreen = 1)
         sim.clients = sim.clients.drop(1)
         sim.check(1, sounds = 0, onScreen = 0)
+    }
+
+    @Test
+    fun removingAComputerDoesNotMakeASilentOneAlert() {
+        for ((first, second) in listOf(null to x, x to null)) {
+            for (isOffline in listOf(false, true)) {
+                val sim = AlertSimulation(A, B)
+                sim.report(A, 85.0, first, fetched = 0)
+                sim.check(0, sounds = 1, onScreen = 1)
+                sim.offline = setOf(A)
+                sim.report(B, 85.0, second, reset = WEEK_END + 2, fetched = 100)
+                sim.check(100, sounds = 0, onScreen = 1)
+                sim.offline = if (isOffline) setOf(B) else emptySet()
+                sim.clients = sim.clients.drop(1)
+                val message = "$first $second $isOffline"
+                sim.check(200, sounds = 0, onScreen = 0, message)
+                sim.offline = emptySet()
+                sim.report(B, 86.0, second, reset = WEEK_END + 2, fetched = 300)
+                sim.check(300, sounds = 0, onScreen = 0, message)
+                sim.report(B, 10.0, second, reset = WEEK_END + 2, fetched = 400)
+                sim.check(400, sounds = 0, onScreen = 0, message)
+                sim.report(B, 86.0, second, reset = WEEK_END + 2, fetched = 500)
+                sim.check(500, sounds = 1, onScreen = 1, message)
+            }
+        }
+        // Below the threshold, the other one wasn't silent because of the alert.
+        val sim = AlertSimulation(A, B)
+        sim.report(A, 85.0, fetched = 0)
+        sim.report(B, 79.0, x, fetched = 0)
+        sim.check(0, sounds = 1, onScreen = 1)
+        sim.clients = sim.clients.drop(1)
+        sim.check(100, sounds = 0, onScreen = 0)
+        sim.report(B, 85.0, x, fetched = 200)
+        sim.check(200, sounds = 1, onScreen = 1)
+        // Without its reset time, nothing tells that the other one is on the same login.
+        val unmatched = AlertSimulation(A, B)
+        unmatched.report(A, 85.0, fetched = 0)
+        unmatched.report(B, 85.0, x, reset = null, fetched = 0)
+        unmatched.offline = setOf(B)
+        unmatched.check(0, sounds = 1, onScreen = 1)
+        unmatched.clients = unmatched.clients.drop(1)
+        unmatched.check(100, sounds = 0, onScreen = 0)
+        unmatched.offline = emptySet()
+        unmatched.check(200, sounds = 1, onScreen = 1)
     }
 
     // When it ends
@@ -346,6 +406,17 @@ class AlertScenarioTest {
     }
 
     @Test
+    fun alertsDueTogetherSoundOncePerAccount() {
+        for (accounts in listOf(listOf(null, x, y), listOf(x, null, y), listOf(x, y, null))) {
+            val sim = AlertSimulation(A, B, C)
+            listOf(A, B, C).zip(accounts).forEach { (computer, account) -> sim.report(computer, 90.0, account, fetched = 0) }
+            sim.check(0, sounds = 2, onScreen = 2)
+            assertFalse(sim.screen.any { "unknown" in it.tag })
+            sim.check(100, sounds = 0, onScreen = 2)
+        }
+    }
+
+    @Test
     fun withoutBothResetTimesAnotherComputerAlertsSeparately() {
         for ((first, second) in listOf(WEEK_END to null, null to WEEK_END)) {
             val sim = AlertSimulation(A, B)
@@ -385,7 +456,7 @@ class AlertScenarioTest {
 
     @Test
     fun aComputerWithAWrongClockAlertsOnceAndStillRefills() {
-        for (wrong in listOf(3600L, -40 * day, -400 * day)) {
+        for (wrong in listOf(3600L, -2 * day, -29 * day, -31 * day, -40 * day, -400 * day)) {
             val sim = AlertSimulation(A)
             for (round in 0L..3L) {
                 val time = round * 1000

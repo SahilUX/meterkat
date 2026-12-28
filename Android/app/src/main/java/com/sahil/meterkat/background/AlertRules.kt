@@ -109,22 +109,41 @@ internal object AlertRules {
     fun updated(limits: Set<FiredLimit>, state: MeterkatState, now: Instant): Set<FiredLimit> {
         val computers = state.clients.mapTo(mutableSetOf()) { it.id }
         if (computers.isEmpty()) return emptySet()
-        return limits.mapNotNullTo(mutableSetOf()) { updated(it, state, computers, now) }
+        return limits
+            .flatMap { limit ->
+                val computerRemoved = limit.computer != null && limit.computer !in computers
+                if (
+                    computerRemoved &&
+                        (limit.hasUnknownAccount ||
+                            state.providers.none { limitIdentity(it) == limit.identity })
+                )
+                    handedOver(limit, state, computers, now)
+                else listOf(limit)
+            }
+            .mapNotNullTo(mutableSetOf()) { updated(it, state, now) }
     }
+
+    /**
+     * A removed computer's entry, passed to the computers that stayed silent because of it, so they
+     * don't alert now.
+     */
+    private fun handedOver(
+        limit: FiredLimit,
+        state: MeterkatState,
+        computers: Set<String>,
+        now: Instant,
+    ): List<FiredLimit> =
+        state.providers
+            .filter { it.sourceClientId in computers }
+            .flatMap { overLimit(it, state, now) }
+            .filter { covers(limit, it.fired) }
+            .map { limit.copy(identity = it.fired.identity, computer = it.fired.computer) }
 
     private fun updated(
         fired: FiredLimit,
         state: MeterkatState,
-        computers: Set<String>,
         now: Instant,
     ): FiredLimit? {
-        val computerRemoved = fired.computer != null && fired.computer !in computers
-        if (
-            computerRemoved &&
-                (fired.hasUnknownAccount ||
-                    state.providers.none { limitIdentity(it) == fired.identity })
-        )
-            return null
         var limit = fired
         state.providers.forEach { provider ->
             val noPlan = provider.status == "no_plan"
@@ -161,11 +180,12 @@ internal object AlertRules {
 
     /**
      * A computer's clock may be wrong. Ahead, it mustn't make later readings look old. Far behind, it
-     * mustn't make an entry look unconfirmed: a reading that isn't stale can't be a day old.
+     * mustn't make a new entry look a month old. Anything less may be the reading's real age: after a
+     * long sleep the companion first answers with its last reading, days old and not marked stale.
      */
     private fun asOf(provider: ProviderUsage, now: Instant): Long {
         val fetched = instant(provider.fetchedAt)?.epochSecond ?: return now.epochSecond
-        return if (fetched > now.epochSecond - 86_400) minOf(fetched, now.epochSecond) else now.epochSecond
+        return if (fetched > now.epochSecond - (MAXIMUM_AGE - 86_400)) minOf(fetched, now.epochSecond) else now.epochSecond
     }
 
     private fun isStale(provider: ProviderUsage): Boolean = provider.stale || provider.sourceIsStale
@@ -199,26 +219,37 @@ internal object AlertRules {
         val fired: FiredLimit,
     )
 
-    fun dueLimits(state: MeterkatState, limits: Set<FiredLimit>, now: Instant): List<DueLimit> =
-        state.providers.filter(::isCurrent).flatMap { provider ->
-            val settings = settings(state, provider.id)
-            if (!settings.enabled || !settings.limitAlerts) return@flatMap emptyList()
-            provider.windows.mapNotNull { window ->
-                val percent = window.effectivePercent(now)
-                val due =
-                    FiredLimit(
-                        limitIdentity(provider),
-                        window.id,
-                        instant(window.resetsAt)?.epochSecond ?: 0L,
-                        settings.limitThreshold.toInt(),
-                        provider.sourceClientId,
-                        asOf(provider, now),
-                    )
-                DueLimit(provider, window, percent, due).takeIf {
-                    percent >= settings.limitThreshold && limits.none { covers(it, due) }
-                }
+    fun dueLimits(state: MeterkatState, limits: Set<FiredLimit>, now: Instant): List<DueLimit> {
+        val over =
+            state.providers.filter(::isCurrent).flatMap { provider ->
+                val settings = settings(state, provider.id)
+                if (settings.enabled && settings.limitAlerts) overLimit(provider, state, now) else emptyList()
             }
+        val covering = limits.toMutableSet()
+        // Known accounts first: an unknown one may be any of them, so it mustn't silence two.
+        return over.sortedBy { it.fired.hasUnknownAccount }.filter { due ->
+            covering.none { covers(it, due.fired) }.also { if (it) covering += due.fired }
         }
+    }
+
+    /** The provider's windows at or over its threshold, whether or not an alert covers them. */
+    private fun overLimit(provider: ProviderUsage, state: MeterkatState, now: Instant): List<DueLimit> {
+        val threshold = settings(state, provider.id).limitThreshold
+        return provider.windows.mapNotNull { window ->
+            val percent = window.effectivePercent(now)
+            if (percent < threshold) return@mapNotNull null
+            val fired =
+                FiredLimit(
+                    limitIdentity(provider),
+                    window.id,
+                    instant(window.resetsAt)?.epochSecond ?: 0L,
+                    threshold.toInt(),
+                    provider.sourceClientId,
+                    asOf(provider, now),
+                )
+            DueLimit(provider, window, percent, fired)
+        }
+    }
 
     /**
      * Whether a delivered alert already told the user about [due]. A higher threshold covers a lower

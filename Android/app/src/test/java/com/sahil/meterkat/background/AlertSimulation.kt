@@ -12,7 +12,7 @@ import java.time.Instant
 import java.util.Base64
 
 /**
- * Two paired computers and the notifications their readings lead to, with the rules run in the order
+ * Paired computers and the notifications their readings lead to, with the rules run in the order
  * `Alerts.process` runs them. Times are seconds after [START]. The iPhone's `AlertSimulation` does the
  * same, so both platforms can run the same scenarios.
  */
@@ -94,6 +94,7 @@ internal class AlertSimulation(vararg computers: String) {
     companion object {
         const val A = "00000000-0000-0000-0000-00000000000a"
         const val B = "00000000-0000-0000-0000-00000000000b"
+        const val C = "00000000-0000-0000-0000-00000000000c"
         const val WEEK_END = 3 * 86_400L
         val START: Instant = Instant.parse("2026-10-24T21:50:51Z")
 
