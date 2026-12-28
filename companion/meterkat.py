@@ -73,7 +73,7 @@ EXPIRED_LAST_GOOD_MAX_AGE = 7 * 86400  # ...and, marked stale, while the CLI's t
 
 CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".config", "meterkat")
 if os.name == "nt":
-    from windows_support import ensure_private_directory, job_process
+    from windows_support import ensure_private_directory, job_process, use_current_user_as_owner
 
     CONFIG_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or
                               os.path.join(os.path.expanduser("~"), "AppData", "Local"), "Meterkat")
@@ -7132,6 +7132,7 @@ def main(argv=None):
             args.defaulted.add(name)
     if os.name == "nt":
         try:
+            use_current_user_as_owner()
             ensure_private_directory(CONFIG_DIR)
         except OSError as exc:
             print("meterkat: %s. Companion stopped before opening its config." % exc, file=sys.stderr)

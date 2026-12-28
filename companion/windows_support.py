@@ -7,6 +7,38 @@ import subprocess
 import sys
 
 
+def use_current_user_as_owner():
+    """Use the current user SID for new files, including in elevated sessions."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    security = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    security.OpenProcessToken.argtypes = (wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE))
+    security.GetTokenInformation.argtypes = (wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD,
+                                            ctypes.POINTER(wintypes.DWORD))
+    security.SetTokenInformation.argtypes = (wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD)
+    token = wintypes.HANDLE()
+    # TOKEN_QUERY | TOKEN_ADJUST_DEFAULT
+    if not security.OpenProcessToken(kernel.GetCurrentProcess(), 0x88, ctypes.byref(token)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        length = wintypes.DWORD()
+        token_user, token_owner = 1, 4
+        security.GetTokenInformation(token, token_user, None, 0, ctypes.byref(length))
+        if not length.value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        buffer = ctypes.create_string_buffer(length.value)
+        if not security.GetTokenInformation(token, token_user, buffer, length, ctypes.byref(length)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        # TOKEN_USER and TOKEN_OWNER both start with a SID pointer.
+        owner = ctypes.cast(buffer, ctypes.POINTER(ctypes.c_void_p)).contents
+        if not security.SetTokenInformation(token, token_owner, ctypes.byref(owner), ctypes.sizeof(owner)):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        kernel.CloseHandle(token)
+
+
+
 def ensure_private_directory(path):
     """Create with a protected user-only DACL or verify the existing directory and files."""
     script = r"""
