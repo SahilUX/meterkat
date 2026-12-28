@@ -123,8 +123,14 @@ address it can reach, such as Tailscale running inside WSL or a LAN address
 forwarded to WSL and set with `meterkat config set local-url URL`. For
 [mirrored networking](https://learn.microsoft.com/windows/wsl/networking),
 allow inbound traffic on the companion port through the applicable Windows and
-Hyper-V firewalls. Real phone pairing, Tailscale, and operation on a typical
-Windows PC have not been tested.
+Hyper-V firewalls. The hosted Windows Server runner could not enable mirrored
+networking.
+
+CI verified the install, foreground CLI, health endpoint, systemd service,
+and fake-client pairing from Windows on WSL 2. The service was unreachable 30
+seconds after the last WSL command exited and after `wsl --shutdown`. It
+started again when Ubuntu restarted with the user service enabled. Real phone
+pairing, Tailscale, and operation on a typical Windows PC remain untested.
 
 ## What's in the repo
 

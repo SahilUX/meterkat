@@ -4529,8 +4529,10 @@ def pairing_candidates(port, bind_host="0.0.0.0"):
     wsl_mode = wsl_network_mode()
     cands = []  # (label, kind, host)
     if bind_host not in ("0.0.0.0", "", "::"):
-        if not wsl_mode or _address_kind(bind_host) == "remote" or wsl_mode == "mirrored":
-            cands.append(("Bound address", _address_kind(bind_host), bind_host))
+        kind = _address_kind(bind_host)
+        loopback = bind_host in LOOPBACK or bind_host.startswith("127.") or bind_host.lower() == "localhost"
+        if not wsl_mode or kind == "remote" or (wsl_mode == "mirrored" and not loopback):
+            cands.append(("Bound address", kind, bind_host))
     else:
         ts_ips, ts_dns = tailscale_hosts()
         for ip in ts_ips:
