@@ -32,7 +32,7 @@ The companion sends each provider token only to the provider it belongs to. It n
 
 | Component | Needs |
 |---|---|
-| Companion | macOS or Linux, Python 3.9+, curl |
+| Companion | Python 3.9+. The macOS and Linux installer uses curl. [Experimental Windows foreground mode](#native-windows-experimental) is also available. |
 | iPhone app | iOS 17+ |
 | Apple Watch app and complications | watchOS 10+, paired with an iPhone running Meterkat. Complications in four sizes: circular, corner, rectangular and inline |
 | Mac app | macOS 15 Sequoia+, Apple silicon or Intel |

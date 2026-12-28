@@ -41,13 +41,17 @@ Get-ChildItem -LiteralPath $path -Force | ForEach-Object { Test-Private $_ }
     try:
         subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command", script],
                        env=dict(os.environ, METERKAT_PRIVATE_PATH=path),
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                        timeout=20, check=True)
         for entry in os.scandir(path):
             if entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_nlink != 1:
                 raise OSError("private directory contains a hard-linked file")
+    except subprocess.CalledProcessError as exc:
+        detail = exc.stderr.decode("utf-8", "replace").strip().splitlines()
+        reason = detail[0] if detail else "Windows permissions check failed"
+        raise OSError("Could not verify user-only access to %s (%s)" % (path, reason)) from exc
     except (OSError, subprocess.SubprocessError) as exc:
-        raise OSError("Could not verify user-only access to %s" % path) from exc
+        raise OSError("Could not verify user-only access to %s (%s)" % (path, exc)) from exc
 
 
 class _BasicJobLimits(ctypes.Structure):

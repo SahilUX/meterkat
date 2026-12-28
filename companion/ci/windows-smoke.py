@@ -78,6 +78,9 @@ def smoke():
             process = subprocess.run([sys.executable, str(ROOT / "meterkat.py"), *args],
                                      capture_output=True, text=True, encoding="utf-8", env=environment, timeout=30)
             if process.returncode:
+                reason = process.stderr.strip()
+                if reason.startswith("meterkat: Could not verify user-only access"):
+                    raise RuntimeError(reason)
                 raise RuntimeError("Meterkat CLI command failed: " + args[0])
             return process.stdout
 
