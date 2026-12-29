@@ -261,6 +261,34 @@ class APICostTests(unittest.TestCase):
             result = api_cost.estimates(NOW, claude, os.path.join(root, "codex"))["claude"]
             self.assertEqual(result["periods"]["all"]["tokens"], 100)
 
+    def test_cached_winner_tracks_append_rewrite_and_delete(self):
+        with tempfile.TemporaryDirectory() as root:
+            claude = os.path.join(root, "claude")
+            codex = os.path.join(root, "codex")
+            ledger = os.path.join(root, "ledger.json")
+            caches = {}
+
+            def row(output):
+                return {"type": "assistant", "timestamp": "2026-09-30T00:00:00Z",
+                        "message": {"id": "shared", "model": "claude-opus-5-5",
+                                    "usage": {"output_tokens": output}}}
+
+            def totals():
+                periods = api_cost.estimates(NOW, claude, codex, ledger, caches=caches)["claude"]["periods"]
+                return periods["week"]["tokens"], periods["all"]["tokens"]
+
+            write_rows(claude, "a.jsonl", [row(10)])
+            write_rows(claude, "b.jsonl", [row(20)])
+            self.assertEqual(totals(), (20, 20))
+            with open(os.path.join(claude, "a.jsonl"), "a", encoding="utf-8") as stream:
+                stream.write(json.dumps(row(30)) + "\n")
+            self.assertEqual(totals(), (30, 30))
+            write_rows(claude, "a.jsonl", [row(5)])
+            self.assertEqual(totals(), (20, 30))
+            os.remove(os.path.join(claude, "b.jsonl"))
+            self.assertEqual(totals(), (5, 30))
+            self.assertEqual(totals(), (5, 30))
+
 
 if __name__ == "__main__":
     unittest.main()
