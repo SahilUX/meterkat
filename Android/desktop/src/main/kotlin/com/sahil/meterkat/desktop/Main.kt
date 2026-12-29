@@ -106,7 +106,7 @@ private fun startCompanion() {
     if (!python.isRegularFile() || !bootstrap.isRegularFile()) return
     val probeLog = System.getenv("METERKAT_DESKTOP_PROBE_DIR")?.let { Path.of(it, "bootstrap.log").toFile() }
     ProcessBuilder(python.toString(), "-E", "-s", bootstrap.toString())
-        .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+        // On Windows NUL is a character device. A pipe keeps Python out of terminal pairing mode.
         .redirectError(probeLog?.let(ProcessBuilder.Redirect::appendTo) ?: ProcessBuilder.Redirect.DISCARD)
         .start().outputStream.close()
 }
