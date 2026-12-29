@@ -10,8 +10,9 @@ import tempfile
 import json
 import os
 import re
-import sys
+import sqlite3
 import time
+import weakref
 from datetime import datetime, timezone
 
 DAY = 86400
@@ -231,8 +232,6 @@ def parsed_files(root, cutoff, parser, cache):
 
 
 def claude_file_messages(path):
-    # Streaming repeats message IDs as output grows. Use the largest count.
-    messages = {}
     for row in file_rows(path):
         if row.get("type") != "assistant":
             continue
@@ -245,25 +244,84 @@ def claude_file_messages(path):
         key = message.get("id") or row.get("uuid")
         if not key:
             continue
-        tokens = claude_tokens(message["usage"])
-        old = messages.get(key)
-        if old is None or tokens[4] >= old[2][4]:
-            model = message.get("model")
-            messages[key] = (when, sys.intern(model) if isinstance(model, str) else model, tokens)
-    return messages
+        if isinstance(key, str):
+            key = b"s" + key.encode("utf-8", "surrogatepass")
+        elif isinstance(key, (int, float)):
+            if isinstance(key, int) or key.is_integer():
+                key = int(key)
+            key = b"n" + repr(key).encode("ascii")
+        else:
+            continue
+        model = message.get("model")
+        model = model.encode("utf-8", "surrogatepass") if isinstance(model, str) else None
+        yield key, when, model, *claude_tokens(message["usage"])
+
+
+class ClaudeFileCache(FileCache):
+    """Keep the Claude message index in a SQLite temporary file with a bounded page cache."""
+
+    def __init__(self):
+        super().__init__()
+        # Each scan runs on a new worker thread. The caller serializes scans.
+        self.db = sqlite3.connect("", check_same_thread=False)
+        weakref.finalize(self, self.db.close)
+        self.db.execute("PRAGMA temp_store = FILE")
+        self.db.execute("PRAGMA cache_size = -2048")
+        columns = "id BLOB, stamp REAL, model BLOB, fresh REAL, cached REAL, w5 REAL, w1 REAL, output REAL"
+        self.db.execute(f"CREATE TABLE messages (file INTEGER, {columns}, UNIQUE(file, id))")
+        self.db.execute(f"CREATE TABLE winners ({columns}, UNIQUE(id))")
+        self.next_file = 0
+        self.selection = None
+
+    def parse_messages(self, path):
+        self.next_file += 1
+        file_id = self.next_file
+        previous = self.files.get(path)
+        with self.db:
+            if previous:
+                self.db.execute("DELETE FROM messages WHERE file = ?", (previous[1],))
+            # Updating a winner keeps its original rowid, and therefore its
+            # summation order, even when a later streaming event replaces it.
+            self.db.executemany("""
+                INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(file, id) DO UPDATE SET stamp=excluded.stamp,
+                    model=excluded.model, fresh=excluded.fresh, cached=excluded.cached,
+                    w5=excluded.w5, w1=excluded.w1, output=excluded.output
+                WHERE excluded.output >= messages.output
+            """, ((file_id, *row) for row in claude_file_messages(path)))
+        return file_id
+
+    def forget_except(self, paths):
+        with self.db:
+            for path in self.files.keys() - set(paths):
+                self.db.execute("DELETE FROM messages WHERE file = ?", (self.files[path][1],))
+        super().forget_except(paths)
+
+    def entries(self, root, cutoff):
+        files = tuple(file_id for _, file_id in parsed_files(root, cutoff, self.parse_messages, self))
+        selection = (cutoff, files)
+        if selection != self.selection:
+            with self.db:
+                self.db.execute("DELETE FROM winners")
+                for file_id in files:
+                    self.db.execute("""
+                        INSERT INTO winners
+                        SELECT id, stamp, model, fresh, cached, w5, w1, output
+                        FROM messages WHERE file = ? AND stamp >= ? ORDER BY rowid
+                        ON CONFLICT(id) DO UPDATE SET stamp=excluded.stamp,
+                            model=excluded.model, fresh=excluded.fresh, cached=excluded.cached,
+                            w5=excluded.w5, w1=excluded.w1, output=excluded.output
+                        WHERE excluded.output >= winners.output
+                    """, (file_id, cutoff))
+            self.selection = selection
+        return self.db.execute("SELECT stamp, model, fresh, cached, w5, w1, output FROM winners ORDER BY rowid")
 
 
 def claude_entries(root, cutoff, cache=None):
-    messages = {}
-    for _, found in parsed_files(root, cutoff, claude_file_messages, cache):
-        for key, entry in found.items():
-            if entry[0] < cutoff:
-                continue
-            old = messages.get(key)
-            if old is None or entry[2][4] >= old[2][4]:
-                messages[key] = entry
-    for when, model, tokens in messages.values():
-        fresh, read, write5, write1, output = tokens
+    cache = ClaudeFileCache() if cache is None else cache
+    for when, model, fresh, read, write5, write1, output in cache.entries(root, cutoff):
+        model = model.decode("utf-8", "surrogatepass") if model is not None else None
+        tokens = (fresh, read, write5, write1, output)
         yield when, model_name(model, CLAUDE_RATES), claude_cost(model, tokens), (fresh, output, read, write5 + write1)
 
 
@@ -448,7 +506,9 @@ def estimates(now=None, claude_root=None, codex_root=None, ledger_path=None, cla
     for provider, (root, reader) in sources.items():
         totals = {period: Totals() for period in PERIODS if PERIODS[period]}
         scanned = {}
-        for when, model, cost, parts in reader(root, 0, caches.setdefault(provider, FileCache())):
+        if provider not in caches:
+            caches[provider] = ClaudeFileCache() if provider == "claude" else FileCache()
+        for when, model, cost, parts in reader(root, 0, caches[provider]):
             # Zero-token entries, such as Claude Code's <synthetic> messages, aren't requests.
             if when > now or not sum(parts):
                 continue
