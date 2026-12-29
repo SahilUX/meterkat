@@ -6945,7 +6945,7 @@ def install(args, cfg, show_pairing=True):
             "KeepAlive": True,
             "StandardOutPath": LAUNCHD_LOG,
             "StandardErrorPath": LAUNCHD_LOG,
-            "EnvironmentVariables": _service_env(previous_env if isinstance(previous_env, dict) else None),
+            "EnvironmentVariables": _service_env(previous_env) if isinstance(previous_env, dict) else _service_env(),
             # Not Background: its QoS throttles Python's startup so the port opens a minute late.
             "ProcessType": "Standard",
         }
