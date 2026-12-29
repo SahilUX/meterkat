@@ -14,6 +14,7 @@ import sqlite3
 import time
 import weakref
 from datetime import datetime, timezone
+from functools import lru_cache
 
 DAY = 86400
 # Claude: input, cache read, 5m write, 1h write, output.
@@ -319,10 +320,14 @@ class ClaudeFileCache(FileCache):
 
 def claude_entries(root, cutoff, cache=None):
     cache = ClaudeFileCache() if cache is None else cache
-    for when, model, fresh, read, write5, write1, output in cache.entries(root, cutoff):
+    @lru_cache(maxsize=4096)
+    def price(model, tokens):
         model = model.decode("utf-8", "surrogatepass") if model is not None else None
-        tokens = (fresh, read, write5, write1, output)
-        yield when, model_name(model, CLAUDE_RATES), claude_cost(model, tokens), (fresh, output, read, write5 + write1)
+        return model_name(model, CLAUDE_RATES), claude_cost(model, tokens)
+
+    for when, model, fresh, read, write5, write1, output in cache.entries(root, cutoff):
+        name, cost = price(model, (fresh, read, write5, write1, output))
+        yield when, name, cost, (fresh, output, read, write5 + write1)
 
 
 def codex_file_entries(path):
