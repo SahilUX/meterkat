@@ -181,7 +181,7 @@ def main():
         existing = subprocess.Popen(
             [str(python), "-E", "-s", str(bootstrap.with_name("meterkat.py")), "serve",
              "--host", "127.0.0.1", "--port", str(port)],
-            env=child_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env=child_env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         )
         try:
             until(healthy, 30)
