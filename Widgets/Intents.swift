@@ -63,7 +63,7 @@ struct WidgetProviderOptions: DynamicOptionsProvider {
     }
 
     static var currentChoices: [ProviderChoice] {
-        choices(for: SharedStore.usageSettings.widgetProviders(in: SharedStore.lastSnapshot))
+        choices(for: SharedStore.usageSettings.addedProviders(in: SharedStore.lastSnapshot))
     }
 
     func results() async throws -> [ProviderChoice] {

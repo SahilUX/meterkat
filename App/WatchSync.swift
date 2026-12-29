@@ -64,8 +64,12 @@ final class WatchSync: NSObject, WCSessionDelegate {
     }
 
     private func context(usage: Data, snapshot: UsageSnapshot?) -> [String: Any] {
-        ["usage": usage,
-         WatchUsageStore.providerIDsKey: SharedStore.usageSettings.widgetProviders(in: snapshot).map(\.rawValue)]
+        let settings = SharedStore.usageSettings
+        var payload: [String: Any] = ["usage": usage]
+        if !settings.providers.isEmpty || snapshot != nil {
+            payload[WatchUsageStore.providerIDsKey] = settings.addedProviders(in: snapshot).map(\.rawValue)
+        }
+        return payload
     }
 
     /// What the watch shows: the sample while the demo runs, otherwise the last real snapshot.

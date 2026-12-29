@@ -522,10 +522,6 @@ struct UsageSettings: Codable, Equatable {
         ProviderID.allCases.filter { isEnabled($0.rawValue) }
     }
 
-    func widgetProviders(in snapshot: UsageSnapshot?) -> [ProviderID] {
-        ordered(enabledProviders, in: snapshot)
-    }
-
     /// Settings saved before a provider existed (OpenRouter, added in v4)
     /// have no entry for it, which would count as on. This turns such a
     /// provider on only if the companion reports usage for it, so an update

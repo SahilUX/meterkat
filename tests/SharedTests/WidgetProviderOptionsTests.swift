@@ -8,13 +8,19 @@ final class WidgetProviderOptionsTests: XCTestCase {
         }
         settings.reorder(to: [.gemini, .claude, .openai])
 
-        let providers = settings.widgetProviders(in: nil)
+        let providers = settings.addedProviders(in: nil)
         XCTAssertEqual(WidgetProviderOptions.choices(for: providers), [.gemini, .openai])
         XCTAssertEqual(WatchProviderOptions.choices(for: providers.map(\.rawValue)), [.mostUsed, .gemini, .openai])
     }
 
+    func testUnsavedProvidersWithoutUsageAreNotOffered() {
+        var settings = UsageSettings()
+        settings[.gemini].enabled = true
+        XCTAssertEqual(WidgetProviderOptions.choices(for: settings.addedProviders(in: nil)), [.gemini])
+    }
+
     func testPickerFallbacks() {
-        XCTAssertFalse(WidgetProviderOptions.choices(for: UsageSettings().widgetProviders(in: nil)).isEmpty)
+        XCTAssertEqual(WidgetProviderOptions.choices(for: UsageSettings().addedProviders(in: nil)), [.claude])
         XCTAssertEqual(WidgetProviderOptions.choices(for: []), [.claude])
         XCTAssertEqual(WatchProviderOptions.choices(for: nil), [.mostUsed])
         XCTAssertEqual(WatchProviderOptions.choices(for: ["future-provider"]), [.mostUsed])
