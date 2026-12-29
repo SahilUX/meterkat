@@ -8,9 +8,14 @@ import sys
 import meterkat
 
 
-def running(port):
-    status, health = meterkat.local_get(port, "/health", timeout=0.5)
-    return status == 200 and isinstance(health, dict) and health.get("ok") is True and bool(health.get("version"))
+def running(cfg):
+    status, health = meterkat.local_get(cfg["port"], "/health", timeout=0.5)
+    if status != 200 or not isinstance(health, dict) or health.get("ok") is not True:
+        return False
+    status, _ = meterkat.local_get(cfg["port"], "/v1/me", cfg["token"], timeout=2)
+    if status == 404:
+        status, _ = meterkat.local_get(cfg["port"], "/v1/usage", cfg["token"], timeout=5)
+    return status == 200
 
 
 def main():
@@ -31,14 +36,16 @@ def main():
         return 0
     try:
         cfg = meterkat.load_config()
-        if running(cfg["port"]):
+        probe = os.environ.get("METERKAT_DESKTOP_PROBE_DIR")
+        if running(cfg):
+            if probe:
+                Path(probe, "reused").touch()
             return 0
         if sys.platform.startswith("linux") and Path(meterkat.SYSTEMD_UNIT).is_file():
             # The curl install owns its unit and restart policy, even if inactive.
             subprocess.run(["systemctl", "--user", "start", meterkat.SYSTEMD_UNIT_NAME],
                            timeout=15, check=True)
             return 0
-        probe = os.environ.get("METERKAT_DESKTOP_PROBE_DIR")
         if probe:
             Path(probe, "companion.pid").write_text(str(os.getpid()), encoding="ascii")
         args = meterkat.build_parser().parse_args([

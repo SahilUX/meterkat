@@ -39,7 +39,8 @@ def main():
     for file in ("meterkat.py", "api_cost.py", "devices.py", "discovery.py", "qr.py", "windows_support.py"):
         shutil.copy2(ROOT / "companion" / file, companion / file)
     shutil.copy2(Path(__file__).with_name("desktop_bootstrap.py"), companion)
-    shutil.copy2(ROOT / "LICENSE", companion)
+    shutil.copy2(ROOT / "LICENSE", RESOURCES)
+    shutil.copy2(ROOT / "Shared/Fonts/OFL.txt", RESOURCES)
 
 
 if __name__ == "__main__":

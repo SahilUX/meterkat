@@ -1,5 +1,6 @@
 package com.sahil.meterkat.desktop
 
+import java.awt.Rectangle
 import java.awt.Robot
 import java.awt.event.InputEvent
 import java.awt.event.WindowEvent
@@ -21,11 +22,30 @@ internal suspend fun runMemoryProbe(window: JFrame) {
         val interact = directory.resolve("interact")
         val close = directory.resolve("close")
         while (!Files.exists(interact) && !Files.exists(close)) delay(50)
-        val chart = window.contentPane.locationOnScreen
+        if (Files.exists(close)) {
+            closeWindow(window)
+            return@withContext
+        }
+        val content = window.contentPane.locationOnScreen
+        val left = content.x + 80
+        val y = content.y + 176
+        val region = Rectangle(left + 240, y, 80, 96)
+        val before = robot.createScreenCapture(region)
+        robot.mouseMove(left, y)
+        robot.mousePress(InputEvent.BUTTON1_DOWN_MASK)
+        try {
+            robot.mouseMove(left + 280, y)
+            delay(300)
+            val during = robot.createScreenCapture(region)
+            val changed = (0 until region.width).sumOf { x ->
+                (0 until region.height).count { py -> before.getRGB(x, py) != during.getRGB(x, py) }
+            }
+            check(changed > 100) { "Dragging the usage chart did not redraw the inspection indicator" }
+        } finally {
+            robot.mouseRelease(InputEvent.BUTTON1_DOWN_MASK)
+        }
         val end = System.nanoTime() + 300_000_000_000L
         while (!Files.exists(close) && System.nanoTime() < end) {
-            val left = chart.x + 80
-            val y = chart.y + 176
             robot.mouseMove(left, y)
             robot.mousePress(InputEvent.BUTTON1_DOWN_MASK)
             try {
@@ -40,9 +60,13 @@ internal suspend fun runMemoryProbe(window: JFrame) {
         }
         Files.writeString(directory.resolve("used"), "")
         awaitMarker(close)
-        SwingUtilities.invokeLater {
-            window.dispatchEvent(WindowEvent(window, WindowEvent.WINDOW_CLOSING))
-        }
+        closeWindow(window)
+    }
+}
+
+private fun closeWindow(window: JFrame) {
+    SwingUtilities.invokeLater {
+        window.dispatchEvent(WindowEvent(window, WindowEvent.WINDOW_CLOSING))
     }
 }
 

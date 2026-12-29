@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.request import build_opener, ProxyHandler
+from urllib.request import build_opener, ProxyHandler, Request
 
 
 WINDOWS = sys.platform == "win32"
@@ -66,7 +66,9 @@ def snapshot(phase, ui_pid, companion_pid):
     def values(measurement):
         return [round(value / 1_000_000, 1) for value in measurement or (0, 0)]
 
-    return [phase, *values(ui), 0, 0, *values(companion)]
+    row = [phase, *values(ui), 0, 0, *values(companion)]
+    print("Memory (MB):", row, flush=True)
+    return row
 
 
 def main():
@@ -110,6 +112,16 @@ def main():
             except OSError:
                 return None
 
+        def usage_works():
+            config_value = json.loads((config / "config.json").read_text(encoding="utf-8"))
+            request = Request(
+                f"http://127.0.0.1:{port}/v1/usage",
+                headers={"Authorization": "Bearer " + config_value["token"]},
+            )
+            with opener.open(request, timeout=10) as response:
+                if json.load(response).get("providers") != []:
+                    raise RuntimeError("Unexpected provider data in the isolated probe")
+
         launcher = subprocess.Popen([str(args.launcher.resolve())], env=child_env)
         companion_pid = None
         extra_launcher = None
@@ -131,7 +143,7 @@ def main():
             rows.append(snapshot("Closed after 60 s", ui_pid, companion_pid))
             time.sleep(240)
             rows.append(snapshot("Closed after 5 min", ui_pid, companion_pid))
-            until(healthy, 5)
+            usage_works()
 
             # Relaunch against a running companion and prove its original PID still serves.
             (root / "ui.pid").unlink()
@@ -157,6 +169,8 @@ def main():
         # A CLI invocation holds no desktop lock. The window must reuse it by port.
         (root / "ui.pid").unlink()
         (root / "companion.pid").unlink()
+        (root / "close").unlink()
+        (root / "interact").unlink()
         existing = subprocess.Popen(
             [str(python), "-E", "-s", str(bootstrap.with_name("meterkat.py")), "serve",
              "--host", "127.0.0.1", "--port", str(port)],
@@ -167,6 +181,8 @@ def main():
             window = subprocess.Popen([str(args.launcher.resolve())], env=child_env)
             try:
                 until(lambda: pid_at(root / "ui.pid"), 45)
+                until(lambda: True if (root / "reused").exists() else None, 30)
+                (root / "close").touch()
                 if window.wait(timeout=20) != 0 or (root / "companion.pid").exists():
                     raise RuntimeError("Packaged window did not reuse the existing CLI companion")
                 until(healthy, 5)
