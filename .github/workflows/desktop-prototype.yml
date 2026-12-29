@@ -1,0 +1,70 @@
+name: Desktop prototype
+on:
+  pull_request:
+    paths:
+      - 'Android/**'
+      - 'companion/**'
+      - '.github/workflows/desktop-prototype.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: Measure on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    env:
+      GRADLE_OPTS: -Dorg.gradle.daemon=false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build Linux app image
+        if: runner.os == 'Linux'
+        run: |
+          python3 Android/desktop/packaging/bundle.py
+          cd Android
+          ./gradlew :desktop:createReleaseDistributable
+      - name: Build Windows app image
+        if: runner.os == 'Windows'
+        run: |
+          python Android/desktop/packaging/bundle.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Set-Location Android
+          .\gradlew.bat :desktop:createReleaseDistributable
+      - name: Run Linux memory probe
+        if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a --server-args="-screen 0 1280x960x24" python3 Android/desktop/packaging/measure.py \
+            Android/desktop/build/compose/binaries/main-release/app/Meterkat/bin/Meterkat memory.md
+          cat memory.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Run Windows memory probe
+        if: runner.os == 'Windows'
+        run: |
+          python Android/desktop/packaging/measure.py Android/desktop/build/compose/binaries/main-release/app/Meterkat/Meterkat.exe memory.md
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content memory.md | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+      - name: Archive Linux app image
+        if: runner.os == 'Linux'
+        run: tar -czf Meterkat-linux-x64.tar.gz -C Android/desktop/build/compose/binaries/main-release/app Meterkat
+      - name: Archive Windows app image
+        if: runner.os == 'Windows'
+        run: Compress-Archive -Path Android/desktop/build/compose/binaries/main-release/app/Meterkat -DestinationPath Meterkat-windows-x64.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Meterkat-${{ runner.os }}-x64-prototype
+          path: |
+            Meterkat-*.tar.gz
+            Meterkat-*.zip
+            memory.md
+          if-no-files-found: error
