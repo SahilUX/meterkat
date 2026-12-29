@@ -44,8 +44,8 @@ internal suspend fun runMemoryProbe(window: JFrame) {
         } finally {
             robot.mouseRelease(InputEvent.BUTTON1_DOWN_MASK)
         }
-        val end = System.nanoTime() + 300_000_000_000L
-        while (!Files.exists(close) && System.nanoTime() < end) {
+        val finish = directory.resolve("finish")
+        while (!Files.exists(close) && !Files.exists(finish)) {
             robot.mouseMove(left, y)
             robot.mousePress(InputEvent.BUTTON1_DOWN_MASK)
             try {

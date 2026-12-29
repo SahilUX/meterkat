@@ -134,8 +134,11 @@ def main():
             time.sleep(60)
             rows = [snapshot("Open after 60 s idle", ui_pid, companion_pid)]
             (root / "interact").touch()
-            until(lambda: True if (root / "used").exists() else None, 340)
-            rows.append(snapshot("Open after 5 min graph use", ui_pid, companion_pid))
+            for minute in ((5,) if WINDOWS else (5, 10, 15, 20, 25, 30)):
+                time.sleep(300)
+                rows.append(snapshot(f"Open after {minute} min graph use", ui_pid, companion_pid))
+            (root / "finish").touch()
+            until(lambda: True if (root / "used").exists() else None, 10)
             (root / "close").touch()
             if launcher.wait(timeout=20) != 0:
                 raise RuntimeError("Window launcher exited unsuccessfully")

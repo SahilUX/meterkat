@@ -14,7 +14,7 @@ jobs:
   measure:
     name: Measure on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
