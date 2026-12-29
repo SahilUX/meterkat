@@ -35,3 +35,17 @@ compose.desktop {
         }
     }
 }
+
+if (System.getProperty("os.name").startsWith("Linux")) {
+    tasks.matching { it.name == "createReleaseDistributable" }.configureEach {
+        doLast {
+            // Compose's resource copy drops executable modes from the staged interpreter.
+            val python = layout.buildDirectory.file(
+                "compose/binaries/main-release/app/Meterkat/lib/app/resources/python/bin/python3",
+            ).get().asFile
+            check(python.isFile && python.setExecutable(true, false)) {
+                "The bundled Python interpreter could not be made executable"
+            }
+        }
+    }
+}
