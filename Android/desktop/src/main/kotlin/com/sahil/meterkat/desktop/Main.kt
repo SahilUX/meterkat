@@ -104,8 +104,9 @@ private fun startCompanion() {
     val python = resources.resolve(if (windows) "python/python.exe" else "python/bin/python3")
     val bootstrap = resources.resolve("companion/desktop_bootstrap.py")
     if (!python.isRegularFile() || !bootstrap.isRegularFile()) return
+    val probeLog = System.getenv("METERKAT_DESKTOP_PROBE_DIR")?.let { Path.of(it, "bootstrap.log").toFile() }
     ProcessBuilder(python.toString(), "-E", "-s", bootstrap.toString())
         .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-        .redirectError(ProcessBuilder.Redirect.DISCARD)
+        .redirectError(probeLog?.let(ProcessBuilder.Redirect::appendTo) ?: ProcessBuilder.Redirect.DISCARD)
         .start().outputStream.close()
 }

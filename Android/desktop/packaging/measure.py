@@ -89,20 +89,21 @@ def main():
         image = args.launcher.parent if WINDOWS else args.launcher.parent.parent
         bootstrap = next(image.rglob("desktop_bootstrap.py"))
         python = bootstrap.parents[1] / ("python/python.exe" if WINDOWS else "python/bin/python3")
-        if WINDOWS:
-            command = ("import sys; sys.path.insert(0, sys.argv[1]); "
-                       "import meterkat as m; m.use_current_user_as_owner(); "
-                       "m.ensure_private_directory(m.CONFIG_DIR)")
-            subprocess.run([str(python), "-E", "-s", "-c", command, str(bootstrap.parent)],
-                           check=True, env=child_env)
-        else:
-            config.mkdir(parents=True, mode=0o700)
         with socket.socket() as server:
             server.bind(("127.0.0.1", 0))
             port = server.getsockname()[1]
-        (config / "config.json").write_text(json.dumps({
+        config_data = json.dumps({
             "port": port, "disabledProviders": PROVIDERS, "announce": False,
-        }), encoding="utf-8")
+        })
+        if WINDOWS:
+            command = ("import json, sys; sys.path.insert(0, sys.argv[1]); "
+                       "import meterkat as m; m.use_current_user_as_owner(); "
+                       "m.ensure_private_directory(m.CONFIG_DIR); m.save_config(json.load(sys.stdin))")
+            subprocess.run([str(python), "-E", "-s", "-c", command, str(bootstrap.parent)],
+                           check=True, env=child_env, input=config_data, text=True)
+        else:
+            config.mkdir(parents=True, mode=0o700)
+            (config / "config.json").write_text(config_data, encoding="utf-8")
         opener = build_opener(ProxyHandler({}))
 
         def healthy():
@@ -127,7 +128,13 @@ def main():
         extra_launcher = None
         try:
             ui_pid = until(lambda: pid_at(root / "ui.pid"), 45)
-            companion_pid = until(lambda: pid_at(root / "companion.pid"), 45)
+            try:
+                companion_pid = until(lambda: pid_at(root / "companion.pid"), 45)
+            except TimeoutError:
+                log = root / "bootstrap.log"
+                if log.exists():
+                    print(log.read_text(encoding="utf-8", errors="replace"))
+                raise
             until(healthy, 30)
             time.sleep(60)
             rows = [snapshot("Open after 60 s idle", ui_pid, companion_pid)]
