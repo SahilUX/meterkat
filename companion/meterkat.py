@@ -6749,7 +6749,7 @@ def installed_service_flags():
     return found
 
 
-def _service_env():
+def _service_env(previous=None):
     env = {"PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
            "PYTHONUNBUFFERED": "1"}
     # No API keys or tokens (OPENCODE_API_KEY, OPENROUTER_API_KEY, ZAI_API_KEY, GH_TOKEN...): the
@@ -6757,8 +6757,9 @@ def _service_env():
     # token`, and the keys saved by `meterkat config set-key` (config.json, mode 600).
     for key in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME",
                 "GH_CONFIG_DIR"):
-        if os.environ.get(key):
-            env[key] = os.environ[key]
+        value = os.environ.get(key) or (previous or {}).get(key)
+        if isinstance(value, str) and value:
+            env[key] = value
     return env
 
 
@@ -6779,6 +6780,28 @@ def _launchd_load(label, plist_path, plist):
             pass
         raise
     return _launchd_bootstrap(label, plist_path)
+
+
+def _install_app_service(plist, previous, port):
+    code = _launchd_load(LAUNCHD_LABEL, LAUNCHD_PLIST, plist)
+    if code == 0:
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            status, health = local_get(port, "/health", timeout=1)
+            if status == 200 and isinstance(health, dict) and health.get("version") == VERSION:
+                return 0
+            time.sleep(0.25)
+    if previous:
+        restored = _launchd_load(LAUNCHD_LABEL, LAUNCHD_PLIST, previous) == 0
+        print("Meterkat couldn't start. " + ("Restored the previous service." if restored else
+                                             "Couldn't restart the previous service."))
+    else:
+        uninstall_agent = "gui/%d/%s" % (os.getuid(), LAUNCHD_LABEL)
+        subprocess.run(["launchctl", "bootout", uninstall_agent],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        os.remove(LAUNCHD_PLIST)
+        print("Meterkat couldn't start.")
+    return 1
 
 
 def _launchd_bootstrap(label, plist_path):
@@ -6903,6 +6926,18 @@ def install(args, cfg, show_pairing=True):
               % args.host)
     if IS_MAC:
         os.makedirs(os.path.dirname(LAUNCHD_LOG), exist_ok=True)
+        app_install = bool(os.environ.get("METERKAT_APP_PYTHON"))
+        previous = None
+        if app_install and os.path.exists(LAUNCHD_PLIST):
+            try:
+                with open(LAUNCHD_PLIST, "rb") as file:
+                    previous = plistlib.load(file)
+                if not isinstance(previous, dict):
+                    raise ValueError("invalid LaunchAgent")
+            except (OSError, ValueError, plistlib.InvalidFileException):
+                print("Meterkat couldn't read its current startup settings.")
+                return 1
+        previous_env = previous.get("EnvironmentVariables") if previous else None
         plist = {
             "Label": LAUNCHD_LABEL,
             "ProgramArguments": _service_args(args),
@@ -6910,14 +6945,18 @@ def install(args, cfg, show_pairing=True):
             "KeepAlive": True,
             "StandardOutPath": LAUNCHD_LOG,
             "StandardErrorPath": LAUNCHD_LOG,
-            "EnvironmentVariables": _service_env(),
+            "EnvironmentVariables": _service_env(previous_env if isinstance(previous_env, dict) else None),
             # Not Background: its QoS throttles Python's startup so the port opens a minute late.
             "ProcessType": "Standard",
         }
-        code = _launchd_load(LAUNCHD_LABEL, LAUNCHD_PLIST, plist)
-        if code != 0:
-            print("launchctl bootstrap failed (exit %d). Plist: %s" % (code, LAUNCHD_PLIST))
-            return 1
+        if app_install:
+            if _install_app_service(plist, previous, cfg["port"]) != 0:
+                return 1
+        else:
+            code = _launchd_load(LAUNCHD_LABEL, LAUNCHD_PLIST, plist)
+            if code != 0:
+                print("launchctl bootstrap failed (exit %d). Plist: %s" % (code, LAUNCHD_PLIST))
+                return 1
         print("Installed LaunchAgent %s" % LAUNCHD_PLIST)
         print("Logs: %s" % LAUNCHD_LOG)
         if not args.no_menubar:
@@ -6965,7 +7004,7 @@ def install(args, cfg, show_pairing=True):
             print("")
             print("$%s is set in this shell, but the background service can't see it. Save it:" % var)
             print("  printenv %s | meterkat config set-key %s" % (var, pid))
-    if show_pairing:
+    if show_pairing and not os.environ.get("METERKAT_APP_PYTHON"):
         print_current_pairing(cfg, cfg["port"], args.host)
     return 0
 

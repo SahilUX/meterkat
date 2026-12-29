@@ -29,9 +29,36 @@ if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)'; 
 fi
 
 app_python=${METERKAT_APP_PYTHON:-}
-if [ -z "$app_python" ]; then
-    [ ! -e "$DEST_DIR" ] || rm -r "$DEST_DIR"
+if [ -n "$app_python" ]; then
+    runtime=$(dirname "$(dirname "$app_python")")
+    DEST_DIR="$runtime/service"
+    mkdir -p "$DEST_DIR" "$BIN_DIR"
+    cp "$SRC_DIR/meterkat.py" "$DEST_DIR/meterkat.py"
+    cp "$SRC_DIR/api_cost.py" "$DEST_DIR/api_cost.py"
+    cp "$SRC_DIR/qr.py" "$DEST_DIR/qr.py"
+    cp "$SRC_DIR/devices.py" "$DEST_DIR/devices.py"
+    cp "$SRC_DIR/discovery.py" "$DEST_DIR/discovery.py"
+    chmod +x "$DEST_DIR/meterkat.py"
+    printf '%s\n' app > "$DEST_DIR/source"
+    cat > "$DEST_DIR/cli" <<'SH'
+#!/bin/sh
+set -eu
+entry=$0
+if [ -L "$entry" ]; then
+    entry=$(readlink "$entry")
 fi
+directory=$(dirname "$entry")
+exec "$directory/../bin/python3" -E -s -B "$directory/meterkat.py" "$@"
+SH
+    chmod +x "$DEST_DIR/cli"
+    if [ "$FILES_ONLY" = false ]; then
+        METERKAT_PYTHON="$app_python" "$DEST_DIR/cli" install "$@"
+    fi
+    ln -sf "$DEST_DIR/cli" "$BIN_DIR/meterkat"
+    exit 0
+fi
+
+[ ! -e "$DEST_DIR" ] || rm -r "$DEST_DIR"
 mkdir -p "$DEST_DIR" "$BIN_DIR"
 cp "$SRC_DIR/meterkat.py" "$DEST_DIR/meterkat.py"
 cp "$SRC_DIR/api_cost.py" "$DEST_DIR/api_cost.py"
@@ -43,30 +70,11 @@ chmod +x "$DEST_DIR/meterkat.py"
 if [ "${METERKAT_INSTALL_SOURCE:-}" = release ]; then
     cp "$SRC_DIR/../install.sh" "$DEST_DIR/bootstrap.sh"
     printf '%s\n' release > "$DEST_DIR/source"
-elif [ -n "$app_python" ]; then
-    source=$(cat "$DEST_DIR/source" 2>/dev/null || true)
-    case "$source" in
-        ""|*/Contents/Resources) printf '%s\n' app > "$DEST_DIR/source" ;;
-    esac
 else
     printf '%s\n' "$SRC_DIR" > "$DEST_DIR/source"
 fi
-
-if [ -n "$app_python" ]; then
-    printf '%s\n' "$app_python" > "$DEST_DIR/python-path"
-    cat > "$DEST_DIR/cli" <<'SH'
-#!/bin/sh
-set -eu
-directory=${XDG_DATA_HOME:-$HOME/.local/share}/meterkat
-IFS= read -r python < "$directory/python-path"
-exec "$python" -E -s -B "$directory/meterkat.py" "$@"
-SH
-    chmod +x "$DEST_DIR/cli"
-    ln -sf "$DEST_DIR/cli" "$BIN_DIR/meterkat"
-else
-    ln -sf "$DEST_DIR/meterkat.py" "$BIN_DIR/meterkat"
-fi
-echo "Installed $BIN_DIR/meterkat"
+ln -sf "$DEST_DIR/meterkat.py" "$BIN_DIR/meterkat"
+echo "Installed $BIN_DIR/meterkat -> $DEST_DIR/meterkat.py"
 
 case ":$PATH:" in
     *":$BIN_DIR:"*) ;;
