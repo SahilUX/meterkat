@@ -141,9 +141,9 @@ struct ConnectionStatus: View {
 
     private var problemText: String {
         switch model.state {
-        case .notInstalled: return "Companion not set up"
-        case .failed: return "Companion error"
-        default: return "Can't reach the companion"
+        case .notInstalled: return "Meterkat setup incomplete"
+        case .failed: return "Meterkat error"
+        default: return "Can't connect to Meterkat"
         }
     }
 }

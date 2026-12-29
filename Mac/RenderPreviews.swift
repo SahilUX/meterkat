@@ -653,7 +653,7 @@ enum UpdatesPreview {
             return UpdateController(
                 preview: UpdateFlow(phase: .failed(stage: .companion, message: UpdateFlow.helperFailedAfterAppMessage),
                                     appUpdated: true),
-                errorDetail: CompanionCLI.Failure.noPython.localizedDescription)
+                errorDetail: CompanionCLI.Failure.runtimeMissing.localizedDescription)
         case "done":
             return UpdateController(preview: UpdateFlow(phase: .allDone, appUpdated: true, helperResult: .updated))
         case "done-skip":

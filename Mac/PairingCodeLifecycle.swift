@@ -6,7 +6,7 @@ enum PairingCodeFailure: Error, Equatable {
     var message: String {
         switch self {
         case .unavailable: return "Pairing info unavailable"
-        case .updateRequired: return "Update the companion (meterkat install)"
+        case .updateRequired: return "Update Meterkat"
         }
     }
 }

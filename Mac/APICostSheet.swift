@@ -72,7 +72,7 @@ struct APICostSheet: View {
                             note("On Plus, Pro and Business, some ChatGPT use counts toward the same limits as Codex. These estimates count only Codex on this Mac, so your limits can move more than they show.")
                         }
                     } else {
-                        Label("Update the companion on this Mac to 2.2 or later to see the \(range.longLabel).",
+                        Label("Update Meterkat on this Mac to 2.2 or later to see the \(range.longLabel).",
                               systemImage: "arrow.down.circle")
                             .brandFont(.body)
                             .foregroundStyle(Brand.ink)
@@ -173,7 +173,7 @@ struct APICostSheet: View {
                 }
                 note(tokenCaption(cost))
             } else {
-                note("This companion doesn't report token counts for the \(range.longLabel).")
+                note("Meterkat on this Mac doesn't report token counts for the \(range.longLabel).")
             }
         }
     }

@@ -69,5 +69,41 @@ jobs:
       - run: xcodegen generate
       - run: |
           set -o pipefail
-          xcodebuild build -scheme '${{ matrix.scheme }}' -destination '${{ matrix.destination }}' CODE_SIGNING_ALLOWED=NO \
+          xcodebuild build -derivedDataPath build/apple-ci -scheme '${{ matrix.scheme }}' -destination '${{ matrix.destination }}' CODE_SIGNING_ALLOWED=NO \
             | grep -E "error:|warning: .*(unused|deprecated)|\*\* BUILD"
+      - if: matrix.scheme == 'MeterkatMac'
+        name: Run bundled Meterkat without system Python
+        run: |
+          set -euo pipefail
+          app="$PWD/build/apple-ci/Build/Products/Debug/Meterkat.app"
+          scratch=$(mktemp -d)
+          service=
+          cleanup() {
+            if [ -n "$service" ]; then
+              kill "$service" 2>/dev/null || true
+              wait "$service" || true
+            fi
+            rm -r "$scratch"
+          }
+          trap cleanup EXIT
+          ditto "$app/Contents/Helpers/Python/$(uname -m)" "$scratch/runtime"
+          runtime="$scratch/runtime/bin"
+          mkdir "$scratch/bin"
+          for command in python3 xcode-select; do
+            printf '#!/bin/sh\nexit 91\n' > "$scratch/bin/$command"
+            chmod +x "$scratch/bin/$command"
+          done
+          HOME="$scratch" PATH="$runtime:$scratch/bin:/usr/bin:/bin" \
+            METERKAT_APP_PYTHON="$runtime/python3" \
+            /bin/sh "$app/Contents/Resources/install.sh" --files-only
+          HOME="$scratch" PATH="$scratch/bin:/usr/bin:/bin" \
+            "$scratch/.local/bin/meterkat" --version
+          HOME="$scratch" PATH="$scratch/bin:/usr/bin:/bin" \
+            "$scratch/.local/bin/meterkat" detect --json > "$scratch/detect.json"
+          port=$("$runtime/python3" -EsB -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+          mkdir -p "$scratch/.config/meterkat"
+          printf '{"token":"test-token","port":%s,"announce":false}\n' "$port" > "$scratch/.config/meterkat/config.json"
+          HOME="$scratch" PATH="$scratch/bin:/usr/bin:/bin" \
+            "$scratch/.local/bin/meterkat" serve --host 127.0.0.1 > "$scratch/service.log" 2>&1 &
+          service=$!
+          curl --fail --silent --retry 15 --retry-connrefused "http://127.0.0.1:$port/health"

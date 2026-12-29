@@ -139,8 +139,8 @@ private struct MachineRow: View {
     private func subtitle(_ status: MachinesModel.Status) -> String {
         var parts: [String] = []
         if let system = status.me?.systemLabel { parts.append(system) }
-        if let version = status.version { parts.append("companion \(version)") }
-        return parts.isEmpty ? (id == MachinesModel.localID ? "The companion on this Mac" : "Checking…") : parts.joined(separator: " · ")
+        if let version = status.version { parts.append("Meterkat \(version)") }
+        return parts.isEmpty ? (id == MachinesModel.localID ? "Meterkat on this Mac" : "Checking…") : parts.joined(separator: " · ")
     }
 }
 
@@ -225,7 +225,7 @@ private struct MachineDetail: View {
     private func summary(_ status: MachinesModel.Status) -> String? {
         var parts: [String] = []
         if let system = status.me?.systemLabel { parts.append(system) }
-        if let version = status.version { parts.append("companion \(version)") }
+        if let version = status.version { parts.append("Meterkat \(version)") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
@@ -233,7 +233,7 @@ private struct MachineDetail: View {
         SettingsGroup(title: "Machine") {
             if let host = status.host ?? status.me?.host { valueRow("Host name", host) }
             if let system = status.me?.systemLabel { valueRow("System", system) }
-            if let version = status.version { valueRow("Companion", version) }
+            if let version = status.version { valueRow("Meterkat", version) }
             if let role = status.me?.role, id != MachinesModel.localID {
                 valueRow("This Mac is", role == "owner" ? "an owner" : role)
             }

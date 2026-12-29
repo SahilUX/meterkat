@@ -54,7 +54,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.43"
+VERSION = "2.5.45"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -6280,6 +6280,9 @@ def cmd_update(args, cfg):
         print("This install doesn't record where it came from (installed before 1.9.0).")
         print("Run ./companion/install.sh once from your checkout, or `meterkat update --from PATH`.")
         return 1
+    if src == "app":
+        print("Open Meterkat and check for updates in Settings.")
+        return 0
     if src == "release":
         bootstrap = os.path.join(os.path.dirname(os.path.realpath(__file__)), "bootstrap.sh")
         if subprocess.run(["/bin/sh", bootstrap, "--files-only"]).returncode != 0:
@@ -6828,7 +6831,7 @@ def install_menubar():
     plist = {
         "Label": MENUBAR_LABEL,
         # --background: start in the menu bar and Dock without opening the window.
-        "ProgramArguments": ["/usr/bin/open", "-a", app, "--args", "--background"],
+        "ProgramArguments": ["/usr/bin/open", "-b", "com.sahil.meterkat.mac", "--args", "--background"],
         "RunAtLoad": True,
     }
     if _launchd_load(MENUBAR_LABEL, MENUBAR_PLIST, plist) != 0:
