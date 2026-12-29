@@ -40,8 +40,9 @@ def pid_at(path):
 
 def process_memory(pid):
     if WINDOWS:
-        command = (f"Get-Process -Id {pid} -ErrorAction SilentlyContinue | "
-                   "Select-Object WorkingSet64,PrivateMemorySize64 | ConvertTo-Json -Compress")
+        command = (f"$process = Get-Process -Id {pid} -ErrorAction SilentlyContinue; "
+                   "if ($null -ne $process) { $process | "
+                   "Select-Object WorkingSet64,PrivateMemorySize64 | ConvertTo-Json -Compress }; exit 0")
         raw = subprocess.check_output(["powershell", "-NoProfile", "-Command", command]).strip()
         if not raw:
             return None
@@ -128,13 +129,7 @@ def main():
         extra_launcher = None
         try:
             ui_pid = until(lambda: pid_at(root / "ui.pid"), 45)
-            try:
-                companion_pid = until(lambda: pid_at(root / "companion.pid"), 45)
-            except TimeoutError:
-                log = root / "bootstrap.log"
-                if log.exists():
-                    print(log.read_text(encoding="utf-8", errors="replace"))
-                raise
+            companion_pid = until(lambda: pid_at(root / "companion.pid"), 45)
             until(healthy, 30)
             time.sleep(60)
             rows = [snapshot("Open after 60 s idle", ui_pid, companion_pid)]
@@ -163,6 +158,11 @@ def main():
                 raise RuntimeError("Reopened window did not exit cleanly")
             until(lambda: True if process_memory(reopened_pid) is None else None, 20)
             until(healthy, 5)
+        except Exception:
+            log = root / "bootstrap.log"
+            if log.exists():
+                print(log.read_text(encoding="utf-8", errors="replace"), flush=True)
+            raise
         finally:
             for process in (launcher, extra_launcher):
                 if process is not None and process.poll() is None:
