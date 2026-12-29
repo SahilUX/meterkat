@@ -56,6 +56,25 @@ enum ProviderChoice: String, AppEnum {
     }
 }
 
+struct WidgetProviderOptions: DynamicOptionsProvider {
+    static func choices(for providers: [ProviderID]) -> [ProviderChoice] {
+        let choices = providers.compactMap { ProviderChoice(rawValue: $0.rawValue) }
+        return choices.isEmpty ? [.claude] : choices
+    }
+
+    static var currentChoices: [ProviderChoice] {
+        choices(for: SharedStore.usageSettings.widgetProviders(in: SharedStore.lastSnapshot))
+    }
+
+    func results() async throws -> [ProviderChoice] {
+        Self.currentChoices
+    }
+
+    func defaultResult() async -> ProviderChoice? {
+        Self.currentChoices.first
+    }
+}
+
 /// Limit picker for the configurable "Usage Limit" widget.
 enum WindowChoice: String, AppEnum {
     case fiveHour
@@ -88,8 +107,12 @@ struct UsageLimitIntent: WidgetConfigurationIntent {
     static var title: LocalizedStringResource = "Usage Limit"
     static var description = IntentDescription("Choose which provider and usage limit to show.")
 
-    @Parameter(title: "Provider", default: .claude)
-    var provider: ProviderChoice
+    @Parameter(title: "Provider", optionsProvider: WidgetProviderOptions())
+    var provider: ProviderChoice?
+
+    var selectedProvider: ProviderID {
+        (provider ?? WidgetProviderOptions.currentChoices.first ?? .claude).providerID
+    }
 
     @Parameter(title: "Limit", default: .fiveHour)
     var window: WindowChoice
@@ -98,7 +121,7 @@ struct UsageLimitIntent: WidgetConfigurationIntent {
     /// (OpenRouter and Gemini have only a daily one, Copilot only a monthly one),
     /// so switching providers doesn't leave the widget on a limit it can't have.
     var slot: WindowSlot {
-        let slots = provider.providerID.widgetSlots
+        let slots = selectedProvider.widgetSlots
         return slots.contains(window.slot) ? window.slot : slots.first ?? window.slot
     }
 }
@@ -107,6 +130,10 @@ struct ProviderLimitsIntent: WidgetConfigurationIntent {
     static var title: LocalizedStringResource = "Provider Limits"
     static var description = IntentDescription("Choose which provider's limits to show.")
 
-    @Parameter(title: "Provider", default: .claude)
-    var provider: ProviderChoice
+    @Parameter(title: "Provider", optionsProvider: WidgetProviderOptions())
+    var provider: ProviderChoice?
+
+    var selectedProvider: ProviderID {
+        (provider ?? WidgetProviderOptions.currentChoices.first ?? .claude).providerID
+    }
 }

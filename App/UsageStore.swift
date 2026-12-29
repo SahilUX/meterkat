@@ -137,6 +137,7 @@ final class UsageStore: ObservableObject {
         settings = newSettings
         if isDemo { return }
         SharedStore.usageSettings = newSettings
+        WatchSync.shared.publishSettings()
         WidgetCenter.shared.reloadAllTimelines()
         if let snapshot { processAlerts(snapshot) }
     }

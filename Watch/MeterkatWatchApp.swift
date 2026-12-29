@@ -30,7 +30,9 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
 
     private override init() {
         super.init()
-        if let data = WCSession.default.receivedApplicationContext["usage"] as? Data {
+        let context = WCSession.default.receivedApplicationContext
+        saveWidgetProviders(from: context[WatchUsageStore.providerIDsKey] as? [String])
+        if let data = context["usage"] as? Data {
             usage = WatchUsage.latest(context: try? JSONDecoder().decode(WatchUsage.self, from: data),
                                       saved: complicationStore.load())
             shareWithComplications(usage)
@@ -52,6 +54,12 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
+        let providerIDs = applicationContext[WatchUsageStore.providerIDsKey] as? [String]
+        Task { @MainActor in
+            if saveWidgetProviders(from: providerIDs) {
+                WidgetCenter.shared.reloadAllTimelines()
+            }
+        }
         receiveUsage(from: applicationContext)
     }
 
@@ -87,6 +95,13 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
             usage = decoded
             shareWithComplications(decoded)
         }
+    }
+
+    @discardableResult
+    private func saveWidgetProviders(from providerIDs: [String]?) -> Bool {
+        guard let providerIDs, providerIDs != complicationStore.widgetProviderIDs else { return false }
+        complicationStore.widgetProviderIDs = providerIDs
+        return true
     }
 
     /// Hands the payload to the complications through the App Group and redraws them. A nil

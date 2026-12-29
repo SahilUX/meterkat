@@ -317,6 +317,8 @@ targets:
       - path: Watch/WatchViews.swift
       - path: WatchWidgets/WatchLimitView.swift
       - path: WatchWidgets/WatchLimitEntry.swift
+      - path: WatchWidgets/WatchLimitIntent.swift
+      - path: Widgets/Intents.swift
       # The fonts, so a test can check their PostScript names register.
       - path: Shared/Fonts
     settings:

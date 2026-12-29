@@ -17,7 +17,7 @@ final class WatchSync: NSObject, WCSessionDelegate {
         guard let snapshot else { return clear() }
         guard let data = encodedUsage(snapshot, isSample: isSample), WCSession.isSupported(),
               WCSession.default.activationState == .activated else { return }
-        try? WCSession.default.updateApplicationContext(["usage": data])
+        try? WCSession.default.updateApplicationContext(context(usage: data, snapshot: snapshot))
         if isNew, !isSample { pushToComplications(data) }
     }
 
@@ -54,8 +54,18 @@ final class WatchSync: NSObject, WCSessionDelegate {
     /// Empties the watch: ending the demo or removing the last client must not leave its numbers there.
     func clear() {
         guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
-        try? WCSession.default.updateApplicationContext(["usage": Data()])
+        try? WCSession.default.updateApplicationContext(context(usage: Data(), snapshot: nil))
         cancelPushes()
+    }
+
+    func publishSettings() {
+        let (snapshot, isSample) = current
+        publish(snapshot, isSample: isSample, isNew: false)
+    }
+
+    private func context(usage: Data, snapshot: UsageSnapshot?) -> [String: Any] {
+        ["usage": usage,
+         WatchUsageStore.providerIDsKey: SharedStore.usageSettings.widgetProviders(in: snapshot).map(\.rawValue)]
     }
 
     /// What the watch shows: the sample while the demo runs, otherwise the last real snapshot.
