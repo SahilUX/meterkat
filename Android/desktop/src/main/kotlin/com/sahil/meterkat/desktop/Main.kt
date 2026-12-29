@@ -29,6 +29,7 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.sahil.meterkat.domain.DemoData
 import com.sahil.meterkat.domain.ShownValue
+import com.sahil.meterkat.model.title
 import com.sahil.meterkat.ui.MeterkatContentTheme
 import com.sahil.meterkat.ui.UsageChart
 import com.sahil.meterkat.ui.UsageLegend
