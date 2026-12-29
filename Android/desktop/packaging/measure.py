@@ -84,9 +84,10 @@ def main():
                      "LOCALAPPDATA": str(appdata), "CLAUDE_CONFIG_DIR": str(account / ".claude"),
                      "CODEX_HOME": str(account / ".codex"), "XDG_STATE_HOME": str(root / "state"),
                      "METERKAT_DESKTOP_PROBE_DIR": str(root), "SKIKO_RENDER_API": "SOFTWARE_FAST"}
+        image = args.launcher.parent if WINDOWS else args.launcher.parent.parent
+        bootstrap = next(image.rglob("desktop_bootstrap.py"))
+        python = bootstrap.parents[1] / ("python/python.exe" if WINDOWS else "python/bin/python3")
         if WINDOWS:
-            bootstrap = next(args.launcher.parent.rglob("desktop_bootstrap.py"))
-            python = bootstrap.parents[1] / "python/python.exe"
             command = ("import sys; sys.path.insert(0, sys.argv[1]); "
                        "import meterkat as m; m.use_current_user_as_owner(); "
                        "m.ensure_private_directory(m.CONFIG_DIR)")
@@ -152,6 +153,32 @@ def main():
             if companion_pid is not None and process_memory(companion_pid) is not None:
                 os.kill(companion_pid, signal.SIGTERM)
                 until(lambda: True if process_memory(companion_pid) is None else None, 20)
+
+        # A CLI invocation holds no desktop lock. The window must reuse it by port.
+        (root / "ui.pid").unlink()
+        (root / "companion.pid").unlink()
+        existing = subprocess.Popen(
+            [str(python), "-E", "-s", str(bootstrap.with_name("meterkat.py")), "serve",
+             "--host", "127.0.0.1", "--port", str(port)],
+            env=child_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        try:
+            until(healthy, 30)
+            window = subprocess.Popen([str(args.launcher.resolve())], env=child_env)
+            try:
+                until(lambda: pid_at(root / "ui.pid"), 45)
+                if window.wait(timeout=20) != 0 or (root / "companion.pid").exists():
+                    raise RuntimeError("Packaged window did not reuse the existing CLI companion")
+                until(healthy, 5)
+                if existing.poll() is not None:
+                    raise RuntimeError("Existing CLI companion exited")
+            finally:
+                if window.poll() is None:
+                    window.kill()
+                    window.wait()
+        finally:
+            existing.terminate()
+            existing.wait(timeout=20)
 
     private = "private commit" if WINDOWS else "private RSS"
     report = [
