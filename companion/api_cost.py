@@ -271,8 +271,29 @@ class ClaudeFileCache(FileCache):
         columns = "id BLOB, stamp REAL, model BLOB, fresh REAL, cached REAL, w5 REAL, w1 REAL, output REAL"
         self.db.execute(f"CREATE TABLE messages (file INTEGER, {columns}, UNIQUE(file, id))")
         self.db.execute(f"CREATE TABLE winners ({columns}, UNIQUE(id))")
+        self.file_conflict = self.keep_largest("messages", ("file", "id"))
+        self.winner_conflict = self.keep_largest("winners", ("id",))
         self.next_file = 0
         self.selection = None
+
+    def keep_largest(self, table, keys):
+        # Keep the original rowid when a later streaming event replaces a winner.
+        fields = ("stamp", "model", "fresh", "cached", "w5", "w1", "output")
+        if sqlite3.sqlite_version_info >= (3, 24, 0):
+            assignments = ", ".join(f"{field}=excluded.{field}" for field in fields)
+            return (f"ON CONFLICT({', '.join(keys)}) DO UPDATE SET {assignments} "
+                    f"WHERE excluded.output >= {table}.output")
+        match = " AND ".join(f"{key}=NEW.{key}" for key in keys)
+        assignments = ", ".join(f"{field}=NEW.{field}" for field in fields)
+        self.db.execute(f"""
+            CREATE TRIGGER update_{table} BEFORE INSERT ON {table}
+            WHEN EXISTS (SELECT 1 FROM {table} WHERE {match})
+            BEGIN
+                UPDATE {table} SET {assignments} WHERE {match} AND NEW.output >= output;
+                SELECT RAISE(IGNORE);
+            END
+        """)
+        return ""
 
     def parse_messages(self, path):
         self.next_file += 1
@@ -281,14 +302,9 @@ class ClaudeFileCache(FileCache):
         with self.db:
             if previous:
                 self.db.execute("DELETE FROM messages WHERE file = ?", (previous[1],))
-            # Updating a winner keeps its original rowid, and therefore its
-            # summation order, even when a later streaming event replaces it.
-            self.db.executemany("""
+            self.db.executemany(f"""
                 INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(file, id) DO UPDATE SET stamp=excluded.stamp,
-                    model=excluded.model, fresh=excluded.fresh, cached=excluded.cached,
-                    w5=excluded.w5, w1=excluded.w1, output=excluded.output
-                WHERE excluded.output >= messages.output
+                {self.file_conflict}
             """, ((file_id, *row) for row in claude_file_messages(path)))
         return file_id
 
@@ -305,14 +321,11 @@ class ClaudeFileCache(FileCache):
             with self.db:
                 self.db.execute("DELETE FROM winners")
                 for file_id in files:
-                    self.db.execute("""
+                    self.db.execute(f"""
                         INSERT INTO winners
                         SELECT id, stamp, model, fresh, cached, w5, w1, output
                         FROM messages WHERE file = ? AND stamp >= ? ORDER BY rowid
-                        ON CONFLICT(id) DO UPDATE SET stamp=excluded.stamp,
-                            model=excluded.model, fresh=excluded.fresh, cached=excluded.cached,
-                            w5=excluded.w5, w1=excluded.w1, output=excluded.output
-                        WHERE excluded.output >= winners.output
+                        {self.winner_conflict}
                     """, (file_id, cutoff))
             self.selection = selection
         return self.db.execute("SELECT stamp, model, fresh, cached, w5, w1, output FROM winners ORDER BY rowid")
