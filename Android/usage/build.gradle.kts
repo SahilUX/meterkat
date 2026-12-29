@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     id("com.android.library")
     id("org.jetbrains.kotlin.multiplatform")
@@ -6,9 +8,8 @@ plugins {
 }
 
 kotlin {
-    compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
-    androidTarget()
-    jvm("desktop")
+    androidTarget { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
+    jvm("desktop") { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
 
     sourceSets {
         androidMain {
