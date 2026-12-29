@@ -157,4 +157,4 @@ fun removalHint(deviceId: String): String =
 /** An owner link is for the computer the user chose when it shares an address or has the same name. */
 fun isSameComputer(existing: ClientRecord, link: PairingConfig): Boolean =
     routesOverlap(existing.routes, link.routes) ||
-        (!link.name.isNullOrBlank() && link.name.trim().equals(existing.name.trim(), ignoreCase = true))
+        (link.name?.takeIf { it.isNotBlank() }?.trim()?.equals(existing.name.trim(), ignoreCase = true) == true)
