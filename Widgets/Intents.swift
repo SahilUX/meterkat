@@ -69,10 +69,6 @@ struct WidgetProviderOptions: DynamicOptionsProvider {
     func results() async throws -> [ProviderChoice] {
         Self.currentChoices
     }
-
-    func defaultResult() async -> ProviderChoice? {
-        Self.currentChoices.first
-    }
 }
 
 /// Limit picker for the configurable "Usage Limit" widget.
@@ -111,7 +107,7 @@ struct UsageLimitIntent: WidgetConfigurationIntent {
     var provider: ProviderChoice?
 
     var selectedProvider: ProviderID {
-        (provider ?? WidgetProviderOptions.currentChoices.first ?? .claude).providerID
+        (provider ?? .claude).providerID
     }
 
     @Parameter(title: "Limit", default: .fiveHour)
@@ -134,6 +130,6 @@ struct ProviderLimitsIntent: WidgetConfigurationIntent {
     var provider: ProviderChoice?
 
     var selectedProvider: ProviderID {
-        (provider ?? WidgetProviderOptions.currentChoices.first ?? .claude).providerID
+        (provider ?? .claude).providerID
     }
 }

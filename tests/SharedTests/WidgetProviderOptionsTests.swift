@@ -27,6 +27,16 @@ final class WidgetProviderOptionsTests: XCTestCase {
         XCTAssertEqual(WatchProviderOptions.choices(for: []), [.mostUsed])
     }
 
+    func testUnsetLegacyProviderStaysClaudeWhenPickerStartsWithAnotherProvider() {
+        XCTAssertEqual(WidgetProviderOptions.choices(for: [.openai, .claude]).first, .openai)
+        let single = UsageLimitIntent()
+        let multiple = ProviderLimitsIntent()
+        single.provider = nil
+        multiple.provider = nil
+        XCTAssertEqual(single.selectedProvider, .claude)
+        XCTAssertEqual(multiple.selectedProvider, .claude)
+    }
+
     func testExistingChoiceCanStillBeUsedOutsideThePicker() {
         let single = UsageLimitIntent()
         let multiple = ProviderLimitsIntent()
