@@ -86,7 +86,7 @@ jobs:
             rm -r "$scratch"
           }
           trap cleanup EXIT
-          ditto "$app/Contents/Helpers/Python/$(uname -m)" "$scratch/runtime"
+          ditto "$app/Contents/Resources/Python/$(uname -m)" "$scratch/runtime"
           runtime="$scratch/runtime/bin"
           mkdir "$scratch/bin"
           for command in python3 xcode-select; do

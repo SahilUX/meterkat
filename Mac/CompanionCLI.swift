@@ -65,7 +65,7 @@ enum CompanionCLI {
     }()
 
     private static var bundledRuntime: URL {
-        Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Python/" + architecture)
+        Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Python/" + architecture)
     }
 
     private static func python(in runtime: URL) throws -> URL {

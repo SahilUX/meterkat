@@ -43,7 +43,8 @@ for arch in arm64 x86_64; do
     fi
 done
 
-destination="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers/Python"
+# Python's interpreter and stdlib use the distribution's relative paths.
+destination="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Python"
 mkdir -p "$(dirname "$destination")"
 [ ! -e "$destination" ] || rm -r "$destination"
 mkdir "$destination"
