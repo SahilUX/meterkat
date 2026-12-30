@@ -1,4 +1,5 @@
 import builtins
+import sys
 import unittest
 from unittest import mock
 
@@ -87,11 +88,33 @@ class PairingTests(unittest.TestCase):
         self.assertIsNone(codes.redeem(code))
 
 
+class WslPairingTests(unittest.TestCase):
+    def test_nat_uses_explicit_or_tailscale_addresses(self):
+        with mock.patch.object(meterkat, "wsl_network_mode", return_value="nat"), \
+                mock.patch.object(meterkat, "lan_ipv4s", return_value=["172.20.1.2"]), \
+                mock.patch.object(meterkat, "tailscale_hosts", return_value=(["100.101.102.103"], None)), \
+                mock.patch.object(meterkat, "_candidates_cache", {}):
+            info = meterkat.pairing_info({"localURL": "http://192.168.1.2:47300"}, 47300)
+            self.assertEqual(info["local"], "http://192.168.1.2:47300")
+            self.assertEqual(info["remote"], "http://100.101.102.103:47300")
+            self.assertEqual([c["kind"] for c in info["candidates"]], ["remote"])
+            self.assertIn("unreachable", info["warning"])
+
+    def test_mirrored_warns_about_firewall_and_omits_bound_loopback(self):
+        with mock.patch.object(meterkat, "wsl_network_mode", return_value="mirrored"), \
+                mock.patch.object(meterkat, "_candidates_cache", {}):
+            info = meterkat.pairing_info({}, 47300, "127.0.0.1")
+            self.assertIsNone(info["local"])
+            self.assertEqual(info["candidates"], [])
+            self.assertIn("firewall", info["warning"])
+
+
+@unittest.skipIf(sys.platform == "win32", "systemd user bus is a Linux feature")
 class UserBusTests(unittest.TestCase):
     def test_points_at_the_runtime_dir_when_unset(self):
         with mock.patch.dict("os.environ", {}, clear=True), \
                 mock.patch("os.path.isdir", return_value=True), mock.patch("os.path.exists", return_value=True), \
-                mock.patch("os.getuid", return_value=1000):
+                mock.patch("os.getuid", return_value=1000, create=True):
             self.assertTrue(meterkat.ensure_user_bus_env())
             import os
             self.assertEqual(os.environ["XDG_RUNTIME_DIR"], "/run/user/1000")

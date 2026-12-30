@@ -15,6 +15,7 @@ stores: refreshing would rotate the refresh token and log the CLI out.
 """
 
 import argparse
+import contextlib
 import base64
 import calendar
 import concurrent.futures
@@ -53,7 +54,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.40"
+VERSION = "2.5.43"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -71,6 +72,12 @@ LAST_GOOD_MAX_AGE = 3600  # serve last good provider data on transient errors
 EXPIRED_LAST_GOOD_MAX_AGE = 7 * 86400  # ...and, marked stale, while the CLI's token is expired
 
 CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".config", "meterkat")
+if os.name == "nt":
+    from windows_support import ensure_private_directory, job_process, use_current_user_as_owner
+
+    CONFIG_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or
+                              os.path.join(os.path.expanduser("~"), "AppData", "Local"), "Meterkat")
+
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 
 LAUNCHD_LABEL = "com.sahil.meterkat.companion"
@@ -135,6 +142,7 @@ HISTORY_MIN_GAP = 600        # record an unchanged percent at most this often
 HISTORY_SERVED_POINTS = 300  # per series in GET /v1/history
 
 IS_MAC = sys.platform == "darwin"
+IS_WINDOWS = os.name == "nt"
 
 
 # --------------------------------------------------------------------------
@@ -1735,7 +1743,13 @@ def read_github_token():
 def gh_login_hint():
     """True when gh's own config (hosts.yml) records a github.com login."""
     env = os.environ.get("GH_CONFIG_DIR")
-    path = os.path.join(os.path.expanduser(env) if env else os.path.join(xdg_config_home(), "gh"), "hosts.yml")
+    if env:
+        directory = os.path.expanduser(env)
+    elif IS_WINDOWS and not os.environ.get("XDG_CONFIG_HOME") and os.environ.get("APPDATA"):
+        directory = os.path.join(os.environ["APPDATA"], "GitHub CLI")
+    else:
+        directory = os.path.join(xdg_config_home(), "gh")
+    path = os.path.join(directory, "hosts.yml")
     try:
         with open(path, "r", encoding="utf-8") as f:
             return re.search(r"(?m)^github\.com:", f.read()) is not None
@@ -1913,7 +1927,8 @@ GEMINI_METADATA = {"ideType": "IDE_UNSPECIFIED", "platform": "PLATFORM_UNSPECIFI
 
 
 def gemini_dir():
-    return os.path.join(os.path.expanduser("~"), ".gemini")
+    home = os.environ.get("GEMINI_CLI_HOME") if IS_WINDOWS else None
+    return os.path.join(os.path.expanduser(home or "~"), ".gemini")
 
 
 def gemini_account(creds):
@@ -2205,6 +2220,8 @@ def antigravity_env(binary):
            if k in ANTIGRAVITY_ENV_KEEP or k.startswith(ANTIGRAVITY_ENV_PREFIXES)}
     path = env.get("PATH") or "/usr/bin:/bin:/usr/sbin:/sbin"
     env["PATH"] = os.pathsep.join([os.path.dirname(os.path.realpath(binary)), path])
+    if os.name == "nt" and os.environ.get("SystemRoot"):
+        env["SystemRoot"] = os.environ["SystemRoot"]
     env.update(ANTIGRAVITY_ENV_FLAGS)
     return env
 
@@ -2229,33 +2246,38 @@ def run_antigravity(binary, args, timeout=ANTIGRAVITY_TIMEOUT):
     started outlives the call. Returns (exit code, or None on timeout; stdout; stderr)."""
     with tempfile.TemporaryDirectory(prefix="meterkat-agy-") as cwd, \
             tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-        try:
-            proc = subprocess.Popen([binary] + args, cwd=cwd, env=antigravity_env(binary),
-                                    stdin=subprocess.DEVNULL, stdout=out, stderr=err, start_new_session=True)
-        except OSError:
-            return 127, "", ""
-        code = None
-        waited = 0.0
-        overflow = False
-        while True:
-            # Wait in short slices so a runaway CLI is stopped once it passes the output cap.
-            step = min(ANTIGRAVITY_POLL_SLICE, max(timeout - waited, 0.0))
+        with contextlib.ExitStack() as stack:
             try:
-                code = proc.wait(timeout=step)
-                break
-            except subprocess.TimeoutExpired:
-                waited += step
-            try:
-                # Verbose logging on stderr gets a larger cap, so it doesn't stop a good run.
-                if os.fstat(out.fileno()).st_size > ANTIGRAVITY_MAX_OUTPUT \
-                        or os.fstat(err.fileno()).st_size > ANTIGRAVITY_MAX_STDERR:
-                    overflow = True
-                    break
+                if IS_WINDOWS:
+                    proc = stack.enter_context(job_process([binary] + args, cwd=cwd, env=antigravity_env(binary),
+                                                           stdout=out, stderr=err))
+                else:
+                    proc = subprocess.Popen([binary] + args, cwd=cwd, env=antigravity_env(binary),
+                                            stdin=subprocess.DEVNULL, stdout=out, stderr=err, start_new_session=True)
+                    stack.callback(_kill_group, proc.pid)
             except OSError:
-                pass
-            if waited >= timeout:
-                break
-        _kill_group(proc.pid)  # on timeout, and any child left running after a normal exit
+                return 127, "", ""
+            code = None
+            waited = 0.0
+            overflow = False
+            while True:
+                # Wait in short slices so a runaway CLI is stopped once it passes the output cap.
+                step = min(ANTIGRAVITY_POLL_SLICE, max(timeout - waited, 0.0))
+                try:
+                    code = proc.wait(timeout=step)
+                    break
+                except subprocess.TimeoutExpired:
+                    waited += step
+                try:
+                    # Verbose logging on stderr gets a larger cap, so it doesn't stop a good run.
+                    if os.fstat(out.fileno()).st_size > ANTIGRAVITY_MAX_OUTPUT \
+                            or os.fstat(err.fileno()).st_size > ANTIGRAVITY_MAX_STDERR:
+                        overflow = True
+                        break
+                except OSError:
+                    pass
+                if waited >= timeout:
+                    break
         if code is None:
             try:
                 proc.wait(timeout=5)
@@ -2437,6 +2459,8 @@ CURSOR_KEYS = ("cursorAuth/accessToken", "cursorAuth/cachedEmail", "cursorAuth/s
 def cursor_state_db():
     if IS_MAC:
         base = os.path.join(os.path.expanduser("~"), "Library", "Application Support")
+    elif IS_WINDOWS and os.environ.get("APPDATA"):
+        base = os.environ["APPDATA"]
     else:
         base = xdg_config_home()
     return os.path.join(base, "Cursor", "User", "globalStorage", "state.vscdb")
@@ -4285,7 +4309,8 @@ def import_old_config():
 
 
 def load_config():
-    import_old_config()
+    if not IS_WINDOWS:
+        import_old_config()
     cfg = read_json_file(CONFIG_PATH)
     if not isinstance(cfg, dict):
         if os.path.exists(CONFIG_PATH):
@@ -4515,23 +4540,34 @@ class PairingCodes:
         return redeemed[0] if redeemed else None
 
 
+def wsl_network_mode():
+    if not sys.platform.startswith("linux") or "microsoft" not in platform.release().lower():
+        return None
+    return (run_cmd(["wslinfo", "--networking-mode"], timeout=2) or "").strip().lower() or "unknown"
+
+
 def pairing_candidates(port, bind_host="0.0.0.0"):
     """Addresses the phone may reach us on, Tailscale first: [{label, kind, url}]."""
     cached = _candidates_cache.get((port, bind_host))
     if cached and time.monotonic() - cached[0] < CANDIDATES_TTL:
         return cached[1]
+    wsl_mode = wsl_network_mode()
     cands = []  # (label, kind, host)
     if bind_host not in ("0.0.0.0", "", "::"):
-        cands.append(("Bound address", _address_kind(bind_host), bind_host))
+        kind = _address_kind(bind_host)
+        loopback = bind_host in LOOPBACK or bind_host.startswith("127.") or bind_host.lower() == "localhost"
+        if not wsl_mode or kind == "remote" or (wsl_mode == "mirrored" and not loopback):
+            cands.append(("Bound address", kind, bind_host))
     else:
         ts_ips, ts_dns = tailscale_hosts()
         for ip in ts_ips:
             cands.append(("Tailscale IP", "remote", ip))
         if ts_dns:
             cands.append(("Tailscale MagicDNS", "remote", ts_dns))
-        for ip in lan_ipv4s():
-            cands.append(("LAN", "local", ip))
-        if not cands:
+        if wsl_mode in (None, "mirrored"):
+            for ip in lan_ipv4s():
+                cands.append(("LAN", "local", ip))
+        if not cands and not wsl_mode:
             cands.append(("Hostname", "local", short_hostname() + ".local"))
     result = []
     for label, kind, host in cands:
@@ -4555,7 +4591,15 @@ def pairing_info(cfg, port, bind_host="0.0.0.0", pairing_codes=None, role="viewe
     local = pick("localURL", "local")
     remote = pick("remoteURL", "remote")
     host = short_hostname()
+    mode = wsl_network_mode()
+    warning = {}
+    if mode == "mirrored":
+        warning["warning"] = "WSL mirrored networking requires a reachable host address and an inbound firewall rule for this port."
+    elif mode:
+        warning["warning"] = ("WSL guest addresses may be unreachable from phones. Use Tailscale inside WSL "
+                              "or configure a local URL that forwards to the companion.")
     return {
+        **warning,
         "host": host,
         "port": port,
         "version": VERSION,
@@ -4588,6 +4632,10 @@ def print_pairing(cfg, port, bind_host="0.0.0.0", every_address=True, pairing_co
     for label, value, note in rows:
         print("  %-14s %s%s" % (label, value, paint("  (%s)" % note, DIM) if note else ""))
     print("")
+    if info.get("warning"):
+        print(paint(info["warning"], YELLOW))
+    if not (info["local"] or info["remote"]) and info.get("warning"):
+        return info
     print("Pairing link:")
     print("  %s" % info["link"])
     if every_address and len(info["candidates"]) > 1:
@@ -4624,6 +4672,8 @@ def machine_info():
     global _headless_cache
     if IS_MAC:
         return {"platform": "macos", "headless": False}
+    if sys.platform == "win32":
+        return {"platform": "windows", "headless": False}
     when, cached = _headless_cache
     if cached is None or time.monotonic() - when > 60:
         headless = True
@@ -5102,15 +5152,21 @@ def cmd_pair(args, cfg):
     if not png:
         return 0
     png = os.path.expanduser(png)
-    # It contains a pairing code: create it 0600 ourselves (no symlinks).
+    # The pairing code needs a private file on either platform.
     try:
-        fd = os.open(png, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        if os.name == "nt":
+            ensure_private_directory(os.path.dirname(os.path.abspath(png)))
+            flags = os.O_EXCL | os.O_BINARY
+        else:
+            flags = os.O_TRUNC | os.O_NOFOLLOW
+        fd = os.open(png, os.O_WRONLY | os.O_CREAT | flags, 0o600)
     except OSError as e:
         print("Cannot write %s: %s" % (png, e.strerror or e))
         return 1
     with os.fdopen(fd, "wb") as f:
         try:
-            os.fchmod(fd, 0o600)  # an existing file keeps its old mode otherwise
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, 0o600)  # an existing file keeps its old mode otherwise
         except OSError:
             pass
         f.write(qr.png(info["link"]))
@@ -5376,18 +5432,11 @@ def cmd_reset(args, cfg):
     if not (sys.stdin.isatty() and sys.stdout.isatty()) or any(os.environ.get(k) for k in AGENT_ENV):
         print("meterkat: a person has to run this in their own terminal.", file=sys.stderr)
         return 2
-    import fcntl  # not on Windows, where the rest of the CLI still loads
-    try:
-        os.makedirs(CONFIG_DIR, mode=0o700, exist_ok=True)
-        lock = open(os.path.join(CONFIG_DIR, "reset.lock"), "a")
-    except OSError:
-        print("meterkat: can't write to %s, so nothing was sent." % CONFIG_DIR, file=sys.stderr)
-        return 1
-    with lock:
+    with contextlib.ExitStack() as stack:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            stack.enter_context(devices.file_lock(os.path.join(CONFIG_DIR, "reset"), blocking=False))
         except OSError:
-            print("meterkat: `meterkat reset` is already open in another terminal.", file=sys.stderr)
+            print("meterkat: couldn't acquire the reset lock. Nothing was sent.", file=sys.stderr)
             return 1
         return _reset_one()
 
@@ -5727,7 +5776,7 @@ def watch_pace_check(snapshot, provider_id, tolerance, state=None, now=None, max
 def local_time(iso):
     try:
         t = datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).astimezone()
-    except (TypeError, ValueError, OverflowError):
+    except (TypeError, ValueError, OverflowError, OSError):
         return "no reset time"
     return t.strftime("%Y-%m-%d %H:%M %Z")
 
@@ -6033,6 +6082,8 @@ def service_state():
         except Exception:
             state = "systemctl unavailable"
         return os.path.exists(SYSTEMD_UNIT), state == "active", "systemd --user %s: %s" % (SYSTEMD_UNIT_NAME, state)
+    if os.name == "nt":
+        return False, False, "Windows foreground mode"
     return False, False, "unsupported platform"
 
 
@@ -6819,7 +6870,18 @@ def remove_old_install():
     shutil.rmtree(os.path.join(os.path.expanduser(data), "aiusage"), ignore_errors=True)
 
 
+def wsl_systemd_running():
+    try:
+        with open("/proc/1/comm") as proc:
+            return proc.read().strip() == "systemd"
+    except OSError:
+        return False
+
+
 def install(args, cfg, show_pairing=True):
+    if wsl_network_mode() and not wsl_systemd_running():
+        print("WSL is running without systemd. Run `meterkat serve` in the foreground or enable systemd in /etc/wsl.conf.")
+        return 1
     if sys.platform.startswith("linux") and not shutil.which("systemctl"):
         print("systemd not found. Run `meterkat serve` under your init system (or in tmux) instead.")
         return 1
@@ -7068,6 +7130,13 @@ def main(argv=None):
         if not hasattr(args, name):
             setattr(args, name, default)
             args.defaulted.add(name)
+    if os.name == "nt":
+        try:
+            use_current_user_as_owner()
+            ensure_private_directory(CONFIG_DIR)
+        except OSError as exc:
+            print("meterkat: %s. Companion stopped before opening its config." % exc, file=sys.stderr)
+            return 1
     cfg = load_config()
     if sys.platform.startswith("linux"):
         ensure_user_bus_env()

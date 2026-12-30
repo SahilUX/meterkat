@@ -12,11 +12,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import com.sahil.meterkat.domain.ChartHaptics
 import com.sahil.meterkat.domain.ChartReading
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -33,7 +31,6 @@ import androidx.compose.ui.Alignment
 import com.sahil.meterkat.domain.ChartScale
 import com.sahil.meterkat.domain.ChartSummary
 import com.sahil.meterkat.domain.ShownValue
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.sahil.meterkat.domain.UsageProjection
 import com.sahil.meterkat.model.*
@@ -131,7 +128,7 @@ fun UsageChart(
     val labelHeightPx = gutterText.first().size.height
     val density = LocalDensity.current.density
     var inspectedAt by remember(window.id) { mutableStateOf<Double?>(null) }
-    val view = LocalView.current
+    val feedback = LocalChartFeedback.current
     val haptics = remember(window.id) { ChartHaptics() }
     // Landmarks that get the stronger tick: Now, the end of the even-pace line, the forecast run-out.
     val runsOutEpoch = projection?.runsOutAt?.epochSecond?.toDouble()
@@ -148,7 +145,7 @@ fun UsageChart(
             ChartHaptics.step(it, begin..end, sampleTimes, notable)
         }
         val result = haptics.update(step, notable = step != null && step in notable, time = System.nanoTime() / 1e9)
-        if (result != null) ChartFeedback.perform(view, result)
+        if (result != null) feedback(result)
     }
     val reading =
         remember(cyclePoints, nowEpoch, used, forecast, start, reset) {

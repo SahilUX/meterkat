@@ -1,4 +1,5 @@
 import contextlib
+from datetime import datetime
 import io
 import json
 import os
@@ -281,7 +282,7 @@ class InterruptTests(unittest.TestCase):
         def fake_get(port, path, token=None, timeout=3):
             if path == "/health":
                 return 200, {"ok": True, "pollSeconds": 120}
-            meterkat.os.kill(meterkat.os.getpid(), meterkat.signal.SIGTERM)
+            meterkat.signal.raise_signal(meterkat.signal.SIGTERM)
             time.sleep(1)
             return None, None
 
@@ -1099,17 +1100,18 @@ class PaceCheckTests(unittest.TestCase):
         self.assertEqual(repr(meterkat.parse_pace("-0")), "0.0")
 
 
-@unittest.skipUnless(hasattr(time, "tzset"), "needs tzset")
 class LocalTimeTests(unittest.TestCase):
     def setUp(self):
-        self.addCleanup(time.tzset)
+        refresh_timezone = getattr(time, "tzset", lambda: None)
+        self.addCleanup(refresh_timezone)
         zone = mock.patch.dict(os.environ, {"TZ": "Asia/Dubai"})
         zone.start()
         self.addCleanup(zone.stop)
-        time.tzset()
+        refresh_timezone()
 
     def test_far_future_reset_ahead_of_utc(self):
-        self.assertEqual(meterkat.local_time("2026-10-16T20:09:59Z"), "2026-10-17 00:09 +04")
+        expected = datetime.fromisoformat("2026-10-16T20:09:59+00:00").astimezone().strftime("%Y-%m-%d %H:%M %Z")
+        self.assertEqual(meterkat.local_time("2026-10-16T20:09:59Z"), expected)
         self.assertEqual(meterkat.local_time("9999-12-31T23:59:59Z"), "no reset time")
 
 

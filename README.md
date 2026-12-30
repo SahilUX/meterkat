@@ -32,7 +32,7 @@ The companion sends each provider token only to the provider it belongs to. It n
 
 | Component | Needs |
 |---|---|
-| Companion | macOS or Linux, Python 3.9+, curl |
+| Companion | Python 3.9+. The macOS and Linux installer uses curl. [Experimental Windows foreground mode](#native-windows-experimental) is also available. |
 | iPhone app | iOS 17+ |
 | Apple Watch app and complications | watchOS 10+, paired with an iPhone running Meterkat. Complications in four sizes: circular, corner, rectangular and inline |
 | Mac app | macOS 15 Sequoia+, Apple silicon or Intel |
@@ -103,6 +103,58 @@ Later updates come from the watch app. When you open it, it checks GitHub at mos
 </details>
 
 [`companion/README.md`](companion/README.md) has the full guide: providers, commands, the snapshot format, pairing, safe remote access and Home Assistant.
+
+### Windows Subsystem for Linux (WSL 2)
+
+Install inside Ubuntu with the Linux instructions above. For a background user
+service, [enable systemd](https://learn.microsoft.com/windows/wsl/systemd), then
+run `meterkat install`. Without systemd, install with `--files-only` and run
+`meterkat serve` in an open WSL terminal. WSL can stop after its last session
+ends. `wsl --shutdown` stops the companion until the distribution starts again.
+
+Sign in to your provider CLIs inside Ubuntu. The companion uses the Linux home
+directory and credential stores. For example, Windows Claude Code uses
+`%USERPROFILE%\.claude\.credentials.json`, and Windows Codex can use
+`%USERPROFILE%\.codex\auth.json` or the Windows credential store. WSL does
+not look in those Windows locations automatically.
+
+WSL's default NAT allows the Windows host to use localhost. A phone needs an
+address it can reach, such as Tailscale running inside WSL or a LAN address
+forwarded to WSL and set with `meterkat config set local-url URL`. For
+[mirrored networking](https://learn.microsoft.com/windows/wsl/networking),
+allow inbound traffic on the companion port through the applicable Windows and
+Hyper-V firewalls. The hosted Windows Server runner could not enable mirrored
+networking.
+
+CI verified the install, foreground CLI, health endpoint, systemd service,
+and fake-client pairing from Windows on WSL 2. The service was unreachable 30
+seconds after the last WSL command exited and after `wsl --shutdown`. It
+started again when Ubuntu restarted with the user service enabled. Real phone
+pairing, Tailscale, and operation on a typical Windows PC remain untested.
+
+### Native Windows (experimental)
+
+From a checkout, run `py -3 companion/meterkat.py serve` in PowerShell. In
+another window, use the same command with `usage`, `history`, `watch --once`,
+`status`, `pair`, or `devices` in place of `serve`. The companion checks the
+permissions on `%LOCALAPPDATA%\Meterkat` before opening its configuration.
+For `pair --png`, use a new file in that private directory, such as
+`"$env:LOCALAPPDATA\Meterkat\pairing.png"`.
+Automatic startup and a Windows installer are outside this release. CI uses
+fake provider data. Real sign-ins and phone pairing are untested.
+
+| Provider | Windows sign-in location or method |
+| --- | --- |
+| Claude Code | `%USERPROFILE%\.claude\.credentials.json`, or `CLAUDE_CONFIG_DIR`. [Claude Code authentication](https://code.claude.com/docs/en/authentication) |
+| Codex | `%USERPROFILE%\.codex\auth.json` in file mode, or `CODEX_HOME`. Meterkat reads file mode. [Codex authentication](https://developers.openai.com/codex/auth) |
+| OpenCode | OpenCode 1 stores credentials in `auth.json` in its data directory (typically `%USERPROFILE%\.local\share\opencode`). OpenCode 2 uses SQLite. [OpenCode provider storage](https://opencode.ai/docs/cli/providers/) |
+| GitHub Copilot | Meterkat uses `gh auth token`, a saved key, or the GitHub token environment variables. GitHub CLI normally keeps its configuration under `%APPDATA%\GitHub CLI`. [GitHub CLI environment](https://cli.github.com/manual/gh_help_environment) |
+| Gemini CLI | The legacy OAuth file is `.gemini\oauth_creds.json` under the Windows home or `GEMINI_CLI_HOME`. Meterkat reads that file when available. [Gemini CLI source](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/config/storage.ts) |
+| OpenRouter, Z.ai, DeepSeek, Token Harbor | Use provider API keys through `config set-key`. |
+| Kimi Code | `%USERPROFILE%\.kimi\credentials\kimi-code.json`, or the directory selected by `KIMI_SHARE_DIR`. [Kimi data locations](https://github.com/MoonshotAI/kimi-cli/blob/main/docs/en/configuration/data-locations.md) |
+| MiniMax | `%USERPROFILE%\.mmx\config.json`, or `MMX_CONFIG_DIR`. [MiniMax CLI](https://github.com/MiniMax-AI/cli) |
+| Antigravity | The CLI uses the OS keyring. Meterkat calls `agy` and does not open the keyring directly. [Antigravity authentication](https://antigravity.google/docs/install/?tab=cli) |
+| Cursor, Alibaba Coding Plan | The Windows sign-in stores that Meterkat can use are unconfirmed. |
 
 ## What's in the repo
 

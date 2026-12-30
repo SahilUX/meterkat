@@ -123,7 +123,7 @@ struct SingleLimitProvider: AppIntentTimelineProvider {
     }
 
     func snapshot(for configuration: UsageLimitIntent, in context: Context) async -> UsageEntry {
-        let provider = configuration.provider.providerID
+        let provider = configuration.selectedProvider
         let slot = configuration.slot
         if context.isPreview {
             return .sample(provider: provider, slot: slot)
@@ -133,7 +133,7 @@ struct SingleLimitProvider: AppIntentTimelineProvider {
 
     func timeline(for configuration: UsageLimitIntent, in context: Context) async -> Timeline<UsageEntry> {
         let result = await UsageLoader.load()
-        let base = UsageLoader.entry(result, provider: configuration.provider.providerID,
+        let base = UsageLoader.entry(result, provider: configuration.selectedProvider,
                                      slot: configuration.slot)
         return UsageLoader.timeline(base: base)
     }
@@ -146,7 +146,7 @@ struct ProviderLimitsProvider: AppIntentTimelineProvider {
     }
 
     func snapshot(for configuration: ProviderLimitsIntent, in context: Context) async -> UsageEntry {
-        let provider = configuration.provider.providerID
+        let provider = configuration.selectedProvider
         if context.isPreview {
             return .sample(provider: provider)
         }
@@ -155,7 +155,7 @@ struct ProviderLimitsProvider: AppIntentTimelineProvider {
 
     func timeline(for configuration: ProviderLimitsIntent, in context: Context) async -> Timeline<UsageEntry> {
         let result = await UsageLoader.load()
-        let base = UsageLoader.entry(result, provider: configuration.provider.providerID)
+        let base = UsageLoader.entry(result, provider: configuration.selectedProvider)
         return UsageLoader.timeline(base: base)
     }
 }
