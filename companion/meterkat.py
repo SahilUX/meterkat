@@ -54,7 +54,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.45"
+VERSION = "2.5.46"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -6783,6 +6783,76 @@ def _launchd_load(label, plist_path, plist):
     return _launchd_bootstrap(label, plist_path)
 
 
+SYSTEM_LAUNCH_DIRECTORIES = ("/Library/LaunchAgents", "/Library/LaunchDaemons")
+
+
+def _app_runtime_root():
+    return os.path.join(os.path.expanduser("~"), "Library", "Application Support", "Meterkat", "Python")
+
+
+def _launch_paths(value, directory=None):
+    if isinstance(value, dict):
+        directory = value.get("WorkingDirectory", directory)
+        value = value.values()
+    elif isinstance(value, str):
+        yield value
+        if os.path.isabs(value):
+            yield os.path.realpath(value)
+        elif isinstance(directory, str) and os.path.isabs(directory):
+            yield os.path.realpath(os.path.join(directory, value))
+        return
+    elif not isinstance(value, list):
+        return
+    for child in value:
+        yield from _launch_paths(child, directory)
+
+
+def _app_runtime_references(current):
+    with open(LAUNCHD_PLIST, "rb") as file:
+        if plistlib.load(file) != current:
+            return None
+    cli = os.path.expanduser("~/.local/bin/meterkat")
+    if os.path.lexists(cli) and not os.path.islink(cli):
+        return None
+    paths = [os.path.realpath(cli)]
+    for directory in (os.path.dirname(LAUNCHD_PLIST), *SYSTEM_LAUNCH_DIRECTORIES):
+        if not os.path.isdir(directory):
+            continue
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if entry.name.endswith(".plist"):
+                    with open(entry.path, "rb") as file:
+                        paths.extend(_launch_paths(plistlib.load(file)))
+    return paths
+
+
+def _prune_app_runtimes(current, previous):
+    root = _app_runtime_root()
+    active = os.path.dirname(os.path.dirname(current["ProgramArguments"][0]))
+    active_build = re.fullmatch(r"(\d+)-(arm64|x86_64)", os.path.basename(active))
+    if not active_build or os.path.dirname(active) != root or os.path.realpath(root) != root:
+        return
+    try:
+        older = []
+        with os.scandir(root) as entries:
+            for entry in entries:
+                build = re.fullmatch(r"(\d+)-(arm64|x86_64)", entry.name)
+                if build and entry.is_dir(follow_symlinks=False) and int(build[1]) < int(active_build[1]):
+                    older.append((int(build[1]), entry.path))
+        previous_paths = list(_launch_paths(previous))
+        if older and not any(path in ref for _, path in older for ref in previous_paths):
+            _, rollback = max(older)
+            previous_paths.append(rollback)
+        for _, path in older:
+            paths = _app_runtime_references(current)
+            if paths is None:
+                return
+            if not any(path in ref for ref in previous_paths + paths):
+                shutil.rmtree(path)
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        print("Meterkat couldn't clean up older runtime copies.")
+
+
 def _install_app_service(plist, previous, port, host):
     code = _launchd_load(LAUNCHD_LABEL, LAUNCHD_PLIST, plist)
     if code == 0:
@@ -6791,6 +6861,7 @@ def _install_app_service(plist, previous, port, host):
         while time.monotonic() < deadline:
             status, health = local_get(port, "/health", timeout=1, host=host)
             if status == 200 and isinstance(health, dict) and health.get("version") == VERSION:
+                _prune_app_runtimes(plist, previous)
                 return 0
             time.sleep(0.25)
     if previous:
@@ -6907,6 +6978,24 @@ def wsl_systemd_running():
 
 
 def install(args, cfg, show_pairing=True):
+    if not IS_MAC or not os.path.isdir(_app_runtime_root()):
+        return _install(args, cfg, show_pairing)
+    with devices.file_lock(os.path.join(_app_runtime_root(), "install")):
+        result = _install(args, cfg, show_pairing)
+        app_cli = os.environ.get("METERKAT_APP_CLI")
+        if result == 0 and app_cli:
+            cli = os.path.expanduser("~/.local/bin/meterkat")
+            staging = cli + "." + uuid.uuid4().hex
+            try:
+                os.symlink(app_cli, staging)
+                os.replace(staging, cli)
+            finally:
+                if os.path.lexists(staging):
+                    os.unlink(staging)
+        return result
+
+
+def _install(args, cfg, show_pairing):
     if wsl_network_mode() and not wsl_systemd_running():
         print("WSL is running without systemd. Run `meterkat serve` in the foreground or enable systemd in /etc/wsl.conf.")
         return 1
