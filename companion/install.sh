@@ -52,9 +52,10 @@ exec "$directory/../bin/python3" -E -s -B "$directory/meterkat.py" "$@"
 SH
     chmod +x "$DEST_DIR/cli"
     if [ "$FILES_ONLY" = false ]; then
-        METERKAT_PYTHON="$app_python" "$DEST_DIR/cli" install "$@"
+        METERKAT_APP_CLI="$DEST_DIR/cli" METERKAT_PYTHON="$app_python" "$DEST_DIR/cli" install "$@"
+    else
+        ln -sf "$DEST_DIR/cli" "$BIN_DIR/meterkat"
     fi
-    ln -sf "$DEST_DIR/cli" "$BIN_DIR/meterkat"
     exit 0
 fi
 
