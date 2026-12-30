@@ -82,7 +82,7 @@ enum MachineError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .unreachable: return "Couldn't reach the machine. Check the address and that its companion is running."
+        case .unreachable: return "Couldn't reach the machine. Check the address and that Meterkat is running on it."
         case .unauthorized: return "This Mac's access was revoked or isn't accepted. Add the machine again with a new owner link."
         case .forbidden: return "This device can't manage devices on that machine."
         case .notOwner: return "That is a viewer link. Run `meterkat pair --owner` on the machine to make an owner link."
@@ -90,8 +90,8 @@ enum MachineError: LocalizedError, Equatable {
         case .lastOwner(let message): return message
         case .notFound: return "That device is already gone."
         case .invalidLink: return "That isn't a Meterkat pairing link. It starts with meterkat://pair."
-        case .http(let code, let message): return message ?? "The companion answered HTTP \(code)."
-        case .decoding: return "The companion's answer wasn't what this version expects. Update the companion."
+        case .http(let code, let message): return message ?? "Meterkat answered HTTP \(code)."
+        case .decoding: return "Update Meterkat on that machine to read its response."
         }
     }
 }
@@ -367,7 +367,7 @@ final class MachinesModel: ObservableObject {
                 status.devicesIssue = nil
             } catch MachineError.notFound {
                 status.devices = nil
-                status.devicesIssue = "This companion is older than 2.5.0. Update it (meterkat update) to list devices."
+                status.devicesIssue = "Update Meterkat on this machine to list its paired devices."
             } catch {
                 status.devices = nil
                 status.devicesIssue = error.localizedDescription

@@ -21,12 +21,12 @@ struct DetectedProvider: Decodable, Identifiable, Equatable {
 /// go through its CLI, which writes the same config.json the service reads.
 enum CompanionCLI {
     enum Failure: LocalizedError {
-        case noPython
+        case runtimeMissing
         case command(String)
 
         var errorDescription: String? {
             switch self {
-            case .noPython: return "Python 3.9 or newer wasn't found. Install the Command Line Tools first."
+            case .runtimeMissing: return "Meterkat is missing a required file. Reinstall the app and try again."
             case .command(let message): return message
             }
         }
@@ -56,27 +56,47 @@ enum CompanionCLI {
         return bundledVersion.compare(version, options: .numeric) == .orderedDescending
     }
 
-    // MARK: Python
+    private static let architecture: String = {
+        #if arch(arm64)
+        return "arm64"
+        #elseif arch(x86_64)
+        return "x86_64"
+        #endif
+    }()
 
-    /// /usr/bin/python3 is only a stub that offers to install the Command
-    /// Line Tools until they're installed, so it counts only once they are.
-    static func findPython() async -> URL? {
-        var candidates = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
-        if let tools = try? await run(URL(fileURLWithPath: "/usr/bin/xcode-select"), ["-p"]), tools.status == 0 {
-            candidates.insert("/usr/bin/python3", at: 0)
-        }
-        for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
-            let check = "import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)"
-            if let result = try? await run(URL(fileURLWithPath: path), ["-c", check]), result.status == 0 {
-                return URL(fileURLWithPath: path)
-            }
-        }
-        return nil
+    private static var bundledRuntime: URL {
+        Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Python/" + architecture)
     }
 
-    /// Opens Apple's installer for the Command Line Tools, which include Python 3.
-    static func installDeveloperTools() {
-        _ = try? Process.run(URL(fileURLWithPath: "/usr/bin/xcode-select"), arguments: ["--install"])
+    private static func python(in runtime: URL) throws -> URL {
+        let executable = runtime.appendingPathComponent("bin/python3")
+        guard FileManager.default.isExecutableFile(atPath: executable.path) else {
+            throw Failure.runtimeMissing
+        }
+        return executable
+    }
+
+    private static func installRuntime() throws -> URL {
+        let files = FileManager.default
+        let home = files.homeDirectoryForCurrentUser
+        let parent = home.appendingPathComponent("Library/Application Support/Meterkat/Python")
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "development"
+        let destination = parent.appendingPathComponent(build + "-" + architecture)
+        if files.fileExists(atPath: destination.path) {
+            return try python(in: destination)
+        }
+
+        try files.createDirectory(at: parent, withIntermediateDirectories: true)
+        let staging = parent.appendingPathComponent(UUID().uuidString)
+        defer { try? files.removeItem(at: staging) }
+        try files.copyItem(at: bundledRuntime, to: staging)
+        _ = try python(in: staging)
+        do {
+            try files.moveItem(at: staging, to: destination)
+        } catch CocoaError.fileWriteFileExists {
+            // Another Meterkat window may have completed the copy first.
+        }
+        return try python(in: destination)
     }
 
     // MARK: Commands
@@ -109,12 +129,12 @@ enum CompanionCLI {
     /// (re)starts the service at login. Returns the installer's output.
     @discardableResult
     static func install() async throws -> String {
-        guard let python = await findPython() else { throw Failure.noPython }
+        let python = try installRuntime()
         // install.sh runs `python3` from PATH, so the one found here goes first.
         let path = python.deletingLastPathComponent().path + ":/usr/bin:/bin:/usr/sbin:/sbin"
         let output = try await run(URL(fileURLWithPath: "/bin/sh"),
-                                   [resources.appendingPathComponent("install.sh").path],
-                                   environment: ["PATH": path])
+                                   [resources.appendingPathComponent("install.sh").path, "--no-menubar"],
+                                   environment: ["PATH": path, "METERKAT_APP_PYTHON": python.path])
         let log = output.stdout + output.stderr
         guard output.status == 0 else {
             throw Failure.command(log.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -123,8 +143,8 @@ enum CompanionCLI {
     }
 
     private static func meterkat(_ arguments: [String], input: String? = nil) async throws -> Output {
-        guard let python = await findPython() else { throw Failure.noPython }
-        let output = try await run(python, [script.path] + arguments, input: input)
+        let python = try python(in: bundledRuntime)
+        let output = try await run(python, ["-E", "-s", "-B", script.path] + arguments, input: input)
         guard output.status == 0 else {
             let message = (output.stderr.isEmpty ? output.stdout : output.stderr)
                 .trimmingCharacters(in: .whitespacesAndNewlines)

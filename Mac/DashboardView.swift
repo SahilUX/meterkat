@@ -355,8 +355,8 @@ struct UsagePage: View {
             }
             if model.snapshot == nil {
                 message(model.state == .connecting
-                        ? "Connecting to the companion…"
-                        : "Usage shows here once the companion on this Mac is running.")
+                        ? "Connecting to Meterkat…"
+                        : "Usage shows here once Meterkat is running on this Mac.")
             } else if model.providers.isEmpty {
                 message("No providers are turned on. Choose them in Settings > Providers.")
             }

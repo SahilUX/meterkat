@@ -130,8 +130,8 @@ struct PanelView: View {
             }
             if model.snapshot == nil {
                 emptyText(model.state == .connecting
-                          ? "Connecting to the companion…"
-                          : "Usage shows here once the companion on this Mac is running.")
+                          ? "Connecting to Meterkat…"
+                          : "Usage shows here once Meterkat is running on this Mac.")
             } else if model.providers.isEmpty {
                 emptyText("No providers are turned on. Choose them in Settings > Providers.")
             }
@@ -247,7 +247,7 @@ struct StatusBanner: View {
     var body: some View {
         switch model.state {
         case .notInstalled, .offline where !Launchd.isInstalled:
-            row("The companion isn't set up on this Mac.", symbol: "exclamationmark.triangle") {
+            row("Meterkat isn't set up on this Mac.", symbol: "exclamationmark.triangle") {
                 Button("Set Up…") {
                     section = .usage  // Settings stays open during setup
                     setupDone = false
@@ -255,7 +255,7 @@ struct StatusBanner: View {
                 }
             }
         case .offline:
-            row("Can't reach the companion. It isn't running.", symbol: "bolt.horizontal.circle",
+            row("Meterkat isn’t running in the background.", symbol: "bolt.horizontal.circle",
                 note: model.startMessage) {
                 Button("Start") { model.startCompanion() }
             }

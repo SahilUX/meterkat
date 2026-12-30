@@ -28,6 +28,36 @@ if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)'; 
     exit 1
 fi
 
+app_python=${METERKAT_APP_PYTHON:-}
+if [ -n "$app_python" ]; then
+    runtime=$(dirname "$(dirname "$app_python")")
+    DEST_DIR=$(mktemp -d "$runtime/service.XXXXXXXX")
+    mkdir -p "$BIN_DIR"
+    cp "$SRC_DIR/meterkat.py" "$DEST_DIR/meterkat.py"
+    cp "$SRC_DIR/api_cost.py" "$DEST_DIR/api_cost.py"
+    cp "$SRC_DIR/qr.py" "$DEST_DIR/qr.py"
+    cp "$SRC_DIR/devices.py" "$DEST_DIR/devices.py"
+    cp "$SRC_DIR/discovery.py" "$DEST_DIR/discovery.py"
+    chmod +x "$DEST_DIR/meterkat.py"
+    printf '%s\n' app > "$DEST_DIR/source"
+    cat > "$DEST_DIR/cli" <<'SH'
+#!/bin/sh
+set -eu
+entry=$0
+if [ -L "$entry" ]; then
+    entry=$(readlink "$entry")
+fi
+directory=$(dirname "$entry")
+exec "$directory/../bin/python3" -E -s -B "$directory/meterkat.py" "$@"
+SH
+    chmod +x "$DEST_DIR/cli"
+    if [ "$FILES_ONLY" = false ]; then
+        METERKAT_PYTHON="$app_python" "$DEST_DIR/cli" install "$@"
+    fi
+    ln -sf "$DEST_DIR/cli" "$BIN_DIR/meterkat"
+    exit 0
+fi
+
 [ ! -e "$DEST_DIR" ] || rm -r "$DEST_DIR"
 mkdir -p "$DEST_DIR" "$BIN_DIR"
 cp "$SRC_DIR/meterkat.py" "$DEST_DIR/meterkat.py"

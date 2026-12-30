@@ -195,8 +195,8 @@ struct ConnectionSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 32) {
-            SettingsGroup(title: "Companion",
-                          intro: "The companion runs in the background on this Mac, reads your provider sign-ins and serves the usage numbers.") {
+            SettingsGroup(title: "Background activity",
+                          intro: "Meterkat checks usage and keeps paired devices up to date in the background.") {
                 SettingsRow(title: "Status") { ConnectionStatus() }
                 StatusBanner()
                 if let host = model.host {
@@ -210,7 +210,7 @@ struct ConnectionSettings: View {
                         Text(version).brandFont(.body).foregroundStyle(Brand.ink).monospacedDigit()
                     }
                 }
-                SettingsRow(title: "Log", detail: "What the companion did, for troubleshooting.") {
+                SettingsRow(title: "Log", detail: "Background activity for troubleshooting.") {
                     Button("Open Log") { NSWorkspace.shared.open(URL(fileURLWithPath: Launchd.log)) }
                 }
             }
@@ -219,7 +219,7 @@ struct ConnectionSettings: View {
                 PairingSection(showsTitle: false)
             }
             SettingsGroup(title: "Other machines",
-                          intro: "Servers and other computers running the companion, and the devices paired with each.") {
+                          intro: "Servers and other computers running Meterkat, and the devices paired with each.") {
                 SettingsRow(title: "Machines") {
                     Button("Manage Machines…") {
                         section = .machines
@@ -810,7 +810,7 @@ struct HelpSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 32) {
             SettingsGroup(title: "Help") {
-                SettingsRow(title: "Setup guide", detail: "Install or update the companion and choose providers again.") {
+                SettingsRow(title: "Setup guide", detail: "Install or update Meterkat and choose providers again.") {
                     Button("Run Setup Again…") {
                         section = .usage
                         setupDone = false
@@ -977,7 +977,7 @@ struct PairingSection: View {
                     urlRow("Remote", pairing.remote)
                 }
             } else {
-                Text(pairingIssue ?? (model.state == .online ? "Loading…" : "Available once the companion is running."))
+                Text(pairingIssue ?? (model.state == .online ? "Loading…" : "Available once Meterkat is running in the background."))
                     .brandFont(.body)
                     .foregroundStyle(Brand.inkSecondary)
                 if exhausted {

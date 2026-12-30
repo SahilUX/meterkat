@@ -428,6 +428,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if Launchd.isInstalled, !UserDefaults.standard.bool(forKey: Prefs.setupDone) {
             UserDefaults.standard.set(true, forKey: Prefs.setupDone)
         }
+        Launchd.LoginItem.migrateBundlePath()
         // A normal launch opens the window, which needs a regular app to come
         // forward; the login launch stays in the menu bar.
         let regular = Self.showInDock || !Self.launchedInBackground

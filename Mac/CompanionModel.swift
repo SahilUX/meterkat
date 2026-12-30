@@ -47,13 +47,21 @@ enum Launchd {
 
         static var isEnabled: Bool { FileManager.default.fileExists(atPath: plist) }
 
+        static func migrateBundlePath() {
+            guard let data = FileManager.default.contents(atPath: plist),
+                  let agent = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                  let arguments = agent["ProgramArguments"] as? [String],
+                  arguments.starts(with: ["/usr/bin/open", "-a"]) else { return }
+            try? setEnabled(true)
+        }
+
         /// Writes or removes the agent. launchd reads it at the next login.
         static func setEnabled(_ enabled: Bool) throws {
             if enabled {
                 let agent: [String: Any] = [
                     "Label": label,
                     // --background: start in the menu bar and Dock without opening the window.
-                    "ProgramArguments": ["/usr/bin/open", "-a", Bundle.main.bundlePath, "--args", "--background"],
+                    "ProgramArguments": ["/usr/bin/open", "-b", "com.sahil.meterkat.mac", "--args", "--background"],
                     "RunAtLoad": true,
                 ]
                 let data = try PropertyListSerialization.data(fromPropertyList: agent, format: .xml, options: 0)
@@ -244,15 +252,15 @@ final class CompanionModel: ObservableObject {
             case 401:
                 state = .failed("Token rejected — check config.json")
             default:
-                state = .failed("Companion returned HTTP \(code)")
+                state = .failed("Meterkat returned HTTP \(code)")
             }
         } catch let error as URLError where error.code == .timedOut {
             // The service is up but still waiting on a provider — don't offer Start.
-            state = .failed("Companion is slow to respond")
+            state = .failed("Meterkat is slow to respond")
         } catch is URLError {
             state = .offline
         } catch {
-            state = .failed("Unexpected response from the companion")
+            state = .failed("Unexpected response from Meterkat")
         }
     }
 
