@@ -68,11 +68,17 @@ struct WatchUsageStore {
     /// (`AppConstants.appGroup`; a test keeps the two equal).
     static let appGroup = "group.com.sahil.meterkat"
     private static let key = "watchUsage"
+    static let providerIDsKey = "widgetProviderIDs"
 
     private let defaults: UserDefaults?
 
     init(suiteName: String = Self.appGroup) {
         defaults = UserDefaults(suiteName: suiteName)
+    }
+
+    var widgetProviderIDs: [String]? {
+        get { defaults?.stringArray(forKey: Self.providerIDsKey) }
+        nonmutating set { defaults?.set(newValue, forKey: Self.providerIDsKey) }
     }
 
     /// The saved payload, or nil when there is none, it can't be read, or the

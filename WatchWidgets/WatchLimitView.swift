@@ -63,16 +63,16 @@ struct WatchCircularView: View {
             .widgetAccentable()
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(WatchComplication.spokenSummary(limit, at: date))
-        } else if entry.usage != nil {
+        } else if entry.usage != nil || entry.disabledProviderLabel != nil {
             // Synced, but the chosen provider reported no limit.
             Gauge(value: 0, in: 0...100) {
-                Text("N/A")
+                Text(entry.disabledProviderLabel == nil ? "N/A" : "Off")
             } currentValueLabel: {
-                Text("N/A")
+                Text(entry.disabledProviderLabel == nil ? "N/A" : "Off")
                     .font(.system(size: 13, weight: .semibold))
             }
             .gaugeStyle(.accessoryCircularCapacity)
-            .accessibilityLabel(WatchComplication.inlineVariants(limit: nil, choice: entry.choice, isSample: false, at: entry.date)[0])
+            .accessibilityLabel(entry.disabledProviderLabel ?? WatchComplication.inlineVariants(limit: nil, choice: entry.choice, isSample: false, at: entry.date)[0])
         } else {
             ZStack {
                 AccessoryWidgetBackground()
@@ -98,7 +98,7 @@ struct WatchCornerView: View {
             cornerValue(limit, value: value, date: date)
                 .accessibilityLabel(WatchComplication.spokenSummary(limit, at: date))
         } else {
-            let text = WatchComplication.inlineVariants(limit: nil, choice: entry.choice, isSample: false, at: entry.date)[0]
+            let text = entry.disabledProviderLabel ?? WatchComplication.inlineVariants(limit: nil, choice: entry.choice, isSample: false, at: entry.date)[0]
             Image(systemName: entry.usage == nil ? "iphone" : "minus")
                 .font(.system(size: 20))
                 .cornerLabel(text)
@@ -172,7 +172,7 @@ struct WatchRectangularView: View {
                 Text("Meterkat")
                     .font(.headline)
                     .widgetAccentable()
-                Text(entry.choice.provider.map { "\($0.displayName): no data" } ?? WatchComplication.notSynced)
+                Text(entry.disabledProviderLabel ?? entry.choice.provider.map { "\($0.displayName): no data" } ?? WatchComplication.notSynced)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -242,7 +242,7 @@ struct WatchInlineView: View {
     let entry: WatchLimitEntry
 
     var body: some View {
-        let variants = WatchComplication.inlineVariants(limit: entry.limit, choice: entry.choice,
+        let variants = entry.disabledProviderLabel.map { [$0, "Off"] } ?? WatchComplication.inlineVariants(limit: entry.limit, choice: entry.choice,
                                                         isSample: entry.isSample, at: entry.date)
         ViewThatFits {
             Text(variants[0])

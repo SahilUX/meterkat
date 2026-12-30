@@ -45,6 +45,19 @@ enum WatchProviderChoice: String, AppEnum {
     }
 }
 
+struct WatchProviderOptions: DynamicOptionsProvider {
+    static func choices(for providerIDs: [String]?) -> [WatchProviderChoice] {
+        [.mostUsed] + (providerIDs ?? []).compactMap { id in
+            guard let provider = ProviderID(rawValue: id) else { return nil }
+            return WatchProviderChoice(rawValue: provider.rawValue)
+        }
+    }
+
+    func results() async throws -> [WatchProviderChoice] {
+        Self.choices(for: WatchUsageStore().widgetProviderIDs)
+    }
+}
+
 /// Limit picker for the complication.
 enum WatchWindowChoice: String, AppEnum {
     case mostUsed
@@ -81,7 +94,7 @@ struct WatchLimitIntent: WidgetConfigurationIntent {
     static var title: LocalizedStringResource = "Usage Limit"
     static var description = IntentDescription("Choose which provider and usage limit to show. The default is the limit you have used most.")
 
-    @Parameter(title: "Provider", default: .mostUsed)
+    @Parameter(title: "Provider", default: .mostUsed, optionsProvider: WatchProviderOptions())
     var provider: WatchProviderChoice
 
     @Parameter(title: "Limit", default: .mostUsed)
