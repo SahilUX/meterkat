@@ -31,8 +31,8 @@ fi
 app_python=${METERKAT_APP_PYTHON:-}
 if [ -n "$app_python" ]; then
     runtime=$(dirname "$(dirname "$app_python")")
-    DEST_DIR="$runtime/service"
-    mkdir -p "$DEST_DIR" "$BIN_DIR"
+    DEST_DIR=$(mktemp -d "$runtime/service.XXXXXXXX")
+    mkdir -p "$BIN_DIR"
     cp "$SRC_DIR/meterkat.py" "$DEST_DIR/meterkat.py"
     cp "$SRC_DIR/api_cost.py" "$DEST_DIR/api_cost.py"
     cp "$SRC_DIR/qr.py" "$DEST_DIR/qr.py"

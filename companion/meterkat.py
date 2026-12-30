@@ -6087,10 +6087,11 @@ def service_state():
     return False, False, "unsupported platform"
 
 
-def local_get(port, path, token=None, timeout=3):
-    """GET http://127.0.0.1:<port><path>, bypassing proxies. Returns (status or None, json or None)."""
+def local_get(port, path, token=None, timeout=3, host="127.0.0.1"):
+    """GET from the local service, bypassing proxies. Returns (status or None, json or None)."""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    req = urllib.request.Request("http://127.0.0.1:%d%s" % (port, path))
+    authority = "[%s]" % host if ":" in host else host
+    req = urllib.request.Request("http://%s:%d%s" % (authority, port, path))
     if token:
         req.add_header("Authorization", "Bearer " + token)
         local_key = devices.read_config(CONFIG_PATH).get("localKey")
@@ -6782,12 +6783,13 @@ def _launchd_load(label, plist_path, plist):
     return _launchd_bootstrap(label, plist_path)
 
 
-def _install_app_service(plist, previous, port):
+def _install_app_service(plist, previous, port, host):
     code = _launchd_load(LAUNCHD_LABEL, LAUNCHD_PLIST, plist)
     if code == 0:
+        host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
-            status, health = local_get(port, "/health", timeout=1)
+            status, health = local_get(port, "/health", timeout=1, host=host)
             if status == 200 and isinstance(health, dict) and health.get("version") == VERSION:
                 return 0
             time.sleep(0.25)
@@ -6950,7 +6952,7 @@ def install(args, cfg, show_pairing=True):
             "ProcessType": "Standard",
         }
         if app_install:
-            if _install_app_service(plist, previous, cfg["port"]) != 0:
+            if _install_app_service(plist, previous, cfg["port"], args.host) != 0:
                 return 1
         else:
             code = _launchd_load(LAUNCHD_LABEL, LAUNCHD_PLIST, plist)
