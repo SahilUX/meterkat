@@ -147,11 +147,14 @@ class MeterkatCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             (key.partition("#")[0], provider.get("account")): key
             for key, provider in keyed_providers(snapshot) if "#" in key
         }
-        history = {
-            (others.get((s["provider"], s.get("account")), s["provider"]), s["window"]): s
-            for s in series
-            if isinstance(s.get("provider"), str) and isinstance(s.get("window"), str)
-        }
+        history = {}
+        for s in series:
+            pid, window = s.get("provider"), s.get("window")
+            if not isinstance(pid, str) or not isinstance(window, str):
+                continue
+            key = others.get((pid, s.get("account"))) if s.get("further") else pid
+            if key:
+                history[key, window] = s
         changed = history != self.history
         self.history = history
         return changed

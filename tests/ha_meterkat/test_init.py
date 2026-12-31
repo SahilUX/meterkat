@@ -476,3 +476,58 @@ async def test_client_history(hass: HomeAssistant, aioclient_mock, kwargs, resul
     else:
         assert await client.async_get_history() is result
     assert aioclient_mock.mock_calls[0][3]["Authorization"] == "Bearer " + TOKEN
+
+
+async def test_every_account_gets_its_own_entities(hass: HomeAssistant, config_entry, aioclient_mock, snapshot) -> None:
+    registry, devices = er.async_get(hass), dr.async_get(hass)
+    await _setup(hass, config_entry, aioclient_mock, snapshot)
+    before = {e.entity_id: e.unique_id for e in er.async_entries_for_config_entry(registry, config_entry.entry_id)}
+
+    first = next(p for p in snapshot["providers"] if p["id"] == "claude")
+    second = copy.deepcopy(first)
+    second.update(account="work", accountId="0a1b2c3d4e5f", planName="Pro")
+    second["windows"][0]["percent"] = 71.0
+    both = copy.deepcopy(snapshot)
+    both["generatedAt"] = "2026-10-24T21:52:51Z"
+    both["providers"].insert(1, second)
+    series = copy.deepcopy(HISTORY_FIXTURE["series"])
+    further = dict(copy.deepcopy(series[0]), account="work", further=True)
+    further["prediction"]["projectedAtReset"] = 190.0
+    unknown = dict(copy.deepcopy(further), account="gone")
+    history = AsyncMock(return_value=[*series, further, unknown])
+    with patch.object(config_entry.runtime_data.client, "async_get_history", history):
+        await _watch(hass, config_entry, [both])
+
+    # The first account's entities are the ones there were.
+    after = {e.entity_id: e.unique_id for e in er.async_entries_for_config_entry(registry, config_entry.entry_id)}
+    assert before.items() <= after.items()
+    assert hass.states.get("sensor.claude_5_hour_used").state == "38.0"
+    assert hass.states.get("sensor.claude_5_hour_projected_at_reset").state == "127.2"
+    assert hass.states.get("sensor.claude_work_5_hour_used").state == "71.0"
+    assert hass.states.get("sensor.claude_work_status").state == "ok"
+    assert after["sensor.claude_work_5_hour_used"] == "testbox_claude#0a1b2c3d4e5f_five_hour_used"
+    device = devices.async_get_device_by_identifier((DOMAIN, "testbox_claude#0a1b2c3d4e5f"), config_entry.entry_id)
+    assert (device.name, device.model) == ("Claude (work)", "Pro plan")
+
+    # The history that comes after a new entity shows with the next update.
+    with patch.object(config_entry.runtime_data.client, "async_get_history", history):
+        await _watch(hass, config_entry, [dict(both, generatedAt="2026-10-24T21:54:51Z")])
+    assert hass.states.get("sensor.claude_work_5_hour_projected_at_reset").state == "190.0"
+
+    # Signed out of the second: its entities stay and say so, the first's don't change.
+    with patch.object(config_entry.runtime_data.client, "async_get_history", history):
+        await _watch(hass, config_entry, [dict(snapshot, generatedAt="2026-10-24T21:56:51Z")])
+    assert hass.states.get("binary_sensor.claude_work_problem").attributes["reasons"] == ["missing"]
+    assert hass.states.get("sensor.claude_work_5_hour_used").state == STATE_UNAVAILABLE
+    assert hass.states.get("sensor.claude_5_hour_used").state == "38.0"
+
+
+async def test_client_history_marks_further_accounts(hass: HomeAssistant, aioclient_mock) -> None:
+    from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+    from custom_components.meterkat.api import MeterkatClient
+
+    further = {"provider": "claude", "window": "weekly", "account": "work", "points": []}
+    aioclient_mock.get(HISTORY_URL, json=dict(HISTORY_FIXTURE, accountSeries=[further, "nope"]))
+    client = MeterkatClient(async_get_clientsession(hass), URL, TOKEN)
+    assert await client.async_get_history() == [*HISTORY_FIXTURE["series"], dict(further, further=True)]
