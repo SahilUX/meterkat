@@ -136,7 +136,6 @@ fun ProviderSelector(
         ) {
             itemsIndexed(providers, key = { _, p -> p.identityKey }) { index, p ->
                 val chosen = if (hover != null) hover == index else p.identityKey == selection
-                val several = providers.count { it.id == p.id } > 1
                 Box(
                     Modifier.size(48.dp)
                         .clip(RoundedCornerShape(12.dp))
@@ -146,8 +145,7 @@ fun ProviderSelector(
                             this.selected = chosen
                             contentDescription =
                                 buildString {
-                                    append(p.name)
-                                    if (several) p.account?.let { append(", $it") }
+                                    append(p.spokenName())
                                     if (p.hasProblem()) append(", needs attention")
                                 }
                         },
@@ -221,7 +219,7 @@ fun UsageHeader(
 internal fun providerMeta(provider: ProviderUsage, showsAccount: Boolean, now: Instant): String? {
     val parts = mutableListOf<String>()
     provider.planLabel?.takeIf { !provider.name.contains(it, ignoreCase = true) }?.let { parts += it }
-    if (showsAccount) provider.account?.takeIf { it.isNotBlank() }?.let { parts += it }
+    if (showsAccount) (provider.accountTitle ?: provider.account)?.takeIf { it.isNotBlank() }?.let { parts += it }
     if (provider.untested == true) parts += "Untested"
     if (provider.status == "ok" && provider.fetchedAt != null)
         parts += if (provider.stale || provider.sourceIsStale) "Cached · ${age(provider.fetchedAt, now)}" else "Updated ${age(provider.fetchedAt, now)}"

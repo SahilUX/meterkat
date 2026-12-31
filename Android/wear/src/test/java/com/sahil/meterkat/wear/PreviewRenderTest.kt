@@ -114,6 +114,32 @@ class PreviewRenderTest {
         save("complications-stale", sheet(data))
     }
 
+    private fun seedAccounts() = UsageStore.save(context, """[
+      {"id":"claude","name":"Claude","status":"ok","account":"sam@example.com","windows":[{"id":"five_hour","label":"5-hour","percent":32.0,"windowSeconds":18000}]},
+      {"id":"claude","name":"Claude","status":"ok","account":"second.account@example.com","windows":[
+        {"id":"five_hour","label":"5-hour","percent":88.0,"resetsAt":"${Instant.now().plus(Duration.ofMinutes(85))}","windowSeconds":18000}]}
+    ]""", Instant.now().toString())
+
+    @Test fun complicationsNameTheAccount() {
+        seedAccounts()
+        val data = types.map { request(it) }
+        assertEquals("5h #2", text((data[0] as RangedValueComplicationData).title))
+        assertEquals("5h #2", text((data[1] as ShortTextComplicationData).title))
+        val long = data[2] as LongTextComplicationData
+        assertEquals("second.account", text(long.title))
+        assertTrue(text(long.text).startsWith("Claude 5h #2 88% · resets "))
+        assertTrue(text(long.contentDescription).startsWith("Claude, account 2, second.account@example.com, 5h usage"))
+        save("complications-accounts", sheet(data))
+    }
+
+    @Test fun tileNamesTheAccount() {
+        seedAccounts()
+        val model = WatchUsageLogic.tile(UsageStore.load(context), Instant.now())
+        assertEquals("second.account", model?.rows?.first()?.account)
+        assumeRendering()
+        save("tile-accounts", renderTile(model))
+    }
+
     @Test fun complicationsWithNoPhoneData() {
         clear()
         val data = types.map { request(it) }

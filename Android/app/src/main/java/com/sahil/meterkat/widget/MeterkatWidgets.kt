@@ -261,28 +261,42 @@ private fun Sheet.draw(context: Context, state: MeterkatState, selection: Widget
         message(WIDGET_NOT_PAIRED, Tone.INK, link = family != Family.RECTANGULAR)
         return null
     }
-    val enabled = ProviderList.sorted(state.providers, state.preferences).filter {
-        (state.preferences.providers[it.identityKey] ?: state.preferences.providers[it.id])?.enabled != false
-    }
+    val enabled = ProviderList.displayed(state.providers, state.preferences, now)
     val updated = instant(state.generatedAt)?.let {
         listOfNotNull("Updated " + DateFormat.getTimeFormat(context).format(Date.from(it)), state.clients.first().snapshot?.host).joinToString(" · ")
     }
     val data = WidgetData(enabled, now, state.preferences.remaining,
-        { WidgetReading(widgetShortName(it), providerTimestamp(state, it), !providerFresh(state, it, now)) }, updated)
+        { WidgetReading(widgetRowName(it, 14), providerTimestamp(state, it), !providerFresh(state, it, now)) }, updated)
 
     if (kind == WidgetKind.SINGLE || kind == WidgetKind.PROVIDER) {
         fun name(provider: ProviderUsage) = if (kind == WidgetKind.PROVIDER) null
             else widgetSelectedLimitName(provider, selection.window, selection.windowName)
+        fun unavailable(provider: ProviderUsage, value: String, reason: String) {
+            val limit = if (kind == WidgetKind.PROVIDER) null else name(provider)
+            unavailable(family, provider, limit, value, reason, limit?.let {
+                widgetShortLabel(provider.widgetWindow(selection.window) ?: UsageWindow(selection.window.orEmpty(), label = it, percent = 0.0))
+            })
+        }
         val provider = selection.account?.let { chosen -> enabled.find { it.answersTo(chosen) } }
         if (provider == null) {
-            val turnedOff = selection.account?.let { chosen -> state.providers.find { it.answersTo(chosen) } }
-            if (turnedOff == null) message(if (selection.account.isNullOrEmpty()) "Choose an account in widget settings." else WIDGET_ACCOUNT_GONE)
-            else unavailable(family, turnedOff, name(turnedOff), "Off", WIDGET_TURNED_OFF)
+            val saved = selection.account?.let { chosen -> state.providers.find { it.answersTo(chosen) } }
+            val missing = selection.account?.let(::widgetMissing)
+            when {
+                saved?.status == "not_signed_in" && state.preferences.providers[saved.id]?.enabled != false ->
+                    unavailable(saved, "N/A", widgetUnavailable(saved))
+                saved != null -> {
+                    val several = ProviderList.accounts(saved.id, state.providers, state.preferences).size > 1
+                    val named = if (several && saved.account != null) saved.copy(accountPeers = listOf(saved.account), accountPosition = 0) else saved
+                    unavailable(named, "Off", WIDGET_TURNED_OFF)
+                }
+                missing != null -> unavailable(missing, "N/A", WIDGET_ACCOUNT_GONE)
+                else -> message(if (selection.account.isNullOrEmpty()) "Choose an account in widget settings." else WIDGET_ACCOUNT_GONE)
+            }
             return null
         }
         val window = if (kind == WidgetKind.SINGLE) provider.widgetWindow(selection.window) else widgetHeadline(provider)
         when {
-            window == null -> unavailable(family, provider, name(provider), "N/A", widgetUnavailable(provider))
+            window == null -> unavailable(provider, "N/A", widgetUnavailable(provider))
             family == Family.RECTANGULAR -> rectangular(data, provider, window,
                 if (kind == WidgetKind.SINGLE) emptyList() else data.rows(widgetWindows(provider) - window, 3).map { widgetTinyLabel(it) to it })
             kind == WidgetKind.SINGLE -> usageLimit(data, provider, window)
@@ -302,16 +316,16 @@ private fun Sheet.draw(context: Context, state: MeterkatState, selection: Widget
         })
         family == Family.LARGE || family == Family.EXTRA_LARGE -> allLimits(data, providers, tall = family == Family.EXTRA_LARGE)
         family == Family.MEDIUM -> overview(data, providers)
-        lead == null -> message(providers.joinToString { "${widgetShortName(it)}: ${widgetUnavailable(it)}" })
+        lead == null -> message(providers.joinToString { "${widgetWholeName(it)}: ${widgetUnavailable(it)}" })
         family == Family.SMALL -> smallOverview(data, providers)
         else -> rectangular(data, lead.first, lead.second,
-            data.providerRows(providers - lead.first, 3).mapNotNull { other -> widgetFace(other, now)?.let { widgetShortName(other) to it } })
+            data.providerRows(providers - lead.first, 3).mapNotNull { other -> widgetFace(other, now)?.let { widgetRowName(other, 8) to it } })
     }
     return null
 }
 
-private fun Sheet.unavailable(family: Family, provider: ProviderUsage, windowName: String?, value: String, reason: String) {
-    if (family == Family.RECTANGULAR) message("${provider.name}: $reason") else unavailable(provider, windowName, value, reason)
+private fun Sheet.unavailable(family: Family, provider: ProviderUsage, windowName: String?, value: String, reason: String, shortWindow: String?) {
+    if (family == Family.RECTANGULAR) message("${if (provider.accountPeers == null) provider.name else widgetWholeName(provider)}: $reason") else unavailable(provider, windowName, value, reason, shortWindow)
 }
 
 private fun providerTimestamp(state: MeterkatState, provider: ProviderUsage) =

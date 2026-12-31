@@ -19,7 +19,7 @@ import com.sahil.meterkat.model.providerNames
  * Settings opens "clients", "providers", "alerts", "display", "about" and "guide". Clients opens
  * "client:<id>", which opens "devices:<id>". Providers opens "provider:<id>", and Alerts opens
  * "alerts:<id>"; a provider page opens the same alerts as "provider-alerts:<id>", whose Back returns to
- * that provider page. These helpers turn
+ * that provider page. A provider with several accounts also opens "account:<identityKey>". These helpers turn
  * that into a stack for back navigation and for the page transitions.
  */
 
@@ -31,18 +31,19 @@ internal fun previousPage(page: String): String =
         page.startsWith("provider:") -> "providers"
         page.startsWith("alerts:") -> "alerts"
         page.startsWith("provider-alerts:") -> "provider:" + page.substringAfter(':')
+        page.startsWith("account:") -> "provider:" + page.substringAfter(':').substringBefore('|')
         page == "settings" -> "usage"
         else -> "settings"
     }
 
 /**
  * How deep a page sits: the tabs are 0, what Settings opens is 1, a client, provider or provider's
- * alerts is 2, and a client's devices are 3.
+ * alerts is 2, and what those open is 3.
  */
 internal fun pageDepth(page: String): Int =
     when {
         page == "usage" || page == "settings" -> 0
-        page.startsWith("devices:") || page.startsWith("provider-alerts:") -> 3
+        page.startsWith("devices:") || page.startsWith("provider-alerts:") || page.startsWith("account:") -> 3
         page.startsWith("client:") || page.startsWith("provider:") || page.startsWith("alerts:") -> 2
         else -> 1
     }
@@ -59,6 +60,7 @@ internal fun pageTitle(page: String, clientName: (String) -> String? = { null })
         page == "alerts" -> "Alerts"
         page == "display" -> "Appearance"
         page == "about" -> "About"
+        page.startsWith("account:") -> "Account"
         page.startsWith("provider:") -> providerNames[page.substringAfter(':')] ?: "Provider"
         page.startsWith("alerts:") || page.startsWith("provider-alerts:") -> providerNames[page.substringAfter(':')]?.let { "$it alerts" } ?: "Alerts"
         else -> "Setup"

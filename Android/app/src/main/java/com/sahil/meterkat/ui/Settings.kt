@@ -4,6 +4,9 @@ import android.content.Context
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -17,6 +20,7 @@ import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.outlined.Computer
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -24,6 +28,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -42,6 +47,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.sahil.meterkat.background.Alerts
 import com.sahil.meterkat.domain.AlertAccess
+import com.sahil.meterkat.domain.AccountName
 import com.sahil.meterkat.domain.AlertSummary
 import com.sahil.meterkat.domain.BackgroundUse
 import com.sahil.meterkat.domain.ProviderList
@@ -202,21 +208,13 @@ private fun SettingsRow(title: String, subtitle: String?, click: (() -> Unit)?, 
 private fun ProviderRow(id: String, state: MeterkatState, modifier: Modifier = Modifier, open: () -> Unit) {
     val prefs = state.preferences.providers[id] ?: ProviderPreferences()
     val provider = state.providers.firstOrNull { it.id == id }
-    // The same words as `ProviderID.statusSummary` on the iPhone.
     val status =
         when {
-            provider == null -> "Not reported by companion"
-            provider.status == "not_signed_in" -> if (id in keyUsesApiKey) "No API key on companion" else "Not signed in on companion"
-            provider.status == "no_plan" -> if (id == "opencode") "No Go plan" else "No plan with limits"
-            provider.status != "ok" -> "Couldn't fetch usage"
-            else ->
-                listOfNotNull(
-                        provider.planLabel?.let { if (id == "openrouter") "$it tier" else "$it plan" },
-                        if (prefs.limitAlerts) "alert at ${prefs.limitThreshold.toInt()}%" else null,
-                    )
-                    .joinToString(" · ")
-                    .ifEmpty { "Signed in" }
-        }
+            provider == null -> "Not reported by your computer"
+            provider.status != "ok" -> AlertSummary.status(provider)
+            else -> listOfNotNull(AlertSummary.status(provider).takeIf { provider.planLabel != null || !prefs.limitAlerts },
+                if (prefs.limitAlerts) "alert at ${prefs.limitThreshold.toInt()}%" else null).joinToString(" · ")
+        }.let { AlertSummary.accounts(id, state.preferences, state.providers) ?: it }
     BrandListRow(
         providerNames[id] ?: id,
         status,
@@ -428,75 +426,103 @@ fun ProvidersScreen(state: MeterkatState, navigate: (String) -> Unit, update: (U
         }
         return
     }
-    var ids by remember { mutableStateOf(saved) }
-    var dragged by remember { mutableStateOf<String?>(null) }
-    val latest by rememberUpdatedState(saved)
-    LaunchedEffect(saved) { if (dragged == null) ids = saved }
-    var offset by remember { mutableFloatStateOf(0f) }
-    val list = rememberLazyListState()
-    val view = LocalView.current
-    val save by rememberUpdatedState { order: List<String> ->
-        if (order != saved) update(ProviderList.reorder(order, state.preferences))
-    }
+    val reorder = rememberReorder(saved) { update(ProviderList.reorder(it, state.preferences)) }
     LazyColumn(
-        Modifier.fillMaxSize().pointerInput(Unit) {
-            detectDragGesturesAfterLongPress(
-                onDragStart = { start ->
-                    dragged = list.layoutInfo.visibleItemsInfo
-                        .firstOrNull { start.y.toInt() - list.layoutInfo.beforeContentPadding in it.offset..(it.offset + it.size) }?.key as? String
-                    offset = 0f
-                    if (dragged != null) Haptics.play(view, Haptics.Event.COMMIT)
-                },
-                onDrag = { change, amount ->
-                    change.consume()
-                    val rows = list.layoutInfo.visibleItemsInfo
-                    val row = rows.firstOrNull { it.key == dragged } ?: return@detectDragGesturesAfterLongPress
-                    offset += amount.y
-                    val middle = row.offset + offset + row.size / 2f
-                    val over = rows.firstOrNull { it.key != row.key && middle.toInt() in it.offset..(it.offset + it.size) }
-                    if (over != null) {
-                        ids = ProviderList.moved(ids, ids.indexOf(row.key), ids.indexOf(over.key))
-                        offset += row.offset - over.offset
-                        Haptics.play(view, Haptics.Event.SELECTION)
-                    }
-                },
-                onDragEnd = {
-                    // A refresh during the drag may have added or removed a provider.
-                    ids = ids.filter { it in latest } + (latest - ids.toSet())
-                    if (dragged != null) {
-                        save(ids)
-                        Haptics.play(view, Haptics.Event.COMMIT)
-                    }
-                    dragged = null
-                    offset = 0f
-                },
-                onDragCancel = { ids = latest; dragged = null; offset = 0f },
-            )
-        },
-        list,
+        Modifier.fillMaxSize().reorderable(reorder),
+        reorder.list,
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 32.dp),
         // The list's own scrolling would take the finger and cancel the drag.
-        userScrollEnabled = dragged == null,
+        userScrollEnabled = reorder.dragged == null,
     ) {
-        items(ids, key = { it }) { id ->
-            val index = ids.indexOf(id)
-            val lifted = dragged == id
-            Box(
-                (if (lifted) Modifier.zIndex(1f).graphicsLayer { translationY = offset } else Modifier.animateItem())
-                    .background(if (lifted) MaterialTheme.meterkat.raised else MaterialTheme.meterkat.ground)
-            ) {
-                ProviderRow(
-                    id,
-                    state,
-                    Modifier.semantics {
-                        customActions = listOfNotNull(
-                            if (index > 0) CustomAccessibilityAction("Move up") { save(ProviderList.moved(ids, index, index - 1)); true } else null,
-                            if (index < ids.lastIndex) CustomAccessibilityAction("Move down") { save(ProviderList.moved(ids, index, index + 1)); true } else null,
-                        )
-                    },
-                ) { navigate("provider:$id") }
-            }
+        items(reorder.keys, key = { it }) { id ->
+            ReorderableRow(reorder, id) { actions -> ProviderRow(id, state, actions) { navigate("provider:$id") } }
         }
+    }
+}
+
+/** Rows of a list that are held and dragged into another order. Other rows may stand around them. */
+private class Reorder(val list: LazyListState, saved: List<String>, val save: (List<String>) -> Unit) {
+    var saved by mutableStateOf(saved)
+    var keys by mutableStateOf(saved)
+    var dragged by mutableStateOf<String?>(null)
+    var offset by mutableFloatStateOf(0f)
+
+    fun move(from: Int, to: Int) = commit(ProviderList.moved(keys, from, to))
+
+    fun commit(order: List<String>) {
+        if (order != saved) save(order)
+    }
+}
+
+@Composable
+private fun rememberReorder(saved: List<String>, save: (List<String>) -> Unit): Reorder {
+    val list = rememberLazyListState()
+    val latest by rememberUpdatedState(save)
+    val reorder = remember { Reorder(list, saved) { latest(it) } }
+    LaunchedEffect(saved) {
+        reorder.saved = saved
+        if (reorder.dragged == null) reorder.keys = saved
+    }
+    return reorder
+}
+
+@Composable
+private fun Modifier.reorderable(reorder: Reorder): Modifier {
+    val view = LocalView.current
+    return pointerInput(reorder) {
+        fun rows() = reorder.list.layoutInfo.visibleItemsInfo.filter { it.key in reorder.keys }
+        detectDragGesturesAfterLongPress(
+            onDragStart = { start ->
+                reorder.dragged = rows()
+                    .firstOrNull { start.y.toInt() - reorder.list.layoutInfo.beforeContentPadding in it.offset..(it.offset + it.size) }?.key as? String
+                reorder.offset = 0f
+                if (reorder.dragged != null) Haptics.play(view, Haptics.Event.COMMIT)
+            },
+            onDrag = { change, amount ->
+                val rows = rows()
+                val row = rows.firstOrNull { it.key == reorder.dragged } ?: return@detectDragGesturesAfterLongPress
+                change.consume()
+                reorder.offset += amount.y
+                val middle = row.offset + reorder.offset + row.size / 2f
+                val over = rows.firstOrNull { it.key != row.key && middle.toInt() in it.offset..(it.offset + it.size) }
+                if (over != null) {
+                    reorder.keys = ProviderList.moved(reorder.keys, reorder.keys.indexOf(row.key), reorder.keys.indexOf(over.key))
+                    reorder.offset += row.offset - over.offset
+                    Haptics.play(view, Haptics.Event.SELECTION)
+                }
+            },
+            onDragEnd = {
+                // A refresh during the drag may have added or removed a row.
+                reorder.keys = reorder.keys.filter { it in reorder.saved } + (reorder.saved - reorder.keys.toSet())
+                if (reorder.dragged != null) {
+                    reorder.commit(reorder.keys)
+                    Haptics.play(view, Haptics.Event.COMMIT)
+                }
+                reorder.dragged = null
+                reorder.offset = 0f
+            },
+            onDragCancel = { reorder.keys = reorder.saved; reorder.dragged = null; reorder.offset = 0f },
+        )
+    }
+}
+
+/** One row of a [Reorder]. [content] gets the modifier with "Move up" and "Move down" for TalkBack. */
+@Composable
+private fun LazyItemScope.ReorderableRow(reorder: Reorder, key: String, content: @Composable (Modifier) -> Unit) {
+    val index = reorder.keys.indexOf(key)
+    val lifted = reorder.dragged == key
+    Box(
+        (if (lifted) Modifier.zIndex(1f).graphicsLayer { translationY = reorder.offset } else Modifier.animateItem())
+            .background(if (lifted) MaterialTheme.meterkat.raised else MaterialTheme.meterkat.ground)
+    ) {
+        content(
+            Modifier.semantics {
+                customActions = listOfNotNull(
+                    if (index > 0) CustomAccessibilityAction("Move up") { reorder.move(index, index - 1); true } else null,
+                    if (index < reorder.keys.lastIndex) CustomAccessibilityAction("Move down") { reorder.move(index, index + 1); true } else null,
+                )
+            }
+        )
     }
 }
 
@@ -570,6 +596,9 @@ fun ColumnScope.AddProviderSheet(state: MeterkatState, close: () -> Unit, add: (
 @Composable
 private fun ProviderHeader(id: String, state: MeterkatState) {
     val colors = MaterialTheme.meterkat
+    AlertSummary.accounts(id, state.preferences, state.providers)?.let {
+        return AccountsHeader(id, providerNames[id] ?: id, it)
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ProviderGlyph(id, 24)
@@ -582,7 +611,27 @@ private fun ProviderHeader(id: String, state: MeterkatState) {
     }
 }
 
-/** One provider: its account, the way to its alerts, and turning it off. */
+@Composable
+private fun AccountsHeader(id: String, title: String, detail: String) {
+    Row(
+        Modifier.semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        ProviderGlyph(id, 32)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                AccountName.wrapping(title),
+                Modifier.semantics { contentDescription = title },
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.meterkat.ink,
+            )
+            MetaText(detail)
+        }
+    }
+}
+
+/** One provider: its accounts, the way to its alerts, and turning it off. */
 @Composable
 fun ProviderSettingsScreen(
     id: String,
@@ -591,15 +640,35 @@ fun ProviderSettingsScreen(
     update: (UsagePreferences) -> Unit,
 ) {
     val name = providerNames[id] ?: id
+    val added = ProviderList.isAdded(id, state.preferences, state.providers)
+    val accounts = ProviderList.accounts(id, state.providers, state.preferences).takeIf { added && it.size > 1 }.orEmpty()
+    val reorder = rememberReorder(accounts.map { it.identityKey }) { update(ProviderList.reorderAccounts(it, state.preferences)) }
     LazyColumn(
+        Modifier.reorderable(reorder),
+        reorder.list,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(if (accounts.isEmpty()) 8.dp else 0.dp),
+        userScrollEnabled = reorder.dragged == null,
     ) {
         item { ProviderHeader(id, state) }
-        if (ProviderList.isAdded(id, state.preferences, state.providers)) {
+        if (accounts.isNotEmpty()) {
+            item { Section("Accounts") }
+            items(reorder.keys.filter { key -> accounts.any { it.identityKey == key } }, key = { it }) { key ->
+                ReorderableRow(reorder, key) { actions -> AccountRow(key, accounts, state.preferences, actions) { navigate("account:$key") } }
+            }
+            item {
+                MetaText(
+                    "Hold and drag to change the order. The app, widgets and watch use it too.",
+                    Modifier.padding(top = 4.dp, bottom = 24.dp),
+                )
+            }
+        }
+        if (added) {
             item {
                 NavRow("Alerts", AlertSummary.provider(id, state.preferences, state.providers)) { navigate("provider-alerts:$id") }
             }
+            if (accounts.isNotEmpty())
+                item { MetaText("For every account that doesn't have its own.", Modifier.padding(bottom = 24.dp)) }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     PlainAction("Turn off $name", {
@@ -610,6 +679,98 @@ fun ProviderSettingsScreen(
                 }
             }
         } else item { PlainAction("Add $name", { update(ProviderList.set(id, true, state.preferences)) }, modifier = Modifier.offset(x = (-12).dp)) }
+    }
+}
+
+/** An account in its provider's list: its number in the app, its name and its plan. */
+@Composable
+private fun AccountRow(key: String, accounts: List<ProviderUsage>, prefs: UsagePreferences, modifier: Modifier, open: () -> Unit) {
+    val index = accounts.indexOfFirst { it.identityKey == key }
+    val account = accounts.getOrNull(index) ?: return
+    val names = accounts.map { it.account }
+    val full = AccountName.full(names, index)
+    val number = accounts.filter { ProviderList.isShown(it, prefs) }.indexOf(account).takeIf { it >= 0 }?.plus(1)
+    val detail = AlertSummary.account(account, prefs)
+    val fontScale = LocalDensity.current.fontScale
+    val badge = (24 * fontScale).coerceIn(24f, 36f).dp
+    val colors = MaterialTheme.meterkat
+    BrandListRow(
+        AccountName.wrapping(if (fontScale >= 1.6f) AccountName.short(names, index, 20) else full),
+        detail,
+        modifier = modifier.semantics {
+            contentDescription = listOfNotNull(number?.let { "Account $it" }, full, detail).joinToString()
+        },
+        onClick = open,
+        leading = {
+            if (number == null) Icon(Icons.Outlined.VisibilityOff, null, Modifier.size(badge), tint = colors.inkSecondary)
+            else Box(Modifier.size(badge).background(colors.ink, CircleShape), contentAlignment = Alignment.Center) {
+                Text(
+                    "$number",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = with(LocalDensity.current) { (badge * 0.55f).toSp() },
+                        lineHeight = with(LocalDensity.current) { (badge * 0.7f).toSp() },
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    color = colors.ground,
+                )
+            }
+        },
+        trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = colors.inkSecondary) },
+    )
+}
+
+/** One account of a provider that has several: whether it is shown, and its alerts. [key] is its `identityKey`. */
+@Composable
+fun AccountSettingsScreen(key: String, state: MeterkatState, update: (UsagePreferences) -> Unit) {
+    val prefs = state.preferences
+    val id = key.substringBefore('|')
+    val name = providerNames[id] ?: id
+    val accounts = ProviderList.accounts(id, state.providers, prefs)
+    val index = accounts.indexOfFirst { it.identityKey == key }
+    val account = accounts.getOrNull(index)
+    if (account == null) {
+        MetaText("This account is no longer on your computer.", Modifier.padding(16.dp))
+        return
+    }
+    val shown = ProviderList.isShown(account, prefs)
+    val onlyOne = shown && accounts.count { ProviderList.isShown(it, prefs) } == 1
+    val own = ProviderList.hasOwnAlerts(account, prefs)
+    val alerts = ProviderList.alerts(account, prefs)
+    val controls = rememberAlertControls(id, listOf(account), alerts, state) { update(ProviderList.setAlerts(it, account, prefs)) }
+    LazyColumn(
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item {
+            AccountsHeader(
+                id,
+                AccountName.full(accounts.map { it.account }, index),
+                "$name · ${if (shown) AlertSummary.status(account) else "Hidden"}",
+            )
+        }
+        item {
+            Column(Modifier.padding(top = 16.dp, bottom = 16.dp)) {
+                BrandSwitchRow(
+                    "Show this account",
+                    null,
+                    shown,
+                    { update(ProviderList.setShown(it, account, prefs)) },
+                    enabled = !onlyOne,
+                )
+                MetaText(
+                    if (onlyOne) "This is the only account shown. To hide it, turn off $name."
+                    else "When off, it's hidden from the app, widgets, watch and alerts. Nothing is deleted."
+                )
+            }
+        }
+        if (shown) {
+            item {
+                SwitchRow("Same alerts as $name", if (own) null else AlertSummary.provider(id, prefs, state.providers), !own) { same ->
+                    update(ProviderList.setAlerts(if (same) null else AlertSummary.preferences(prefs, id), account, prefs))
+                }
+            }
+            if (own) alertControls(controls)
+        }
     }
 }
 
@@ -675,23 +836,11 @@ fun ProviderAlertsScreen(
     state: MeterkatState,
     update: (UsagePreferences) -> Unit,
 ) {
-    val colors = MaterialTheme.meterkat
     val prefs = AlertSummary.preferences(state.preferences, id)
-    fun save(value: ProviderPreferences) {
-        update(state.preferences.copy(providers = state.preferences.providers + (id to value)))
-    }
     val backgroundUse = rememberBackgroundUse()
-    val providers = state.providers.filter { it.id == id }
-    val windows = AlertSummary.windows(id, state.providers)
-    // The key is the limit's id, or empty for limit warnings.
-    val turnOn =
-        rememberAlertSwitch(state.loaded) { window ->
-            save(
-                if (window.isEmpty()) prefs.copy(limitAlerts = true)
-                else prefs.copy(resetWindows = prefs.resetWindows + window)
-            )
-        }
-    var threshold by remember(prefs.limitThreshold) { mutableFloatStateOf(prefs.limitThreshold.toFloat()) }
+    val controls = rememberAlertControls(id, state.providers, prefs, state) {
+        update(state.preferences.copy(providers = state.preferences.providers + (id to it)))
+    }
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -700,67 +849,106 @@ fun ProviderAlertsScreen(
         if (!prefs.enabled)
             item { MetaText("Alerts are off because ${providerNames[id] ?: id} isn't added. Add it under Providers.") }
         else {
-            item {
-                SwitchRow(
-                    "Limit warnings",
-                    "Once per limit cycle when usage crosses your threshold.",
-                    prefs.limitAlerts,
-                ) {
-                    if (it) turnOn(Alerts.CHANNEL_LIMITS, "") else save(prefs.copy(limitAlerts = false))
-                }
-            }
-            item {
-                val remaining = state.preferences.remaining
-                Column {
-                    Text(
-                        "Warn at ${percent(if (remaining) 100 - threshold.toDouble() else threshold.toDouble())} ${if (remaining) "left" else "used"}",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = if (prefs.limitAlerts) colors.ink else colors.inkSecondary,
-                    )
-                    val view = LocalView.current
-                    Slider(
-                        threshold,
-                        {
-                            if (it != threshold) Haptics.play(view, Haptics.Event.SELECTION)
-                            threshold = it
-                        },
-                        valueRange = 50f..100f,
-                        steps = 9,
-                        onValueChangeFinished = { save(prefs.copy(limitThreshold = threshold.toDouble())) },
-                        enabled = prefs.limitAlerts,
-                        colors =
-                            SliderDefaults.colors(
-                                thumbColor = colors.ink,
-                                activeTrackColor = colors.ink,
-                                inactiveTrackColor = colors.inkFaint,
-                                activeTickColor = colors.ground,
-                                inactiveTickColor = colors.inkSecondary,
-                                disabledThumbColor = colors.inkSecondary,
-                                disabledActiveTrackColor = colors.inkSecondary,
-                                disabledInactiveTrackColor = colors.inkFaint,
-                            ),
-                    )
-                }
-            }
-            item { Section("Reset reminders") }
-            windows.forEach { window ->
-                item {
-                    SwitchRow(
-                        providers.flatMap { it.windows }.firstOrNull { it.id == window }?.label
-                            ?: window.replace('_', ' ').replaceFirstChar(Char::uppercase),
-                        "Notify when a used limit resets.",
-                        window in prefs.resetWindows,
-                    ) { enabled ->
-                        if (enabled) turnOn(Alerts.CHANNEL_RESETS, window)
-                        else save(prefs.copy(resetWindows = prefs.resetWindows - window))
-                    }
-                }
-            }
+            alertControls(controls)
             item {
                 Box(Modifier.padding(top = 16.dp)) {
                     if (backgroundUse.warning != null) BackgroundUseWarning(backgroundUse)
                     else Notice("Warnings use fresh usage only, checked about every 15 minutes in the background.")
                 }
+            }
+        }
+    }
+}
+
+/** What the alert controls of a provider, or of an account with its own, show and change. */
+private class AlertControls(
+    val alerts: ProviderPreferences,
+    /** The limits it can remind about, and their names. */
+    val windows: List<Pair<String, String>>,
+    val remaining: Boolean,
+    val save: (ProviderPreferences) -> Unit,
+    /** Turns an alert on once Android lets it through. The key is the limit's id, or empty for limit warnings. */
+    val turnOn: (channel: String, key: String) -> Unit,
+)
+
+@Composable
+private fun rememberAlertControls(
+    id: String,
+    reported: List<ProviderUsage>,
+    alerts: ProviderPreferences,
+    state: MeterkatState,
+    save: (ProviderPreferences) -> Unit,
+): AlertControls {
+    val turnOn =
+        rememberAlertSwitch(state.loaded) { window ->
+            save(
+                if (window.isEmpty()) alerts.copy(limitAlerts = true)
+                else alerts.copy(resetWindows = alerts.resetWindows + window)
+            )
+        }
+    val labels = reported.filter { it.id == id }.flatMap { it.windows }
+    val windows = AlertSummary.windows(id, reported).map { window ->
+        window to (labels.firstOrNull { it.id == window }?.label ?: window.replace('_', ' ').replaceFirstChar(Char::uppercase))
+    }
+    return AlertControls(alerts, windows, state.preferences.remaining, save, turnOn)
+}
+
+private fun LazyListScope.alertControls(controls: AlertControls) {
+    val alerts = controls.alerts
+    item {
+        SwitchRow(
+            "Limit warnings",
+            "Once per limit cycle when usage crosses your threshold.",
+            alerts.limitAlerts,
+        ) {
+            if (it) controls.turnOn(Alerts.CHANNEL_LIMITS, "") else controls.save(alerts.copy(limitAlerts = false))
+        }
+    }
+    item {
+        val colors = MaterialTheme.meterkat
+        val remaining = controls.remaining
+        var threshold by remember(alerts.limitThreshold) { mutableFloatStateOf(alerts.limitThreshold.toFloat()) }
+        Column {
+            Text(
+                "Warn at ${percent(if (remaining) 100 - threshold.toDouble() else threshold.toDouble())} ${if (remaining) "left" else "used"}",
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (alerts.limitAlerts) colors.ink else colors.inkSecondary,
+            )
+            val view = LocalView.current
+            Slider(
+                threshold,
+                {
+                    if (it != threshold) Haptics.play(view, Haptics.Event.SELECTION)
+                    threshold = it
+                },
+                valueRange = 50f..100f,
+                steps = 9,
+                onValueChangeFinished = { controls.save(alerts.copy(limitThreshold = threshold.toDouble())) },
+                enabled = alerts.limitAlerts,
+                colors =
+                    SliderDefaults.colors(
+                        thumbColor = colors.ink,
+                        activeTrackColor = colors.ink,
+                        inactiveTrackColor = colors.inkFaint,
+                        activeTickColor = colors.ground,
+                        inactiveTickColor = colors.inkSecondary,
+                        disabledThumbColor = colors.inkSecondary,
+                        disabledActiveTrackColor = colors.inkSecondary,
+                        disabledInactiveTrackColor = colors.inkFaint,
+                    ),
+            )
+        }
+    }
+    item { Section("Reset reminders") }
+    controls.windows.forEach { (window, label) ->
+        item {
+            SwitchRow(
+                label,
+                "Notify when a used limit resets.",
+                window in alerts.resetWindows,
+            ) { enabled ->
+                if (enabled) controls.turnOn(Alerts.CHANNEL_RESETS, window)
+                else controls.save(alerts.copy(resetWindows = alerts.resetWindows - window))
             }
         }
     }

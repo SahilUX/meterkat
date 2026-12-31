@@ -252,7 +252,7 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
         }
     }
     var addingProvider by rememberSaveable { mutableStateOf(false) }
-    val visible = ProviderList.sorted(state.providers, state.preferences).filter { state.preferences.providers[it.id]?.enabled != false }
+    val visible = ProviderList.displayed(state.providers, state.preferences, now)
     val selected =
         if (selection.isEmpty()) visible.firstOrNull()
         else visible.firstOrNull { it.identityKey == selection }
@@ -502,6 +502,12 @@ fun MeterkatApp(repository: MeterkatRepository, updater: AppUpdater, incoming: S
                                         shown.substringAfter(':'),
                                         state,
                                         { page = it },
+                                        { prefs -> model.savePreferences(prefs) },
+                                    )
+                                shown.startsWith("account:") ->
+                                    AccountSettingsScreen(
+                                        shown.substringAfter(':'),
+                                        state,
                                         { prefs -> model.savePreferences(prefs) },
                                     )
                                 shown.startsWith("alerts:") || shown.startsWith("provider-alerts:") ->

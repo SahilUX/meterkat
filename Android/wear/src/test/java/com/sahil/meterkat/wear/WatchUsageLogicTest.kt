@@ -231,7 +231,7 @@ class WatchUsageLogicTest {
           {"id":"openai","name":"ChatGPT","status":"ok","account":"two@example.com"},
           {"id":"claude","name":"Claude","status":"ok","account":"one@example.com"}
         ]""")!!
-        assertEquals(listOf("one@example.com", "two@example.com", null), providers.map { accountLine(it, providers) })
+        assertEquals(listOf("one@example.com", "two@example.com", null), providers.map { accountOf(it, providers)?.full })
     }
 
     @Test fun anAccountsKeySurvivesAnotherOrder() {
