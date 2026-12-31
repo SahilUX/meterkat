@@ -594,8 +594,31 @@ struct ProviderSort: Codable, Equatable {
     }
 }
 
+/// What Settings holds for one account. Everything it doesn't say follows its provider.
+struct AccountSettings: Codable, Equatable {
+    /// Off hides the account from the app, widgets, watch and alerts.
+    var shown = true
+    /// Its own alerts; nil for the provider's.
+    var alerts: ProviderSettings?
+
+    init(shown: Bool = true, alerts: ProviderSettings? = nil) {
+        self.shown = shown
+        self.alerts = alerts
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        shown = try c.decodeIfPresent(Bool.self, forKey: .shown) ?? true
+        alerts = try c.decodeIfPresent(ProviderSettings.self, forKey: .alerts)
+    }
+}
+
 struct UsageSettings: Codable, Equatable {
     var providers: [String: ProviderSettings] = [:]
+    /// By `ProviderUsage.identityKey`, for the accounts that differ from their provider.
+    var accounts: [String: AccountSettings] = [:]
+    /// The `identityKey`s in the order the user dragged them to. Others follow in the computer's order.
+    var accountOrder: [String] = []
     /// Always `.graph` since the 2026 redesign; kept so older builds can read it.
     var usageStyle: UsageStyle = .graph
     var barMode: BarMode = .used
@@ -608,6 +631,8 @@ struct UsageSettings: Codable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         providers = try c.decodeIfPresent([String: ProviderSettings].self, forKey: .providers) ?? [:]
+        accounts = try c.decodeIfPresent([String: AccountSettings].self, forKey: .accounts) ?? [:]
+        accountOrder = try c.decodeIfPresent([String].self, forKey: .accountOrder) ?? []
         usageStyle = try c.decodeIfPresent(UsageStyle.self, forKey: .usageStyle) ?? .graph
         barMode = try c.decodeIfPresent(BarMode.self, forKey: .barMode) ?? .used
         providerOrder = try c.decodeIfPresent([String].self, forKey: .providerOrder) ?? []
@@ -623,6 +648,78 @@ struct UsageSettings: Codable, Equatable {
     /// Unknown provider ids (from a newer companion) count as enabled.
     func isEnabled(_ providerID: String) -> Bool {
         providers[providerID]?.enabled ?? true
+    }
+
+    // MARK: Accounts
+
+    /// Whether the account is shown, in a provider that is.
+    func isShown(_ usage: ProviderUsage) -> Bool {
+        accounts[usage.identityKey]?.shown ?? true
+    }
+
+    /// The alerts of an account: its own, else its provider's.
+    func alerts(for usage: ProviderUsage) -> ProviderSettings {
+        accounts[usage.identityKey]?.alerts ?? providers[usage.id] ?? ProviderSettings()
+    }
+
+    func hasOwnAlerts(_ usage: ProviderUsage) -> Bool { accounts[usage.identityKey]?.alerts != nil }
+
+    /// A provider's signed-in accounts in display order, hidden ones in their place.
+    func accounts(of id: ProviderID, in snapshot: UsageSnapshot?) -> [ProviderUsage] {
+        let all = (snapshot?.providers ?? []).filter { $0.id == id.rawValue && $0.status != "not_signed_in" }
+        return all.enumerated().sorted { lhs, rhs in
+            let l = accountOrder.firstIndex(of: lhs.element.identityKey) ?? .max
+            let r = accountOrder.firstIndex(of: rhs.element.identityKey) ?? .max
+            return l == r ? lhs.offset < rhs.offset : l < r
+        }.map(\.element)
+    }
+
+    /// The snapshot as it is shown: without hidden accounts, each provider's in the order of Settings
+    /// and named when there are several.
+    func displayed(_ snapshot: UsageSnapshot) -> UsageSnapshot {
+        var result = snapshot
+        var seen = Set<String>()
+        result.providers = snapshot.providers.flatMap { usage -> [ProviderUsage] in
+            guard let id = usage.providerID else { return [usage] }
+            guard seen.insert(usage.id).inserted else { return [] }
+            let accounts = accounts(of: id, in: snapshot)
+            guard accounts.count > 1 else { return accounts.isEmpty ? [usage] : accounts }
+            let shown = accounts.filter(isShown)
+            guard shown.count > 1 else { return shown }
+            let peers = shown.map { AccountPeer(name: $0.account) }
+            return shown.enumerated().map { index, usage in
+                var usage = usage
+                usage.accountPeers = peers
+                usage.accountPosition = index
+                return usage
+            }
+        }
+        return result
+    }
+
+    /// The signed-in accounts `displayed` leaves out.
+    func hiddenAccounts(in snapshot: UsageSnapshot) -> [ProviderUsage] {
+        let shown = Set(displayed(snapshot).providers.map(\.identityKey))
+        return snapshot.providers.filter { !shown.contains($0.identityKey) && $0.status != "not_signed_in" }
+    }
+
+    mutating func setShown(_ shown: Bool, _ usage: ProviderUsage) {
+        accounts[usage.identityKey, default: AccountSettings()].shown = shown
+        dropDefaults(usage)
+    }
+
+    mutating func setAlerts(_ alerts: ProviderSettings?, for usage: ProviderUsage) {
+        accounts[usage.identityKey, default: AccountSettings()].alerts = alerts
+        dropDefaults(usage)
+    }
+
+    private mutating func dropDefaults(_ usage: ProviderUsage) {
+        if accounts[usage.identityKey] == AccountSettings() { accounts[usage.identityKey] = nil }
+    }
+
+    mutating func reorderAccounts(_ usages: [ProviderUsage]) {
+        let keys = usages.map(\.identityKey)
+        accountOrder = accountOrder.filter { !keys.contains($0) } + keys
     }
 
     var enabledProviders: [ProviderID] {
@@ -765,6 +862,9 @@ enum SharedStore {
         if names != saved { encode(names, key: accountNamesKey) }
         return merged
     }
+
+    /// `lastSnapshot` as Settings shows it.
+    static var displayedSnapshot: UsageSnapshot? { lastSnapshot.map(usageSettings.displayed) }
 
     static var lastSnapshot: UsageSnapshot? {
         get { decode(UsageSnapshot.self, key: snapshotKey) }

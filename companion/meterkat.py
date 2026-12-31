@@ -4524,6 +4524,8 @@ def detect_providers(cfg):
             "hint": hint,
             "enabled": pid not in disabled,
             "accounts": accounts,
+            "addsAccounts": "key" if pid in NAMED_KEYS else
+                            "folder" if pid in ACCOUNT_FOLDERS or pid in ADDED_FOLDERS else None,
             "takesKey": pid in API_KEY_KEYS,
             "savedKey": bool(cfg.get(API_KEY_KEYS[pid])) if pid in API_KEY_KEYS else False,
         })
@@ -7176,6 +7178,11 @@ def cmd_config(args, cfg):
             print("That key has characters a key can't have, such as a space or a line break. Copy it again; nothing saved.")
             return 1
         if label:
+            first = NAMED_KEYS[args.provider]
+            if key in [k for n, k in named_keys(args.provider, cfg).items() if n.lower() != label.lower()] + \
+                    ([first()] if first else []):
+                print("Another account already uses this key; nothing saved.")
+                return 1
             set_named_key(cfg, args.provider, label, key)
         else:
             cfg[API_KEY_KEYS[args.provider]] = key

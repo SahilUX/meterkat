@@ -232,6 +232,14 @@ struct DashboardView: View {
                         .help("Add a machine (⌘N)")
                         .accessibilityLabel("Add a machine")
                 }
+                if section == .settings, settingsTab == .providers, providersRoute.openID != nil,
+                   providersRoute.openAccount == nil, providersRoute.canAddAccount {
+                    Button { providersRoute.isAddingAccount = true } label: { Image(systemName: "plus") }
+                        .keyButtonStyle(IconButtonStyle())
+                        .keyboardShortcut("n", modifiers: .command)
+                        .help("Add an account (⌘N)")
+                        .accessibilityLabel("Add an account")
+                }
                 if section == .settings, settingsTab == .providers, providersRoute.openID == nil {
                     if providersRoute.canSort { ProviderSortMenu() }
                     Button { providersRoute.isAdding = true } label: { Image(systemName: "plus") }

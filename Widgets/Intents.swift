@@ -80,7 +80,7 @@ struct UsageLimitAccountOptions: DynamicOptionsProvider {
     @IntentParameterDependency<UsageLimitIntent>(\.$provider) var intent
 
     func results() async throws -> [String] {
-        SharedStore.lastSnapshot?.accountChoices(of: intent?.provider.providerID) ?? []
+        SharedStore.displayedSnapshot?.accountChoices(of: intent?.provider.providerID) ?? []
     }
 }
 
@@ -88,7 +88,7 @@ struct ProviderLimitsAccountOptions: DynamicOptionsProvider {
     @IntentParameterDependency<ProviderLimitsIntent>(\.$provider) var intent
 
     func results() async throws -> [String] {
-        SharedStore.lastSnapshot?.accountChoices(of: intent?.provider.providerID) ?? []
+        SharedStore.displayedSnapshot?.accountChoices(of: intent?.provider.providerID) ?? []
     }
 }
 

@@ -66,12 +66,11 @@ enum NotificationManager {
         await deliverLimitAlerts(snapshot, settings: settings, now: now)
     }
 
-    /// Enabled providers that reported usage, with their settings.
+    /// The shown accounts of enabled providers that reported usage, with their alert settings.
     private static func alertingProviders(_ snapshot: UsageSnapshot, settings: UsageSettings) -> [(ProviderUsage, ProviderSettings)] {
-        snapshot.providers.compactMap { provider in
-            guard provider.isOK, !provider.isStale,
-                  settings.isEnabled(provider.id), let id = provider.providerID else { return nil }
-            return (provider, settings[id])
+        settings.displayed(snapshot).providers.compactMap { provider in
+            guard provider.isOK, !provider.isStale, settings.isEnabled(provider.id), provider.providerID != nil else { return nil }
+            return (provider, settings.alerts(for: provider))
         }
     }
 
@@ -101,14 +100,13 @@ enum NotificationManager {
 
         // Providers that failed this fetch keep whatever was scheduled before,
         // as long as they and the window are still turned on.
-        let unknownProviders = Set(snapshot.providers.filter { !$0.isOK || $0.isStale }.map(\.alertID))
+        let unknownProviders = settings.displayed(snapshot).providers.filter { !$0.isOK || $0.isStale }
         let pending = await center.pendingNotificationRequests()
         let stale = pending.map(\.identifier).filter { identifier in
             guard identifier.hasPrefix(resetPrefix), !wanted.contains(identifier) else { return false }
             let parts = identifier.dropFirst(resetPrefix.count).split(separator: ".", maxSplits: 1).map(String.init)
-            guard parts.count == 2, unknownProviders.contains(parts[0]),
-                  let id = ProviderID(rawValue: String(parts[0].split(separator: "_").first ?? "")) else { return true }
-            return !(settings.isEnabled(id.rawValue) && settings[id].announcesReset(of: parts[1]))
+            guard parts.count == 2, let provider = unknownProviders.first(where: { $0.alertID == parts[0] }) else { return true }
+            return !(settings.isEnabled(provider.id) && settings.alerts(for: provider).announcesReset(of: parts[1]))
         }
         if !stale.isEmpty {
             center.removePendingNotificationRequests(withIdentifiers: stale)

@@ -72,6 +72,7 @@ targets:
       - path: Shared/ProviderLogo.swift
       - path: Shared/Formatting.swift
       - path: Shared/UsageModels.swift
+      - path: Shared/AccountName.swift
       - path: Shared/SharedStore.swift
       - path: Shared/CompanionClient.swift
       - path: Shared/WatchPayload.swift
@@ -111,6 +112,7 @@ targets:
     sources:
       - WatchWidgets
       - Shared/UsageModels.swift
+      - Shared/AccountName.swift
       - Shared/UsageProjection.swift
       - Shared/Formatting.swift
       - Shared/SharedStore.swift
@@ -294,6 +296,7 @@ targets:
       - path: Shared/ChartHaptics.swift
       - path: Shared/BarSlide.swift
       - path: Shared/UsageModels.swift
+      - path: Shared/AccountName.swift
       - path: Shared/UsageProjection.swift
       - path: Shared/PaceHint.swift
       - path: Shared/Handoff.swift

@@ -227,6 +227,10 @@ enum DebugLaunch {
         case "settings.alerts": return [.alerts]
         default:
             if let provider = provider(after: "settings.provider.") { return [.providers, .provider(provider)] }
+            if let provider = provider(after: "settings.account."),
+               let account = SharedStore.usageSettings.accounts(of: provider, in: SharedStore.lastSnapshot).last {
+                return [.providers, .provider(provider), .account(provider, account.identityKey)]
+            }
             if let provider = provider(after: "settings.alerts.") { return [.alerts, .providerAlerts(provider)] }
             return []
         }

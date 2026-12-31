@@ -72,24 +72,24 @@ final class WidgetRedesignTests: XCTestCase {
 
     func testOnlyTheProviderWithAnOldReadingIsCached() {
         let snapshot = readings([("claude", 60, stale: false), ("gemini", 3 * 86_400, stale: true)])
-        XCTAssertNil(WidgetText.cachedAt([.claude], snapshot: snapshot, isStale: false))
-        XCTAssertEqual(WidgetText.cachedAt([.gemini], snapshot: snapshot, isStale: false), in_(-3 * 86_400))
+        XCTAssertNil(WidgetText.cachedAt([snapshot.provider(.claude)], snapshot: snapshot, isStale: false))
+        XCTAssertEqual(WidgetText.cachedAt([snapshot.provider(.gemini)], snapshot: snapshot, isStale: false), in_(-3 * 86_400))
         // Nothing could be fetched: every reading is cached, each as old as it is.
-        XCTAssertEqual(WidgetText.cachedAt([.claude], snapshot: snapshot, isStale: true), in_(-60))
+        XCTAssertEqual(WidgetText.cachedAt([snapshot.provider(.claude)], snapshot: snapshot, isStale: true), in_(-60))
         // A provider that isn't in the snapshot has no reading to mark.
-        XCTAssertNil(WidgetText.cachedAt([.openai], snapshot: snapshot, isStale: true))
-        XCTAssertNil(WidgetText.cachedAt([.claude], snapshot: nil, isStale: true))
+        XCTAssertNil(WidgetText.cachedAt([snapshot.provider(.openai)], snapshot: snapshot, isStale: true))
+        XCTAssertNil(WidgetText.cachedAt([nil], snapshot: nil, isStale: true))
     }
 
     func testAReadingFromAComputerThatDidNotAnswerIsCached() {
         var snapshot = readings([("claude", 60, stale: false)])
         snapshot.providers[0].sourceIsStale = true
-        XCTAssertEqual(WidgetText.cachedAt([.claude], snapshot: snapshot, isStale: false), in_(-60))
+        XCTAssertEqual(WidgetText.cachedAt([snapshot.provider(.claude)], snapshot: snapshot, isStale: false), in_(-60))
     }
 
     func testCacheLineNamesWhatIsOld() {
         func line(_ snapshot: UsageSnapshot, whole: Bool = false) -> String? {
-            WidgetText.cacheLine([.claude, .openai, .gemini, .bailian], snapshot: snapshot, isStale: whole, now: now)
+            WidgetText.cacheLine([.claude, .openai, .gemini, .bailian].compactMap { id in snapshot.provider(id).map { WidgetAccount(provider: id, usage: $0) } }, snapshot: snapshot, isStale: whole, now: now)
         }
         let expired = readings([("claude", 60, stale: false), ("gemini", 3 * 86_400, stale: true)])
         XCTAssertEqual(line(expired), "Gemini cached · 3 d ago")
@@ -115,7 +115,7 @@ final class WidgetRedesignTests: XCTestCase {
             provider(id: "gemini", windows: [])
         ])
         let lead = try XCTUnwrap(WidgetText.leading(snapshot: snapshot, settings: UsageSettings(), at: now))
-        XCTAssertEqual(lead.id, .openai)
+        XCTAssertEqual(lead.account.provider, .openai)
         XCTAssertEqual(lead.window.id, "weekly")
     }
 
@@ -133,10 +133,10 @@ final class WidgetRedesignTests: XCTestCase {
             provider(id: "claude", windows: [window(percent: 30, resetsAt: in_(3600))]),
             provider(id: "openai", windows: [window(percent: 30, resetsAt: in_(3600))])
         ])
-        XCTAssertEqual(WidgetText.leading(snapshot: snapshot, settings: UsageSettings(), at: now)?.id, .claude)
+        XCTAssertEqual(WidgetText.leading(snapshot: snapshot, settings: UsageSettings(), at: now)?.account.provider, .claude)
         var settings = UsageSettings()
         settings[.claude] = { var p = ProviderSettings(); p.enabled = false; return p }()
-        XCTAssertEqual(WidgetText.leading(snapshot: snapshot, settings: settings, at: now)?.id, .openai)
+        XCTAssertEqual(WidgetText.leading(snapshot: snapshot, settings: settings, at: now)?.account.provider, .openai)
         XCTAssertNil(WidgetText.leading(snapshot: nil, settings: UsageSettings(), at: now))
     }
 

@@ -301,6 +301,7 @@ struct DestructiveAction: View {
     let confirmTitle: String
     /// One sentence on what happens, shown in the confirmation.
     var message: String? = nil
+    var icon = "trash"
     var fullWidth = true
     let action: () -> Void
     @State private var confirming = false
@@ -309,7 +310,7 @@ struct DestructiveAction: View {
         Button {
             confirming = true
         } label: {
-            Label(title, systemImage: "trash")
+            Label(title, systemImage: icon)
                 .labelStyle(.titleAndIcon)
         }
         .keyButtonStyle(DestructiveButtonStyle(fullWidth: fullWidth), ring: 26)

@@ -16,6 +16,8 @@ enum SettingsPage: Hashable {
     case about
     case providers
     case provider(ProviderID)
+    /// One of a provider's accounts, by its `identityKey`.
+    case account(ProviderID, String)
     case alerts
     case providerAlerts(ProviderID)
 }
@@ -45,7 +47,7 @@ struct SettingsView: View {
             switch page {
             case .addClient, .client, .clientConnection: return true
             case .clients, .devices, .display, .widgets, .about,
-                 .providers, .provider, .alerts, .providerAlerts: return false
+                 .providers, .provider, .account, .alerts, .providerAlerts: return false
             }
         }
     }
@@ -101,6 +103,7 @@ struct SettingsView: View {
                         .brandNavigationTitle("About")
                 case .providers: ProvidersSettingsView()
                 case .provider(let provider): ProviderSettingsView(provider: provider)
+                case .account(let provider, let key): AccountSettingsView(provider: provider, key: key)
                 case .alerts: AlertsSettingsView()
                 case .providerAlerts(let provider): ProviderAlertsView(provider: provider)
                 }

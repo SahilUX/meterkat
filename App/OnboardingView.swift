@@ -779,7 +779,7 @@ private struct NotSignedInList: View {
     /// companion too old to know the provider.
     private func detail(_ provider: ProviderID) -> String? {
         let summary = provider.statusSummary(in: store.snapshot)
-        return summary == "Not signed in on companion" ? nil : summary
+        return summary == "Not signed in on your computer" ? nil : summary
     }
 }
 

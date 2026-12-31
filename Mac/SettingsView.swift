@@ -244,7 +244,7 @@ struct ProvidersSettings: View {
     var body: some View {
         Group {
             if let openID = route.openID {
-                ProviderPage(setup: setup, providerID: openID) { route.openID = nil }
+                ProviderPage(setup: setup, providerID: openID) { route.close() }
             } else {
                 SettingsGroup(title: "Providers",
                               intro: added.isEmpty ? nil : "Checked on this Mac, and shown here, in the menu bar and on your phone.") {
@@ -253,6 +253,19 @@ struct ProvidersSettings: View {
             }
         }
         .onChange(of: added.count, initial: true) { _, count in route.canSort = count > 1 }
+        .onChange(of: opened?.canAddAccount, initial: true) { _, can in route.canAddAccount = can == true }
+        .onChange(of: route.openID) { route.openAccount = nil }
+        .onChange(of: setup.providers) {
+            // Signing in to another account gives the first one another id.
+            if let open = route.openAccount, opened?.accounts.contains(where: { $0.id == open }) == false { route.openAccount = nil }
+        }
+        .sheet(isPresented: $route.isAddingAccount) {
+            if let opened {
+                AddAccountSheet(setup: setup, provider: opened)
+                    .brandContext(.macWindow)
+                    .macBrandChrome()
+            }
+        }
         .sheet(isPresented: $route.isAdding) {
             AddProviderSheet(setup: setup) { route.openID = $0 }
                 .brandContext(.macWindow)
@@ -269,6 +282,8 @@ struct ProvidersSettings: View {
         }
     }
 
+    private var opened: DetectedProvider? { setup.providers.first { $0.id == route.openID } }
+
     /// The tracked providers in the chosen order, then any this build doesn't know.
     private var added: [DetectedProvider] {
         let tracked = setup.providers.filter(\.enabled)
@@ -282,8 +297,17 @@ struct ProvidersSettings: View {
 final class ProvidersRoute: ObservableObject {
     /// `--render-settings --provider <id>` opens a page for the renderer.
     @Published var openID: String? = UserDefaults.standard.string(forKey: "settingsProvider")
+    /// One of its accounts, by `DetectedAccount.id`.
+    @Published var openAccount: String? = UserDefaults.standard.string(forKey: "settingsAccount")
     @Published var isAdding = false
+    @Published var isAddingAccount = false
+    @Published var canAddAccount = false
     @Published var canSort = false
+
+    /// Back from an account to its provider, and from there to the list.
+    func close() {
+        if openAccount != nil { openAccount = nil } else { openID = nil }
+    }
 }
 
 /// Sorts the providers. "My order" is the one dragged in the list.
@@ -538,6 +562,10 @@ struct AddProviderSheet: View {
 enum ProviderStatus {
     /// The one meta line for a provider's row.
     static func line(_ provider: DetectedProvider) -> String {
+        if provider.hasSeveralAccounts {
+            let hidden = provider.accounts.filter(\.hidden).count
+            return "\(provider.accounts.count) accounts" + (hidden > 0 ? " · \(hidden) hidden" : "")
+        }
         var parts: [String] = []
         if provider.found {
             parts.append(provider.source.map { "Found in \($0)" } ?? "Found")
@@ -559,19 +587,27 @@ enum ProviderStatus {
 /// One provider's page: back, the logo and name (the hero), what was found
 /// (muted), the key field with its filled Save, Check Again and Turn off as
 /// plain text, and Remove Key alone at the bottom in red.
+///
+/// With several accounts it lists them instead, and each has a page of its own.
 private struct ProviderPage: View {
+    @EnvironmentObject private var route: ProvidersRoute
     @ObservedObject var setup: ProviderSetupModel
     let providerID: String
     let back: () -> Void
 
     var body: some View {
+        let provider = setup.providers.first { $0.id == providerID }
+        let account = provider.flatMap { provider in
+            provider.hasSeveralAccounts ? provider.accounts.first { $0.id == route.openAccount } : nil
+        }
+        let parent = account == nil ? "Providers" : provider?.name ?? "Providers"
         VStack(alignment: .leading, spacing: 24) {
             Button(action: back) {
-                Label("Providers", systemImage: "chevron.left")
+                Label(parent, systemImage: "chevron.left")
             }
             .keyButtonStyle(PlainActionStyle())
             .keyboardShortcut("[", modifiers: .command)
-            .accessibilityLabel("Back to Providers")
+            .accessibilityLabel("Back to \(parent)")
             // Escape goes back too, without taking layout space.
             .background {
                 Button("Back", action: back)
@@ -580,7 +616,9 @@ private struct ProviderPage: View {
                     .focusable(false)
                     .accessibilityHidden(true)
             }
-            if let provider = setup.providers.first(where: { $0.id == providerID }) {
+            if let provider, let account {
+                AccountPage(setup: setup, provider: provider, account: account, back: back)
+            } else if let provider {
                 content(provider)
             } else if setup.isLoading {
                 HStack(spacing: 8) {
@@ -610,23 +648,22 @@ private struct ProviderPage: View {
                     .foregroundStyle(Brand.ink)
                     .accessibilityAddTraits(.isHeader)
             }
-            VStack(alignment: .leading, spacing: 4) {
-                if provider.found {
-                    Label(provider.source.map { "Found in \($0)" } ?? "Found", systemImage: "checkmark.circle")
-                        .brandFont(.body)
-                        .foregroundStyle(Brand.inkSecondary)
-                } else if let hint = provider.hint {
-                    Text(verbatim: hint.replacingOccurrences(of: "`", with: ""))
-                        .brandFont(.body)
-                        .foregroundStyle(Brand.inkSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
+            if provider.hasSeveralAccounts {
+                AccountList(provider: provider) { route.openAccount = $0 }
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    if provider.found {
+                        Label(provider.source.map { "Found in \($0)" } ?? "Found", systemImage: "checkmark.circle")
+                            .brandFont(.body)
+                            .foregroundStyle(Brand.inkSecondary)
+                    } else if let hint = provider.hint {
+                        Text(verbatim: hint.replacingOccurrences(of: "`", with: ""))
+                            .brandFont(.body)
+                            .foregroundStyle(Brand.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
-            }
-            if provider.takesKey {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(provider.id == "copilot" ? "GitHub token" : "API key")
-                        .brandFont(.label)
-                        .foregroundStyle(Brand.ink)
+                if provider.takesKey {
                     ProviderKeyField(setup: setup, provider: provider, prominentSave: true)
                 }
             }
@@ -657,17 +694,8 @@ private struct ProviderPage: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            if provider.takesKey && provider.savedKey {
-                DestructiveAction(
-                    title: "Remove Key",
-                    confirmTitle: "Remove the saved \(provider.name) key?",
-                    message: "Meterkat stops checking \(provider.name) with it until you save a key again.",
-                    fullWidth: false
-                ) {
-                    setup.removeKey(for: provider)
-                }
-                .disabled(setup.busy.contains(provider.id))
-                .padding(.top, 16)
+            if provider.takesKey && provider.savedKey && !provider.hasSeveralAccounts {
+                RemoveKeyAction(setup: setup, provider: provider)
             }
         }
     }

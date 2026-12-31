@@ -38,7 +38,8 @@ enum Launcher {
                              sheet: value(after: "--sheet"))
         }
         if let path = value(after: "--render-settings") {
-            SettingsPreview.run(path: path, tab: value(after: "--tab"), provider: value(after: "--provider"), size: value(after: "--size"), scale: scale,
+            SettingsPreview.run(path: path, tab: value(after: "--tab"), provider: value(after: "--provider"),
+                                account: value(after: "--account"), size: value(after: "--size"), scale: scale,
                                 dark: dark, demo: demo)
         }
         if let path = value(after: "--render-about") {
