@@ -87,9 +87,12 @@ data class ProviderUsage(
  */
 @Serializable
 data class AccountNames(val accounts: List<Account> = emptyList()) {
-    /** [names] has every name it has had, lowercased; the first is part of its `identityKey`. */
+    /**
+     * [labels] is what each computer that reported it last called it. [names] has every name it has had,
+     * lowercased; the first is part of its `identityKey`.
+     */
     @Serializable
-    data class Account(val provider: String, val identity: String, val clients: Set<String>, val names: List<String>)
+    data class Account(val provider: String, val identity: String, val labels: Map<String, String>, val names: List<String>)
 }
 
 @Serializable

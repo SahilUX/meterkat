@@ -3658,7 +3658,7 @@ FIRST_ACCOUNT = "default"  # names a provider's first account when it has others
 
 def account_key(*parts):
     """A short id for an account that doesn't give away its email or provider id."""
-    return hashlib.sha256(" ".join(str(p) for p in parts).encode("utf-8")).hexdigest()[:12]
+    return hashlib.sha256(" ".join(str(p) for p in parts).encode("utf-8", "surrogatepass")).hexdigest()[:12]
 
 
 KEY_ID_ROUNDS = 600_000
@@ -4626,15 +4626,11 @@ class Poller:
 
     @staticmethod
     def _fetch_unchanged(pid, fetch, mark, home):
-        """The usage, read again when the sign-in changed during the check: the CLI renewed its token, or
-        it could be either account's."""
-        for _ in range(2):
-            result = fetch()
-            now = sign_in_mark(pid, home)
-            if mark is None or now in (mark, None):
-                return result
-            mark = now
-        raise SignInChanged()
+        """The usage, unless the sign-in changed during the check: it could be either account's."""
+        result = fetch()
+        if mark is not None and sign_in_mark(pid, home) not in (mark, None):
+            raise SignInChanged()
+        return result
 
     @staticmethod
     def _fetch_signed_in(pid, fn, account):

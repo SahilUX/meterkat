@@ -210,6 +210,11 @@ final class ClientMergeTests: XCTestCase {
         XCTAssertEqual(try widget("default", [[mac], [client(macID, "Mac", providers: [labelled(nil, "k1", 11)])]]), [10, 11])
         // The key was replaced: the widget follows the name to the new one.
         XCTAssertEqual(try widget("work", [[mac], [client(macID, "Mac", providers: [labelled("default", "k1", 10), labelled("work", "k9", 90)])]]), [20, 90])
+        let next = client(miniID, "Mini", providers: [labelled("default", "k8", 80)])
+        XCTAssertEqual(try widget("default (Mini)", [[mac, other], [mac, next], [mac, client(miniID, "Mini", providers: [labelled("default", "k7", 70)])]]), [30, 80, 70])
+        // A key both had is replaced on one of them.
+        let shared = [client(macID, "Mac", providers: [labelled(nil, "k1", 1)]), client(miniID, "Mini", providers: [labelled(nil, "k1", 1)])]
+        XCTAssertEqual(try widget("Mac", [shared, [client(macID, "Mac", providers: [labelled(nil, "k2", 2)]), shared[1]]]), [nil, 2])
     }
 
     func testAnAccountsKeyStaysWhenItsNameChanges() throws {
@@ -225,8 +230,11 @@ final class ClientMergeTests: XCTestCase {
     func testAnOlderComputersLabelIsNotTakenForAnotherKey() throws {
         let old = client(UUID(), "Old", providers: [provider(id: "zai", account: "work", windows: [fiveHour(50)])])
         let new = client(UUID(), "New", providers: [labelled("work", "k2", 20)])
-        XCTAssertEqual(try percents([old, new]), ["work": 50, "work (New)": 20])
-        XCTAssertEqual(try percents([new, old]), ["work": 50, "work (New)": 20])
+        XCTAssertEqual(try percents([old, new]), ["work (Old)": 50, "work": 20])
+        XCTAssertEqual(try percents([new, old]), ["work (Old)": 50, "work": 20])
+        // The usual order of updates: a widget on "work" stays with the computer that had it.
+        let updated = client(old.id, "Old", providers: [labelled("work", "k5", 50)])
+        XCTAssertEqual(try widget("work", [[new, old], [new, updated]]), [20, 20])
         // Without a name it is taken for the only account, as before.
         let unnamed = client(UUID(), "Old", providers: [provider(id: "zai", account: nil, windows: [fiveHour(20)])])
         XCTAssertEqual(try percents([new, unnamed]), ["work": 20])

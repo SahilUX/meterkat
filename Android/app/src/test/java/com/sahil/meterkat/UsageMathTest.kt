@@ -385,6 +385,14 @@ class UsageMathTest {
         assertEquals(1, ClientMerge.merge(listOf(mac, mini), UsagePreferences()).providers.size)
         assertEquals(listOf(1.0, 1.0, 1.0), widget(key + "a", listOf(mac), listOf(mac, other), listOf(other, mac)))
         assertEquals(1.0, widget(key + "b", listOf(mac, mini)).single())
+        // The key both had is replaced on one of them.
+        val replaced = client("a", "Mac", labelled(null, "k2", 2.0))
+        assertEquals(listOf(null, 2.0), widget("${provider().id}|mac", listOf(mac, mini), listOf(replaced, mini)))
+        assertEquals(listOf(1.0, 1.0), widget(key + "b", listOf(mac, mini), listOf(replaced, mini)))
+        // An account that had no identity while it was the only one.
+        val alone = client("a", "Mac", labelled(null, "", 1.0).copy(accountIdentity = null))
+        val first = client("a", "Mac", labelled("default", "m1", 1.0), labelled("~/work", "m2", 2.0))
+        assertEquals(listOf(1.0, 1.0), widget(key + "a", listOf(alone), listOf(first)))
         val named = client("a", "Mac", labelled("default", "k1", 1.0), labelled("work", "k2", 2.0))
         assertEquals(listOf(1.0, 1.0), widget(key + "a", listOf(mac), listOf(named)))
     }
@@ -393,6 +401,7 @@ class UsageMathTest {
     fun anOlderComputersLabelIsNotTakenForAnotherKey() {
         val old = client("a", "Old", provider(account = "work").copy(windows = labelled(null, "", 50.0).windows))
         val new = client("b", "New", labelled("work", "k2", 20.0))
-        assertEquals(mapOf("work" to 50.0, "work (New)" to 20.0), percents(new, old))
+        assertEquals(mapOf("work (Old)" to 50.0, "work" to 20.0), percents(new, old))
+        assertEquals(mapOf("work (Old)" to 50.0, "work" to 20.0), percents(old, new))
     }
 }

@@ -594,6 +594,29 @@ class AddedAccountTests(AccountCase):
             fetch.side_effect = meterkat.ProviderError("Down", transient=True)
             self.assertEqual(("error", []), (self.build()[0]["status"], self.build()[0]["windows"]))
 
+    def test_a_key_replaced_during_a_check_is_not_mixed_up(self):
+        self.only("openrouter")
+        self.write("config.json", {"openrouterKey": "k-one"})
+        self.replies = {"k-one": self.openrouter(10), "k-two": self.openrouter(70)}
+        self.build()
+
+        def during(url):
+            self.write("config.json", {"openrouterKey": "k-two"})
+            return self.openrouter(20)(url)
+
+        self.replies["k-one"] = during
+        only, = self.build()
+        self.assertEqual(("error", []), (only["status"], only["windows"]))
+        self.assertEqual(70.0, self.build()[0]["windows"][0]["percent"])
+        self.assertEqual([[10.0], [70.0]], [[p[1] for p in v] for v in self.poller.history.series.values()])
+
+    def test_an_odd_login_leaves_the_other_providers(self):
+        self.only("copilot", "deepseek")
+        odd = mock.Mock(return_value=meterkat.provider_result("copilot", "Copilot", account="odd\ud800"))
+        with mock.patch.object(meterkat, "PROVIDERS", [("copilot", "Copilot", odd)]), \
+                mock.patch.dict(meterkat.FETCHERS, copilot=odd):
+            self.assertEqual("ok", self.build()[0]["status"])
+
     def test_another_login_starts_its_own_history(self):
         self.only("copilot")
         fetch = mock.Mock()

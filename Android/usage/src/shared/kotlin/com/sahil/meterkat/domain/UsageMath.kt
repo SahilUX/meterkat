@@ -14,39 +14,39 @@ private fun unnamed(client: String) = "unknown@$client"
 /** The clients' entries with `account`, `accountKey` and `accountNames` set on each that has an `accountIdentity`, and the names to keep. */
 fun AccountNames.name(clients: List<ClientRecord>): Pair<List<Pair<ClientRecord, List<ProviderUsage>>>, AccountNames> {
     val reported = clients.flatMap { c -> c.snapshot?.providers.orEmpty().filter { it.status != "not_signed_in" }.map { c to it } }
-    val unidentified = reported.filter { it.second.accountIdentity == null }.mapTo(mutableSetOf()) { (_, p) -> p.id to lower(p.account) }
     val present = reported.filter { it.second.accountIdentity != null }.groupBy { (_, p) -> p.id to p.accountIdentity.orEmpty() }
         .map { (key, rows) -> Present(key.first, key.second, rows[0].first.name, rows.map { (c, p) -> c.id to p.account?.trim().orEmpty() }) }
+    // The first account is "default" or, as the only one, nameless.
+    fun label(name: String) = lower(name).takeUnless { it == "default" }.orEmpty()
     // A computer that now uses a label for another account had its key replaced: the name moves with it.
     val kept = accounts.filterNot { old ->
         present.none { it.provider == old.provider && it.identity == old.identity } &&
             present.any { new ->
-                new.provider == old.provider && new.labels.any { (client, name) ->
-                    client in old.clients && lower(name).ifEmpty { unnamed(client) } in old.names
-                }
+                new.provider == old.provider && new.labels.any { (client, name) -> old.labels[client] == label(name) }
             }
     }.toMutableList()
     val shown = mutableMapOf<Pair<String, String>, String?>()
     for (account in present) {
         val found = kept.indexOfFirst { it.provider == account.provider && it.identity == account.identity }
         val index = if (found >= 0) found else kept.size
-        val clientIds = account.labels.mapTo(mutableSetOf()) { it.first }
-        if (found < 0) kept += AccountNames.Account(account.provider, account.identity, clientIds, emptyList())
-        else kept[index] = kept[index].copy(clients = clientIds)
+        val labels = account.labels.associate { (client, name) -> client to label(name) }
+        if (found < 0) kept += AccountNames.Account(account.provider, account.identity, labels, emptyList())
+        else kept[index] = kept[index].copy(labels = labels)
         fun claim(name: String): Boolean {
             val wanted = name.lowercase(java.util.Locale.ROOT)
             if (wanted in kept[index].names) return true
-            if ((account.provider to wanted) in unidentified || kept.any { it.provider == account.provider && wanted in it.names }) return false
+            if (kept.any { it.provider == account.provider && wanted in it.names }) return false
             kept[index] = kept[index].copy(names = kept[index].names + wanted)
             return true
         }
         val given = account.labels.map { it.second }.filter { it.isNotEmpty() }
         val own = given.firstOrNull { !it.equals("default", ignoreCase = true) } ?: given.firstOrNull()
         var name = own
+        // Until a second account was added, this one had no name.
+        labels.filterValues { it.isEmpty() }.keys.forEach { claim(unnamed(it)) }
         if (own == null) {
-            account.labels.forEach { claim(unnamed(it.first)) }
             // Only one account of a provider can go without a name.
-            if (present.first { it.provider == account.provider && it.labels.all { label -> label.second.isEmpty() } } !== account)
+            if (kept[index].names.isEmpty() || present.first { it.provider == account.provider && it.labels.all { label -> label.second.isEmpty() } } !== account)
                 name = account.computer
         }
         if (name != null) {
@@ -63,7 +63,11 @@ fun AccountNames.name(clients: List<ClientRecord>): Pair<List<Pair<ClientRecord,
     val named = clients.map { c ->
         c to c.snapshot?.providers.orEmpty().map { p ->
             val account = kept.find { it.provider == p.id && it.identity == p.accountIdentity }
-            if (account == null) p
+            // An older computer doesn't say which account its label means, so it isn't taken for another's.
+            val taken = p.accountIdentity == null && !p.account.isNullOrBlank() &&
+                kept.any { it.provider == p.id && lower(p.account) in it.names && (it.provider to it.identity) in shown }
+            if (taken) p.copy(account = "${p.account?.trim()} (${c.name})", reportedAccount = p.account)
+            else if (account == null || (p.id to account.identity) !in shown) p
             else p.copy(account = shown[p.id to account.identity], reportedAccount = p.account, accountKey = account.names.first(), accountNames = account.names)
         }
     }

@@ -295,8 +295,8 @@ struct AccountNames: Codable, Equatable {
     struct Account: Codable, Equatable {
         var provider: String
         var identity: String
-        /// The computers that reported it last.
-        var clients: Set<UUID>
+        /// What each computer that reported it last called it, lowercased.
+        var labels: [UUID: String]
         /// Every name it has had, lowercased; "" for none. The first is part of its `identityKey`.
         var names: [String]
     }
@@ -311,14 +311,10 @@ struct AccountNames: Codable, Equatable {
     mutating func name(_ reported: [(client: PairedClient, usages: [ProviderUsage])]) -> [[ProviderUsage]] {
         struct Present { var provider: String, identity: String, computer: String, labels: [(client: UUID, name: String)] }
         var present: [Present] = []
-        var unidentified: Set<String> = []
         for (client, usages) in reported {
             for usage in usages where usage.status != "not_signed_in" {
                 let name = usage.account?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                guard let identity = usage.accountIdentity else {
-                    if !name.isEmpty { unidentified.insert("\(usage.id)|\(name.lowercased())") }
-                    continue
-                }
+                guard let identity = usage.accountIdentity else { continue }
                 if let index = present.firstIndex(where: { $0.provider == usage.id && $0.identity == identity }) {
                     present[index].labels.append((client.id, name))
                 } else {
@@ -326,32 +322,35 @@ struct AccountNames: Codable, Equatable {
                 }
             }
         }
+        // The first account is "default" or, as the only one, nameless.
+        func label(_ name: String) -> String { name.lowercased() == "default" ? "" : name.lowercased() }
         // A computer that now uses a label for another account had its key replaced: the name moves with it.
         accounts.removeAll { account in
             !present.contains { $0.provider == account.provider && $0.identity == account.identity }
                 && present.contains { new in
                     new.provider == account.provider
-                        && new.labels.contains { account.clients.contains($0.client) && account.names.contains($0.name.lowercased()) }
+                        && new.labels.contains { account.labels[$0.client] == label($0.name) }
                 }
         }
         var shown: [String: String] = [:]
         for account in present {
             let index = self.index(account.provider, account.identity) ?? accounts.endIndex
             if index == accounts.endIndex {
-                accounts.append(Account(provider: account.provider, identity: account.identity, clients: [], names: []))
+                accounts.append(Account(provider: account.provider, identity: account.identity, labels: [:], names: []))
             }
-            accounts[index].clients = Set(account.labels.map(\.client))
+            accounts[index].labels = Dictionary(account.labels.map { ($0.client, label($0.name)) }) { first, _ in first }
             func claim(_ name: String) -> Bool {
                 let name = name.lowercased()
                 if accounts[index].names.contains(name) { return true }
-                if unidentified.contains("\(account.provider)|\(name)")
-                    || accounts.contains(where: { $0.provider == account.provider && $0.names.contains(name) }) { return false }
+                if accounts.contains(where: { $0.provider == account.provider && $0.names.contains(name) }) { return false }
                 accounts[index].names.append(name)
                 return true
             }
             let given = account.labels.map(\.name).filter { !$0.isEmpty }
             let own = given.first { $0.lowercased() != "default" } ?? given.first ?? ""
             var name = own
+            // Until a second account was added, this one had no name.
+            if account.labels.contains(where: { label($0.name).isEmpty }) { _ = claim("") }
             if !claim(name) {
                 let base = own.isEmpty ? account.computer : "\(own) (\(account.computer))"
                 name = base
@@ -364,8 +363,16 @@ struct AccountNames: Codable, Equatable {
             for label in account.labels { _ = claim(label.name) }
             shown["\(account.provider)|\(account.identity)"] = name
         }
-        return reported.map { _, usages in
+        return reported.map { client, usages in
             usages.map { usage in
+                // An older computer doesn't say which account its label means, so it isn't taken for another's.
+                if usage.accountIdentity == nil, let name = usage.account?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty,
+                   accounts.contains(where: { $0.provider == usage.id && $0.names.contains(name.lowercased()) && shown["\($0.provider)|\($0.identity)"] != nil }) {
+                    var usage = usage
+                    usage.reportedAccount = usage.account
+                    usage.account = "\(name) (\(client.name))"
+                    return usage
+                }
                 guard let identity = usage.accountIdentity, let name = shown["\(usage.id)|\(identity)"],
                       let index = self.index(usage.id, identity) else { return usage }
                 var usage = usage
