@@ -15,10 +15,8 @@ struct WatchLimitEntry: TimelineEntry {
         return snapshot
     }
 
-    var disabledProviderLabel: String? {
-        guard let provider = choice.provider,
-              enabledProviderIDs?.contains(provider.rawValue) == false else { return nil }
-        return "\(provider.displayName): off"
+    var unavailable: WatchUnavailable? {
+        WatchComplication.unavailable(choice, usage: usage, enabledProviderIDs: enabledProviderIDs)
     }
 
     /// The limit to draw at `date`; the most-used one moves on when a window resets.

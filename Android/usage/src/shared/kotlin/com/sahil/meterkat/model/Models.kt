@@ -56,6 +56,10 @@ data class ProviderUsage(
     val sourceClientId: String? = null,
     val sourceClientName: String? = null,
     val sourceIsStale: Boolean = false,
+    /** The names of the provider's visible accounts when there are several. Set by `ProviderList.displayed`. */
+    @kotlinx.serialization.Transient val accountPeers: List<String?>? = null,
+    /** Which of [accountPeers] this one is. */
+    @kotlinx.serialization.Transient val accountPosition: Int? = null,
 ) {
     /** The plan as shown: [planName] as written, else [plan] with a capital first letter. */
     val planLabel: String?
@@ -270,6 +274,14 @@ data class ProviderPreferences(
     val resetWindows: Set<String> = setOf("five_hour"),
 )
 
+/** What one account does differently from its provider. */
+@Serializable
+data class AccountPreferences(
+    val shown: Boolean = true,
+    /** Its own alerts; null for the provider's. */
+    val alerts: ProviderPreferences? = null,
+)
+
 @Serializable
 data class UsagePreferences(
     val remaining: Boolean = false,
@@ -281,6 +293,10 @@ data class UsagePreferences(
     /** Provider ids in the order the user dragged them to. Ids left out follow in [providerNames] order. */
     val providerOrder: List<String> = emptyList(),
     val providerSort: ProviderSort = ProviderSort(),
+    /** By [ProviderUsage.identityKey], for the accounts that differ from their provider. */
+    val accounts: Map<String, AccountPreferences> = emptyMap(),
+    /** `identityKey`s in the order the user dragged them to. Others follow in the computer's order. */
+    val accountOrder: List<String> = emptyList(),
 )
 
 /** How providers are ordered. A [key] from a newer build reads as the user's own order. */
@@ -332,7 +348,7 @@ object PairingLinks {
                 uri.fragment == null &&
                 uri.path.orEmpty().isEmpty()
         ) {
-            "Use a meterkat://pair link from your companion."
+            "Use a meterkat://pair link from your computer."
         }
         val pairs =
             uri.rawQuery

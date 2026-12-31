@@ -71,7 +71,7 @@ class NativeAppTest {
         compose.onNodeWithText("Paste pairing link").performClick()
         compose.onNodeWithText("Pair").performClick()
         compose
-            .onNodeWithText("Use a meterkat://pair link from your companion.")
+            .onNodeWithText("Use a meterkat://pair link from your computer.")
             .assertIsDisplayed()
         compose
             .onNodeWithText("Meterkat pairing link")

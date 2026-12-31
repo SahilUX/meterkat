@@ -72,6 +72,7 @@ targets:
       - path: Shared/ProviderLogo.swift
       - path: Shared/Formatting.swift
       - path: Shared/UsageModels.swift
+      - path: Shared/AccountName.swift
       - path: Shared/SharedStore.swift
       - path: Shared/CompanionClient.swift
       - path: Shared/WatchPayload.swift
@@ -111,6 +112,7 @@ targets:
     sources:
       - WatchWidgets
       - Shared/UsageModels.swift
+      - Shared/AccountName.swift
       - Shared/UsageProjection.swift
       - Shared/Formatting.swift
       - Shared/SharedStore.swift
@@ -238,13 +240,13 @@ targets:
         # Ink (Mac/Assets.xcassets), so no system blue reaches the app's own
         # controls, focus rings or selections.
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
-        MARKETING_VERSION: "2.12.3"
+        MARKETING_VERSION: "2.12.4"
         # The build number Sparkle compares: major * 10000 + minor * 100 + patch
         # of MARKETING_VERSION (2.6.3 -> 20603), so every release is higher than
         # the last. Change both together, here and in MeterkatMacWidgets.
         # SharedTests checks the rule (UpdateFlowTests). The iPhone and Watch
         # keep the project-wide build number, which TestFlight owns.
-        CURRENT_PROJECT_VERSION: "21203"
+        CURRENT_PROJECT_VERSION: "21204"
         # Notarization needs the hardened runtime. No sandbox: the app reads
         # ~/.config/meterkat and drives launchctl.
         ENABLE_HARDENED_RUNTIME: YES
@@ -277,9 +279,9 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sahil.meterkat.mac.widgets
-        MARKETING_VERSION: "2.12.3"
+        MARKETING_VERSION: "2.12.4"
         # Same rule and value as MeterkatMac.
-        CURRENT_PROJECT_VERSION: "21203"
+        CURRENT_PROJECT_VERSION: "21204"
         ENABLE_HARDENED_RUNTIME: YES
   # Unit tests for the pure logic in Shared/. No host app: the Shared files
   # it needs are compiled straight into the bundle, so it runs on macOS
@@ -294,6 +296,7 @@ targets:
       - path: Shared/ChartHaptics.swift
       - path: Shared/BarSlide.swift
       - path: Shared/UsageModels.swift
+      - path: Shared/AccountName.swift
       - path: Shared/UsageProjection.swift
       - path: Shared/PaceHint.swift
       - path: Shared/Handoff.swift

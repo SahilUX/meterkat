@@ -57,7 +57,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.49"
+VERSION = "2.5.50"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -3654,6 +3654,7 @@ def fetch_bailian_coding_plan(home=None):
 UNREADABLE = object()  # a sign-in file is there but can't be read right now
 BACKUP_FOLDER = re.compile(r"bak|backup", re.I)
 FIRST_ACCOUNT = "default"  # names a provider's first account when it has others and the provider gives no name
+FIRST_ID = "first"  # the first account's id in `hiddenAccounts` when its files don't say whose it is
 
 
 def account_key(*parts):
@@ -3937,6 +3938,38 @@ def added_accounts(pid, cfg=None, remembered=None):
     return accounts
 
 
+def hidden_accounts(pid, cfg=None):
+    """The ids of the provider's accounts hidden with `config hide-account`: never checked, never served."""
+    if cfg is None:
+        cfg = read_json_file(CONFIG_PATH)
+    hidden = cfg.get("hiddenAccounts") if isinstance(cfg, dict) else None
+    ids = hidden.get(pid) if isinstance(hidden, dict) else None
+    return {i for i in ids if isinstance(i, str)} if isinstance(ids, list) else set()
+
+
+def list_accounts(pid, cfg, source=None):
+    """Every account of a provider, for `detect --json`: {"id" (for hide-account), "accountId" (as in
+    /v1/usage, when known), "name", "source", "kind", "expired", "hidden"}. `kind` is "first", "found" (a folder
+    next to the first), "folder" or "key" (both added in the config). `source` is where the first one is."""
+    hidden = hidden_accounts(pid, cfg)
+    if pid in ACCOUNT_FOLDERS:
+        listed = cfg.get("accountFolders") if isinstance(cfg.get("accountFolders"), dict) else {}
+        listed = {os.path.realpath(os.path.expanduser(p)) for p in listed.get(pid) or [] if isinstance(p, str)}
+        found = [{"id": a["key"] or FIRST_ID, "accountId": a["key"], "name": a["email"] or tilde(a["home"]),
+                  "source": tilde(a["home"]), "expired": a["expired"],
+                  "kind": "first" if i == 0 else "folder" if os.path.realpath(a["home"]) in listed else "found"}
+                 for i, a in enumerate(find_accounts(pid, cfg)) if i or source]
+    else:
+        mark = NAMED_KEYS[pid]() if source and NAMED_KEYS.get(pid) else None
+        found = [{"id": FIRST_ID, "accountId": key_account_id(pid, mark) if mark else None, "name": FIRST_ACCOUNT,
+                  "source": source, "expired": False, "kind": "first"}] if source else []
+        found += [{"id": a["key"], "accountId": a["key"], "name": a["label"], "source": a["where"], "expired": False,
+                   "kind": "key" if pid in NAMED_KEYS else "folder"} for a in added_accounts(pid, cfg)]
+    for account in found:
+        account["hidden"] = account["id"] in hidden
+    return found
+
+
 def name_accounts(results, labels):
     """Give each of one provider's results its own `account`, from its label when it has no name."""
     used = set()
@@ -4121,10 +4154,11 @@ class History:
 
 
 def with_primary(snapshot):
-    """(provider entry, whether it's the first of its id) for each entry of a snapshot."""
+    """(provider entry, whether it's the provider's first account) for each entry of a snapshot. An entry
+    says `primary: false` when it comes first only because the first account is hidden."""
     seen = set()
     for p in snapshot.get("providers") or []:
-        yield p, p.get("id") not in seen
+        yield p, p.get("id") not in seen and p.get("primary", True)
         seen.add(p.get("id"))
 
 
@@ -4477,10 +4511,11 @@ def detect_providers(cfg):
                 others = [tilde(a["home"]) for a in find_accounts(pid, cfg)[1:]]
             else:
                 others = [a["where"] for a in added_accounts(pid, cfg)]
+            accounts = list_accounts(pid, cfg, source)
             if others:
                 source, hint = ", ".join(([source] if source else []) + others), None
         except Exception as e:  # one unreadable file mustn't hide the rest
-            source, hint = None, "Couldn't check: %s" % (e if isinstance(e, OSError) else describe_error(e))
+            accounts, source, hint = [], None, "Couldn't check: %s" % (e if isinstance(e, OSError) else describe_error(e))
         result.append({
             "id": pid,
             "name": name,
@@ -4488,6 +4523,9 @@ def detect_providers(cfg):
             "source": source,
             "hint": hint,
             "enabled": pid not in disabled,
+            "accounts": accounts,
+            "addsAccounts": "key" if pid in NAMED_KEYS else
+                            "folder" if pid in ACCOUNT_FOLDERS or pid in ADDED_FOLDERS else None,
             "takesKey": pid in API_KEY_KEYS,
             "savedKey": bool(cfg.get(API_KEY_KEYS[pid])) if pid in API_KEY_KEYS else False,
         })
@@ -4567,24 +4605,34 @@ class Poller:
         """[(provider id, name, fetch, slot, account)] with one job per account. `account` is None for a
         provider that has only ever one."""
         jobs = []
-        for pid, name, fn in active:
-            if fn not in (fetch_claude, fetch_openai):
-                try:
-                    jobs += self._added_jobs(pid, name, fn)
-                except Exception as e:  # one provider's config mustn't break the others
-                    log("%s: couldn't list its accounts: %s" % (pid, describe_error(e)))
-                    jobs.append((pid, name, fn, pid, None))
-                continue
+        for provider in active:
+            pid = provider[0]
+            every = self._provider_jobs(*provider)
+            hidden = hidden_accounts(pid)
+            shown = [job for job in every if (job[4] or {}).get("key") not in hidden
+                     and not (job[3] == pid and FIRST_ID in hidden)] if hidden else every
+            if shown and shown[0][3] != pid:
+                shown = [job[:4] + (dict(job[4], primary=False),) for job in shown]
+            jobs += shown
+        return jobs
+
+    def _provider_jobs(self, pid, name, fn):
+        if fn not in (fetch_claude, fetch_openai):
             try:
-                accounts = find_accounts(pid, remembered=self.sign_ins.setdefault(pid, {}))
-            except Exception as e:
-                log("%s: couldn't look for more accounts: %s" % (pid, describe_error(e)))
-                jobs.append((pid, name, fn, pid, None))
-                continue
-            for i, account in enumerate(accounts):
-                slot = pid if i == 0 else "%s#%s" % (pid, account["key"])
-                self._forget_others(slot, account["known"] or account["token"])
-                jobs.append((pid, name, functools.partial(self._fetch_signed_in, pid, fn, account), slot, account))
+                return self._added_jobs(pid, name, fn)
+            except Exception as e:  # one provider's config mustn't break the others
+                log("%s: couldn't list its accounts: %s" % (pid, describe_error(e)))
+                return [(pid, name, fn, pid, None)]
+        try:
+            accounts = find_accounts(pid, remembered=self.sign_ins.setdefault(pid, {}))
+        except Exception as e:
+            log("%s: couldn't look for more accounts: %s" % (pid, describe_error(e)))
+            return [(pid, name, fn, pid, None)]
+        jobs = []
+        for i, account in enumerate(accounts):
+            slot = pid if i == 0 else "%s#%s" % (pid, account["key"])
+            self._forget_others(slot, account["known"] or account["token"])
+            jobs.append((pid, name, functools.partial(self._fetch_signed_in, pid, fn, account), slot, account))
         return jobs
 
     def _forget_others(self, slot, mark):
@@ -4809,6 +4857,9 @@ class Poller:
         # A folder left behind after signing out isn't an account; only the primary one says "not signed in".
         kept = [(p, job) for p, job in zip(providers, jobs) if job[3] == job[0] or p.get("status") != "not_signed_in"]
         providers, jobs = [p for p, _ in kept], [job for _, job in kept]
+        for provider, job in zip(providers, jobs):
+            if job[4] and job[4].get("primary") is False:
+                provider["primary"] = False
         providers = self._name_all(providers, jobs)
         self.scan_costs_in_background()
         for provider, primary in with_primary({"providers": providers}):
@@ -7127,6 +7178,11 @@ def cmd_config(args, cfg):
             print("That key has characters a key can't have, such as a space or a line break. Copy it again; nothing saved.")
             return 1
         if label:
+            first = NAMED_KEYS[args.provider]
+            if key in [k for n, k in named_keys(args.provider, cfg).items() if n.lower() != label.lower()] + \
+                    ([first()] if first else []):
+                print("Another account already uses this key; nothing saved.")
+                return 1
             set_named_key(cfg, args.provider, label, key)
         else:
             cfg[API_KEY_KEYS[args.provider]] = key
@@ -7166,6 +7222,27 @@ def cmd_config(args, cfg):
             cfg["accountFolders"] = folders
         save_config(cfg)
         print("%s %s." % ("Tracking the account in" if action == "add-folder" else "Forgot", tilde(folder)))
+        print("The running service picks this up within a couple of minutes (or run `meterkat restart`).")
+        return 0
+    if action in ("hide-account", "show-account"):
+        provider = next(p for p in detect_providers(cfg) if p["id"] == args.provider)
+        account = next((a for a in provider["accounts"] if a["id"] == args.account), None)
+        if account is None:
+            print("%s has no account %s. `meterkat detect --json` lists them." % (provider["name"], args.account))
+            return 1
+        ids = hidden_accounts(args.provider, cfg) - {args.account}
+        if action == "hide-account":
+            if not [a for a in provider["accounts"] if a["id"] != args.account and not a["hidden"]]:
+                print("This is the only account shown. To hide it, turn off %s." % provider["name"])
+                return 1
+            ids.add(args.account)
+        hidden = cfg.get("hiddenAccounts") if isinstance(cfg.get("hiddenAccounts"), dict) else {}
+        hidden = {k: v for k, v in dict(hidden, **{args.provider: sorted(ids)}).items() if v}
+        cfg.pop("hiddenAccounts", None)
+        if hidden:
+            cfg["hiddenAccounts"] = hidden
+        save_config(cfg)
+        print("%s %s." % (account["name"], "is hidden" if action == "hide-account" else "is shown again"))
         print("The running service picks this up within a couple of minutes (or run `meterkat restart`).")
         return 0
     if action == "announce":
@@ -8018,6 +8095,11 @@ def build_parser():
         s = csub.add_parser(action, help=text)
         s.add_argument("provider", choices=sorted([*ACCOUNT_FOLDERS, *ADDED_FOLDERS]))
         s.add_argument("folder")
+    for action, text in (("hide-account", "stop checking and serving one account of a provider"),
+                         ("show-account", "check and serve a hidden account again")):
+        s = csub.add_parser(action, help=text)
+        s.add_argument("provider", choices=PROVIDER_IDS)
+        s.add_argument("account", help="its id from `meterkat detect --json`")
     s = csub.add_parser("set-key", help="save a provider API key for the service (prompts, or reads stdin)")
     s.add_argument("provider", choices=sorted(NAMED_KEYS))
     s.add_argument("--name", help="a further account's key, under this name")

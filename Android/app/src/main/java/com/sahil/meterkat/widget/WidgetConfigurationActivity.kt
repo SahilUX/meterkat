@@ -23,6 +23,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.sahil.meterkat.MeterkatApplication
+import com.sahil.meterkat.domain.ProviderList
+import com.sahil.meterkat.domain.accountTitle
+import com.sahil.meterkat.domain.shortAccount
 import com.sahil.meterkat.ui.MeterkatTheme
 import com.sahil.meterkat.ui.meterkat
 import java.time.Instant
@@ -63,9 +66,7 @@ open class WidgetConfigurationActivity : ComponentActivity() {
             val liveState by repository.state.collectAsStateWithLifecycle()
             var initialized by remember { mutableStateOf(false) }
             val state = previewState() ?: liveState.takeIf { initialized }
-            val providers = state?.providers.orEmpty().filter {
-                (state?.preferences?.providers?.get(it.identityKey) ?: state?.preferences?.providers?.get(it.id))?.enabled != false
-            }
+            val providers = state?.let { ProviderList.displayed(it.providers, it.preferences) }.orEmpty()
             var accountId by rememberSaveable { mutableStateOf(existing.account) }
             var windowId by rememberSaveable { mutableStateOf(existing.window) }
             var saving by remember { mutableStateOf(false) }
@@ -125,7 +126,7 @@ open class WidgetConfigurationActivity : ComponentActivity() {
                                     Column(Modifier.selectableGroup()) {
                                         providers.forEach { provider ->
                                             SelectionRow(
-                                                "${provider.name} · ${provider.account ?: "Unknown account"}",
+                                                "${provider.name} · ${provider.accountTitle ?: provider.account ?: "Unknown account"}",
                                                 provider == selected,
                                             ) {
                                                 accountId = provider.identityKey
@@ -152,7 +153,7 @@ open class WidgetConfigurationActivity : ComponentActivity() {
                                                 ?: if (kind != WidgetKind.SINGLE) widgetHeadline(provider) else null
                                         window?.let {
                                             val used = it.effectivePercent(Instant.now())
-                                            Text("${provider.name} · ${it.label}")
+                                            Text(listOfNotNull(provider.name, provider.shortAccount(14), it.label).joinToString(" · "))
                                             Text(
                                                 "${(if (data.preferences.remaining) 100 - used else used).toInt()}% ${if (data.preferences.remaining) "left" else "used"}",
                                                 style = MaterialTheme.typography.headlineSmall,

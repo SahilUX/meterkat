@@ -157,7 +157,7 @@ final class CompanionModel: ObservableObject {
 
     /// Providers in the order chosen in Settings, then any this build doesn't know.
     var providers: [ProviderUsage] {
-        ProviderUsage.sorted(snapshot?.providers ?? [], by: ordered(ProviderID.allCases).map(\.rawValue))
+        ProviderUsage.sorted(snapshot.map(arrangement.displayed)?.providers ?? [], by: ordered(ProviderID.allCases).map(\.rawValue))
     }
 
     func ordered(_ ids: [ProviderID]) -> [ProviderID] { arrangement.ordered(ids, in: snapshot) }

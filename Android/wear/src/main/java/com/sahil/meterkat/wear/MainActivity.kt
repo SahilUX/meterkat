@@ -19,7 +19,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
@@ -30,6 +33,7 @@ import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.sahil.meterkat.domain.AccountName
 import com.sahil.meterkat.update.AppUpdater
 import com.sahil.meterkat.update.CheckOutcome
 import com.sahil.meterkat.update.UpdateState
@@ -154,7 +158,13 @@ internal fun WatchApp(providers: List<WatchProvider>, updated: String, attached:
             if (provider != null) WearList {
                 provider.let { p ->
                     item { Text(p.name, style = MaterialTheme.typography.title1) }
-                    accountLine(p, providers)?.let { item { AccountText(it) } }
+                    accountOf(p, providers)?.let { account ->
+                        item {
+                            Text(AccountName.wrapping(account.full), color = Sub, fontSize = 14.sp, maxLines = 2, textAlign = TextAlign.Center,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth().semantics { contentDescription = account.spoken })
+                        }
+                    }
                     p.windows.sortedBy { windowRank(it.id) }.forEachIndexed { index, window -> item { LimitValue(p, window, index == 0) } }
                     if (p.windows.isEmpty()) item { Text("No limits reported", color = Sub) }
                     item { Text(syncStatus(providers, updated), fontSize = 14.sp, color = Sub) }
@@ -224,10 +234,11 @@ private fun WatchDashboard(
                     Column(Modifier.fillMaxWidth().clickable { openProvider(provider.key) }) {
                         Icon(androidx.compose.ui.res.painterResource(providerIcon(provider.id)), null,
                             Modifier.size(18.dp), tint = Color(providerTint(provider.id)))
-                        accountLine(provider, providers)?.let { AccountText(it) }
-                        if (window != null) LimitValue(provider, window, index == 0)
+                        val account = accountOf(provider, providers)
+                        if (window != null) LimitValue(provider, window, index == 0, account)
                         else {
                             Text(provider.name, fontSize = 17.sp)
+                            account?.let { AccountText(it) }
                             Text(provider.status.replace('_', ' '), fontSize = 14.sp, color = Sub)
                         }
                     }
@@ -240,15 +251,16 @@ private fun WatchDashboard(
 }
 
 @Composable
-private fun AccountText(account: String) {
-    Text(account, color = Sub, fontSize = 14.sp, maxLines = 1, textAlign = TextAlign.Center,
-        overflow = androidx.compose.ui.text.style.TextOverflow.MiddleEllipsis, modifier = Modifier.fillMaxWidth())
+private fun AccountText(account: WatchAccount) {
+    Text(account.short(20), color = Sub, fontSize = 14.sp, maxLines = 1, textAlign = TextAlign.Center,
+        overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { contentDescription = account.spoken })
 }
 
 @Composable
-internal fun LimitValue(provider: WatchProvider, window: WatchWindow, primary: Boolean) {
+internal fun LimitValue(provider: WatchProvider, window: WatchWindow, primary: Boolean, account: WatchAccount? = null) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Text("${provider.name} · ${window.label}", fontSize = 17.sp, textAlign = TextAlign.Center)
+        account?.let { AccountText(it) }
         Text("${window.effectivePercent(Instant.now()).toInt()}% used",
             fontSize = if (primary) 36.sp else 24.sp,
             fontFamily = Display, fontWeight = FontWeight.Black,

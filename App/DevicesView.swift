@@ -287,7 +287,7 @@ struct OwnerAccessSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                PageHeader("Get owner access", subtitle: "Needs companion 2.5.0 or newer on the machine.")
+                PageHeader("Get owner access", subtitle: "Needs Meterkat 2.5.0 or newer on the machine.")
                 BrandSection {
                     Text("Owner access lets this iPhone see which devices can read \(client?.name ?? "this machine") and revoke them, for example when one is lost. It never creates new owners: that stays on the machine.")
                     Text("On \(client?.name ?? "the machine"), run:")

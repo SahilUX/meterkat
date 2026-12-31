@@ -14,6 +14,45 @@ struct DetectedProvider: Decodable, Identifiable, Equatable {
     /// Takes a key from `meterkat config set-key` (OpenRouter, Z.ai, DeepSeek, Token Harbor, Copilot).
     var takesKey: Bool
     var savedKey: Bool
+    var accounts: [DetectedAccount] = []
+    /// How another account is added, or nil when the provider can only have one.
+    var addsAccounts: AccountKind?
+
+    enum AccountKind: String, Decodable { case key, folder }
+
+    /// The first account has to be there before another one can be added.
+    var canAddAccount: Bool { enabled && addsAccounts != nil && accounts.contains { $0.kind == .first } }
+    var hasSeveralAccounts: Bool { enabled && accounts.count > 1 }
+
+    var keyName: String { id == "copilot" ? "GitHub token" : "API key" }
+
+    var signInCommand: String? {
+        switch id {
+        case "openai": return "CODEX_HOME=~/.codex_2 codex login"
+        case "claude": return "CLAUDE_CONFIG_DIR=~/.claude-work claude"
+        default: return nil
+        }
+    }
+}
+
+struct DetectedAccount: Decodable, Identifiable, Equatable {
+    /// For `config hide-account`.
+    var id: String
+    /// As in the usage reading, when known.
+    var accountId: String?
+    var name: String
+    var source: String?
+    var kind: Kind
+    var expired: Bool
+    var hidden: Bool
+
+    enum Kind: String, Decodable {
+        case first
+        /// A sign-in folder next to the first one.
+        case found
+        /// Added in Settings or with `meterkat config`.
+        case folder, key
+    }
 }
 
 /// Runs the companion bundled in the app (Resources/meterkat.py, a copy of
@@ -122,6 +161,24 @@ enum CompanionCLI {
 
     static func deleteKey(provider: String) async throws {
         _ = try await meterkat(["config", "unset-key", provider])
+    }
+
+    // `--name=` and `--`: a name or a folder can start with a dash.
+
+    static func saveKey(_ key: String, provider: String, account: String) async throws {
+        _ = try await meterkat(["config", "set-key", provider, "--name=" + account], input: key + "\n")
+    }
+
+    static func deleteKey(provider: String, account: String) async throws {
+        _ = try await meterkat(["config", "unset-key", provider, "--name=" + account])
+    }
+
+    static func setFolder(_ folder: String, tracked: Bool, provider: String) async throws {
+        _ = try await meterkat(["config", tracked ? "add-folder" : "remove-folder", "--", provider, folder])
+    }
+
+    static func setHidden(_ hidden: Bool, account: String, provider: String) async throws {
+        _ = try await meterkat(["config", hidden ? "hide-account" : "show-account", "--", provider, account])
     }
 
     /// Does what companion/install.sh does from a checkout: copies the

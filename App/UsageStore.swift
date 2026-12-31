@@ -118,7 +118,7 @@ final class UsageStore: ObservableObject {
 
     /// Providers from the latest snapshot that are turned on, in the order chosen in Settings.
     var visibleProviders: [ProviderUsage] {
-        guard let snapshot else { return [] }
+        guard let snapshot = snapshot.map(settings.displayed) else { return [] }
         let order = settings.ordered(ProviderID.allCases, in: snapshot).map(\.rawValue)
         return snapshot.providers.enumerated()
             .filter { settings.isEnabled($0.element.id) }

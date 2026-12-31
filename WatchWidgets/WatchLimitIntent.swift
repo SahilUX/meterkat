@@ -90,6 +90,15 @@ enum WatchWindowChoice: String, AppEnum {
     }
 }
 
+/// The accounts of the complication's provider when it has several.
+struct WatchAccountOptions: DynamicOptionsProvider {
+    @IntentParameterDependency<WatchLimitIntent>(\.$provider) var intent
+
+    func results() async throws -> [String] {
+        WatchUsageStore().load()?.snapshot.accountChoices(of: intent?.provider.providerID) ?? []
+    }
+}
+
 struct WatchLimitIntent: WidgetConfigurationIntent {
     static var title: LocalizedStringResource = "Usage Limit"
     static var description = IntentDescription("Choose which provider and usage limit to show. The default is the limit you have used most.")
@@ -97,10 +106,15 @@ struct WatchLimitIntent: WidgetConfigurationIntent {
     @Parameter(title: "Provider", default: .mostUsed, optionsProvider: WatchProviderOptions())
     var provider: WatchProviderChoice
 
+    /// Nil: the most used of the provider's accounts.
+    @Parameter(title: "Account", description: "For a provider with several accounts.",
+               optionsProvider: WatchAccountOptions())
+    var account: String?
+
     @Parameter(title: "Limit", default: .mostUsed)
     var window: WatchWindowChoice
 
     var choice: WatchLimitChoice {
-        WatchLimitChoice(provider: provider.providerID, slot: window.slot)
+        WatchLimitChoice(provider: provider.providerID, slot: window.slot, account: account)
     }
 }

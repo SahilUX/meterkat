@@ -315,6 +315,59 @@ final class ProviderSetupModel: ObservableObject {
         }
     }
 
+    /// The draft of an added account's key, apart from the first one's.
+    func draft(_ provider: DetectedProvider, account: DetectedAccount?) -> Binding<String> {
+        guard let account else { return draft(provider) }
+        let id = "\(provider.id)/\(account.id)"
+        return Binding(get: { self.keyDrafts[id] ?? "" }, set: { self.keyDrafts[id] = $0 })
+    }
+
+    func save(_ key: String, for provider: DetectedProvider, account: DetectedAccount?) {
+        guard let account else { return save(key, for: provider) }
+        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        change(provider) { [weak self] in
+            try await CompanionCLI.saveKey(key, provider: provider.id, account: account.name)
+            self?.keyDrafts["\(provider.id)/\(account.id)"] = nil
+        }
+    }
+
+    func setHidden(_ hidden: Bool, _ account: DetectedAccount, of provider: DetectedProvider) {
+        if let index = providers.firstIndex(where: { $0.id == provider.id }),
+           let place = providers[index].accounts.firstIndex(where: { $0.id == account.id }) {
+            providers[index].accounts[place].hidden = hidden
+        }
+        change(provider) { try await CompanionCLI.setHidden(hidden, account: account.id, provider: provider.id) }
+    }
+
+    func remove(_ account: DetectedAccount, of provider: DetectedProvider) {
+        change(provider) {
+            switch account.kind {
+            case .key: try await CompanionCLI.deleteKey(provider: provider.id, account: account.name)
+            case .folder: try await CompanionCLI.setFolder(account.source ?? "", tracked: false, provider: provider.id)
+            case .first, .found: break
+            }
+        }
+    }
+
+    /// Adds an account and reads it back. Returns why nothing was saved.
+    func add(to provider: DetectedProvider, name: String, key: String, folder: String?) async -> AccountProblem? {
+        busy.insert(provider.id)
+        defer { busy.remove(provider.id) }
+        do {
+            if let folder {
+                try await CompanionCLI.setFolder(folder, tracked: true, provider: provider.id)
+            } else {
+                try await CompanionCLI.saveKey(key.trimmingCharacters(in: .whitespacesAndNewlines), provider: provider.id, account: name)
+            }
+        } catch {
+            return AccountProblem(error, provider: provider)
+        }
+        await load()
+        Task { await app?.refresh(force: true) }
+        return nil
+    }
+
     func removeKey(for provider: DetectedProvider) {
         change(provider) { try await CompanionCLI.deleteKey(provider: provider.id) }
     }
@@ -364,19 +417,21 @@ final class ProviderSetupModel: ObservableObject {
 struct ProviderKeyField: View {
     @ObservedObject var setup: ProviderSetupModel
     let provider: DetectedProvider
+    /// An added account; nil for the provider's first one.
+    var account: DetectedAccount?
     var prominentSave = false
 
     var body: some View {
-        let draft = setup.draft(provider)
+        let draft = setup.draft(provider, account: account)
         return VStack(alignment: .leading, spacing: 6) {
-            BrandFieldLabel(provider.id == "copilot" ? "GitHub token" : "API key")
+            BrandFieldLabel(provider.keyName)
             HStack {
-                SecureField(provider.savedKey ? "Replace the saved key" : (provider.id == "copilot" ? "GitHub token" : "API key"),
+                SecureField(account != nil || provider.savedKey ? "Replace the saved key" : provider.keyName,
                             text: draft)
                     .textFieldStyle(BrandFieldStyle())
                     .tint(Brand.ink)
                     .frame(maxWidth: 260)
-                    .onSubmit { setup.save(draft.wrappedValue, for: provider) }
+                    .onSubmit { setup.save(draft.wrappedValue, for: provider, account: account) }
                 saveButton(draft)
                     .disabled(draft.wrappedValue.trimmingCharacters(in: .whitespaces).isEmpty)
             }
@@ -388,7 +443,7 @@ struct ProviderKeyField: View {
 extension ProviderKeyField {
     @ViewBuilder
     fileprivate func saveButton(_ draft: Binding<String>) -> some View {
-        let save = { setup.save(draft.wrappedValue, for: provider) }
+        let save = { setup.save(draft.wrappedValue, for: provider, account: account) }
         if prominentSave {
             Button("Save Key", action: save).keyButtonStyle(InkButtonStyle(), ring: 26)
         } else {

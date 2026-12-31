@@ -136,7 +136,6 @@ fun ProviderSelector(
         ) {
             itemsIndexed(providers, key = { _, p -> p.identityKey }) { index, p ->
                 val chosen = if (hover != null) hover == index else p.identityKey == selection
-                val several = providers.count { it.id == p.id } > 1
                 Box(
                     Modifier.size(48.dp)
                         .clip(RoundedCornerShape(12.dp))
@@ -146,14 +145,35 @@ fun ProviderSelector(
                             this.selected = chosen
                             contentDescription =
                                 buildString {
-                                    append(p.name)
-                                    if (several) p.account?.let { append(", $it") }
+                                    append(p.spokenName())
                                     if (p.hasProblem()) append(", needs attention")
                                 }
                         },
                     contentAlignment = Alignment.Center,
                 ) {
                     ProviderGlyph(p.id, 24, if (chosen) colors.onAmber else Color.Unspecified)
+                    p.accountNumber?.let { number ->
+                        // Its size stays put at large text sizes, so it can't cover the logo.
+                        val density = androidx.compose.ui.platform.LocalDensity.current
+                        Box(
+                            Modifier.align(Alignment.TopEnd)
+                                .padding(2.dp)
+                                .size(16.dp)
+                                .background(if (chosen) colors.onAmber else colors.ink, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "$number",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = with(density) { 11.dp.toSp() },
+                                    lineHeight = with(density) { 14.dp.toSp() },
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                ),
+                                color = if (chosen) Color.White else colors.ground,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                     if (p.hasProblem())
                         ProblemDot(
                             if (chosen) colors.amber else colors.ground,
@@ -221,7 +241,7 @@ fun UsageHeader(
 internal fun providerMeta(provider: ProviderUsage, showsAccount: Boolean, now: Instant): String? {
     val parts = mutableListOf<String>()
     provider.planLabel?.takeIf { !provider.name.contains(it, ignoreCase = true) }?.let { parts += it }
-    if (showsAccount) provider.account?.takeIf { it.isNotBlank() }?.let { parts += it }
+    if (showsAccount) (provider.accountTitle ?: provider.account)?.takeIf { it.isNotBlank() }?.let { parts += it }
     if (provider.untested == true) parts += "Untested"
     if (provider.status == "ok" && provider.fetchedAt != null)
         parts += if (provider.stale || provider.sourceIsStale) "Cached · ${age(provider.fetchedAt, now)}" else "Updated ${age(provider.fetchedAt, now)}"
@@ -453,7 +473,7 @@ fun OfflineNote(message: String, savedAt: String?, now: Instant, rejected: Boole
         Icon(Icons.Default.SignalWifiOff, null, Modifier.padding(top = 2.dp).size(20.dp), tint = colors.ink)
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                if (rejected) "The companion no longer accepts this phone" else "Can't reach the companion",
+                if (rejected) "Your computer no longer accepts this phone" else "Can't reach your computer",
                 style = MaterialTheme.typography.labelLarge,
                 color = colors.ink,
             )

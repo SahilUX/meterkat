@@ -13,8 +13,9 @@ import androidx.core.app.NotificationManagerCompat
 import com.sahil.meterkat.MainActivity
 import com.sahil.meterkat.R
 import com.sahil.meterkat.domain.AlertAccess
+import com.sahil.meterkat.domain.ProviderList
+import com.sahil.meterkat.domain.accountTitle
 import com.sahil.meterkat.model.MeterkatState
-import com.sahil.meterkat.model.ProviderPreferences
 import java.time.Instant
 import kotlinx.coroutines.launch
 
@@ -71,11 +72,10 @@ object Alerts {
         if (!notificationsAllowed(context, CHANNEL_LIMITS)) return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val fired = prefs.getStringSet(FIRED, emptySet()).orEmpty().toMutableSet()
-        state.providers.forEach { provider ->
-            val settings = state.preferences.providers[provider.id] ?: ProviderPreferences()
+        ProviderList.displayed(state.providers, state.preferences, now).forEach { provider ->
+            val settings = ProviderList.alerts(provider, state.preferences)
             if (
-                !settings.enabled ||
-                    !settings.limitAlerts ||
+                !settings.limitAlerts ||
                     provider.status != "ok" ||
                     provider.stale ||
                     provider.sourceIsStale
@@ -102,6 +102,7 @@ object Alerts {
                         )
                     val shownPercent = if (state.preferences.remaining) 100.0 - percent else percent
                     val body = buildString {
+                        provider.accountTitle?.let { append("$it · ") }
                         append(
                             "${window.label}: ${shownPercent.toInt()}% ${if (state.preferences.remaining) "left" else "used"}"
                         )
@@ -141,13 +142,14 @@ object Alerts {
     private fun reconcileResetAlarms(context: Context, state: MeterkatState, now: Instant) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val wanted = mutableMapOf<String, Long>()
+        val shown = ProviderList.displayed(state.providers, state.preferences, now)
+        val hidden = ProviderList.hidden(state.providers, state.preferences).map { it.identityKey }.toSet()
         val knownBad =
-            state.providers
+            shown
                 .filter { it.status != "ok" || it.stale || it.sourceIsStale }
                 .mapTo(mutableSetOf()) { it.identityKey }
-        state.providers.forEach { provider ->
-            val settings = state.preferences.providers[provider.id] ?: ProviderPreferences()
-            if (!settings.enabled) return@forEach
+        shown.forEach { provider ->
+            val settings = ProviderList.alerts(provider, state.preferences)
             // Failed or stale reports cannot revise an existing schedule.
             if (provider.status != "ok" || provider.stale || provider.sourceIsStale) return@forEach
             provider.windows.forEach { window ->
@@ -180,16 +182,13 @@ object Alerts {
                             android.net.Uri.decode(
                                 uri.removePrefix(RESET_PREFIX).substringBeforeLast('/')
                             )
-                        val provider = state.providers.firstOrNull { it.identityKey == identity }
+                        val provider = state.providers.firstOrNull { it.identityKey == identity && identity !in hidden }
                         val window = android.net.Uri.decode(uri.substringAfterLast('/'))
-                        val prefsForProvider = provider?.let {
-                            state.preferences.providers[it.id] ?: ProviderPreferences()
-                        }
                         !AlertRules.keepResetAlarm(
                             providerPresent = provider != null,
-                            providerEnabled = prefsForProvider?.enabled == true,
+                            providerEnabled = provider != null && state.preferences.providers[provider.id]?.enabled != false,
                             windowEnabled =
-                                prefsForProvider?.resetWindows?.contains(window) == true,
+                                provider != null && window in ProviderList.alerts(provider, state.preferences).resetWindows,
                         )
                     }
             }
@@ -229,13 +228,12 @@ object Alerts {
             repo.widgetState()
         }
             .getOrNull()
-        val provider = state?.providers?.firstOrNull { it.identityKey == identity }
+        val provider = state?.let { ProviderList.displayed(it.providers, it.preferences) }?.firstOrNull { it.identityKey == identity }
         if (provider == null) return
-        val settings = state.preferences.providers[provider.id] ?: ProviderPreferences()
+        val settings = ProviderList.alerts(provider, state.preferences)
         val currentWindow = provider.windows.firstOrNull { it.id == window } ?: return
         if (
-            !settings.enabled ||
-                window !in settings.resetWindows ||
+            window !in settings.resetWindows ||
                 provider.status != "ok" ||
                 provider.stale ||
                 provider.sourceIsStale
@@ -267,7 +265,8 @@ object Alerts {
                             .setSmallIcon(R.drawable.ic_notification)
                             .setContentTitle("${provider.name} ${currentWindow.label} reset")
                             .setContentText(
-                                "The scheduled reset time has passed. Refresh usage to confirm."
+                                listOfNotNull(provider.accountTitle, "The scheduled reset time has passed. Refresh usage to confirm.")
+                                    .joinToString(" · ")
                             )
                             .setContentIntent(
                                 deepLinkIntent(context, identity, window, "reset.$identity.$window")

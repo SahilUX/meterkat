@@ -1,5 +1,6 @@
 package com.sahil.meterkat.domain
 
+import com.sahil.meterkat.model.AccountPreferences
 import com.sahil.meterkat.model.ProviderPreferences
 import com.sahil.meterkat.model.ProviderSort
 import com.sahil.meterkat.model.ProviderUsage
@@ -51,6 +52,71 @@ object ProviderList {
         val order = ordered(providerNames.keys.toList(), prefs, providers, now)
         return providers.sortedBy { p -> order.indexOf(p.id).let { if (it < 0) Int.MAX_VALUE else it } }
     }
+
+    // Accounts: the same rules as `UsageSettings` in Shared.
+
+    /** A provider's signed-in accounts in display order, hidden ones in their place. */
+    fun accounts(id: String, reported: List<ProviderUsage>, prefs: UsagePreferences): List<ProviderUsage> =
+        reported.filter { it.id == id && it.status != "not_signed_in" }
+            .sortedBy { p -> prefs.accountOrder.indexOf(p.identityKey).let { if (it < 0) Int.MAX_VALUE else it } }
+
+    /**
+     * What the app, widgets, watch and alerts show: the providers in the list, without hidden accounts,
+     * in the order of Settings, and named when a provider has several.
+     */
+    fun displayed(reported: List<ProviderUsage>, prefs: UsagePreferences, now: Instant = Instant.now()): List<ProviderUsage> {
+        val shown = reported.map { it.id }.distinct().filter { prefs.providers[it]?.enabled != false }.flatMap { id ->
+            val accounts = accounts(id, reported, prefs)
+            val visible = accounts.filter { isShown(it, prefs) }
+            when {
+                accounts.isEmpty() -> listOf(reported.first { it.id == id })
+                // The switch can't be changed on a provider's only account, so it mustn't blank the provider.
+                accounts.size == 1 -> accounts
+                visible.size < 2 -> visible
+                else -> {
+                    val names = visible.map { it.account }
+                    visible.mapIndexed { index, usage -> usage.copy(accountPeers = names, accountPosition = index) }
+                }
+            }
+        }
+        return sorted(shown, prefs, now)
+    }
+
+    /** The signed-in accounts [displayed] leaves out of a provider that is in the list. */
+    fun hidden(reported: List<ProviderUsage>, prefs: UsagePreferences): List<ProviderUsage> {
+        val shown = displayed(reported, prefs).map { it.identityKey }.toSet()
+        return reported.filter {
+            it.identityKey !in shown && it.status != "not_signed_in" && prefs.providers[it.id]?.enabled != false
+        }
+    }
+
+    fun isShown(usage: ProviderUsage, prefs: UsagePreferences): Boolean = prefs.accounts[usage.identityKey]?.shown ?: true
+
+    /** The alerts of an account: its own, else its provider's. */
+    fun alerts(usage: ProviderUsage, prefs: UsagePreferences): ProviderPreferences =
+        prefs.accounts[usage.identityKey]?.alerts ?: prefs.providers[usage.id] ?: ProviderPreferences()
+
+    fun hasOwnAlerts(usage: ProviderUsage, prefs: UsagePreferences): Boolean = prefs.accounts[usage.identityKey]?.alerts != null
+
+    fun setShown(shown: Boolean, usage: ProviderUsage, prefs: UsagePreferences): UsagePreferences =
+        setAccount(usage, prefs) { it.copy(shown = shown) }
+
+    /** Gives an account alerts of its own, or with null its provider's again. */
+    fun setAlerts(alerts: ProviderPreferences?, usage: ProviderUsage, prefs: UsagePreferences): UsagePreferences =
+        setAccount(usage, prefs) { it.copy(alerts = alerts) }
+
+    private fun setAccount(usage: ProviderUsage, prefs: UsagePreferences, change: (AccountPreferences) -> AccountPreferences): UsagePreferences {
+        val changed = change(prefs.accounts[usage.identityKey] ?: AccountPreferences())
+        return prefs.copy(
+            accounts =
+                if (changed == AccountPreferences()) prefs.accounts - usage.identityKey
+                else prefs.accounts + (usage.identityKey to changed),
+        )
+    }
+
+    /** Saves the order the user dragged a provider's accounts into, by `identityKey`. */
+    fun reorderAccounts(keys: List<String>, prefs: UsagePreferences): UsagePreferences =
+        prefs.copy(accountOrder = prefs.accountOrder.filter { it !in keys } + keys)
 
     /** What the Add list says about a provider: what's still needed on the computer, or its plan. */
     fun hint(id: String, reported: List<ProviderUsage>): String {

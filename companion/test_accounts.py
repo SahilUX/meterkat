@@ -386,7 +386,8 @@ class AddedAccountTests(AccountCase):
                  "deepseek": meterkat.fetch_deepseek, "tokenharbor": meterkat.fetch_token_harbor,
                  "opencode": meterkat.fetch_opencode, "gemini": meterkat.fetch_gemini, "kimi": meterkat.fetch_kimi,
                  "minimax": meterkat.fetch_minimax, "cursor": meterkat.fetch_cursor,
-                 "bailian": meterkat.fetch_bailian_coding_plan, "claude": meterkat.fetch_claude}
+                 "bailian": meterkat.fetch_bailian_coding_plan, "claude": meterkat.fetch_claude,
+                 "openai": meterkat.fetch_openai}
         patch = mock.patch.object(meterkat, "PROVIDERS", [(pid, pid, table[pid]) for pid in pids])
         patch.start()
         self.addCleanup(patch.stop)
@@ -410,7 +411,7 @@ class AddedAccountTests(AccountCase):
         with contextlib.redirect_stdout(out), mock.patch("sys.stdin", io.StringIO(key + "\n")), \
                 mock.patch.object(meterkat, "CONFIG_DIR", self.home):
             cfg = meterkat.read_json_file(self.config) or {"token": "t", "port": 1}
-            args = argparse.Namespace(config_action=argv[0], provider=argv[1], name=None, folder=None)
+            args = argparse.Namespace(config_action=argv[0], provider=argv[1], name=None, folder=None, account=None)
             for name, value in zip(argv[2::2], argv[3::2]):
                 setattr(args, name, value)
             code = meterkat.cmd_config(args, cfg)
@@ -640,6 +641,50 @@ class AddedAccountTests(AccountCase):
             locked, = meterkat.added_accounts("cursor", cfg, remembered)
         self.assertEqual(open_["key"], locked["key"])
 
+    def test_a_hidden_account_is_never_checked(self):
+        self.only("openrouter")
+        self.write("config.json", {"token": "t", "port": 1, "openrouterKey": "k-one",
+                                   "accountKeys": {"openrouter": {"work": "k-two"}}})
+        self.replies = {"k-one": self.openrouter(10), "k-two": self.openrouter(70)}
+        self.build()
+
+        def listed():
+            provider, = [p for p in meterkat.detect_providers(meterkat.read_json_file(self.config))
+                         if p["id"] == "openrouter"]
+            return provider["accounts"]
+
+        first, work = listed()
+        self.assertEqual([("first", "default", "first", False), (work["accountId"], "work", "key", False)],
+                         [(a["id"], a["name"], a["kind"], a["hidden"]) for a in (first, work)])
+        series = json.dumps(self.poller.history.series)
+        for account, left in ((work["id"], 10.0), ("first", 70.0)):
+            with self.subTest(account):
+                self.assertEqual(0, self.config_command("hide-account", "openrouter", "account", account)[0])
+                self.replies = {k: v for k, v in (("k-one", self.openrouter(10)), ("k-two", self.openrouter(70)))
+                                if (k == "k-one") == (left == 10.0)}  # asking for the hidden one would fail
+                only, = self.build()
+                self.assertEqual(("ok", left), (only["status"], only["windows"][0]["percent"]))
+                self.assertEqual(left != 70.0, only.get("primary", True))
+                self.assertEqual([account], [a["id"] for a in listed() if a["hidden"]])
+                other = next(a["id"] for a in listed() if a["id"] != account)
+                self.assertEqual(1, self.config_command("hide-account", "openrouter", "account", other)[0])
+                self.assertEqual(0, self.config_command("show-account", "openrouter", "account", account)[0])
+        self.assertNotIn("hiddenAccounts", meterkat.read_json_file(self.config))
+        self.assertEqual(json.loads(series).keys(), self.poller.history.series.keys())
+
+    def test_hiding_the_first_codex_account_keeps_its_place(self):
+        self.only("openai")
+        self.codex(".codex", "one", 35)
+        self.codex(".codex_2", "two", 47)
+        first, second = self.build()
+        self.write("config.json", {"hiddenAccounts": {"openai": [first["accountId"]]}})
+        self.poller.cost_cache = {"openai": {"weekUSD": 5}}
+        only, = self.build()
+        self.assertEqual((second["accountId"], False), (only["accountId"], only["primary"]))
+        self.assertNotIn("apiCost", only)
+        self.assertEqual({"openai|weekly": [35.0], "openai#%s|weekly" % second["accountId"]: [47.0]},
+                         {k: [p[1] for p in v] for k, v in self.poller.history.series.items()})
+
     def test_labels_say_which_account_they_mean_across_computers(self):
         self.only("kimi")
         self.replies = {"k-one": {"usage": {"limit": 100, "used": 30}}, "k-two": {"usage": {"limit": 100, "used": 40}}}
@@ -793,6 +838,30 @@ class AddedAccountTests(AccountCase):
         saved = meterkat.read_json_file(self.config)
         self.assertEqual("k-one", saved["zaiKey"])
         self.assertNotIn("accountKeys", saved)
+
+    def test_a_key_is_saved_for_one_account_only(self):
+        self.only("zai")
+        self.assertEqual(0, self.config_command("set-key", "zai", key="k-one")[0])
+        self.assertEqual(0, self.config_command("set-key", "zai", "name", "work", key="k-two")[0])
+        for key in ("k-one", "k-two"):
+            code, out = self.config_command("set-key", "zai", "name", "home", key=key)
+            self.assertEqual(1, code)
+            self.assertIn("Another account already uses this key", out)
+            self.assertNotIn(key, out)
+        # Saving an account's own key again changes nothing.
+        self.assertEqual(0, self.config_command("set-key", "zai", "name", "work", key="k-two")[0])
+        self.assertEqual({"zai": {"work": "k-two"}}, meterkat.read_json_file(self.config)["accountKeys"])
+
+    def test_detect_says_how_an_account_is_added(self):
+        self.only("openrouter", "claude", "gemini")
+        ways = {p["id"]: p["addsAccounts"] for p in meterkat.detect_providers({})}
+        self.assertEqual(("key", "folder", "folder"),
+                         tuple(ways[p] for p in ("openrouter", "claude", "gemini")))
+
+    def test_an_id_or_folder_that_starts_with_a_dash(self):
+        parse = meterkat.build_parser().parse_args
+        self.assertEqual("-work", parse(["config", "add-folder", "--", "kimi", "-work"]).folder)
+        self.assertEqual("-id", parse(["config", "hide-account", "--", "kimi", "-id"]).account)
 
     def test_add_folder_needs_a_sign_in(self):
         self.only("kimi")

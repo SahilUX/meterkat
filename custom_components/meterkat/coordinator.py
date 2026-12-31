@@ -29,6 +29,24 @@ from .const import (
 type MeterkatConfigEntry = ConfigEntry[MeterkatCoordinator]
 
 
+def keyed_providers(data: dict[str, Any] | None) -> list[tuple[str, dict[str, Any]]]:
+    """(key, provider entry) for each account in a snapshot. A provider's first account keeps the
+    plain provider ID as its key, as when there was only one; the others get "<id>#<accountId>"."""
+    keyed: list[tuple[str, dict[str, Any]]] = []
+    seen: set[str] = set()
+    for provider in (data or {}).get("providers", []):
+        pid, account = provider.get("id"), provider.get("accountId")
+        if not isinstance(pid, str):
+            continue
+        # `primary` is false when the first account is hidden: this one must not take over its entities.
+        if pid not in seen and provider.get("primary", True):
+            seen.add(pid)
+            keyed.append((pid, provider))
+        elif isinstance(account, str) and account:
+            keyed.append(("%s#%s" % (pid, account), provider))
+    return keyed
+
+
 def parse_time(value: Any) -> datetime | None:
     return dt_util.parse_datetime(value) if isinstance(value, str) else None
 
@@ -67,7 +85,7 @@ class MeterkatCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         super().__init__(hass, LOGGER, config_entry=entry, name=DOMAIN, update_interval=None)
         self.client = client
         self.hub_device_id: str | None = None
-        # (provider id, window id) -> the series from GET /v1/history; empty
+        # (provider key, window id) -> the series from GET /v1/history; empty
         # when the companion has none or the last request failed.
         self.history: dict[tuple[str, str], dict[str, Any]] = {}
         # The companion version that answered /v1/history with a 404; ask again when it changes.
@@ -78,9 +96,16 @@ class MeterkatCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return int(self.config_entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
 
     def provider(self, provider_id: str) -> dict[str, Any] | None:
+        """The entry with this key (see keyed_providers). An account that has moved to the first place
+        is still found by its own key."""
+        pid, _, account = provider_id.partition("#")
         for provider in (self.data or {}).get("providers", []):
-            if provider.get("id") == provider_id:
+            if provider.get("id") != pid:
+                continue
+            if provider.get("accountId") == account if account else provider.get("primary", True):
                 return provider
+            if not account:
+                return None
         return None
 
     def window(self, provider_id: str, window_id: str) -> dict[str, Any] | None:
@@ -122,11 +147,19 @@ class MeterkatCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.history = {}
             return changed
         self._no_history_for = None
-        history = {
-            (s["provider"], s["window"]): s
-            for s in series
-            if isinstance(s.get("provider"), str) and isinstance(s.get("window"), str)
+        # A series names its account, not the account's ID.
+        others = {
+            (key.partition("#")[0], provider.get("account")): key
+            for key, provider in keyed_providers(snapshot) if "#" in key
         }
+        history = {}
+        for s in series:
+            pid, window = s.get("provider"), s.get("window")
+            if not isinstance(pid, str) or not isinstance(window, str):
+                continue
+            key = others.get((pid, s.get("account"))) if s.get("further") else pid
+            if key:
+                history[key, window] = s
         changed = history != self.history
         self.history = history
         return changed

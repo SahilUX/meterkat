@@ -11,6 +11,16 @@ struct WatchUsage: Codable, Equatable {
     /// The iPhone is showing its "Try with sample data" demo, not a companion's usage.
     /// Absent in payloads from earlier builds.
     var isSample: Bool? = nil
+    /// The accounts hidden in Settings, by name only, so a complication set to one can say so.
+    var hidden: [WatchProvider]? = nil
+
+    /// A row's account when it isn't the provider's only one, in at most `limit` characters.
+    func shortAccount(of provider: WatchProvider, limit: Int) -> String? {
+        guard provider.account != nil else { return nil }
+        let accounts = providers.filter { $0.id == provider.id }
+        guard accounts.count > 1, let index = accounts.firstIndex(where: { $0.key == provider.key }) else { return provider.account }
+        return AccountName.short(accounts.map(\.account), at: index, limit: limit)
+    }
 
     /// What to show at launch: the last application context, or the saved payload when a push brought
     /// newer numbers. Saved sample numbers never win, and an empty context clears.
@@ -38,6 +48,8 @@ struct WatchProvider: Codable, Equatable, Identifiable {
     var windows: [WatchWindow]
     /// Sent when the provider has several accounts, which share `id`.
     var account: String? = nil
+    /// Every name the account has had, lowercased, so a complication set to it finds it after a change.
+    var accountNames: [String]? = nil
 
     /// Tells two accounts of one provider apart.
     var key: String { "\(id)|\(account ?? "")" }

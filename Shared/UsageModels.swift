@@ -30,13 +30,16 @@ struct UsageSnapshot: Codable, Equatable {
 
     /// This snapshot with only `account` left of `id`'s accounts, for a widget set to it. In place of an
     /// account `id` doesn't have is an entry that says so, never another account's numbers.
-    func choosing(account: String?, of id: ProviderID) -> UsageSnapshot {
+    /// `hidden` are the accounts Settings hides, which are no longer in here.
+    func choosing(account: String?, of id: ProviderID, hidden: [ProviderUsage] = []) -> UsageSnapshot {
         guard let account, !account.isEmpty else { return self }
         var result = self
         result.providers = providers.filter { $0.id != id.rawValue || $0.isNamed(account) }
         if result.provider(id) == nil {
+            let isHidden = hidden.contains { $0.id == id.rawValue && $0.isNamed(account) }
             result.providers.append(ProviderUsage(id: id.rawValue, name: provider(id)?.name ?? id.displayName, account: account,
-                                                  status: ProviderUsage.accountNotFound, windows: []))
+                                                  status: isHidden ? ProviderUsage.accountHidden : ProviderUsage.accountNotFound,
+                                                  windows: [], accountPeers: [AccountPeer(name: account)], accountPosition: 0))
         }
         return result
     }
@@ -101,6 +104,10 @@ enum ProviderID: String, CaseIterable, Codable, Identifiable {
     }
 }
 
+struct AccountPeer: Codable, Equatable {
+    var name: String?
+}
+
 struct ProviderUsage: Codable, Equatable, Identifiable {
     var id: String            // "claude" | "openai" | "opencode"
     var name: String          // "Claude" | "ChatGPT" | "OpenCode Go"
@@ -129,6 +136,8 @@ struct ProviderUsage: Codable, Equatable, Identifiable {
     /// Sent when `account` is missing or only a label ("work"), which can mean another account on
     /// another computer: the same value is the same account, a different one isn't. Companion 2.5.49+.
     var accountIdentity: String? = nil
+    /// The computer's short id for the account; nil for one it can't tell apart.
+    var accountId: String? = nil
     /// The name the computer uses, when combining several gave the account another one. Added by the phone,
     /// like the next two.
     var reportedAccount: String? = nil
@@ -136,6 +145,10 @@ struct ProviderUsage: Codable, Equatable, Identifiable {
     var accountKey: String? = nil
     /// Every name the account has had here, lowercased.
     var accountNames: [String]? = nil
+    /// The names of the provider's visible accounts in display order and this one's place among them,
+    /// when there are several. Set by `UsageSettings.displayed`.
+    var accountPeers: [AccountPeer]? = nil
+    var accountPosition: Int? = nil
     /// Added by the phone when combining multiple companions.
     var sourceClientID: UUID? = nil
     var sourceClientName: String? = nil
@@ -143,6 +156,8 @@ struct ProviderUsage: Codable, Equatable, Identifiable {
 
     /// The status of the entry `choosing(account:of:)` puts in for an account that is gone.
     static let accountNotFound = "account_not_found"
+    /// The same for one that is hidden in Settings.
+    static let accountHidden = "account_hidden"
 
     /// Opens the app on this provider's page, or on the first page once the provider has gone.
     var appURL: URL? { Self.appURL(identityKey: identityKey) }

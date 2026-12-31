@@ -1,6 +1,8 @@
 package com.sahil.meterkat.widget
 
+import com.sahil.meterkat.domain.ProviderList
 import com.sahil.meterkat.model.ProviderUsage
+import com.sahil.meterkat.model.UsagePreferences
 import com.sahil.meterkat.model.UsageWindow
 import com.sahil.meterkat.model.providerNames
 import java.io.File
@@ -65,8 +67,14 @@ class WidgetLayoutsTest {
             window("monthly", "Monthly", 35, 432, "monthly"))
     }
 
+    /** [names] as accounts of ChatGPT beside Claude, the way the app shows them. */
+    private fun accounts(vararg names: String?) =
+        ProviderList.displayed(listOf(claude) + names.mapIndexed { index, name ->
+            chat.copy(account = name, sourceClientId = "$index", windows = chat.windows.map { it.copy(percent = 10.0 + 20 * index) })
+        }, UsagePreferences(), now)
+
     private fun data(providers: List<ProviderUsage>, old: Boolean = false) =
-        WidgetData(providers, now, false, { WidgetReading(widgetShortName(it), now.minusSeconds(720), old) }, "Updated 9:50 PM · sample")
+        WidgetData(providers, now, false, { WidgetReading(widgetRowName(it, 14), now.minusSeconds(720), old) }, "Updated 9:50 PM · sample")
 
     private fun Sheet.texts() = marks.filterIsInstance<Mark.Letters>().map { it.text }
 
@@ -112,9 +120,25 @@ class WidgetLayoutsTest {
         assertTrue(texts(many, 534f, tall = true).none { it.endsWith("more") })
     }
 
+    @Test fun accountsAreNamedWhereAProviderHasSeveral() {
+        val shown = accounts("sam@example.com", "second.account@example.com", null)
+        val second = shown[2]
+        fun texts(width: Float, height: Float, draw: Sheet.() -> Unit) = sheet(width, height).apply(draw).texts()
+        assertEquals(listOf("ChatGPT", "second.account", " · 5h", "30%"),
+            texts(126f, 126f) { usageLimit(data(shown), second, second.windows[0]) }.take(4))
+        assertTrue(texts(306f, 126f) { overview(data(shown), shown) }.containsAll(listOf("Claude", "sam", "Account 3")))
+        val large = texts(306f, 322f) { allLimits(data(shown), shown, tall = false) }
+        assertTrue("$large", large.containsAll(listOf("sam", "second", "Account 3")) || large.containsAll(listOf("sam@example.com", "Account 3")))
+        assertTrue(texts(140f, 60f) { rectangular(data(shown), second, second.windows[0], emptyList()) }.any { "second.account" in it })
+        assertTrue(sheet(126f, 126f).apply { usageLimit(data(shown), second, second.windows[0]) }.spoken.single().text
+            .startsWith("ChatGPT, account 2, second.account@example.com, "))
+        // One account: no name anywhere.
+        assertTrue(texts(306f, 126f) { accounts("sam@example.com").let { overview(data(it), it) } }.none { "sam" in it })
+    }
+
     @Test fun nothingIsDrawnOutsideAWidgetOrOverOtherText() {
-        val single = listOf(claude, chat, provider("deepseek"), many.last(), claude.copy(windows = many.last().windows + claude.windows))
-        val lists = listOf(listOf(claude), listOf(claude, chat), many.take(4), many.take(8), many, listOf(provider("deepseek")))
+        val single = listOf(claude, chat, accounts("averyveryverylongname@example.com", "b@example.com")[1], provider("deepseek"), many.last(), claude.copy(windows = many.last().windows + claude.windows))
+        val lists = listOf(listOf(claude), listOf(claude, chat), many.take(4), many.take(8), many, accounts("sam@example.com", "second.account@example.com", null, "~/.codex_2"), listOf(provider("deepseek")))
         for (width in listOf(110, 125, 141, 160, 180, 200, 276, 292, 330, 360, 400)) for (height in listOf(50, 72, 102, 125, 141, 160, 180, 240, 300, 360, 480, 566, 640))
             for (scale in listOf(0.85f, 1f, 1.15f, 2f)) for (old in listOf(false, true)) {
                 fun check(name: String, families: List<Family>, draw: Sheet.(Family) -> Unit) {

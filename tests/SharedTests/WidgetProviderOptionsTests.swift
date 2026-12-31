@@ -39,7 +39,7 @@ final class WidgetProviderOptionsTests: XCTestCase {
         XCTAssertEqual(multiple.selectedProvider, .cursor)
         XCTAssertEqual(watch.choice.provider, .cursor)
         let entry = WatchLimitEntry(date: .now, usage: nil, choice: watch.choice, enabledProviderIDs: ["openai"])
-        XCTAssertEqual(entry.disabledProviderLabel, "Cursor: off")
+        XCTAssertEqual(entry.unavailable?.text, "Cursor: off")
         XCTAssertFalse(WidgetProviderOptions.choices(for: [.openai]).contains(.cursor))
         XCTAssertFalse(WatchProviderOptions.choices(for: ["openai"]).contains(watch.provider))
     }

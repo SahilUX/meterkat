@@ -78,7 +78,7 @@ meterkat update                      # git pull the install checkout, reinstall,
 meterkat install | uninstall         # uninstall --purge also deletes the Meterkat Mac app
 ```
 
-`meterkat detect` reads only local files and the Keychain item's existence (no prompt, no network). For each provider it shows where the credentials are, or a hint when they're missing. A key in a shell variable such as `$OPENROUTER_API_KEY` counts as missing, because the background service can't read it. `--json` adds `enabled`, `takesKey`, and `savedKey`, and never includes a key.
+`meterkat detect` reads only local files and the Keychain item's existence (no prompt, no network). For each provider it shows where the credentials are, or a hint when they're missing. A key in a shell variable such as `$OPENROUTER_API_KEY` counts as missing, because the background service can't read it. `--json` adds `enabled`, `takesKey`, `savedKey`, `accounts` (each with its `id`, `name`, `source` and whether it is `hidden`) and `addsAccounts` (how a further account is added: `key`, `folder`, or null), and never includes a key.
 
 Flags: `--host`, `--port`, `--cache-seconds` (default 60), `--poll-seconds` (default 120; 0 turns off background polling). `install` saves `--host`, `--cache-seconds` and `--poll-seconds` into the service definition, and a later `install` or Mac app update keeps them unless you give new ones (`--host 0.0.0.0` listens on every address again).
 
@@ -112,7 +112,9 @@ meterkat config add-folder gemini ~/work/.gemini   # also: bailian, cursor, kimi
 
 A folder is the one the CLI keeps its sign-in in: what `~/.gemini`, `~/.bailian`, `~/.kimi` or `~/.mmx` is for the first account, or the folder Cursor was started with (`--user-data-dir`). An account the provider gives no name for shows as its key's name or its folder, and the first one as `default`. These have only been tested with made-up accounts. Antigravity keeps its sign-in in the system keyring, so it has one account.
 
-In `/v1/usage`, entries with the same `id` are told apart by `account` and `accountId`. A name such as `work` or `default` can mean another account on another computer, so those entries also have `accountIdentity`: the same value is the same account, and a different one isn't. For a key it is derived from the key with a slow one-way function, so it is the same on every computer and the key can't be read back from it. Signing in to another account in a folder, or replacing a key, starts that account's own readings. In `/v1/history`, `series` holds the primary account's and `accountSeries` the others'.
+`meterkat config hide-account openai ID` stops checking one account, and `show-account` brings it back; `ID` is the account's `id` in `meterkat detect --json`. Its history is kept, and at least one account of a provider always stays. The Mac app's Settings do the same. Hiding an account on a phone only hides it there.
+
+In `/v1/usage`, entries with the same `id` are told apart by `account` and `accountId`. A name such as `work` or `default` can mean another account on another computer, so those entries also have `accountIdentity`: the same value is the same account, and a different one isn't. For a key it is derived from the key with a slow one-way function, so it is the same on every computer and the key can't be read back from it. Signing in to another account in a folder, or replacing a key, starts that account's own readings. The primary account's entry has no `primary` field; the others have `primary: false`, also when the primary one is hidden. In `/v1/history`, `series` holds the primary account's and `accountSeries` the others'.
 
 ### `meterkat watch`
 

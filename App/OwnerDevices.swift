@@ -71,7 +71,7 @@ enum OwnerError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .unreachable:
-            return "Couldn't reach the machine. Check the address and that its companion is running."
+            return "Couldn't reach the machine. Check the address and that Meterkat is running on it."
         case .unauthorized:
             return "The machine no longer accepts this iPhone. Pair it again."
         case .forbidden:
@@ -88,9 +88,9 @@ enum OwnerError: LocalizedError, Equatable {
             let wait = seconds.map { " Try again in \(max(1, ($0 + 59) / 60)) min." } ?? ""
             return "The machine is blocking this address after too many failed attempts." + wait
         case .http(let code, let message):
-            return message ?? "The companion answered HTTP \(code)."
+            return message ?? "The machine answered HTTP \(code)."
         case .decoding:
-            return "The companion's answer wasn't what this version expects. Update the companion."
+            return "The machine's answer wasn't what this version expects. Update Meterkat on it."
         }
     }
 }

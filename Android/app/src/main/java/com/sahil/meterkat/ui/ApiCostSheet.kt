@@ -171,7 +171,7 @@ private fun TokenSection(cost: ApiCost, period: CostPeriod, range: String) {
         SheetHeading("Tokens")
         val tokens = period.tokens
         if (tokens == null) {
-            MetaText("This companion doesn't report token counts for ${rangeWords(range).replaceFirstChar { it.lowercase() }}.")
+            MetaText("Meterkat on this computer doesn't report token counts for ${rangeWords(range).replaceFirstChar { it.lowercase() }}.")
             return@Column
         }
         Column(Modifier.semantics(mergeDescendants = true) {}) {

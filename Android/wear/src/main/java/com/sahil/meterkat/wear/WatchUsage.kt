@@ -1,5 +1,6 @@
 package com.sahil.meterkat.wear
 
+import com.sahil.meterkat.domain.AccountName
 import java.time.Duration
 import java.time.Instant
 import kotlinx.serialization.Serializable
@@ -56,9 +57,23 @@ fun parseProviders(payload: String?): List<WatchProvider>? =
         ?.let { runCatching { usageJson.decodeFromString<List<WatchProvider>>(it) }.getOrNull() }
         ?.filter { it.status != "not_signed_in" }
 
-/** The account to show with a provider: only when another account of the same provider is listed. */
-fun accountLine(provider: WatchProvider, all: List<WatchProvider>): String? =
-    provider.account?.takeIf { it.isNotBlank() && all.count { other -> other.id == provider.id } > 1 }
+/** Which of a provider's several accounts one is, and how it is named. */
+class WatchAccount(private val names: List<String?>, private val index: Int) {
+    val number = index + 1
+    val full = AccountName.full(names, index)
+
+    fun short(limit: Int) = AccountName.short(names, index, limit)
+
+    /** "account 2, second.account@example.com", for TalkBack. */
+    val spoken = if (full.lowercase() == "account $number") "account $number" else "account $number, $full"
+}
+
+/** Null for a provider's only account, which goes without a name. */
+fun accountOf(provider: WatchProvider, all: List<WatchProvider>): WatchAccount? {
+    val accounts = all.filter { it.id == provider.id }
+    val index = accounts.indexOfFirst { it.key == provider.key }
+    return if (accounts.size < 2 || index < 0) null else WatchAccount(accounts.map { it.account }, index)
+}
 
 /** Ordering of a provider's windows: the session first, then the week, month and day. */
 fun windowRank(id: String) = when {
@@ -161,9 +176,19 @@ object WatchUsageLogic {
         val resetAt: Instant?,
         /** Data from an offline phone or companion. */
         val stale: Boolean,
+        /** Set when the provider has several accounts. */
+        val account: WatchAccount? = null,
     ) {
-        /** "Claude 32%", the part of the long text before the reset. */
-        val longLead: String get() = "$providerName $limitTitle $percentText"
+        /** "Claude 5h 32%" or "Claude 5h #2 32%", the part of the long text before the reset. */
+        val longLead: String get() = listOfNotNull(providerName, limitTitle, account?.let { "#${it.number}" }, percentText).joinToString(" ")
+
+        /** "5h", "5h #2", or "old": at most the seven characters a short title has room for. */
+        val shortTitle: String
+            get() = when {
+                stale -> "old"
+                account == null -> limitTitle.take(7)
+                else -> "$limitTitle #${account.number}".takeIf { it.length <= 7 } ?: "#${account.number}"
+            }
     }
 
     /** What a LONG_TEXT complication says. [countdownTo] is set when a live countdown should follow [prefix]. */
@@ -182,6 +207,7 @@ object WatchUsageLogic {
             limitTitle = ringTitle(limit.window),
             resetAt = reset,
             stale = stale,
+            account = accountOf(limit.provider, snapshot.providers),
         )
     }
 
@@ -217,6 +243,8 @@ object WatchUsageLogic {
         val percent: Int,
         val tint: Int,
         val resetAt: Instant?,
+        /** The account's name, when the provider has several. */
+        val account: String? = null,
     )
 
     data class TileModel(val rows: List<TileRow>, val stale: Boolean, val updatedAgo: String)
@@ -232,6 +260,7 @@ object WatchUsageLogic {
                 percent = l.window.effectivePercent(now).toInt().coerceIn(0, 100),
                 tint = providerTint(l.provider.id),
                 resetAt = l.window.resetInstant?.takeIf { it > now },
+                account = accountOf(l.provider, snapshot.providers)?.short(16),
             )
         }
         if (rows.isEmpty()) return null

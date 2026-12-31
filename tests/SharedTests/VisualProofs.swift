@@ -183,6 +183,45 @@ final class VisualProofs: XCTestCase {
         return snap
     }
 
+    /// Two ChatGPT accounts and three Claude ones, with an email too long for a widget row and a key's name.
+    private var severalAccounts: UsageSnapshot {
+        var snap = snapshot
+        func add(_ id: ProviderID, _ names: [String], _ percents: [Double]) {
+            guard let at = snap.providers.firstIndex(where: { $0.id == id.rawValue }) else { return }
+            let first = snap.providers[at]
+            let copies = zip(names, percents).map { name, percent in
+                var copy = first
+                copy.account = name
+                for i in copy.windows.indices { copy.windows[i].percent = min(percent + Double(i) * 7, 100) }
+                return copy
+            }
+            snap.providers.replaceSubrange(at...at, with: copies)
+        }
+        add(.openai, ["sam@example.com", "sam.rivera.design@example.org"], [39, 94])
+        add(.claude, ["sam@example.com", "studio@example.com", "work"], [12, 58, 81])
+        return UsageSettings().displayed(snap)
+    }
+
+    func testSeveralAccounts() throws {
+        for look in [Look.light, .dark] {
+            func draw<V: View>(_ name: String, _ family: WidgetLayoutFamily, _ view: V, size: CGSize? = nil) throws {
+                let size = size ?? family.size
+                try png(home(view, family: family, look: look, size: size),
+                        size: CGSize(width: size.width + 24, height: size.height + 24),
+                        name: "accounts/\(name)-\(look.rawValue)")
+            }
+            let two = { var s = self.severalAccounts; s.providers.removeAll { !["openai", "copilot"].contains($0.id) }; return s }()
+            try draw("overview", .medium, overview(severalAccounts))
+            try draw("overview-one-provider", .medium, overview(two))
+            try draw("all-limits", .large, allLimits(severalAccounts))
+            try draw("all-limits-two-providers", .large, allLimits(two))
+            try draw("all-limits-tall", .large, allLimits(severalAccounts, tall: true),
+                     size: CGSize(width: WidgetLayoutFamily.large.size.width, height: WidgetLayoutFamily.large.size.height + 212))
+            try draw("usage-limit", .small, single(.small, .openai, snapshot: severalAccounts))
+            try draw("provider-limits", .small, limits(.small, .openai, snapshot: severalAccounts))
+        }
+    }
+
     private var overLimit: UsageSnapshot {
         var snap = snapshot
         snap.providers[0].windows[0].percent = 112
@@ -321,6 +360,21 @@ final class VisualProofs: XCTestCase {
 
     private var watchUsage: WatchUsage { WatchUsage(snapshot: snapshot, now: now) }
     private var watchSample: WatchUsage { WatchUsage(snapshot: snapshot, isSample: true, now: now) }
+    /// Three Claude accounts, the second with the longest name.
+    private var watchAccounts: WatchUsage {
+        var full = snapshot
+        let claude = full.providers[0]
+        let more = ["sam@example.com", "second.account@example.com", "~/.claude-work"].enumerated().map { index, name in
+            var usage = claude
+            usage.account = name
+            usage.windows = usage.windows.map { var window = $0; window.percent = [12, 88, 54][index]; return window }
+            return usage
+        }
+        full.providers.replaceSubrange(0...0, with: more)
+        var usage = WatchUsage(snapshot: full, now: now)
+        usage.updatedAt = now.addingTimeInterval(-4 * 60)
+        return usage
+    }
     private var watchOld: WatchUsage {
         var usage = watchUsage
         usage.updatedAt = now.addingTimeInterval(-4 * 3600)
@@ -374,13 +428,10 @@ final class VisualProofs: XCTestCase {
             try await draw("home-sample", WatchHomeContent(usage: watchSample, now: now))
             try await draw("home-old", WatchHomeContent(usage: watchOld, now: now))
             try await draw("home-empty", WatchHomeContent(usage: nil, now: now))
-            var twoAccounts = watchRecent
-            var second = twoAccounts.providers[0]
-            twoAccounts.providers[0].account = "one@example.com"
-            second.account = "second.account@example.com"
-            twoAccounts.providers.insert(second, at: 1)
-            try await draw("home-two-accounts", WatchHomeContent(usage: twoAccounts, now: now))
-            try await draw("detail-two-accounts", WatchProviderDetail(provider: second, now: now), bar: "Usage", back: true)
+            let several = watchAccounts
+            let second = several.providers[1]
+            try await draw("home-accounts", WatchHomeContent(usage: several, now: now))
+            try await draw("detail-accounts", WatchProviderDetail(provider: second, now: now), bar: "Usage", back: true)
             try await draw("detail", WatchProviderDetail(provider: provider, now: now), back: true)
             try await draw("detail-sample", WatchProviderDetail(provider: provider, isSample: true, now: now), back: true)
             try await draw("about", proofAbout, back: true)
@@ -390,6 +441,8 @@ final class VisualProofs: XCTestCase {
         let size = CGSize(width: 187, height: 520)
         try await nativePNG(watch(WatchHomeContent(usage: watchRecent, now: now), size: size),
                 size: CGSize(width: size.width + 16, height: size.height + 16), name: "watch/42mm-home-full")
+        try await nativePNG(watch(WatchHomeContent(usage: watchAccounts, now: now), size: size),
+                size: CGSize(width: size.width + 16, height: size.height + 16), name: "watch/42mm-home-accounts-full")
         try await nativePNG(watch(WatchProviderDetail(provider: watchRecent.providers[0], now: now), size: size, back: true),
                 size: CGSize(width: size.width + 16, height: size.height + 16), name: "watch/42mm-detail-full")
         try await nativePNG(watch(proofAbout, size: CGSize(width: 187, height: 700), back: true),
@@ -428,7 +481,9 @@ final class VisualProofs: XCTestCase {
             ("most-used", entry()), ("claude-5h", entry(claude)), ("gemini", entry(gemini)),
             ("sample", entry(sample: true)), ("old", entry(old: true)),
             ("not-synced", WatchLimitEntry(date: now, usage: nil, choice: .mostUsed)),
-            ("no-data", entry(WatchLimitChoice(provider: .kimi, slot: nil)))
+            ("no-data", entry(WatchLimitChoice(provider: .kimi, slot: nil))),
+            ("account", entry(claude, usage: watchAccounts)),
+            ("account-gone", entry(WatchLimitChoice(provider: .claude, slot: nil, account: "old.login@example.com"), usage: watchAccounts))
         ]
         for (scenario, entry) in scenarios {
             for (family, size) in sizes {

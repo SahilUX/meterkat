@@ -62,7 +62,9 @@ enum UsageLoader {
             SharedStore.usageSettings = adopted
             settings = adopted
         }
-        return UsageEntry(date: date, snapshot: result.snapshot?.choosing(account: account, of: provider), isStale: result.isStale,
+        return UsageEntry(date: date, snapshot: result.snapshot.map { snapshot in
+                              settings.displayed(snapshot).choosing(account: account, of: provider, hidden: settings.hiddenAccounts(in: snapshot))
+                          }, isStale: result.isStale,
                           isPaired: result.isPaired, settings: settings,
                           provider: provider, slot: slot)
     }

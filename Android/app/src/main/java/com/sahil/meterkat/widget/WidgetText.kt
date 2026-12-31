@@ -1,5 +1,6 @@
 package com.sahil.meterkat.widget
 
+import com.sahil.meterkat.domain.shortAccount
 import com.sahil.meterkat.model.ProviderUsage
 import com.sahil.meterkat.model.UsageWindow
 import com.sahil.meterkat.model.instant
@@ -156,6 +157,21 @@ internal fun widgetValue(window: UsageWindow, remaining: Boolean, now: Instant):
 /** "ChatGPT", "OpenCode", "Copilot": what one-line rows call a provider. `ProviderID.displayName` in Shared. */
 internal fun widgetShortName(provider: ProviderUsage) = providerNames[provider.id] ?: provider.name
 
+/** What stands beside the logo in a row: the account when the provider has several, else the provider. */
+internal fun widgetRowName(provider: ProviderUsage, limit: Int) = provider.shortAccount(limit) ?: widgetShortName(provider)
+
+/** The same where there is no logo: "ChatGPT · work". */
+internal fun widgetWholeName(provider: ProviderUsage) =
+    listOfNotNull(widgetShortName(provider), provider.shortAccount(14)).joinToString(" · ")
+
+/** The entry for a saved choice, `openai|work`, that no computer reports any more. Null when the provider isn't known. */
+internal fun widgetMissing(key: String): ProviderUsage? {
+    val id = key.substringBefore('|')
+    val name = providerNames[id] ?: return null
+    val account = key.substringAfter('|', "").takeIf { it.isNotEmpty() && !it.startsWith("unknown") }
+    return ProviderUsage(id, name, account = account, status = "ok", accountPeers = account?.let { listOf(it) }, accountPosition = 0)
+}
+
 /** Why a provider has no limits to show. */
 internal fun widgetUnavailable(provider: ProviderUsage): String =
     when {
@@ -165,9 +181,11 @@ internal fun widgetUnavailable(provider: ProviderUsage): String =
         else -> "Not on this plan"
     }
 
-/** Signed-in providers, the ones without limits last. */
-internal fun widgetProviders(providers: List<ProviderUsage>): List<ProviderUsage> =
-    providers.filter { it.status != "not_signed_in" }.sortedBy { it.windows.isEmpty() }
+/** The signed-in accounts, each provider's together, the providers without limits last. */
+internal fun widgetProviders(providers: List<ProviderUsage>): List<ProviderUsage> {
+    val withLimits = providers.filter { it.windows.isNotEmpty() }.map { it.id }.toSet()
+    return providers.filter { it.status != "not_signed_in" }.sortedBy { it.id !in withLimits }
+}
 
 /** The provider and limit closest to running out, the first on a tie. [limit] picks the one that counts for a provider. */
 internal fun widgetLead(providers: List<ProviderUsage>, now: Instant,
