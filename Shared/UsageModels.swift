@@ -10,8 +10,38 @@ struct UsageSnapshot: Codable, Equatable {
     /// Stays the same when the computer's addresses change.
     var companionId: String? = nil
 
+    /// The provider's first entry: its primary account when it has several.
     func provider(_ id: ProviderID) -> ProviderUsage? {
         providers.first { $0.id == id.rawValue }
+    }
+
+    /// The providers with more than one signed-in account here.
+    private var idsWithSeveralAccounts: Set<String> {
+        Set(Dictionary(grouping: providers.filter { $0.account != nil }, by: \.id).filter { $0.value.count > 1 }.keys)
+    }
+
+    /// The accounts a widget can be set to: those of the providers that have several.
+    var accountChoices: [String] {
+        let several = idsWithSeveralAccounts
+        var seen = Set<String>()
+        return providers.filter { several.contains($0.id) }.compactMap(\.account).filter { seen.insert($0.lowercased()).inserted }
+    }
+
+    /// This snapshot with only `account` left of `id`'s accounts, for a widget set to it. An account that is
+    /// gone leaves none, so the widget never shows another one's numbers under it. A name that
+    /// belongs to another provider's account, left from before the widget's provider was changed, is ignored.
+    func choosing(account: String?, of id: ProviderID) -> UsageSnapshot {
+        guard let account, !account.isEmpty else { return self }
+        func isChosen(_ usage: ProviderUsage) -> Bool {
+            var named = usage
+            named.account = account
+            return named.identityKey == usage.identityKey
+        }
+        let chosen = providers.filter(isChosen)
+        if !chosen.isEmpty, !chosen.contains(where: { $0.id == id.rawValue }) { return self }
+        var result = self
+        result.providers = providers.filter { $0.id != id.rawValue || isChosen($0) }
+        return result
     }
 }
 

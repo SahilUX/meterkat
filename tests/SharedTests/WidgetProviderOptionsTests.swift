@@ -43,4 +43,39 @@ final class WidgetProviderOptionsTests: XCTestCase {
         XCTAssertFalse(WidgetProviderOptions.choices(for: [.openai]).contains(.cursor))
         XCTAssertFalse(WatchProviderOptions.choices(for: ["openai"]).contains(watch.provider))
     }
+
+    private func usage(_ id: String, _ account: String?, _ percent: Double) -> ProviderUsage {
+        ProviderUsage(id: id, name: id, plan: nil, account: account, status: "ok", error: nil, fetchedAt: nil,
+                      windows: [UsageWindow(id: "weekly", kind: "weekly", label: "Weekly", percent: percent,
+                                            resetsAt: nil, windowSeconds: nil)],
+                      details: nil, breakdown: nil)
+    }
+
+    func testWidgetShowsTheChosenAccountOnly() {
+        let snapshot = UsageSnapshot(generatedAt: referenceNow, providers: [
+            usage("claude", "solo@example.com", 5), usage("openai", "one@example.com", 35),
+            usage("openai", "Two@example.com", 47)
+        ])
+        XCTAssertEqual(snapshot.accountChoices, ["one@example.com", "Two@example.com"])
+        func shown(_ account: String?, _ id: ProviderID = .openai) -> Double? {
+            snapshot.choosing(account: account, of: id).provider(id)?.windows.first?.percent
+        }
+        XCTAssertEqual(shown(nil), 35)
+        XCTAssertEqual(shown("two@example.com"), 47)
+        XCTAssertNil(shown("gone@example.com"))
+        // The widget was moved to Claude and still holds a ChatGPT account.
+        XCTAssertEqual(shown("two@example.com", .claude), 5)
+        XCTAssertEqual(snapshot.choosing(account: "two@example.com", of: .openai).providers.count, 2)
+    }
+
+    func testWatchKeepsAccountsApart() throws {
+        let one = usage("openai", "one@example.com", 35), two = usage("openai", "two@example.com", 47)
+        let solo = usage("claude", "solo@example.com", 5)
+        let watch = WatchUsage(snapshot: UsageSnapshot(generatedAt: referenceNow, providers: [solo, one, two]))
+        XCTAssertEqual(watch.providers.map(\.account), [nil, "one@example.com", "two@example.com"])
+        XCTAssertEqual(Set(watch.providers.map(\.key)).count, 3)
+        let decoded = try JSONDecoder().decode(WatchUsage.self, from: JSONEncoder().encode(watch))
+        XCTAssertEqual(decoded.snapshot.providers.map(\.identityKey),
+                       ["claude|unknown", "openai|one@example.com", "openai|two@example.com"])
+    }
 }

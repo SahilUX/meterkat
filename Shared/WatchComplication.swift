@@ -9,6 +9,7 @@ extension WatchUsage {
     init(snapshot: UsageSnapshot, isSample: Bool = false, now: Date = .now) {
         self.isSample = isSample ? true : nil
         updatedAt = snapshot.generatedAt
+        let counts = Dictionary(grouping: snapshot.providers, by: \.id).mapValues(\.count)
         providers = snapshot.providers.map { provider in
             WatchProvider(id: provider.id, name: provider.name, status: provider.status,
                           // Display order, so the Watch app's headline (its first window) is the
@@ -16,7 +17,7 @@ extension WatchUsage {
                           windows: WidgetText.windows(of: provider).map {
                 WatchWindow(id: $0.id, label: $0.label, percent: $0.effectivePercent(at: now), resetsAt: $0.resetsAt,
                             reportedPercent: $0.reportedPercent(at: now))
-            })
+            }, account: counts[provider.id, default: 0] > 1 ? provider.account : nil)
         }
     }
 
@@ -27,7 +28,7 @@ extension WatchUsage {
             generatedAt: updatedAt, host: nil, companionVersion: nil,
             providers: providers.map { provider in
                 ProviderUsage(
-                    id: provider.id, name: provider.name, plan: nil, account: nil, status: provider.status,
+                    id: provider.id, name: provider.name, plan: nil, account: provider.account, status: provider.status,
                     error: nil, fetchedAt: nil,
                     windows: provider.windows.map {
                         // `shownPercent`, not the capped `percent`: complication text reads
