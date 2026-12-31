@@ -109,6 +109,26 @@ class UsageMathTest {
     }
 
     @Test
+    fun eachAccountGetsItsOwnHistory() {
+        fun series(account: String, percent: Double) =
+            UsageSeries("claude", "five_hour", reset, 18000, listOf(listOf(1.0, percent)), account = account)
+        val history =
+            UsageHistory(
+                "2026-01-01T01:00:00Z",
+                listOf(series("same@example.com", 35.0)),
+                listOf(series("Two@example.com", 47.0)),
+            )
+        val both =
+            client("one", "One", provider(), provider(account = "two@example.com"), provider(account = "three@example.com"))
+                .copy(history = history)
+        val merged = ClientMerge.merge(listOf(both), UsagePreferences()).history!!.series
+        assertEquals(
+            mapOf("claude|same@example.com" to 35.0, "claude|two@example.com" to 47.0),
+            merged.associate { it.provider to it.points.single()[1] },
+        )
+    }
+
+    @Test
     fun projectionRejectsResetAndSparseHistoryFallsBackToAverage() {
         val expired =
             UsageWindow(

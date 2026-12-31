@@ -65,10 +65,13 @@ object ClientMerge {
             clients
                 .firstOrNull { it.id == p.sourceClientId }
                 ?.history
-                ?.series
+                ?.let { it.series + it.accountSeries }
                 .orEmpty()
                 .filter {
                     it.provider == p.id &&
+                        // An older companion has one account and doesn't name it.
+                        (it.account == null ||
+                            it.account.trim().equals(p.account?.trim(), ignoreCase = true)) &&
                         p.windows.any { w ->
                             w.id == it.window && instant(w.resetsAt) == instant(it.resetsAt)
                         }

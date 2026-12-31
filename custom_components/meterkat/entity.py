@@ -76,10 +76,13 @@ def async_track_plan_models(hass: HomeAssistant, entry: MeterkatConfigEntry) -> 
             for device in dr.async_entries_for_config_entry(registry, entry.entry_id)
             for ident in device.identifiers
         }
+        seen: set[str] = set()
         for provider in (coordinator.data or {}).get("providers", []):
             pid = provider.get("id")
-            if not isinstance(pid, str):
+            # Entities follow a provider's first account, so its device does too.
+            if not isinstance(pid, str) or pid in seen:
                 continue
+            seen.add(pid)
             device = devices.get((DOMAIN, "%s_%s" % (entry_uid(entry), pid)))
             model = plan_model(provider)
             if device is not None and device.model != model:

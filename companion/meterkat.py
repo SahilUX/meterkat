@@ -527,7 +527,7 @@ def claude_keychain_services(home=None):
         return [shared]
     mine = read_claude_account(claude_config_dir()).get("accountUuid")
     other = read_claude_account(default_claude_dir()).get("accountUuid")
-    return [own(claude_config_dir())] + ([] if mine and other and mine != other else [shared])
+    return [own(claude_config_dir())] + ([] if other and mine != other else [shared])
 
 
 KEYCHAIN_ITEM_MISSING = 44  # `security`: "The specified item could not be found in the keychain."
@@ -556,7 +556,8 @@ def read_claude_credentials_checked(home=None):
         for service in claude_keychain_services(home):
             out, failure = read_secret_with_retry(
                 ["security", "find-generic-password", "-s", service, "-w"], "Claude keychain item",
-                expected=None if hint else (lambda f: f.startswith(missing)), deadline=deadline)
+                # Another folder's missing item is most often one left behind: not worth holding up the poll.
+                expected=None if hint and home is None else (lambda f: f.startswith(missing)), deadline=deadline)
             if failure is None:
                 try:
                     return json.loads(out.strip()), False
@@ -3628,13 +3629,16 @@ def claude_sign_in(home):
         return UNREADABLE
     account = read_claude_account(home)
     who = account.get("accountUuid") or account.get("emailAddress")
-    if not who:
-        creds = read_json_file(os.path.join(home, ".credentials.json"))
-        oauth = creds.get("claudeAiOauth") if isinstance(creds, dict) else None
-        if not isinstance(oauth, dict) or not oauth.get("accessToken"):
-            return None
+    creds = read_json_file(os.path.join(home, ".credentials.json"))
+    oauth = creds.get("claudeAiOauth") if isinstance(creds, dict) else None
+    oauth = oauth if isinstance(oauth, dict) else {}
+    if not who and not oauth.get("accessToken"):
+        return None
+    # On a Mac the token in use is in the keychain, so this file's date says nothing.
+    expires = None if IS_MAC else to_float(oauth.get("expiresAt"))
     return {"key": account_key("claude", who, account.get("organizationUuid")) if who else None,
-            "email": account.get("emailAddress") or None, "expired": False}
+            "email": account.get("emailAddress") or None,
+            "expired": bool(expires and expires / 1000.0 < time.time())}
 
 
 # Provider id -> (primary folder, default folder name, sign-in reader, the CLI's folder variable).
@@ -3666,8 +3670,9 @@ def account_homes(pid, cfg=None):
 
 
 def find_accounts(pid, cfg=None, remembered=None):
-    """One entry per account, the primary first: {"home", "key", "email", "unreadable"}. The primary is
-    listed even when it isn't signed in; its key is None when its account isn't known. `remembered`
+    """One entry per account, the primary first: {"home", "key", "email", "known"}. The primary is
+    listed even when it isn't signed in; its key is None when its account isn't known. `known` is the
+    account's own key, without the stand-in made from the folder. `remembered`
     ({folder: sign-in}) stands in for a file that can't be read right now."""
     read = ACCOUNT_FOLDERS[pid][2]
     remembered = {} if remembered is None else remembered
@@ -3682,10 +3687,10 @@ def find_accounts(pid, cfg=None, remembered=None):
         if info is None and accounts:
             continue
         info = info or {}
-        key = info.get("key")
+        key = known = info.get("key")
         if key is None and accounts:
             key = account_key(pid, "folder", os.path.realpath(home))
-        entry = {"home": home, "key": key, "email": info.get("email"), "unreadable": unreadable,
+        entry = {"home": home, "key": key, "email": info.get("email"), "known": known,
                  "expired": info.get("expired", False)}
         twin = by_key.get(key) if key else None
         if twin is not None:
@@ -3800,7 +3805,9 @@ class History:
 
     def _key(self, provider, window, account, primary):
         owner = self.owners.get(provider)
-        if account is None or account == owner or (owner is None and primary):
+        if account is None and owner is not None:
+            account = "unknown"  # never the owner's: it may be anyone's
+        if account in (None, owner) or (owner is None and primary):
             return "%s|%s" % (provider, window)
         return "%s#%s|%s" % (provider, account, window)
 
@@ -4317,9 +4324,19 @@ class Poller:
                         for state in (self.last_good, self.backoff_until, self.backoff_message):
                             state.pop(pid, None)
                     self.primary_keys[pid] = account["key"]
-                own = i == 0 and account["home"] == ACCOUNT_FOLDERS[pid][0]()
-                jobs.append((pid, name, fn if own else functools.partial(fn, account["home"]), slot, account))
+                jobs.append((pid, name, functools.partial(self._fetch_signed_in, pid, fn, account), slot, account))
         return jobs
+
+    @staticmethod
+    def _fetch_signed_in(pid, fn, account):
+        """One account's usage. A reading taken while another account signed in to its folder is thrown
+        away: it could be either one's."""
+        primary, _, sign_in, _ = ACCOUNT_FOLDERS[pid]
+        result = fn() if account["home"] == primary() else fn(account["home"])
+        now = sign_in(account["home"])
+        if now is not UNREADABLE and (now or {}).get("key") != account["known"]:
+            raise ProviderError("The sign-in changed during the check; it will be read again shortly.", transient=True)
+        return result
 
     def _fetch_account(self, pid, name, fn, slot, account):
         # A copy: the original is kept as the slot's last good reading.
@@ -4331,10 +4348,14 @@ class Poller:
             result["account"] = result.get("account") or account["email"]
         if result.get("error") and account["home"] != ACCOUNT_FOLDERS[pid][0]():
             command = "claude" if pid == "claude" else "codex"
-            setting = "%s=%s" % (ACCOUNT_FOLDERS[pid][3], tilde(account["home"]))
+            _, default, _, variable = ACCOUNT_FOLDERS[pid]
+            # Claude Code keeps the usual folder's sign-in elsewhere once the variable names that folder.
+            usual = account["home"] == os.path.join(os.path.expanduser("~"), default)
             if IS_WINDOWS:  # its shells have no `VAR=value command`
-                result["error"] += " Set %s first." % setting
+                result["error"] += (" Unset %s first." % variable if usual
+                                    else " Set %s=%s first." % (variable, tilde(account["home"])))
             else:
+                setting = "env -u " + variable if usual else "%s=%s" % (variable, tilde(account["home"]))
                 result["error"] = result["error"].replace("`" + command, "`%s %s" % (setting, command))
         return result
 
@@ -4432,6 +4453,9 @@ class Poller:
         jobs = self._jobs(active)
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(jobs))) as pool:
             providers = [f.result() for f in [pool.submit(self._fetch_account, *job) for job in jobs]]
+        # A folder left behind after signing out isn't an account; only the primary one says "not signed in".
+        kept = [(p, job) for p, job in zip(providers, jobs) if job[3] == job[0] or p.get("status") != "not_signed_in"]
+        providers, jobs = [p for p, _ in kept], [job for _, job in kept]
         for pid in ACCOUNT_FOLDERS:
             group = [(result, job[4]["home"]) for result, job in zip(providers, jobs) if job[0] == pid and job[4]]
             if len(group) > 1:
@@ -6254,8 +6278,8 @@ def _watch_loop(args, cfg):
     rate_failed = False
     pace_states = {}      # provider -> watch_pace_check's state after the last poll
     providers = watch_providers(args)
-    if args.account and len(providers) > 1:
-        print("meterkat watch: --account needs exactly one --provider", file=sys.stderr)
+    if args.account is not None and (len(providers) > 1 or not args.account.strip()):
+        print("meterkat watch: --account needs a name and exactly one --provider", file=sys.stderr)
         return 2
     label = ",".join(providers)
     port = args.port or cfg["port"]
@@ -6306,6 +6330,12 @@ def _watch_loop(args, cfg):
         for pid in providers:
             if pid in tripped:
                 continue
+            matches = pick_accounts([p for p in snapshot.get("providers") or [] if p.get("id") == pid],
+                                    args.account) if args.account else []
+            if len(matches) > 1:
+                print("meterkat watch: %d accounts match %r; use a full email or accountId"
+                      % (len(matches), args.account), file=sys.stderr)
+                return 2
             picked, _, name = watch_accounts(snapshot, None, pid, args.account)
             if name != names.get(pid):
                 states.pop(pid, None)

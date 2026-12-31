@@ -170,6 +170,27 @@ class FindingAccountsTests(AccountCase):
         self.codex(".codex_2", "two", 47)
         self.assertEqual([p["status"] for p in self.entries()], ["not_signed_in", "ok"])
 
+    def test_claude_folder_left_behind_is_not_an_account(self):
+        self.claude(".claude", "one", 5, default=True)
+        self.claude(".claude_old", "two", 5)
+        os.remove(os.path.join(self.home, ".claude_old", ".credentials.json"))
+        self.assertEqual(self.shown("claude"), [("one@example.com", [5.0])])
+        missing = mock.Mock(return_value=("", "exit 44: missing"))
+        with mock.patch.object(meterkat, "IS_MAC", True), mock.patch.object(meterkat, "read_secret_with_retry", missing):
+            meterkat.read_claude_credentials_checked(os.path.join(self.home, ".claude_old"))
+        self.assertTrue(missing.call_args.kwargs["expected"]("exit 44: missing"))  # one try, no wait
+
+    def test_claude_config_dir_without_an_account_leaves_the_usual_item_alone(self):
+        self.claude(".claude", "one", 5, default=True)
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": os.path.join(self.home, ".claude-work")}):
+            self.assertNotIn("Claude Code-credentials", meterkat.claude_keychain_services())
+
+    def test_same_claude_account_uses_the_token_that_still_works(self):
+        self.claude(".claude", "one", 5, default=True)
+        self.claude(".claude_2", "one", 5)
+        self.write(".claude/.credentials.json", {"claudeAiOauth": {"accessToken": "old", "expiresAt": 1000}})
+        self.assertEqual(self.shown("claude"), [("one@example.com", [5.0])])
+
     def test_detect_lists_both_folders(self):
         self.codex(".codex", "one")
         self.codex(".codex_2", "two")
@@ -242,6 +263,28 @@ class FailureTests(AccountCase):
         self.replies[three] = meterkat.ProviderError("HTTP 503", transient=True)
         first = self.entries()[0]
         self.assertEqual((first["status"], first["account"]), ("error", "three@example.com"))
+
+    def test_reading_taken_during_a_sign_in_is_thrown_away(self):
+        self.entries()
+        answer = self.answer
+
+        def swap(url, headers, *args, **kwargs):
+            reply = answer(url, headers)
+            self.codex(".codex", "three", 90)
+            return reply
+
+        with mock.patch.object(meterkat, "http_get_json", side_effect=swap):
+            self.codex_reply(self.one, 36)
+            self.assertEqual(self.entries()[0]["windows"][0]["percent"], 35.0)
+        self.assertEqual(self.shown()[0], ("three@example.com", [90.0]))
+
+    def test_usual_claude_folder_is_refreshed_without_the_variable(self):
+        self.claude(".claude", "one", 5, default=True)
+        self.claude(".claude-work", "two", 60)
+        self.write(".claude/.credentials.json", {"claudeAiOauth": {"accessToken": "old", "expiresAt": 1000}})
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": os.path.join(self.home, ".claude-work")}):
+            error = self.entries("claude")[1]["error"]
+        self.assertIn("Unset CLAUDE_CONFIG_DIR" if meterkat.IS_WINDOWS else "`env -u CLAUDE_CONFIG_DIR claude`", error)
 
     def test_cost_stays_on_the_primary(self):
         self.poller.cost_cache = {"openai": {"weekUSD": 5}}
@@ -352,6 +395,8 @@ class CommandTests(AccountCase):
         self.assertEqual(code, meterkat.WATCH_NO_READING_EXIT)
         self.assertIn("no account matching", text)
         self.assertEqual(self.run_command("watch", "--provider", "openai,claude", "--account", "one")[0], 2)
+        for unclear in ("example.com", ""):
+            self.assertEqual(self.run_command("watch", "--provider", "openai", "--account", unclear, "--once")[0], 2)
 
     def test_each_watch_reads_its_own_history(self):
         history = meterkat.history_payload(self.poller.history, self.snapshot, recent_minutes=10)
