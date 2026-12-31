@@ -40,7 +40,7 @@ enum UsageLoader {
             return Result(snapshot: SharedStore.lastSnapshot, isStale: true, isPaired: true)
         }
         SharedStore.clients = result.clients
-        let snapshot = ClientMerge.snapshot(result.clients, unavailable: Set(result.errors.keys)) ?? SharedStore.lastSnapshot
+        let snapshot = SharedStore.merge(result.clients, unavailable: Set(result.errors.keys)) ?? SharedStore.lastSnapshot
         if result.didFetch { SharedStore.lastSnapshot = snapshot }
         return Result(snapshot: snapshot,
                       isStale: !result.didFetch,

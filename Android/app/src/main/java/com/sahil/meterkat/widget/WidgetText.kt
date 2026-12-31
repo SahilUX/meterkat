@@ -14,6 +14,8 @@ import java.time.Instant
 internal const val WIDGET_NOT_PAIRED = "Open Meterkat to pair with your computer"
 internal const val WIDGET_TURNED_OFF = "Turned off in Meterkat"
 
+internal const val WIDGET_ACCOUNT_GONE = "Account not found"
+
 /** Every limit a provider reports: 5-hour, weekly, per-model weekly, monthly, daily, credit, then anything newer. */
 internal fun widgetWindows(provider: ProviderUsage): List<UsageWindow> = provider.windows.sortedBy(::widgetRank)
 

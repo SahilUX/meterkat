@@ -240,6 +240,10 @@ class WatchUsageLogicTest {
         assertEquals(two, listOf(two.copy(), one).find { it.key == two.key })
         assertEquals(two, listOf(one, two.copy()).find { it.key == two.key })
         assertTrue(one.key != two.key)
+        // Two computers with an account each that has no name.
+        val unnamed = one.copy(account = null)
+        assertTrue(unnamed.copy(accountKey = "unknown@a").key != unnamed.copy(accountKey = "unknown@b").key)
+        assertTrue(unnamed.copy(sourceClientId = "a").key != unnamed.copy(sourceClientId = "b").key)
     }
 
     @Test fun badPayloadsParseToNull() {

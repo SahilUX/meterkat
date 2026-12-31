@@ -18,6 +18,7 @@ import argparse
 import contextlib
 import base64
 import calendar
+import collections
 import concurrent.futures
 import functools
 import getpass
@@ -151,7 +152,18 @@ IS_WINDOWS = os.name == "nt"
 # Small helpers
 # --------------------------------------------------------------------------
 
+_credentials = collections.deque(maxlen=500)  # parts of the credentials sent, for hide_credentials
+
+
+def hide_credentials(text):
+    """`text` without any credential this process has sent."""
+    for part in list(_credentials):
+        text = text.replace(part, "[hidden]")
+    return text
+
+
 def log(msg):
+    msg = hide_credentials(str(msg))
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     sys.stderr.write("[%s] %s\n" % (stamp, msg))
     sys.stderr.flush()
@@ -345,7 +357,6 @@ class CredentialSafeRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 SENDABLE = re.compile(r"[\x20-\x7e]*")
-CREDENTIAL_HEADERS = ("authorization", "cookie")
 
 
 def usable_key(key):
@@ -353,14 +364,12 @@ def usable_key(key):
     return bool(re.fullmatch(r"[\x21-\x7e]+", key))
 
 
-def without_credentials(text, headers):
-    """`text` without any credential sent in `headers`, in case a server repeats it in its answer."""
+def remember_credentials(headers):
     for name, value in headers.items():
         if name.lower() in CREDENTIAL_HEADERS:
             for part in re.split(r"[\s;=]+|%3A%3A", str(value)):
-                if len(part) >= 8:
-                    text = text.replace(part, "[hidden]")
-    return text
+                if len(part) >= 8 and part not in _credentials:
+                    _credentials.append(part)
 
 
 def describe_error(e):
@@ -376,6 +385,7 @@ def open_url(req, timeout):
     """Open `req` with the companion's TLS context and a redirect handler that keeps credentials on their host."""
     if not all(SENDABLE.fullmatch(str(value)) for value in req.headers.values()):
         raise ProviderError("The saved key or sign-in has characters that can't be sent. Save it again.")
+    remember_credentials(req.headers)
     opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=SSL_CONTEXT),
                                          CredentialSafeRedirectHandler())
     return opener.open(req, timeout=timeout)
@@ -396,7 +406,7 @@ def http_get_json(url, headers, auth_message, json_body=None, timeout=None):
     except urllib.error.HTTPError as e:
         snippet = ""
         try:
-            snippet = without_credentials(e.read().decode("utf-8", "replace"), headers).strip()[:200]
+            snippet = hide_credentials(e.read().decode("utf-8", "replace")).strip()[:200]
         except Exception:
             pass
         if e.code in (401, 403):
@@ -405,7 +415,7 @@ def http_get_json(url, headers, auth_message, json_body=None, timeout=None):
             retry = to_float(e.headers.get("Retry-After")) if e.headers else None
             raise ProviderError("Rate limited by provider (HTTP 429); will retry later.",
                                 transient=True, rate_limited=True, retry_after=retry)
-        raise ProviderError("HTTP %d from %s: %s" % (e.code, urllib.parse.urlsplit(url).netloc, snippet),
+        raise ProviderError("HTTP %d from %s: %s" % (e.code, urllib.parse.urlsplit(url).hostname, snippet),
                             transient=e.code >= 500, http_code=e.code, body=snippet)
     except urllib.error.URLError as e:
         raise ProviderError("Network error: %s" % getattr(e, "reason", e), transient=True)
@@ -413,7 +423,7 @@ def http_get_json(url, headers, auth_message, json_body=None, timeout=None):
         raise ProviderError("Timed out after %ds" % timeout, transient=True)
     except (http.client.HTTPException, OSError) as e:
         # A dropped connection (RemoteDisconnected, IncompleteRead, a reset) isn't wrapped in URLError.
-        raise ProviderError("Network error: %s" % (str(e) or type(e).__name__), transient=True)
+        raise ProviderError("Network error: %s" % (isinstance(e, OSError) and str(e) or type(e).__name__), transient=True)
     try:
         return json.loads(body.decode("utf-8"))
     except Exception:
@@ -1849,6 +1859,11 @@ def github_token_lookup(retry=True):
         if failure is None:
             return ("GitHub CLI (gh)", out.strip()), False
         gh_failed = gh_login_hint()
+    token = copilot_plugin_token()
+    return ("Copilot editor plugin", token) if token else None, gh_failed
+
+
+def copilot_plugin_token():
     directory = os.path.join(xdg_config_home(), "github-copilot")
     for fname in ("apps.json", "hosts.json"):
         data = read_json_file(os.path.join(directory, fname))
@@ -1857,8 +1872,8 @@ def github_token_lookup(retry=True):
         # Keys are "github.com" (hosts.json) or "github.com:<app id>" (apps.json); prefer github.com.
         for _, entry in sorted(data.items(), key=lambda kv: not str(kv[0]).startswith("github.com")):
             if isinstance(entry, dict) and entry.get("oauth_token"):
-                return ("Copilot editor plugin", str(entry["oauth_token"])), gh_failed
-    return None, gh_failed
+                return str(entry["oauth_token"])
+    return None
 
 
 def copilot_plan(data):
@@ -3618,7 +3633,7 @@ def fetch_bailian_coding_plan(home=None):
     except (socket.timeout, TimeoutError):
         raise ProviderError("Timed out after %ds" % HTTP_TIMEOUT, transient=True)
     except (http.client.HTTPException, OSError) as error:
-        raise ProviderError("Network error: %s" % (str(error) or type(error).__name__), transient=True)
+        raise ProviderError("Network error: %s" % (isinstance(error, OSError) and str(error) or type(error).__name__), transient=True)
     except (json.JSONDecodeError, UnicodeDecodeError):
         raise ProviderError("Bailian returned invalid JSON", transient=True)
     windows, instance = parse_bailian_coding_plan(payload)
@@ -3653,10 +3668,11 @@ _key_ids = {}  # (provider id, digest of a key) -> its account id
 def key_account_id(pid, key):
     """A short id for the account of an API key, the same on every computer that has the key. Slow to
     compute on purpose, so nobody can test guesses of the key against it."""
-    slot = (pid, hashlib.sha256(key.encode("utf-8")).digest())  # memory only
+    key = key.encode("utf-8", "surrogatepass")
+    slot = (pid, hashlib.sha256(key).digest())  # memory only
     if slot not in _key_ids:
         _key_ids[slot] = hashlib.pbkdf2_hmac(
-            "sha256", key.encode("utf-8"), ("meterkat account id " + pid).encode("utf-8"), KEY_ID_ROUNDS).hex()[:12]
+            "sha256", key, ("meterkat account id " + pid).encode("utf-8"), KEY_ID_ROUNDS).hex()[:12]
     return _key_ids[slot]
 
 
@@ -3701,7 +3717,7 @@ def claude_sign_in(home):
     # On a Mac the token in use is in the keychain, so this file's date says nothing.
     expires = None if IS_MAC else to_float(oauth.get("expiresAt"))
     return {"key": account_key("claude", who, account.get("organizationUuid")) if who else None,
-            "email": account.get("emailAddress") or None,
+            "email": text_or_none(account.get("emailAddress")),
             "expired": bool(expires and expires / 1000.0 < time.time()), "token": token}
 
 
@@ -3839,7 +3855,7 @@ def _copilot_sign_in():
         env = (os.environ.get(var) or "").strip()
         if env:
             return env
-    return saved_api_key("copilot") or gh_active_user()
+    return saved_api_key("copilot") or gh_active_user() or copilot_plugin_token()
 
 
 def sign_in_mark(pid, home=None):
@@ -3852,7 +3868,11 @@ def sign_in_mark(pid, home=None):
         if pid in NAMED_KEYS:
             return NAMED_KEYS[pid]()
         if pid in ADDED_FOLDERS:
-            return folder_login(pid, home) or ADDED_FOLDERS[pid](home)
+            token = ADDED_FOLDERS[pid](home)
+            claims = jwt_claims(token or "")
+            claims = claims if isinstance(claims, dict) else {}
+            return (folder_login(pid, home) or text_or_none(claims.get("sub")) or text_or_none(claims.get("user_id"))
+                    or token)
     except Exception as e:
         log("%s: couldn't check for another sign-in: %s" % (pid, describe_error(e)))
     return None
@@ -3866,10 +3886,12 @@ def named_keys(pid, cfg):
         if isinstance(keys, dict) else {}
 
 
-def added_accounts(pid, cfg=None):
+def added_accounts(pid, cfg=None, remembered=None):
     """The accounts added in the config after the first one: {"key" (its account id), "was" (its id before
     2.5.49), "label", "where", "fetch" (arguments for the provider's fetch), "secret"}. A key or token
-    that another account already uses is left out."""
+    that another account already uses is left out. `remembered` ({folder: last id}) is read and updated,
+    so a database that is locked for a moment doesn't turn its account into another."""
+    remembered = {} if remembered is None else remembered
     if cfg is None:
         cfg = read_json_file(CONFIG_PATH)
     found = []
@@ -3891,7 +3913,11 @@ def added_accounts(pid, cfg=None):
                 log("%s: couldn't read the sign-in in %s: %s" % (pid, tilde(home), describe_error(e)))
                 continue
             folder_id = account_key(pid, "folder", os.path.realpath(home))
-            found.append({"key": account_key(pid, "login", login.lower()) if login else folder_id, "was": folder_id,
+            if login:
+                remembered[home] = account_key(pid, "login", login.lower())
+            elif secret:
+                remembered.pop(home, None)
+            found.append({"key": remembered.get(home, folder_id), "was": folder_id,
                           "label": tilde(home), "where": tilde(home), "fetch": {"home": home}, "secret": secret})
         first = ADDED_FOLDERS[pid]
     if not found:
@@ -3912,8 +3938,7 @@ def added_accounts(pid, cfg=None):
 
 
 def name_accounts(results, labels):
-    """Give each of one provider's results its own `account`, from its label when it has no name. The apps tell accounts apart by it, and take
-    one without a name for the same login as the other."""
+    """Give each of one provider's results its own `account`, from its label when it has no name."""
     used = set()
     for result, label in zip(results, labels):
         if result.get("status") == "not_signed_in":
@@ -4269,6 +4294,15 @@ PROVIDER_IDS = [pid for pid, _, _ in PROVIDERS]
 
 
 FETCHERS = {pid: fn for pid, _, fn in PROVIDERS}
+
+
+class SignInChanged(ProviderError):
+    """Another account signed in during a check, so neither this reading nor the last one is its."""
+
+    def __init__(self):
+        super().__init__(SIGN_IN_CHANGED, transient=True)
+
+
 SIGN_IN_CHANGED = "The sign-in changed during the check; it will be read again shortly."
 
 
@@ -4446,7 +4480,7 @@ def detect_providers(cfg):
             if others:
                 source, hint = ", ".join(([source] if source else []) + others), None
         except Exception as e:  # one unreadable file mustn't hide the rest
-            source, hint = None, "Couldn't check: %s" % e
+            source, hint = None, "Couldn't check: %s" % (e if isinstance(e, OSError) else describe_error(e))
         result.append({
             "id": pid,
             "name": name,
@@ -4535,7 +4569,11 @@ class Poller:
         jobs = []
         for pid, name, fn in active:
             if fn not in (fetch_claude, fetch_openai):
-                jobs += self._added_jobs(pid, name, fn)
+                try:
+                    jobs += self._added_jobs(pid, name, fn)
+                except Exception as e:  # one provider's config mustn't break the others
+                    log("%s: couldn't list its accounts: %s" % (pid, describe_error(e)))
+                    jobs.append((pid, name, fn, pid, None))
                 continue
             try:
                 accounts = find_accounts(pid, remembered=self.sign_ins.setdefault(pid, {}))
@@ -4561,7 +4599,7 @@ class Poller:
     def _added_jobs(self, pid, name, fn):
         """The jobs of a provider whose further accounts come from the config."""
         try:
-            added = added_accounts(pid)
+            added = added_accounts(pid, remembered=self.sign_ins.setdefault(pid, {}))
         except Exception as e:
             log("%s: couldn't read the added accounts: %s" % (pid, describe_error(e)))
             added = []
@@ -4588,11 +4626,15 @@ class Poller:
 
     @staticmethod
     def _fetch_unchanged(pid, fetch, mark, home):
-        """The usage, unless another account signed in during the check: it could be either one's."""
-        result = fetch()
-        if mark is not None and sign_in_mark(pid, home) not in (mark, None):
-            raise ProviderError(SIGN_IN_CHANGED, transient=True)
-        return result
+        """The usage, read again when the sign-in changed during the check: the CLI renewed its token, or
+        it could be either account's."""
+        for _ in range(2):
+            result = fetch()
+            now = sign_in_mark(pid, home)
+            if mark is None or now in (mark, None):
+                return result
+            mark = now
+        raise SignInChanged()
 
     @staticmethod
     def _fetch_signed_in(pid, fn, account):
@@ -4601,16 +4643,19 @@ class Poller:
         primary, _, sign_in, _ = ACCOUNT_FOLDERS[pid]
         result = fn() if account["home"] == primary() else fn(account["home"])
         now = sign_in(account["home"])
-        changed = now is UNREADABLE or (now or {}).get("key") != account["known"]
+        if now is UNREADABLE:
+            raise ProviderError(SIGN_IN_CHANGED, transient=True)
+        changed = (now or {}).get("key") != account["known"]
         if not changed and account["known"] is None and account["token"]:
             changed = (now or {}).get("token") != account["token"]
         if changed:
-            raise ProviderError(SIGN_IN_CHANGED, transient=True)
+            raise SignInChanged()
         return result
 
     def _fetch_account(self, pid, name, fn, slot, account):
         # A copy: the original is kept as the slot's last good reading.
         result = dict(self._fetch_one(pid, name, fn, slot))
+        result["account"] = text_or_none(result.get("account"))
         if account is None:
             return result
         if "added" in account:
@@ -4618,6 +4663,8 @@ class Poller:
                 return result
             if account["key"]:
                 result["accountId"] = account["key"]
+            elif result.get("account"):
+                result["accountId"] = account_key(pid, "login", result["account"].lower())
             if not result.get("account"):
                 # The apps join accounts by name. This one's name is only a label, which another computer
                 # can use for another account, so say which account it is.
@@ -4646,7 +4693,10 @@ class Poller:
 
     def _fetch_one(self, pid, name, fn, slot=None):
         slot = slot or pid
+        before = self.last_good.get(slot)
         result = self._fetch_result(pid, name, fn, slot)
+        if before and self.marks.get(slot) and result.get("status") == "ok" and not result.get("account"):
+            result["account"] = before[1].get("account")
         # Keep the account on failures so the phone still matches this
         # machine to the same login on other computers.
         good = self.last_good.get(slot)
@@ -4672,6 +4722,8 @@ class Poller:
                     self.backoff_message[slot] = e.fallback_message
                 else:
                     self.backoff_message.pop(slot, None)
+            if isinstance(e, SignInChanged):
+                self.last_good.pop(slot, None)
             good = self.last_good.get(slot)
             if e.transient and good and now - good[0] < LAST_GOOD_MAX_AGE:
                 log("%s: %s (serving last good data)" % (slot, e))
@@ -4679,8 +4731,8 @@ class Poller:
             log("%s: %s" % (slot, e))
             if e.transient and e.fallback_status:
                 return provider_result(pid, name, status=e.fallback_status, fetched=False,
-                                       error=e.fallback_message or str(e))
-            return provider_result(pid, name, status=e.status, error=str(e))
+                                       error=hide_credentials(e.fallback_message or str(e)))
+            return provider_result(pid, name, status=e.status, error=hide_credentials(str(e)))
         except Exception as e:  # never let one provider break the snapshot
             log("%s: unexpected error: %s" % (slot, describe_error(e)))
             return provider_result(pid, name, status="error", error="Companion error: %s" % type(e).__name__)
@@ -4738,7 +4790,7 @@ class Poller:
                             dict(p, apiCost=estimate[p["id"]]) if primary and estimate.get(p.get("id")) else p
                             for p, primary in with_primary(self.snapshot)])
             except Exception as e:  # local logs must never break plan usage
-                log("api cost: scan failed: %r" % e)
+                log("api cost: scan failed: %s" % describe_error(e))
                 with self.lock:
                     self.cost_cache_time = time.monotonic()  # retry after the usual wait
             finally:
@@ -4780,7 +4832,7 @@ class Poller:
             try:
                 self.history.record(snapshot)
             except Exception as e:  # history must never break the snapshot
-                log("history: record failed: %r" % e)
+                log("history: record failed: %s" % describe_error(e))
         return snapshot
 
     def get(self, force=False):
@@ -5514,7 +5566,7 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
                 try:
                     info = pairing_info(merged, port, bind_host, pairing_codes, role=role)
                 except Exception as e:
-                    log("pairing info failed: %r" % e)
+                    log("pairing info failed: %s" % describe_error(e))
                     return self._send_json(500, {"error": "pairing failed"})
                 return self._send_json(200, info)
             return self._send_json(404, {"error": "not found"})

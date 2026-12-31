@@ -338,7 +338,7 @@ class UsageMathTest {
             ),
         )
         assertEquals(
-            mapOf("Mac" to 1.0, "Mini" to 2.0),
+            mapOf(null to 1.0, "Mini" to 2.0),
             percents(client("a", "Mac", labelled(null, "k1", 1.0)), client("b", "Mini", labelled(null, "k2", 2.0))),
         )
     }
@@ -352,5 +352,47 @@ class UsageMathTest {
                 client("b", "Mini", labelled(null, "k2", 20.0)),
             ),
         )
+    }
+
+    /** What a widget set to [key] shows after each step, with the names kept in between. */
+    private fun widget(key: String, vararg steps: List<ClientRecord>): List<Double?> {
+        var names = AccountNames()
+        return steps.map { clients ->
+            val state = ClientMerge.merge(clients, UsagePreferences(), accountNames = names)
+            names = state.accountNames
+            state.providers.find { it.answersTo(key) }?.windows?.first()?.percent
+        }
+    }
+
+    @Test
+    fun aChosenAccountStaysTheSameOne() {
+        val mac = client("a", "Mac", labelled("default", "k1", 10.0), labelled("work", "k2", 20.0))
+        val mini = client("b", "Mini", labelled("default", "k3", 30.0), labelled("personal", "k1", 10.0))
+        val chosen = "${provider().id}|default"
+        assertEquals(List(5) { 10.0 }, widget(chosen, listOf(mac), listOf(mac, mini), listOf(mini, mac), listOf(mini), listOf(mini, mac)))
+        val other = client("b", "Mini", labelled("default", "k3", 30.0))
+        assertEquals(listOf(10.0, 10.0, null, 10.0), widget(chosen, listOf(mac), listOf(other, mac), listOf(other), listOf(mac)))
+        val replaced = client("a", "Mac", labelled("default", "k1", 10.0), labelled("work", "k9", 90.0))
+        assertEquals(listOf(20.0, 90.0), widget("${provider().id}|work", listOf(mac), listOf(replaced)))
+    }
+
+    @Test
+    fun anUnnamedKeyIsOneAccountAndKeepsItsWidgetKey() {
+        val mac = client("a", "Mac", labelled(null, "k1", 1.0))
+        val mini = client("b", "Mini", labelled(null, "k1", 1.0))
+        val other = client("b", "Mini", labelled(null, "k2", 2.0))
+        val key = "${provider().id}|unknown@"
+        assertEquals(1, ClientMerge.merge(listOf(mac, mini), UsagePreferences()).providers.size)
+        assertEquals(listOf(1.0, 1.0, 1.0), widget(key + "a", listOf(mac), listOf(mac, other), listOf(other, mac)))
+        assertEquals(1.0, widget(key + "b", listOf(mac, mini)).single())
+        val named = client("a", "Mac", labelled("default", "k1", 1.0), labelled("work", "k2", 2.0))
+        assertEquals(listOf(1.0, 1.0), widget(key + "a", listOf(mac), listOf(named)))
+    }
+
+    @Test
+    fun anOlderComputersLabelIsNotTakenForAnotherKey() {
+        val old = client("a", "Old", provider(account = "work").copy(windows = labelled(null, "", 50.0).windows))
+        val new = client("b", "New", labelled("work", "k2", 20.0))
+        assertEquals(mapOf("work" to 50.0, "work (New)" to 20.0), percents(new, old))
     }
 }

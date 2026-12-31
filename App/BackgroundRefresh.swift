@@ -33,7 +33,7 @@ enum BackgroundRefresh {
                 return
             }
             let result = await ClientMerge.refresh(clients)
-            if result.didFetch, let snapshot = ClientMerge.snapshot(result.clients, unavailable: Set(result.errors.keys)) {
+            if result.didFetch, let snapshot = SharedStore.merge(result.clients, unavailable: Set(result.errors.keys)) {
                 let current = SharedStore.clients
                 guard current.map(\.id) == clients.map(\.id),
                       zip(current, clients).allSatisfy({ $0.0.config == $0.1.config }) else {

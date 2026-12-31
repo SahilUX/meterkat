@@ -185,7 +185,51 @@ final class ClientMergeTests: XCTestCase {
 
     func testTwoComputersWithOneUnnamedKeyEachShowBoth() throws {
         XCTAssertEqual(try percents([client(UUID(), "Mac", providers: [labelled(nil, "k1", 1)]),
-                                     client(UUID(), "Mini", providers: [labelled(nil, "k2", 2)])]), ["Mac": 1, "Mini": 2])
+                                     client(UUID(), "Mini", providers: [labelled(nil, "k2", 2)])]), ["-": 1, "Mini": 2])
+    }
+
+    /// What a widget set to `account` shows after each step, with the names kept in between.
+    private func widget(_ account: String, _ steps: [[PairedClient]]) throws -> [Double?] {
+        var names = AccountNames()
+        return try steps.map { clients in
+            names = try JSONDecoder().decode(AccountNames.self, from: JSONEncoder().encode(names))
+            let snapshot = try XCTUnwrap(ClientMerge.snapshot(clients, names: &names))
+            return snapshot.choosing(account: account, of: .zai).provider(.zai)?.windows.first?.percent
+        }
+    }
+
+    func testAChosenAccountStaysTheSameOne() throws {
+        let macID = UUID(), miniID = UUID()
+        let mac = client(macID, "Mac", providers: [labelled("default", "k1", 10), labelled("work", "k2", 20)])
+        let mini = client(miniID, "Mini", providers: [labelled("default", "k3", 30), labelled("personal", "k1", 10)])
+        // Paired, another default computer, unpaired and paired again.
+        XCTAssertEqual(try widget("default", [[mac], [mac, mini], [mini, mac], [mini], [mini, mac]]), [10, 10, 10, 10, 10])
+        let other = client(miniID, "Mini", providers: [labelled("default", "k3", 30)])
+        XCTAssertEqual(try widget("default", [[mac], [other, mac], [other], [mac]]), [10, 10, nil, 10])
+        // The other key was removed, so this one needs no name any more.
+        XCTAssertEqual(try widget("default", [[mac], [client(macID, "Mac", providers: [labelled(nil, "k1", 11)])]]), [10, 11])
+        // The key was replaced: the widget follows the name to the new one.
+        XCTAssertEqual(try widget("work", [[mac], [client(macID, "Mac", providers: [labelled("default", "k1", 10), labelled("work", "k9", 90)])]]), [20, 90])
+    }
+
+    func testAnAccountsKeyStaysWhenItsNameChanges() throws {
+        var names = AccountNames()
+        let id = UUID()
+        let before = try XCTUnwrap(ClientMerge.snapshot([client(id, "Mac", providers: [labelled(nil, "k1", 1)])], names: &names))
+        let after = try XCTUnwrap(ClientMerge.snapshot([client(id, "Mac", providers: [labelled("default", "k1", 1), labelled("work", "k2", 2)])], names: &names))
+        XCTAssertEqual(before.providers.map(\.identityKey), ["zai|unknown"])
+        XCTAssertEqual(after.providers.map(\.identityKey), ["zai|unknown", "zai|work"])
+        XCTAssertEqual(after.providers.map(\.account), ["default", "work"])
+    }
+
+    func testAnOlderComputersLabelIsNotTakenForAnotherKey() throws {
+        let old = client(UUID(), "Old", providers: [provider(id: "zai", account: "work", windows: [fiveHour(50)])])
+        let new = client(UUID(), "New", providers: [labelled("work", "k2", 20)])
+        XCTAssertEqual(try percents([old, new]), ["work": 50, "work (New)": 20])
+        XCTAssertEqual(try percents([new, old]), ["work": 50, "work (New)": 20])
+        // Without a name it is taken for the only account, as before.
+        let unnamed = client(UUID(), "Old", providers: [provider(id: "zai", account: nil, windows: [fiveHour(20)])])
+        XCTAssertEqual(try percents([new, unnamed]), ["work": 20])
     }
 
     func testARenamedAccountKeepsItsHistory() throws {

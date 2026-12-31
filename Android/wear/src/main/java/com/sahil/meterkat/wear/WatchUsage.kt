@@ -16,9 +16,13 @@ data class WatchProvider(
     val stale: Boolean = false,
     val sourceIsStale: Boolean = false,
     val account: String? = null,
+    /** The phone's `accountKey`: the account's first name, or its computer when it has none. */
+    val accountKey: String? = null,
+    val sourceClientId: String? = null,
 ) {
     /** Tells two accounts of one provider apart, and stays the same from one sync to the next. */
-    val key: String get() = "$id|${account?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()}"
+    val key: String
+        get() = "$id|${accountKey ?: account?.trim()?.lowercase(java.util.Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: sourceClientId.orEmpty()}"
 }
 
 @Serializable

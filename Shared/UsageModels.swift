@@ -32,13 +32,8 @@ struct UsageSnapshot: Codable, Equatable {
     /// account `id` doesn't have is an entry that says so, never another account's numbers.
     func choosing(account: String?, of id: ProviderID) -> UsageSnapshot {
         guard let account, !account.isEmpty else { return self }
-        func isChosen(_ usage: ProviderUsage) -> Bool {
-            var named = usage
-            named.account = account
-            return named.identityKey == usage.identityKey
-        }
         var result = self
-        result.providers = providers.filter { $0.id != id.rawValue || isChosen($0) }
+        result.providers = providers.filter { $0.id != id.rawValue || $0.isNamed(account) }
         if result.provider(id) == nil {
             result.providers.append(ProviderUsage(id: id.rawValue, name: provider(id)?.name ?? id.displayName, account: account,
                                                   status: ProviderUsage.accountNotFound, windows: []))
@@ -134,8 +129,13 @@ struct ProviderUsage: Codable, Equatable, Identifiable {
     /// Sent when `account` is missing or only a label ("work"), which can mean another account on
     /// another computer: the same value is the same account, a different one isn't. Companion 2.5.49+.
     var accountIdentity: String? = nil
-    /// The name the computer uses, when combining several gave the account another one. Added by the phone.
+    /// The name the computer uses, when combining several gave the account another one. Added by the phone,
+    /// like the next two.
     var reportedAccount: String? = nil
+    /// The account's first name, which `identityKey` keeps when `account` changes. See `AccountNames`.
+    var accountKey: String? = nil
+    /// Every name the account has had here, lowercased.
+    var accountNames: [String]? = nil
     /// Added by the phone when combining multiple companions.
     var sourceClientID: UUID? = nil
     var sourceClientName: String? = nil
@@ -161,8 +161,18 @@ struct ProviderUsage: Codable, Equatable, Identifiable {
 
     /// Same provider and account on two computers represent one usage source.
     var identityKey: String {
-        let accountKey = account?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        let accountKey = accountKey ?? Self.normalized(account)
         return "\(id)|\(accountKey.isEmpty ? "unknown" : accountKey)"
+    }
+
+    static func normalized(_ account: String?) -> String {
+        account?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+    }
+
+    /// Whether a widget or setting that keeps `name` means this account.
+    func isNamed(_ name: String) -> Bool {
+        let name = Self.normalized(name)
+        return accountNames?.contains(name) ?? (Self.normalized(account) == name)
     }
 
     var alertID: String {
@@ -615,10 +625,7 @@ struct UsageHistory: Codable, Equatable {
             guard item.provider == provider.id else { return false }
             // An older companion has one account and doesn't name it.
             guard let account = item.account else { return true }
-            var owner = provider, named = provider
-            owner.account = account
-            named.account = provider.reportedAccount ?? provider.account
-            return owner.identityKey == named.identityKey
+            return ProviderUsage.normalized(account) == ProviderUsage.normalized(provider.reportedAccount ?? provider.account)
         }
     }
 

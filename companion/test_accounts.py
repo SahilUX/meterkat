@@ -279,12 +279,12 @@ class FailureTests(AccountCase):
             return reply
 
         self.codex_reply(self.one, 36)
-        for during in (lambda: self.write(".codex/auth.json", '{"tokens": {"acc'),  # half written
-                       lambda: self.codex(".codex", "three", 90)):
+        for during, shown in ((lambda: self.write(".codex/auth.json", '{"tokens": {"acc'), [35.0]),  # half written
+                              (lambda: self.codex(".codex", "three", 90), [])):
             self.codex(".codex", "one", 36, expires=4e9)
             self.one = [k for k in self.replies][-1]
             with mock.patch.object(meterkat, "http_get_json", side_effect=swap):
-                self.assertEqual(self.entries()[0]["windows"][0]["percent"], 35.0)
+                self.assertEqual([w["percent"] for w in self.entries()[0]["windows"]], shown)
         self.assertEqual(self.shown()[0], ("three@example.com", [90.0]))
 
     def test_usual_claude_folder_is_refreshed_without_the_variable(self):
@@ -386,7 +386,7 @@ class AddedAccountTests(AccountCase):
                  "deepseek": meterkat.fetch_deepseek, "tokenharbor": meterkat.fetch_token_harbor,
                  "opencode": meterkat.fetch_opencode, "gemini": meterkat.fetch_gemini, "kimi": meterkat.fetch_kimi,
                  "minimax": meterkat.fetch_minimax, "cursor": meterkat.fetch_cursor,
-                 "bailian": meterkat.fetch_bailian_coding_plan}
+                 "bailian": meterkat.fetch_bailian_coding_plan, "claude": meterkat.fetch_claude}
         patch = mock.patch.object(meterkat, "PROVIDERS", [(pid, pid, table[pid]) for pid in pids])
         patch.start()
         self.addCleanup(patch.stop)
@@ -535,6 +535,87 @@ class AddedAccountTests(AccountCase):
                 self.write(path, {"access_token": "k-new"})
                 changed = self.build()[index]
                 self.assertEqual(("error", []), (changed["status"], changed["windows"]))
+
+    def test_messages_from_a_provider_are_shortened(self):
+        self.only("minimax")
+        self.write(".mmx/config.json", {"api_key": "sk-made-up-key"})
+        with mock.patch.object(meterkat, "http_get_json", self.real_http_get_json), \
+                mock.patch.object(meterkat.urllib.request.OpenerDirector, "open") as opened:
+            opened.return_value.__enter__.return_value.read.return_value = json.dumps(
+                {"base_resp": {"status_code": 1004, "status_msg": "invalid api key sk-made-up-key"}}).encode()
+            only, = self.build()
+        self.assertEqual("error", only["status"])
+        self.assertNotIn("sk-made-up-key", json.dumps(only))
+        self.assertNotIn("sk-made-up-key", meterkat.hide_credentials("a log line with sk-made-up-key"))
+        with mock.patch.object(meterkat, "http_get_json", self.real_http_get_json):
+            with self.assertRaises(meterkat.ProviderError) as raised:
+                meterkat.http_get_json("https://user:made-up-key@host/", {}, "no")
+        self.assertNotIn("made-up-key", str(raised.exception))
+
+    def test_a_redirect_to_another_host_loses_every_credential(self):
+        for name in ("Authorization", "Proxy-Authorization", "Cookie", "X-Api-Key", "Api-Key"):
+            request = meterkat.urllib.request.Request("https://one.example/", headers={name: "made-up"})
+            moved = meterkat.CredentialSafeRedirectHandler().redirect_request(
+                request, None, 302, "Found", {}, "https://two.example/")
+            self.assertNotIn("made-up", str(moved.header_items()))
+
+    def test_an_odd_key_or_name_leaves_the_other_providers(self):
+        self.only("openrouter", "deepseek", "claude")
+        self.write("config.json", {"openrouterKey": "bad\ud800key", "deepseekKey": "k-one"})
+        self.write(".claude/.credentials.json", {"claudeAiOauth": {"accessToken": "claude-a"}})
+        self.write(".claude_2/.credentials.json", {"claudeAiOauth": {"accessToken": "claude-b"}})
+        self.write(".claude_2/.claude.json", {"oauthAccount": {"accountUuid": "u", "emailAddress": 5}})
+        for key in ("k-one", "claude-a", "claude-b", "bad\ud800key"):
+            self.replies[key] = meterkat.ProviderError("Down")
+        self.assertEqual(["claude", "claude", "deepseek", "openrouter"], sorted(p["id"] for p in self.build()))
+
+    def test_a_renewed_token_keeps_the_reading_when_it_names_its_account(self):
+        self.only("kimi")
+        first, renewed, other = (jwt({"sub": sub, "n": n}) for sub, n in (("a", 1), ("a", 2), ("b", 3)))
+        self.replies = {first: {"usage": {"limit": 100, "used": 30, "resetTime": RESET}},
+                        renewed: meterkat.ProviderError("Down", transient=True),
+                        other: meterkat.ProviderError("Down", transient=True)}
+        shown = []
+        for token in (first, renewed, other):
+            self.write(".kimi/credentials/kimi-code.json", {"access_token": token})
+            shown.append([w["percent"] for w in self.build()[0]["windows"]])
+        self.assertEqual([[30.0], [30.0], []], shown)
+
+    def test_an_editor_sign_in_that_changes_drops_the_old_numbers(self):
+        self.only("copilot")
+        fetch = mock.Mock(return_value=meterkat.provider_result("copilot", "Copilot", account="alice", windows=[
+            meterkat.make_window("monthly", "monthly", "Premium requests", 10, RESET, None)]))
+        with mock.patch.object(meterkat, "PROVIDERS", [("copilot", "Copilot", fetch)]), \
+                mock.patch.dict(meterkat.FETCHERS, copilot=fetch):
+            path = ".config/github-copilot/apps.json"
+            self.write(path, {"github.com:x": {"oauth_token": "t-alice"}})
+            self.assertEqual("ok", self.build()[0]["status"])
+            self.write(path, {"github.com:x": {"oauth_token": "t-bob"}})
+            fetch.side_effect = meterkat.ProviderError("Down", transient=True)
+            self.assertEqual(("error", []), (self.build()[0]["status"], self.build()[0]["windows"]))
+
+    def test_another_login_starts_its_own_history(self):
+        self.only("copilot")
+        fetch = mock.Mock()
+        with mock.patch.object(meterkat, "PROVIDERS", [("copilot", "Copilot", fetch)]), \
+                mock.patch.dict(meterkat.FETCHERS, copilot=fetch):
+            for login, percent in (("alice", 10), ("bob", 80)):
+                self.write("config.json", {"copilotToken": "t-" + login})
+                fetch.return_value = meterkat.provider_result("copilot", "Copilot", account=login, windows=[
+                    meterkat.make_window("monthly", "monthly", "Premium requests", percent, RESET, None)])
+                self.build()
+        self.assertEqual([[10.0], [80.0]], [[p[1] for p in v] for v in self.poller.history.series.values()])
+
+    def test_a_locked_database_keeps_its_account(self):
+        remembered = {}
+        cfg = {"accountFolders": {"cursor": [os.path.join(self.home, "cur2")]}}
+        token = jwt({"sub": "two"})
+        read = lambda home=None: token if home else None
+        with mock.patch.dict(meterkat.ADDED_FOLDERS, cursor=read), mock.patch.object(meterkat, "_cursor_token", read):
+            open_, = meterkat.added_accounts("cursor", cfg, remembered)
+            token = None
+            locked, = meterkat.added_accounts("cursor", cfg, remembered)
+        self.assertEqual(open_["key"], locked["key"])
 
     def test_labels_say_which_account_they_mean_across_computers(self):
         self.only("kimi")
