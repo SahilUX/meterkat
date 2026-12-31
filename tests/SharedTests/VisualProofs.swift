@@ -183,6 +183,45 @@ final class VisualProofs: XCTestCase {
         return snap
     }
 
+    /// Two ChatGPT accounts and three Claude ones, with an email too long for a widget row and a key's name.
+    private var severalAccounts: UsageSnapshot {
+        var snap = snapshot
+        func add(_ id: ProviderID, _ names: [String], _ percents: [Double]) {
+            guard let at = snap.providers.firstIndex(where: { $0.id == id.rawValue }) else { return }
+            let first = snap.providers[at]
+            let copies = zip(names, percents).map { name, percent in
+                var copy = first
+                copy.account = name
+                for i in copy.windows.indices { copy.windows[i].percent = min(percent + Double(i) * 7, 100) }
+                return copy
+            }
+            snap.providers.replaceSubrange(at...at, with: copies)
+        }
+        add(.openai, ["sam@example.com", "sam.rivera.design@example.org"], [39, 94])
+        add(.claude, ["sam@example.com", "studio@example.com", "work"], [12, 58, 81])
+        return snap
+    }
+
+    func testSeveralAccounts() throws {
+        for look in [Look.light, .dark] {
+            func draw<V: View>(_ name: String, _ family: WidgetLayoutFamily, _ view: V, size: CGSize? = nil) throws {
+                let size = size ?? family.size
+                try png(home(view, family: family, look: look, size: size),
+                        size: CGSize(width: size.width + 24, height: size.height + 24),
+                        name: "accounts/\(name)-\(look.rawValue)")
+            }
+            let two = { var s = self.severalAccounts; s.providers.removeAll { !["openai", "copilot"].contains($0.id) }; return s }()
+            try draw("overview", .medium, overview(severalAccounts))
+            try draw("overview-one-provider", .medium, overview(two))
+            try draw("all-limits", .large, allLimits(severalAccounts))
+            try draw("all-limits-two-providers", .large, allLimits(two))
+            try draw("all-limits-tall", .large, allLimits(severalAccounts, tall: true),
+                     size: CGSize(width: WidgetLayoutFamily.large.size.width, height: WidgetLayoutFamily.large.size.height + 212))
+            try draw("usage-limit", .small, single(.small, .openai, snapshot: severalAccounts))
+            try draw("provider-limits", .small, limits(.small, .openai, snapshot: severalAccounts))
+        }
+    }
+
     private var overLimit: UsageSnapshot {
         var snap = snapshot
         snap.providers[0].windows[0].percent = 112

@@ -13,10 +13,11 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
-from .coordinator import MeterkatConfigEntry, MeterkatCoordinator
+from .coordinator import MeterkatConfigEntry, MeterkatCoordinator, keyed_providers
 
 # Unique IDs: "<entry>_<provider>_<window>_<key>" for window entities and
-# "<entry>_<provider>_<key>" for provider entities. Provider IDs have no "_",
+# "<entry>_<provider>_<key>" for provider entities. <provider> is a key from
+# keyed_providers ("openai", or "openai#<accountId>" for a further account). It has no "_",
 # and the key is always last, so window IDs may contain anything.
 # Keys never contain "_": window IDs can, and the key is split off the end.
 WINDOW_KEYS = ("used", "resets", "projected", "runsout")
@@ -76,19 +77,20 @@ def async_track_plan_models(hass: HomeAssistant, entry: MeterkatConfigEntry) -> 
             for device in dr.async_entries_for_config_entry(registry, entry.entry_id)
             for ident in device.identifiers
         }
-        seen: set[str] = set()
-        for provider in (coordinator.data or {}).get("providers", []):
-            pid = provider.get("id")
-            # Entities follow a provider's first account, so its device does too.
-            if not isinstance(pid, str) or pid in seen:
-                continue
-            seen.add(pid)
+        for pid, provider in keyed_providers(coordinator.data):
             device = devices.get((DOMAIN, "%s_%s" % (entry_uid(entry), pid)))
             model = plan_model(provider)
             if device is not None and device.model != model:
                 registry.async_update_device(device.id, model=model)
 
     entry.async_on_unload(coordinator.async_add_listener(update))
+
+
+def device_name(key: str, provider: dict[str, Any]) -> str:
+    """The provider's name, with the account's for a further one: "ChatGPT (work)"."""
+    pid, _, account_id = key.partition("#")
+    name = provider.get("name") or pid.title()
+    return "%s (%s)" % (name, provider.get("account") or account_id) if account_id else name
 
 
 def _via_hub(entry: MeterkatConfigEntry) -> dict[str, Any]:
@@ -128,9 +130,8 @@ def registered(hass: HomeAssistant, entry: MeterkatConfigEntry) -> tuple[set[str
 def current(coordinator: MeterkatCoordinator) -> tuple[set[str], set[tuple[str, str]]]:
     providers: set[str] = set()
     windows: set[tuple[str, str]] = set()
-    for provider in (coordinator.data or {}).get("providers", []):
-        pid = provider.get("id")
-        if not isinstance(pid, str) or not wanted(provider):
+    for pid, provider in keyed_providers(coordinator.data):
+        if not wanted(provider):
             continue
         providers.add(pid)
         windows.update((pid, w["id"]) for w in provider.get("windows") or [] if isinstance(w.get("id"), str))
@@ -180,7 +181,7 @@ class MeterkatEntity(CoordinatorEntity[MeterkatCoordinator]):
         provider = coordinator.provider(provider_id) or {}
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, "%s_%s" % (uid, provider_id))},
-            name=provider.get("name") or provider_id.title(),
+            name=device_name(provider_id, provider),
             manufacturer="Meterkat",
             model=plan_model(provider),
             **_via_hub(entry),
