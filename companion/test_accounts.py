@@ -270,12 +270,17 @@ class FailureTests(AccountCase):
 
         def swap(url, headers, *args, **kwargs):
             reply = answer(url, headers)
-            self.codex(".codex", "three", 90)
+            if headers["Authorization"].endswith(self.one):
+                during()
             return reply
 
-        with mock.patch.object(meterkat, "http_get_json", side_effect=swap):
-            self.codex_reply(self.one, 36)
-            self.assertEqual(self.entries()[0]["windows"][0]["percent"], 35.0)
+        self.codex_reply(self.one, 36)
+        for during in (lambda: self.write(".codex/auth.json", '{"tokens": {"acc'),  # half written
+                       lambda: self.codex(".codex", "three", 90)):
+            self.codex(".codex", "one", 36, expires=4e9)
+            self.one = [k for k in self.replies][-1]
+            with mock.patch.object(meterkat, "http_get_json", side_effect=swap):
+                self.assertEqual(self.entries()[0]["windows"][0]["percent"], 35.0)
         self.assertEqual(self.shown()[0], ("three@example.com", [90.0]))
 
     def test_usual_claude_folder_is_refreshed_without_the_variable(self):

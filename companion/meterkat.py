@@ -4334,7 +4334,7 @@ class Poller:
         primary, _, sign_in, _ = ACCOUNT_FOLDERS[pid]
         result = fn() if account["home"] == primary() else fn(account["home"])
         now = sign_in(account["home"])
-        if now is not UNREADABLE and (now or {}).get("key") != account["known"]:
+        if now is UNREADABLE or (now or {}).get("key") != account["known"]:
             raise ProviderError("The sign-in changed during the check; it will be read again shortly.", transient=True)
         return result
 
