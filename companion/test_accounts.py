@@ -1,0 +1,377 @@
+"""Several accounts of one provider. Every sign-in here is made up."""
+
+import argparse
+import base64
+import contextlib
+import hashlib
+import io
+import json
+import os
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+import meterkat
+
+RESET = "2099-01-01T00:00:00Z"
+
+
+def jwt(claims):
+    return "x.%s.x" % base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+
+
+class AccountCase(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = os.path.realpath(temp.name)
+        env = {k: v for k, v in os.environ.items() if k not in ("CODEX_HOME", "CLAUDE_CONFIG_DIR")}
+        env["HOME"] = env["USERPROFILE"] = self.home
+        self.config = os.path.join(self.home, "config.json")
+        self.replies = {}  # access token -> usage response or exception
+        for patch in (mock.patch.dict(os.environ, env, clear=True),
+                      mock.patch.object(meterkat, "CONFIG_PATH", self.config),
+                      mock.patch.object(meterkat, "IS_MAC", False),
+                      mock.patch.object(meterkat, "log"),
+                      mock.patch.object(meterkat, "PROVIDERS", [("claude", "Claude", meterkat.fetch_claude),
+                                                                ("openai", "ChatGPT", meterkat.fetch_openai)]),
+                      mock.patch.object(meterkat, "http_get_json", side_effect=self.answer),
+                      mock.patch.object(meterkat.Poller, "scan_costs_in_background")):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.poller = meterkat.Poller(history=meterkat.History(os.path.join(self.home, "history.json")))
+
+    def answer(self, url, headers, *args, **kwargs):
+        reply = self.replies[headers["Authorization"][len("Bearer "):]]
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    def write(self, path, data):
+        path = os.path.join(self.home, path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(data if isinstance(data, str) else json.dumps(data))
+        return path
+
+    def codex(self, folder, who, percent=10.0, email=True, expires=None, token=None):
+        claims = {"sub": "user-" + who}
+        if email:
+            claims["email"] = who + "@example.com"
+        access = jwt({"exp": expires or time.time() + 9999, "t": token or who})
+        self.write(folder + "/auth.json", {"tokens": {"access_token": access, "account_id": "workspace-" + who,
+                                                       "id_token": jwt(claims)}})
+        self.codex_reply(access, percent)
+        return access
+
+    def codex_reply(self, access, percent):
+        self.replies[access] = {"plan_type": "plus", "rate_limit": {"primary_window": {
+            "used_percent": percent, "limit_window_seconds": 604800,
+            "reset_at": meterkat.epoch_seconds(RESET)}}}
+
+    def claude(self, folder, who, percent, default=False):
+        self.write(".claude.json" if default else folder + "/.claude.json",
+                   {"oauthAccount": {"accountUuid": "uuid-" + who, "emailAddress": who + "@example.com"}})
+        self.write(folder + "/.credentials.json", {"claudeAiOauth": {"accessToken": "claude-" + who}})
+        self.replies["claude-" + who] = {"seven_day": {"utilization": percent, "resets_at": RESET}}
+
+    def entries(self, pid="openai"):
+        return [p for p in self.poller.build()["providers"] if p["id"] == pid]
+
+    def shown(self, pid="openai"):
+        return [(p["account"], [w["percent"] for w in p["windows"]]) for p in self.entries(pid)]
+
+
+class FindingAccountsTests(AccountCase):
+    def test_two_codex_accounts_each_have_their_own_numbers_primary_first(self):
+        self.codex(".codex_2", "two", 47)
+        self.codex(".codex", "one", 35)
+        self.assertEqual(self.shown(), [("one@example.com", [35.0]), ("two@example.com", [47.0])])
+        ids = [p["accountId"] for p in self.entries()]
+        self.assertEqual(len(set(ids)), 2)
+        self.assertNotIn("workspace", "".join(ids))
+
+    def test_two_claude_accounts(self):
+        self.claude(".claude", "one", 5, default=True)
+        self.claude(".claude-work", "two", 60)
+        self.assertEqual(self.shown("claude"), [("one@example.com", [5.0]), ("two@example.com", [60.0])])
+
+    def test_same_account_in_two_folders_shows_once(self):
+        self.codex(".codex", "one", 35)
+        self.codex(".codex_2", "one", 35)
+        self.claude(".claude", "one", 5, default=True)
+        self.claude(".claude_2", "one", 5)
+        self.assertEqual(len(self.entries()), 1)
+        self.assertEqual(len(self.entries("claude")), 1)
+
+    def test_same_account_uses_the_folder_whose_token_still_works(self):
+        self.codex(".codex", "one", 1, expires=5, token="old")
+        self.codex(".codex_2", "one", 35, token="new")
+        self.assertEqual(self.shown(), [("one@example.com", [35.0])])
+
+    def test_folders_without_a_sign_in_and_backups_are_left_out(self):
+        self.codex(".codex", "one")
+        self.codex(".codex-backup", "old")
+        os.makedirs(os.path.join(self.home, ".codexbar"))
+        self.write(".codex_key/auth.json", {"OPENAI_API_KEY": "fake"})
+        self.write(".codex-file", "not a folder")
+        self.assertEqual(len(self.entries()), 1)
+
+    def test_codex_home_is_the_primary_and_the_usual_folder_is_still_found(self):
+        self.codex(".codex", "one")
+        two = self.codex(".codex_2", "two")
+        self.assertTrue(two)
+        with mock.patch.dict(os.environ, {"CODEX_HOME": os.path.join(self.home, ".codex_2")}):
+            self.assertEqual([p["account"] for p in self.entries()], ["two@example.com", "one@example.com"])
+
+    def test_configured_folder(self):
+        self.codex(".codex", "one")
+        self.codex("elsewhere/work", "two")
+        self.assertEqual(len(self.entries()), 1)
+        cfg = {"token": "fake"}
+        args = argparse.Namespace(config_action="add-folder", provider="openai", folder="~/elsewhere/work")
+        with mock.patch.object(meterkat, "save_config", lambda c: self.write("config.json", c)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(meterkat.cmd_config(args, cfg), 0)
+            self.assertEqual(len(self.entries()), 2)
+            args.folder = "~/nothing"
+            self.assertEqual(meterkat.cmd_config(args, cfg), 1)
+            args.config_action, args.folder = "remove-folder", "~/elsewhere/work"
+            meterkat.cmd_config(args, cfg)
+        self.assertNotIn("accountFolders", cfg)
+        self.assertEqual(len(self.entries()), 1)
+
+    def test_one_account_has_no_new_name(self):
+        self.codex(".codex", "one", email=False)
+        self.assertIsNone(self.entries()[0]["account"])
+
+    def test_unknown_emails_get_the_folder_as_name(self):
+        # Without a name of its own, an app would take the entry for the other account's.
+        self.codex(".codex", "one", 35, email=False)
+        self.codex(".codex_2", "two", 47, email=False)
+        self.assertEqual(self.shown(), [("~/.codex", [35.0]), ("~/.codex_2", [47.0])])
+
+    def test_one_email_with_two_workspaces_stays_two_entries(self):
+        self.codex(".codex", "one", 35)
+        path = os.path.join(self.home, ".codex_2")
+        self.codex(".codex_2", "two", 47)
+        with open(path + "/auth.json") as f:
+            auth = json.load(f)
+        auth["tokens"]["id_token"] = jwt({"sub": "user-one", "email": "one@example.com"})
+        self.write(".codex_2/auth.json", auth)
+        self.assertEqual(self.shown(), [("one@example.com", [35.0]), ("one@example.com (~/.codex_2)", [47.0])])
+
+    def test_signed_out_primary_keeps_its_place(self):
+        self.codex(".codex_2", "two", 47)
+        self.assertEqual([p["status"] for p in self.entries()], ["not_signed_in", "ok"])
+
+    def test_detect_lists_both_folders(self):
+        self.codex(".codex", "one")
+        self.codex(".codex_2", "two")
+        with mock.patch.dict(meterkat.DETECTORS, {"openai": meterkat._detect_openai}):
+            found = [p for p in meterkat.detect_providers({}) if p["id"] == "openai"][0]
+        self.assertEqual(found["source"], "~/.codex/auth.json, ~/.codex_2")
+
+    def test_each_claude_folder_reads_only_its_own_keychain_item(self):
+        work = os.path.join(self.home, ".claude-work")
+        digest = hashlib.sha256(work.encode()).hexdigest()[:8]
+        self.assertEqual(meterkat.claude_keychain_services(work), ["Claude Code-credentials-" + digest])
+        self.assertEqual(meterkat.claude_keychain_services(os.path.join(self.home, ".claude")),
+                         ["Claude Code-credentials"])
+        self.claude(".claude", "one", 5, default=True)
+        self.claude(".claude-work", "two", 60)
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": work}):
+            # The shared item is the other account's here.
+            self.assertEqual(meterkat.claude_keychain_services(), ["Claude Code-credentials-" + digest])
+
+
+class FailureTests(AccountCase):
+    def setUp(self):
+        super().setUp()
+        self.one = self.codex(".codex", "one", 35)
+        self.two = self.codex(".codex_2", "two", 47)
+
+    def test_a_failing_account_leaves_the_other_alone(self):
+        for broken, fine in ((self.one, 1), (self.two, 0)):
+            self.poller = meterkat.Poller()
+            before = dict(self.replies)
+            self.replies[broken] = meterkat.ProviderError("HTTP 500")
+            result = self.entries()
+            self.assertEqual(result[fine]["status"], "ok")
+            self.assertEqual(result[1 - fine]["status"], "error")
+            self.assertEqual({p["account"] for p in result}, {"one@example.com", "two@example.com"})
+            self.replies = before
+
+    def test_last_good_and_back_off_are_per_account(self):
+        self.entries()
+        self.replies[self.two] = meterkat.ProviderError("limited", transient=True, rate_limited=True, retry_after=600)
+        self.codex_reply(self.one, 40)
+        self.assertEqual(self.shown(), [("one@example.com", [40.0]), ("two@example.com", [47.0])])
+        self.codex_reply(self.one, 41)
+        self.codex_reply(self.two, 99)  # still backing off, so not asked
+        self.assertEqual(self.shown(), [("one@example.com", [41.0]), ("two@example.com", [47.0])])
+
+    def test_half_written_sign_in_serves_the_last_good_reading(self):
+        self.entries()
+        for folder in (".codex", ".codex_2"):
+            path = os.path.join(self.home, folder, "auth.json")
+            with open(path) as f:
+                good = f.read()
+            self.write(folder + "/auth.json", good[:20])
+            self.assertEqual(self.shown(), [("one@example.com", [35.0]), ("two@example.com", [47.0])])
+            self.write(folder + "/auth.json", good)
+
+    def test_signing_out_of_the_second_removes_it(self):
+        self.entries()
+        os.remove(os.path.join(self.home, ".codex_2", "auth.json"))
+        self.assertEqual(self.shown(), [("one@example.com", [35.0])])
+
+    def test_expired_token_names_the_folder_to_refresh(self):
+        self.codex(".codex_2", "two", 47, expires=5)
+        error = self.entries()[1]["error"]
+        self.assertIn("`CODEX_HOME=~/.codex_2 codex`", error)
+
+    def test_new_primary_sign_in_never_shows_the_old_ones_reading(self):
+        self.entries()
+        three = self.codex(".codex", "three", 1)
+        self.replies[three] = meterkat.ProviderError("HTTP 503", transient=True)
+        first = self.entries()[0]
+        self.assertEqual((first["status"], first["account"]), ("error", "three@example.com"))
+
+    def test_cost_stays_on_the_primary(self):
+        self.poller.cost_cache = {"openai": {"weekUSD": 5}}
+        self.assertEqual([p.get("apiCost") for p in self.entries()], [{"weekUSD": 5}, None])
+
+
+class HistoryTests(AccountCase):
+    def setUp(self):
+        super().setUp()
+        self.one = self.codex(".codex", "one", 35)
+        self.two = self.codex(".codex_2", "two", 47)
+        self.now = time.time()
+
+    def build_at(self, offset, one, two):
+        self.codex_reply(self.one, one)
+        self.codex_reply(self.two, two)
+        at = meterkat.normalize_time(self.now + offset)
+        with mock.patch.object(meterkat, "now_iso", return_value=at):
+            return self.poller.build()
+
+    def test_accounts_never_share_a_series(self):
+        history = self.poller.history
+        history.series["openai|weekly"] = [[int(self.now) - 9000, 20.0]]  # from before the second was found
+        self.build_at(-7200, 30, 5)
+        snapshot = self.build_at(-3600, 35, 47)
+        ident = snapshot["providers"][-1]["accountId"]
+        self.assertEqual([y for _, y in history.series["openai|weekly"]], [20.0, 30.0, 35.0])
+        self.assertEqual([y for _, y in history.series["openai#%s|weekly" % ident]], [5.0, 47.0])
+
+        reset = meterkat.normalize_time(self.now + 86400)
+        for p in snapshot["providers"]:
+            for w in p["windows"]:
+                w["resetsAt"] = reset
+        payload = meterkat.history_payload(history, snapshot, recent_minutes=600)
+        self.assertEqual(len([s for s in payload["series"] if s["provider"] == "openai"]), 1)
+        first = [s for s in payload["series"] if s["provider"] == "openai"][0]
+        (second,) = payload["accountSeries"]
+        self.assertEqual((first["account"], second["account"]), ("one@example.com", "two@example.com"))
+        self.assertEqual(second["points"][0][1], 5.0)
+        self.assertEqual((first["prediction"]["current"], second["prediction"]["current"]), (35.0, 47.0))
+        # `meterkat usage` puts each forecast on its own account.
+        with mock.patch.object(meterkat, "local_get", return_value=(200, payload)):
+            shown = meterkat.usage_with_predictions(snapshot, 1, "t")
+        rates = [p["windows"][0]["prediction"]["projectedAtReset"] for p in shown["providers"] if p["id"] == "openai"]
+        self.assertEqual(rates, [first["prediction"]["projectedAtReset"], second["prediction"]["projectedAtReset"]])
+
+    def test_series_follow_their_account_when_folders_swap(self):
+        self.build_at(-7200, 30, 5)
+        self.poller.history = meterkat.History(self.poller.history.path)  # a restart
+        self.one = self.codex(".codex", "two")
+        self.two = self.codex(".codex_2", "one")
+        self.build_at(-3600, 6, 31)
+        series = self.poller.history.series
+        self.assertEqual([y for _, y in series["openai|weekly"]], [30.0, 31.0])
+        self.assertEqual([[y for _, y in v] for k, v in series.items() if "#" in k], [[5.0, 6.0]])
+
+    def test_one_account_has_no_account_series(self):
+        os.remove(os.path.join(self.home, ".codex_2", "auth.json"))
+        self.assertNotIn("accountSeries", meterkat.history_payload(self.poller.history, self.poller.build()))
+
+
+class CommandTests(AccountCase):
+    def setUp(self):
+        super().setUp()
+        self.codex(".codex", "one", 35)
+        self.codex(".codex_2", "two", 97)
+        self.snapshot = self.poller.build()
+
+    def get(self, port, path, *args, **kwargs):
+        if path.startswith("/health"):
+            return 200, {"pollSeconds": 120}
+        if path.startswith("/v1/history"):
+            return 200, meterkat.history_payload(self.poller.history, self.snapshot, recent_minutes=10)
+        return 200, self.snapshot
+
+    def run_command(self, *argv):
+        args = meterkat.build_parser().parse_args(list(argv))
+        args.port = 1
+        out, err = io.StringIO(), io.StringIO()
+        handler = {"usage": meterkat.cmd_usage, "watch": meterkat.cmd_watch}[argv[0]]
+        with mock.patch.object(meterkat, "local_get", self.get), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            code = handler(args, {"token": "t", "port": 1})
+        return code, out.getvalue() + err.getvalue()
+
+    def test_usage_lists_both_and_can_pick_one(self):
+        def accounts(*extra):
+            return [p["account"] for p in json.loads(self.run_command("usage", "--provider", "openai", *extra)[1])["providers"]]
+        self.assertEqual(accounts(), ["one@example.com", "two@example.com"])
+        self.assertEqual(accounts("--account", "two"), ["two@example.com"])
+        self.assertEqual(self.run_command("usage", "--account", "nobody")[0], 1)
+
+    def test_watch_guards_the_primary_and_says_so(self):
+        code, text = self.run_command("watch", "--provider", "openai", "--once", "--rate", "10/10m", "--pace", "50")
+        self.assertEqual(code, 0)
+        self.assertIn("OK openai (one@example.com): Weekly 35%", text)
+        self.assertNotIn("two@", text)
+
+    def test_watch_can_guard_the_other(self):
+        ident = self.snapshot["providers"][-1]["accountId"]
+        for name in ("two@example.com", "TWO", ident):
+            code, text = self.run_command("watch", "--provider", "openai", "--account", name, "--once", "--json")
+            self.assertEqual(code, meterkat.WATCH_LIMIT_EXIT)
+            self.assertEqual(json.loads(text)["account"], "two@example.com")
+
+    def test_watch_with_an_unknown_account_is_not_safe(self):
+        code, text = self.run_command("watch", "--provider", "openai", "--account", "nobody", "--once")
+        self.assertEqual(code, meterkat.WATCH_NO_READING_EXIT)
+        self.assertIn("no account matching", text)
+        self.assertEqual(self.run_command("watch", "--provider", "openai,claude", "--account", "one")[0], 2)
+
+    def test_each_watch_reads_its_own_history(self):
+        history = meterkat.history_payload(self.poller.history, self.snapshot, recent_minutes=10)
+        for name, percent in (("one", 35.0), ("two", 97.0)):
+            _, own, _ = meterkat.watch_accounts(self.snapshot, history, "openai", name)
+            self.assertEqual([s["points"][-1][1] for s in own["series"] if s["provider"] == "openai"], [percent])
+
+    def test_reset_reads_the_chosen_account(self):
+        # Stops at the first request: nothing here may get as far as using a reset.
+        with mock.patch.object(meterkat, "_reset_one", return_value=0) as reset, \
+                mock.patch.object(meterkat, "CONFIG_DIR", self.home), \
+                mock.patch.object(meterkat, "AGENT_ENV", ()), \
+                mock.patch.object(meterkat.sys, "stdin", mock.Mock(isatty=lambda: True)):
+            for name, folder in ((None, None), ("two", os.path.join(self.home, ".codex_2"))):
+                out = io.StringIO()
+                out.isatty = lambda: True
+                with contextlib.redirect_stdout(out):
+                    meterkat.cmd_reset(argparse.Namespace(account=name), {})
+                reset.assert_called_with(folder)
+            reset.reset_mock()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(meterkat.cmd_reset(argparse.Namespace(account="example.com"), {}), 1)
+            reset.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

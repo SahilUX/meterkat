@@ -707,7 +707,7 @@ class IdleHistoryTests(unittest.TestCase):
         win.update(window or {})
         snapshot = {"providers": [{"id": "claude", "status": "ok", "stale": False, "windows": [win]}]}
         history = mock.Mock()
-        history.points.side_effect = lambda p, w, since: [p_ for p_ in pts if p_[0] >= since]
+        history.points.side_effect = lambda p, w, since, account=None, primary=True: [p_ for p_ in pts if p_[0] >= since]
         with mock.patch.object(meterkat.time, "time", return_value=now):
             series = meterkat.history_payload(history, snapshot)["series"][0]
         return [y for _, y in series["points"]]

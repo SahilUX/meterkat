@@ -566,6 +566,20 @@ extension ProviderID {
 struct UsageHistory: Codable, Equatable {
     var generatedAt: Date
     var series: [UsageSeries]
+    /// The series of a provider's further accounts. Companion 2.5.47+; `series` has the primary one's.
+    var accountSeries: [UsageSeries]? = nil
+
+    /// The series of one provider entry of the snapshot this history came with. Never another account's.
+    func series(for provider: ProviderUsage) -> [UsageSeries] {
+        (series + (accountSeries ?? [])).filter { item in
+            guard item.provider == provider.id else { return false }
+            // An older companion has one account and doesn't name it.
+            guard let account = item.account else { return true }
+            var owner = provider
+            owner.account = account
+            return owner.identityKey == provider.identityKey
+        }
+    }
 
     func series(provider: String, window: String) -> UsageSeries? {
         series.first { $0.provider == provider && $0.window == window }
@@ -580,6 +594,7 @@ struct UsageSeries: Codable, Equatable {
     /// `[epochSeconds, percentUsed]` pairs, oldest first.
     var points: [[Double]]
     var prediction: UsagePredictionData?
+    var account: String? = nil
 
     var samples: [UsageSample] {
         points.compactMap { pair in

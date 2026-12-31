@@ -383,7 +383,7 @@ enum ClientMerge {
         for provider in snapshot.providers {
             guard let client = clients.first(where: { $0.id == provider.sourceClientID }),
                   let history = client.history else { continue }
-            for item in history.series where item.provider == provider.id {
+            for item in history.series(for: provider) {
                 var chosen = item
                 chosen.provider = provider.identityKey
                 series.append(chosen)

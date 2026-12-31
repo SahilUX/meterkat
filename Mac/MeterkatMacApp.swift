@@ -233,7 +233,8 @@ struct MeterkatMacApp: App {
     /// which the main item shows.
     private var separateIDs: Set<String> {
         guard showInMenuBar, iconStyle == .separate else { return [] }
-        return Set(stacks.dropFirst().map(\.providerID)).intersection(ProviderUsage.order)
+        // The first provider's other accounts stay in the main item with it.
+        return Set(stacks.map(\.providerID)).subtracting(stacks.prefix(1).map(\.providerID)).intersection(ProviderUsage.order)
     }
 
     private func providerItem(_ id: String) -> some Scene {
