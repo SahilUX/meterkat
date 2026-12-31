@@ -117,6 +117,11 @@ struct WatchUnavailable: Equatable {
     var value: String
 
     var text: String { reason.map { "\(title): \($0)" } ?? title }
+    /// Longest first, for the inline complication.
+    var inlineVariants: [String] {
+        guard reason != nil else { return [title, value] }
+        return [text, "\(title): \(value == "Off" ? "off" : "no data")", value]
+    }
 }
 
 enum WatchComplication {

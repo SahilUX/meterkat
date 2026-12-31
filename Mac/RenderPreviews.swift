@@ -337,7 +337,7 @@ enum SettingsPreview {
                let detected = ProviderSetupModel.renderProviders?.first(where: { $0.id == provider }) {
                 let taken = account == "add-taken"
                 let sheet = AddAccountSheet(setup: ProviderSetupModel(), provider: detected, name: taken ? "work" : "",
-                                            folder: taken ? "/Users/sam/Clients/acme-codex" : nil,
+                                            folder: taken ? NSHomeDirectory() + "/Clients/acme-codex" : nil,
                                             problem: !taken ? nil : detected.addsAccounts == .key
                                                 ? .name("You already have an account called work.")
                                                 : .folder("No \(detected.name) sign-in in this folder. Sign in there first, then add it."))

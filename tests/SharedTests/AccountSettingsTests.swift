@@ -108,6 +108,8 @@ final class AccountSettingsTests: XCTestCase {
         }
         XCTAssertEqual(reason("one@example.com"), WatchUnavailable(title: "Claude one", reason: "Turned off in Meterkat", value: "Off"))
         XCTAssertEqual(reason("gone@example.com"), WatchUnavailable(title: "Claude gone", reason: "Account not found", value: "N/A"))
+        XCTAssertEqual(reason("gone@example.com")?.inlineVariants, ["Claude gone: Account not found", "Claude gone: no data", "N/A"])
+        XCTAssertEqual(reason("one@example.com")?.inlineVariants, ["Claude one: Turned off in Meterkat", "Claude one: off", "Off"])
         XCTAssertNil(reason("two@example.com"))
         XCTAssertEqual(reason("two@example.com", enabled: [])?.text, "Claude: off")
     }

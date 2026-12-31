@@ -202,9 +202,13 @@ struct ProviderSettingsView: View {
         let shown = accounts.filter(store.settings.isShown)
         return BrandSection("Accounts", footer: "The app, widgets and watch list them in this order.") {
             ForEach(Array(accounts.enumerated()), id: \.element.identityKey) { index, account in
-                NavigationLink(value: SettingsPage.account(provider, account.identityKey)) {
-                    AccountRow(number: shown.firstIndex { $0.identityKey == account.identityKey }.map { $0 + 1 },
-                               names: accounts.map(\.account), index: index, detail: detail(of: account))
+                let row = AccountRow(number: shown.firstIndex { $0.identityKey == account.identityKey }.map { $0 + 1 },
+                                     names: accounts.map(\.account), index: index, detail: detail(of: account))
+                Group {
+                    // Without the link's chevron, the drag handle has the row's end to itself.
+                    if editMode.isEditing { row } else {
+                        NavigationLink(value: SettingsPage.account(provider, account.identityKey)) { row }
+                    }
                 }
                 .accessibilityActions {
                     if index > 0 { Button("Move up") { move(accounts, from: index, to: index - 1) } }

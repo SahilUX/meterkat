@@ -255,7 +255,7 @@ struct WatchInlineView: View {
     let entry: WatchLimitEntry
 
     var body: some View {
-        let variants = entry.unavailable.map { [$0.text, $0.reason == nil ? $0.title : "\($0.title) \($0.value)", $0.value] } ?? WatchComplication.inlineVariants(limit: entry.limit, choice: entry.choice,
+        let variants = entry.unavailable?.inlineVariants ?? WatchComplication.inlineVariants(limit: entry.limit, choice: entry.choice,
                                                         isSample: entry.isSample, at: entry.date)
         ViewThatFits {
             ForEach(variants, id: \.self) { Text($0) }

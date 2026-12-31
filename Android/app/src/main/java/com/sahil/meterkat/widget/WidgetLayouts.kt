@@ -411,7 +411,7 @@ private fun Sheet.summaryRow(data: WidgetData, provider: ProviderUsage, top: Flo
     val all = widgetWindows(provider)
     val windows = data.rows(all, SUMMARY_CELLS)
     val badge = more(all.size - windows.size)
-    val name = widgetRowName(provider, if (leads || badge.isNotEmpty()) 8 else 11)
+    val name = widgetRowName(provider, if (badge.isNotEmpty()) 8 else if (leads) 10 else 11)
     val spokenName = provider.spokenName(widgetShortName(provider))
     marks += Mark.Logo(provider.id, 0f, top + (meta - 12) / 2, 12f)
     val room = SUMMARY_NAME - 16 - (if (leads) 11 else 0) - if (badge.isEmpty()) 0f else 4 + width(badge, Type.META)

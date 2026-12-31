@@ -996,7 +996,7 @@ private struct ProviderSummaryRow: View {
                     .widgetInk()
                     .accessibilityHidden(true)
                 // The short name: the plan line says "Go", "Plus", ...
-                Text(account.shortName(isLeading || allWindows.count > windows.count ? 8 : 11))
+                Text(account.shortName(allWindows.count > windows.count ? 8 : isLeading ? 10 : 11))
                     .brandFont(.meta)
                     .widgetInk()
                     .lineLimit(1)
