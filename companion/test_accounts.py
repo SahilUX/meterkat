@@ -17,6 +17,10 @@ import meterkat
 RESET = "2099-01-01T00:00:00Z"
 
 
+def local(path):
+    return path.replace("/", os.sep)
+
+
 def jwt(claims):
     return "x.%s.x" % base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
 
@@ -150,7 +154,7 @@ class FindingAccountsTests(AccountCase):
         # Without a name of its own, an app would take the entry for the other account's.
         self.codex(".codex", "one", 35, email=False)
         self.codex(".codex_2", "two", 47, email=False)
-        self.assertEqual(self.shown(), [("~/.codex", [35.0]), ("~/.codex_2", [47.0])])
+        self.assertEqual(self.shown(), [(local("~/.codex"), [35.0]), (local("~/.codex_2"), [47.0])])
 
     def test_one_email_with_two_workspaces_stays_two_entries(self):
         self.codex(".codex", "one", 35)
@@ -160,7 +164,7 @@ class FindingAccountsTests(AccountCase):
             auth = json.load(f)
         auth["tokens"]["id_token"] = jwt({"sub": "user-one", "email": "one@example.com"})
         self.write(".codex_2/auth.json", auth)
-        self.assertEqual(self.shown(), [("one@example.com", [35.0]), ("one@example.com (~/.codex_2)", [47.0])])
+        self.assertEqual(self.shown(), [("one@example.com", [35.0]), (local("one@example.com (~/.codex_2)"), [47.0])])
 
     def test_signed_out_primary_keeps_its_place(self):
         self.codex(".codex_2", "two", 47)
@@ -171,7 +175,7 @@ class FindingAccountsTests(AccountCase):
         self.codex(".codex_2", "two")
         with mock.patch.dict(meterkat.DETECTORS, {"openai": meterkat._detect_openai}):
             found = [p for p in meterkat.detect_providers({}) if p["id"] == "openai"][0]
-        self.assertEqual(found["source"], "~/.codex/auth.json, ~/.codex_2")
+        self.assertEqual(found["source"], local("~/.codex/auth.json, ~/.codex_2"))
 
     def test_each_claude_folder_reads_only_its_own_keychain_item(self):
         work = os.path.join(self.home, ".claude-work")
@@ -230,7 +234,7 @@ class FailureTests(AccountCase):
     def test_expired_token_names_the_folder_to_refresh(self):
         self.codex(".codex_2", "two", 47, expires=5)
         error = self.entries()[1]["error"]
-        self.assertIn("`CODEX_HOME=~/.codex_2 codex`", error)
+        self.assertIn(local("CODEX_HOME=~/.codex_2"), error)
 
     def test_new_primary_sign_in_never_shows_the_old_ones_reading(self):
         self.entries()

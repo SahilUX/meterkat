@@ -4331,8 +4331,11 @@ class Poller:
             result["account"] = result.get("account") or account["email"]
         if result.get("error") and account["home"] != ACCOUNT_FOLDERS[pid][0]():
             command = "claude" if pid == "claude" else "codex"
-            result["error"] = result["error"].replace(
-                "`" + command, "`%s=%s %s" % (ACCOUNT_FOLDERS[pid][3], tilde(account["home"]), command))
+            setting = "%s=%s" % (ACCOUNT_FOLDERS[pid][3], tilde(account["home"]))
+            if IS_WINDOWS:  # its shells have no `VAR=value command`
+                result["error"] += " Set %s first." % setting
+            else:
+                result["error"] = result["error"].replace("`" + command, "`%s %s" % (setting, command))
         return result
 
     def _fetch_one(self, pid, name, fn, slot=None):
