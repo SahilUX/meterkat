@@ -42,6 +42,17 @@ data class ProviderUsage(
     val breakdown: UsageBreakdown? = null,
     val apiCost: ApiCost? = null,
     val stale: Boolean = false,
+    /**
+     * Sent when [account] is missing or only a label ("work"), which can mean another account on another
+     * computer: the same value is the same account, a different one isn't. Companion 2.5.49+.
+     */
+    val accountIdentity: String? = null,
+    /** The name the computer uses, when combining several gave the account another one. Added here, like the next two. */
+    val reportedAccount: String? = null,
+    /** The account's first name, which [identityKey] keeps when [account] changes. See `AccountNames`. */
+    val accountKey: String? = null,
+    /** Every name the account has had here, lowercased. */
+    val accountNames: List<String> = emptyList(),
     val sourceClientId: String? = null,
     val sourceClientName: String? = null,
     val sourceIsStale: Boolean = false,
@@ -63,7 +74,25 @@ data class ProviderUsage(
 
     val identityKey: String
         get() =
-            "$id|${account?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: sourceClientId?.let { "unknown@$it" } ?: "unknown"}"
+            "$id|${accountKey ?: account?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: sourceClientId?.let { "unknown@$it" } ?: "unknown"}"
+
+    /** Whether a widget that keeps [key] means this account. */
+    fun answersTo(key: String): Boolean = identityKey == key || accountNames.any { "$id|$it" == key }
+}
+
+/**
+ * Which account each label ("work", "default", or none) means, for accounts sent with an `accountIdentity`.
+ * Widgets and settings keep an account by its name, so a name given once stays with its account: whatever
+ * order the computers are in, whatever other computers call theirs, and after its computer is unpaired.
+ */
+@Serializable
+data class AccountNames(val accounts: List<Account> = emptyList()) {
+    /**
+     * [labels] is what each computer that reported it last called it. [names] has every name it has had,
+     * lowercased; the first is part of its `identityKey`.
+     */
+    @Serializable
+    data class Account(val provider: String, val identity: String, val labels: Map<String, String>, val names: List<String>)
 }
 
 @Serializable
@@ -285,6 +314,8 @@ data class MeterkatState(
      * the repository reports false, on a fresh install.
      */
     val onboardingDone: Boolean = true,
+    /** To be kept and given back to the next `ClientMerge.merge`. */
+    val accountNames: AccountNames = AccountNames(),
 )
 
 object PairingLinks {

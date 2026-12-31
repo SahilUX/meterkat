@@ -546,7 +546,7 @@ final class UsageStore: ObservableObject {
     }
 
     private func publishMerged(isNew: Bool = false) {
-        let merged = ClientMerge.snapshot(clients, unavailable: Set(clientErrors.keys))
+        let merged = SharedStore.merge(clients, unavailable: Set(clientErrors.keys))
         let mergedHistory = ClientMerge.history(clients, snapshot: merged)
         SharedStore.lastSnapshot = merged
         SharedStore.lastHistory = mergedHistory

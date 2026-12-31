@@ -288,6 +288,104 @@ struct PairedClient: Codable, Equatable, Identifiable {
     }
 }
 
+/// Which account each label ("work", "default", or none) means, for accounts sent with an `accountIdentity`.
+/// Widgets and settings keep an account by its name, so a name given once stays with its account: whatever
+/// order the computers are in, whatever other computers call theirs, and after its computer is unpaired.
+struct AccountNames: Codable, Equatable {
+    struct Account: Codable, Equatable {
+        var provider: String
+        var identity: String
+        /// What each computer that reported it last called it, lowercased.
+        var labels: [UUID: String]
+        /// Every name it has had, lowercased; "" for none. The first is part of its `identityKey`.
+        var names: [String]
+    }
+
+    private(set) var accounts: [Account] = []
+
+    private func index(_ provider: String, _ identity: String) -> Int? {
+        accounts.firstIndex { $0.provider == provider && $0.identity == identity }
+    }
+
+    /// Sets `account`, `accountKey` and `accountNames` on every entry with an `accountIdentity`.
+    mutating func name(_ reported: [(client: PairedClient, usages: [ProviderUsage])]) -> [[ProviderUsage]] {
+        struct Present { var provider: String, identity: String, computer: String, labels: [(client: UUID, name: String)] }
+        var present: [Present] = []
+        for (client, usages) in reported {
+            for usage in usages where usage.status != "not_signed_in" {
+                let name = usage.account?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                guard let identity = usage.accountIdentity else { continue }
+                if let index = present.firstIndex(where: { $0.provider == usage.id && $0.identity == identity }) {
+                    present[index].labels.append((client.id, name))
+                } else {
+                    present.append(Present(provider: usage.id, identity: identity, computer: client.name, labels: [(client.id, name)]))
+                }
+            }
+        }
+        // The first account is "default" or, as the only one, nameless.
+        func label(_ name: String) -> String { name.lowercased() == "default" ? "" : name.lowercased() }
+        // A computer that now uses a label for another account had its key replaced: the name moves with it.
+        accounts.removeAll { account in
+            !present.contains { $0.provider == account.provider && $0.identity == account.identity }
+                && present.contains { new in
+                    new.provider == account.provider
+                        && new.labels.contains { account.labels[$0.client] == label($0.name) }
+                }
+        }
+        var shown: [String: String] = [:]
+        for account in present {
+            let index = self.index(account.provider, account.identity) ?? accounts.endIndex
+            if index == accounts.endIndex {
+                accounts.append(Account(provider: account.provider, identity: account.identity, labels: [:], names: []))
+            }
+            accounts[index].labels = Dictionary(account.labels.map { ($0.client, label($0.name)) }) { first, _ in first }
+            func claim(_ name: String) -> Bool {
+                let name = name.lowercased()
+                if accounts[index].names.contains(name) { return true }
+                if accounts.contains(where: { $0.provider == account.provider && $0.names.contains(name) }) { return false }
+                accounts[index].names.append(name)
+                return true
+            }
+            let given = account.labels.map(\.name).filter { !$0.isEmpty }
+            let own = given.first { $0.lowercased() != "default" } ?? given.first ?? ""
+            var name = own
+            // Until a second account was added, this one had no name.
+            if account.labels.contains(where: { label($0.name).isEmpty }) { _ = claim("") }
+            if !claim(name) {
+                let base = own.isEmpty ? account.computer : "\(own) (\(account.computer))"
+                name = base
+                var number = 2
+                while !claim(name) {
+                    name = "\(base) \(number)"
+                    number += 1
+                }
+            }
+            for label in account.labels { _ = claim(label.name) }
+            shown["\(account.provider)|\(account.identity)"] = name
+        }
+        return reported.map { client, usages in
+            usages.map { usage in
+                // An older computer doesn't say which account its label means, so it isn't taken for another's.
+                if usage.accountIdentity == nil, let name = usage.account?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty,
+                   accounts.contains(where: { $0.provider == usage.id && $0.names.contains(name.lowercased()) && shown["\($0.provider)|\($0.identity)"] != nil }) {
+                    var usage = usage
+                    usage.reportedAccount = usage.account
+                    usage.account = "\(name) (\(client.name))"
+                    return usage
+                }
+                guard let identity = usage.accountIdentity, let name = shown["\(usage.id)|\(identity)"],
+                      let index = self.index(usage.id, identity) else { return usage }
+                var usage = usage
+                usage.reportedAccount = usage.account
+                usage.account = name.isEmpty ? nil : name
+                usage.accountKey = accounts[index].names.first
+                usage.accountNames = accounts[index].names
+                return usage
+            }
+        }
+    }
+}
+
 enum ClientMerge {
     static func refresh(_ clients: [PairedClient], timeout: TimeInterval = 12) async -> (clients: [PairedClient], errors: [UUID: String], didFetch: Bool) {
         var refreshed = clients
@@ -317,6 +415,11 @@ enum ClientMerge {
     /// Default client wins ties. An online result replaces a failed result
     /// for the same account; different known accounts remain separate.
     static func snapshot(_ clients: [PairedClient], unavailable: Set<UUID> = []) -> UsageSnapshot? {
+        var names = AccountNames()
+        return snapshot(clients, unavailable: unavailable, names: &names)
+    }
+
+    static func snapshot(_ clients: [PairedClient], unavailable: Set<UUID> = [], names: inout AccountNames) -> UsageSnapshot? {
         let snapshots = clients.compactMap(\.snapshot)
         guard !snapshots.isEmpty else { return nil }
         var providers: [ProviderUsage] = []
@@ -325,21 +428,25 @@ enum ClientMerge {
         var breakdowns: [String: UsageBreakdown] = [:]
         // A machine whose provider errored may not report the account. If
         // every other machine agrees on one account, it's the same login.
-        var accounts: [String: Set<String>] = [:]
-        for usage in snapshots.flatMap(\.providers) {
+        var accounts: [String: [String: ProviderUsage]] = [:]
+        let named = names.name(clients.map { ($0, $0.snapshot?.providers ?? []) })
+        for usage in named.joined() {
             if let account = usage.account?.trimmingCharacters(in: .whitespacesAndNewlines), !account.isEmpty {
-                accounts[usage.id, default: []].insert(account.lowercased())
+                accounts[usage.id, default: [:]][usage.identityKey] = usage
             }
         }
-        for client in clients {
-            guard let snapshot = client.snapshot else { continue }
-            for var usage in snapshot.providers {
+        for (client, reported) in zip(clients, named) {
+            for var usage in reported {
                 usage.sourceClientID = client.id
                 usage.sourceClientName = client.name
                 usage.sourceIsStale = unavailable.contains(client.id)
-                if usage.identityKey.hasSuffix("|unknown"), usage.status != "not_signed_in",
+                if usage.accountIdentity == nil, usage.identityKey.hasSuffix("|unknown"), usage.status != "not_signed_in",
                    let known = accounts[usage.id], known.count == 1 {
-                    usage.account = known.first
+                    let only = known.first?.value
+                    // The history sent with this entry has its own name for the account: none.
+                    usage.account = only?.accountIdentity == nil ? only?.account?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() : only?.account
+                    usage.accountKey = only?.accountKey
+                    usage.accountNames = only?.accountNames
                 }
                 let key = usage.identityKey
                 if var cost = usage.apiCost {
@@ -615,6 +722,7 @@ enum SharedStore {
     private static let configKey = "companionConfig"
     private static let clientsKey = "pairedClients"
     private static let snapshotKey = "lastSnapshot"
+    private static let accountNamesKey = "accountNames"
     private static let legacyNotificationSettingsKey = "notificationSettings"
     private static let usageSettingsKey = "usageSettings"
     private static let historyKey = "lastHistory"
@@ -647,6 +755,15 @@ enum SharedStore {
             // Keep the original key for old app builds and onboarding.
             config = newValue.first?.config
         }
+    }
+
+    /// The clients' snapshots as one, with each account under the name it was given before.
+    static func merge(_ clients: [PairedClient], unavailable: Set<UUID> = []) -> UsageSnapshot? {
+        let saved = decode(AccountNames.self, key: accountNamesKey) ?? AccountNames()
+        var names = saved
+        let merged = ClientMerge.snapshot(clients, unavailable: unavailable, names: &names)
+        if names != saved { encode(names, key: accountNamesKey) }
+        return merged
     }
 
     static var lastSnapshot: UsageSnapshot? {

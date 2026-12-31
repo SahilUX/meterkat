@@ -4,33 +4,98 @@ import com.sahil.meterkat.model.*
 import java.time.Instant
 import kotlin.math.max
 
+private class Present(val provider: String, val identity: String, val computer: String, val labels: List<Pair<String, String>>)
+
+private fun lower(name: String?) = name?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
+
+/** An unnamed account's key has always been its computer's, so that is its name here. */
+private fun unnamed(client: String) = "unknown@$client"
+
+/** The clients' entries with `account`, `accountKey` and `accountNames` set on each that has an `accountIdentity`, and the names to keep. */
+fun AccountNames.name(clients: List<ClientRecord>): Pair<List<Pair<ClientRecord, List<ProviderUsage>>>, AccountNames> {
+    val reported = clients.flatMap { c -> c.snapshot?.providers.orEmpty().filter { it.status != "not_signed_in" }.map { c to it } }
+    val present = reported.filter { it.second.accountIdentity != null }.groupBy { (_, p) -> p.id to p.accountIdentity.orEmpty() }
+        .map { (key, rows) -> Present(key.first, key.second, rows[0].first.name, rows.map { (c, p) -> c.id to p.account?.trim().orEmpty() }) }
+    // The first account is "default" or, as the only one, nameless.
+    fun label(name: String) = lower(name).takeUnless { it == "default" }.orEmpty()
+    // A computer that now uses a label for another account had its key replaced: the name moves with it.
+    val kept = accounts.filterNot { old ->
+        present.none { it.provider == old.provider && it.identity == old.identity } &&
+            present.any { new ->
+                new.provider == old.provider && new.labels.any { (client, name) -> old.labels[client] == label(name) }
+            }
+    }.toMutableList()
+    val shown = mutableMapOf<Pair<String, String>, String?>()
+    for (account in present) {
+        val found = kept.indexOfFirst { it.provider == account.provider && it.identity == account.identity }
+        val index = if (found >= 0) found else kept.size
+        val labels = account.labels.associate { (client, name) -> client to label(name) }
+        if (found < 0) kept += AccountNames.Account(account.provider, account.identity, labels, emptyList())
+        else kept[index] = kept[index].copy(labels = labels)
+        fun claim(name: String): Boolean {
+            val wanted = name.lowercase(java.util.Locale.ROOT)
+            if (wanted in kept[index].names) return true
+            if (kept.any { it.provider == account.provider && wanted in it.names }) return false
+            kept[index] = kept[index].copy(names = kept[index].names + wanted)
+            return true
+        }
+        val given = account.labels.map { it.second }.filter { it.isNotEmpty() }
+        val own = given.firstOrNull { !it.equals("default", ignoreCase = true) } ?: given.firstOrNull()
+        var name = own
+        // Until a second account was added, this one had no name.
+        labels.filterValues { it.isEmpty() }.keys.forEach { claim(unnamed(it)) }
+        if (own == null) {
+            // Only one account of a provider can go without a name.
+            if (kept[index].names.isEmpty() || present.first { it.provider == account.provider && it.labels.all { label -> label.second.isEmpty() } } !== account)
+                name = account.computer
+        }
+        if (name != null) {
+            val base = if (own == null) account.computer else "$own (${account.computer})"
+            var number = 1
+            while (!claim(name!!)) {
+                name = if (number == 1 && own != null) base else "$base ${maxOf(number, 2)}"
+                number++
+            }
+        }
+        account.labels.forEach { (client, label) -> claim(label.ifEmpty { unnamed(client) }) }
+        shown[account.provider to account.identity] = name
+    }
+    val named = clients.map { c ->
+        c to c.snapshot?.providers.orEmpty().map { p ->
+            val account = kept.find { it.provider == p.id && it.identity == p.accountIdentity }
+            // An older computer doesn't say which account its label means, so it isn't taken for another's.
+            val taken = p.accountIdentity == null && !p.account.isNullOrBlank() &&
+                kept.any { it.provider == p.id && lower(p.account) in it.names && (it.provider to it.identity) in shown }
+            if (taken) p.copy(account = "${p.account?.trim()} (${c.name})", reportedAccount = p.account)
+            else if (account == null || (p.id to account.identity) !in shown) p
+            else p.copy(account = shown[p.id to account.identity], reportedAccount = p.account, accountKey = account.names.first(), accountNames = account.names)
+        }
+    }
+    return named to AccountNames(kept)
+}
+
 object ClientMerge {
     fun merge(
         clients: List<ClientRecord>,
         preferences: UsagePreferences,
         loading: Boolean = false,
         onboardingDone: Boolean = true,
+        accountNames: AccountNames = AccountNames(),
     ): MeterkatState {
+        val (named, names) = accountNames.name(clients)
         val accounts =
-            clients
-                .flatMap { it.snapshot?.providers.orEmpty() }
+            named
+                .flatMap { it.second }
                 .groupBy { it.id }
-                .mapValues { (_, ps) ->
-                    ps.mapNotNull {
-                            it.account
-                                ?.trim()
-                                ?.lowercase(java.util.Locale.ROOT)
-                                ?.takeIf(String::isNotEmpty)
-                        }
-                        .toSet()
-                }
-        val candidates = clients.flatMap { c ->
-            c.snapshot?.providers.orEmpty().map { p ->
-                val known = accounts[p.id].orEmpty()
+                .mapValues { (_, ps) -> ps.filter { !it.account.isNullOrBlank() }.distinctBy { it.identityKey } }
+        val candidates = named.flatMap { (c, reported) ->
+            reported.map { p ->
+                val only = accounts[p.id]?.singleOrNull()
+                    ?.takeIf { p.account.isNullOrBlank() && p.accountIdentity == null && p.status != "not_signed_in" }
                 p.copy(
-                    account =
-                        p.account?.takeIf { it.isNotBlank() }
-                            ?: known.singleOrNull()?.takeIf { p.status != "not_signed_in" },
+                    account = if (only?.accountIdentity != null) only.account else lower(only?.account).ifEmpty { p.account?.takeIf(String::isNotBlank) },
+                    accountKey = p.accountKey ?: only?.accountKey,
+                    accountNames = p.accountNames.ifEmpty { only?.accountNames.orEmpty() },
                     sourceClientId = c.id,
                     sourceClientName = c.name,
                     sourceIsStale = c.error != null,
@@ -71,7 +136,7 @@ object ClientMerge {
                     it.provider == p.id &&
                         // An older companion has one account and doesn't name it.
                         (it.account == null ||
-                            it.account.trim().equals(p.account?.trim(), ignoreCase = true)) &&
+                            it.account.trim().equals((p.reportedAccount ?: p.account)?.trim(), ignoreCase = true)) &&
                         p.windows.any { w ->
                             w.id == it.window && instant(w.resetsAt) == instant(it.resetsAt)
                         }
@@ -94,6 +159,7 @@ object ClientMerge {
                 ?.joinToString("\n"),
             generated,
             onboardingDone = onboardingDone,
+            accountNames = names,
         )
     }
 

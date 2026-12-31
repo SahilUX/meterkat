@@ -112,7 +112,7 @@ meterkat config add-folder gemini ~/work/.gemini   # also: bailian, cursor, kimi
 
 A folder is the one the CLI keeps its sign-in in: what `~/.gemini`, `~/.bailian`, `~/.kimi` or `~/.mmx` is for the first account, or the folder Cursor was started with (`--user-data-dir`). An account the provider gives no name for shows as its key's name or its folder, and the first one as `default`. These have only been tested with made-up accounts. Antigravity keeps its sign-in in the system keyring, so it has one account.
 
-In `/v1/usage`, entries with the same `id` are told apart by `account` and `accountId`. In `/v1/history`, `series` holds the primary account's and `accountSeries` the others'.
+In `/v1/usage`, entries with the same `id` are told apart by `account` and `accountId`. A name such as `work` or `default` can mean another account on another computer, so those entries also have `accountIdentity`: the same value is the same account, and a different one isn't. For a key it is derived from the key with a slow one-way function, so it is the same on every computer and the key can't be read back from it. Signing in to another account in a folder, or replacing a key, starts that account's own readings. In `/v1/history`, `series` holds the primary account's and `accountSeries` the others'.
 
 ### `meterkat watch`
 

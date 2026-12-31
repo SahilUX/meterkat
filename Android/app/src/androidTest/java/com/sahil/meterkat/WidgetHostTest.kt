@@ -169,7 +169,7 @@ class WidgetHostTest {
             runBlocking { repository.updatePreferences(UsagePreferences()) }
             show(single, 158, 158, "small-single-again", "Claude, weekly limit, 18 percent used", layers = 3)
             serve(sample.drop(1))
-            show(single, 158, 158, "small-single-gone", "Choose an account in widget settings.", layers = 1)
+            show(single, 158, 158, "small-single-gone", "Account not found", layers = 1)
             serve(sample)
             show(single, 158, 158, "small-single-back", "Claude, weekly limit, 18 percent used", layers = 3)
             runBlocking { repository.state.value.clients.toList().forEach { repository.remove(it.id) } }

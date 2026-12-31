@@ -273,10 +273,10 @@ private fun Sheet.draw(context: Context, state: MeterkatState, selection: Widget
     if (kind == WidgetKind.SINGLE || kind == WidgetKind.PROVIDER) {
         fun name(provider: ProviderUsage) = if (kind == WidgetKind.PROVIDER) null
             else widgetSelectedLimitName(provider, selection.window, selection.windowName)
-        val provider = enabled.find { it.identityKey == selection.account }
+        val provider = selection.account?.let { chosen -> enabled.find { it.answersTo(chosen) } }
         if (provider == null) {
-            val turnedOff = state.providers.find { it.identityKey == selection.account }
-            if (turnedOff == null) message("Choose an account in widget settings.")
+            val turnedOff = selection.account?.let { chosen -> state.providers.find { it.answersTo(chosen) } }
+            if (turnedOff == null) message(if (selection.account.isNullOrEmpty()) "Choose an account in widget settings." else WIDGET_ACCOUNT_GONE)
             else unavailable(family, turnedOff, name(turnedOff), "Off", WIDGET_TURNED_OFF)
             return null
         }

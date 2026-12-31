@@ -80,7 +80,7 @@ open class WidgetConfigurationActivity : ComponentActivity() {
                     failure = "Could not load accounts. Open Meterkat and try again."
                 }
             }
-            val selected = providers.find { it.identityKey == accountId }
+            val selected = providers.find { p -> accountId?.let(p::answersTo) == true }
             val requiresAccount = kind == WidgetKind.SINGLE || kind == WidgetKind.PROVIDER
             val windows = if (kind == WidgetKind.SINGLE) selected?.windows.orEmpty() else emptyList()
             val valid = providers.isNotEmpty() && (!requiresAccount || selected != null) && (kind != WidgetKind.SINGLE || windows.any { it.id == windowId })
@@ -126,7 +126,7 @@ open class WidgetConfigurationActivity : ComponentActivity() {
                                         providers.forEach { provider ->
                                             SelectionRow(
                                                 "${provider.name} · ${provider.account ?: "Unknown account"}",
-                                                provider.identityKey == accountId,
+                                                provider == selected,
                                             ) {
                                                 accountId = provider.identityKey
                                                 windowId = null

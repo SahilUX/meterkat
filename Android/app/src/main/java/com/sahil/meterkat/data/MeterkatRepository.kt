@@ -30,6 +30,7 @@ class MeterkatRepository(private val context: Context) {
     private val transport = CompanionTransport()
     private val mutex = Mutex()
     private val preferencesKey = stringPreferencesKey("display")
+    private val accountNamesKey = stringPreferencesKey("account_names")
     private val onboardingKey = booleanPreferencesKey("onboarding_done")
     /** Set the moment onboarding is completed, so a publish that races the disk write agrees. */
     @Volatile private var onboardingMarked = false
@@ -72,13 +73,19 @@ class MeterkatRepository(private val context: Context) {
     private suspend fun publish(loading: Boolean = false) =
         withContext(Dispatchers.IO) {
             val clients = dao.all().map { usageJson.decodeFromString<ClientRecord>(it.payload) }
-            mutable.value =
+            val names = context.preferences.data.first()[accountNamesKey]
+                ?.let { runCatching { usageJson.decodeFromString<AccountNames>(it) }.getOrNull() } ?: AccountNames()
+            val merged =
                 ClientMerge.merge(
                     clients,
                     readPreferences(),
                     loading,
                     onboardingDone(clients.isNotEmpty()),
+                    names,
                 )
+            if (merged.accountNames != names)
+                context.preferences.edit { it[accountNamesKey] = usageJson.encodeToString(merged.accountNames) }
+            mutable.value = merged
             ready = true
             WearUsagePublisher.publish(context, mutable.value)
         }
