@@ -386,7 +386,8 @@ class AddedAccountTests(AccountCase):
                  "deepseek": meterkat.fetch_deepseek, "tokenharbor": meterkat.fetch_token_harbor,
                  "opencode": meterkat.fetch_opencode, "gemini": meterkat.fetch_gemini, "kimi": meterkat.fetch_kimi,
                  "minimax": meterkat.fetch_minimax, "cursor": meterkat.fetch_cursor,
-                 "bailian": meterkat.fetch_bailian_coding_plan, "claude": meterkat.fetch_claude}
+                 "bailian": meterkat.fetch_bailian_coding_plan, "claude": meterkat.fetch_claude,
+                 "openai": meterkat.fetch_openai}
         patch = mock.patch.object(meterkat, "PROVIDERS", [(pid, pid, table[pid]) for pid in pids])
         patch.start()
         self.addCleanup(patch.stop)
@@ -410,7 +411,7 @@ class AddedAccountTests(AccountCase):
         with contextlib.redirect_stdout(out), mock.patch("sys.stdin", io.StringIO(key + "\n")), \
                 mock.patch.object(meterkat, "CONFIG_DIR", self.home):
             cfg = meterkat.read_json_file(self.config) or {"token": "t", "port": 1}
-            args = argparse.Namespace(config_action=argv[0], provider=argv[1], name=None, folder=None)
+            args = argparse.Namespace(config_action=argv[0], provider=argv[1], name=None, folder=None, account=None)
             for name, value in zip(argv[2::2], argv[3::2]):
                 setattr(args, name, value)
             code = meterkat.cmd_config(args, cfg)
@@ -639,6 +640,50 @@ class AddedAccountTests(AccountCase):
             token = None
             locked, = meterkat.added_accounts("cursor", cfg, remembered)
         self.assertEqual(open_["key"], locked["key"])
+
+    def test_a_hidden_account_is_never_checked(self):
+        self.only("openrouter")
+        self.write("config.json", {"token": "t", "port": 1, "openrouterKey": "k-one",
+                                   "accountKeys": {"openrouter": {"work": "k-two"}}})
+        self.replies = {"k-one": self.openrouter(10), "k-two": self.openrouter(70)}
+        self.build()
+
+        def listed():
+            provider, = [p for p in meterkat.detect_providers(meterkat.read_json_file(self.config))
+                         if p["id"] == "openrouter"]
+            return provider["accounts"]
+
+        first, work = listed()
+        self.assertEqual([("first", "default", "first", False), (work["accountId"], "work", "key", False)],
+                         [(a["id"], a["name"], a["kind"], a["hidden"]) for a in (first, work)])
+        series = json.dumps(self.poller.history.series)
+        for account, left in ((work["id"], 10.0), ("first", 70.0)):
+            with self.subTest(account):
+                self.assertEqual(0, self.config_command("hide-account", "openrouter", "account", account)[0])
+                self.replies = {k: v for k, v in (("k-one", self.openrouter(10)), ("k-two", self.openrouter(70)))
+                                if (k == "k-one") == (left == 10.0)}  # asking for the hidden one would fail
+                only, = self.build()
+                self.assertEqual(("ok", left), (only["status"], only["windows"][0]["percent"]))
+                self.assertEqual(left != 70.0, only.get("primary", True))
+                self.assertEqual([account], [a["id"] for a in listed() if a["hidden"]])
+                other = next(a["id"] for a in listed() if a["id"] != account)
+                self.assertEqual(1, self.config_command("hide-account", "openrouter", "account", other)[0])
+                self.assertEqual(0, self.config_command("show-account", "openrouter", "account", account)[0])
+        self.assertNotIn("hiddenAccounts", meterkat.read_json_file(self.config))
+        self.assertEqual(json.loads(series).keys(), self.poller.history.series.keys())
+
+    def test_hiding_the_first_codex_account_keeps_its_place(self):
+        self.only("openai")
+        self.codex(".codex", "one", 35)
+        self.codex(".codex_2", "two", 47)
+        first, second = self.build()
+        self.write("config.json", {"hiddenAccounts": {"openai": [first["accountId"]]}})
+        self.poller.cost_cache = {"openai": {"weekUSD": 5}}
+        only, = self.build()
+        self.assertEqual((second["accountId"], False), (only["accountId"], only["primary"]))
+        self.assertNotIn("apiCost", only)
+        self.assertEqual({"openai|weekly": [35.0], "openai#%s|weekly" % second["accountId"]: [47.0]},
+                         {k: [p[1] for p in v] for k, v in self.poller.history.series.items()})
 
     def test_labels_say_which_account_they_mean_across_computers(self):
         self.only("kimi")

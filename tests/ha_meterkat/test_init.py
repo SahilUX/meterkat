@@ -514,6 +514,14 @@ async def test_every_account_gets_its_own_entities(hass: HomeAssistant, config_e
         await _watch(hass, config_entry, [dict(both, generatedAt="2026-10-24T21:54:51Z")])
     assert hass.states.get("sensor.claude_work_5_hour_projected_at_reset").state == "190.0"
 
+    # The first is hidden: the second doesn't take its place.
+    hidden = dict(both, generatedAt="2026-10-24T21:55:51Z",
+                  providers=[dict(p, primary=False) if p is second else p for p in both["providers"] if p["id"] != "claude" or p is second])
+    with patch.object(config_entry.runtime_data.client, "async_get_history", history):
+        await _watch(hass, config_entry, [hidden])
+    assert hass.states.get("sensor.claude_5_hour_used").state == STATE_UNAVAILABLE
+    assert hass.states.get("sensor.claude_work_5_hour_used").state == "71.0"
+
     # Signed out of the second: its entities stay and say so, the first's don't change.
     with patch.object(config_entry.runtime_data.client, "async_get_history", history):
         await _watch(hass, config_entry, [dict(snapshot, generatedAt="2026-10-24T21:56:51Z")])

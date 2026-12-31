@@ -38,7 +38,8 @@ def keyed_providers(data: dict[str, Any] | None) -> list[tuple[str, dict[str, An
         pid, account = provider.get("id"), provider.get("accountId")
         if not isinstance(pid, str):
             continue
-        if pid not in seen:
+        # `primary` is false when the first account is hidden: this one must not take over its entities.
+        if pid not in seen and provider.get("primary", True):
             seen.add(pid)
             keyed.append((pid, provider))
         elif isinstance(account, str) and account:
@@ -99,8 +100,12 @@ class MeterkatCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         is still found by its own key."""
         pid, _, account = provider_id.partition("#")
         for provider in (self.data or {}).get("providers", []):
-            if provider.get("id") == pid and (not account or provider.get("accountId") == account):
+            if provider.get("id") != pid:
+                continue
+            if provider.get("accountId") == account if account else provider.get("primary", True):
                 return provider
+            if not account:
+                return None
         return None
 
     def window(self, provider_id: str, window_id: str) -> dict[str, Any] | None:
