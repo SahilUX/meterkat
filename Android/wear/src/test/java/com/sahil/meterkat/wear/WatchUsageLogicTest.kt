@@ -225,6 +225,15 @@ class WatchUsageLogicTest {
         assertEquals(32.0, providers[0].windows[0].percent, 0.0)
     }
 
+    @Test fun accountsAreNamedOnlyWhenAProviderHasSeveral() {
+        val providers = parseProviders("""[
+          {"id":"openai","name":"ChatGPT","status":"ok","account":"one@example.com"},
+          {"id":"openai","name":"ChatGPT","status":"ok","account":"two@example.com"},
+          {"id":"claude","name":"Claude","status":"ok","account":"one@example.com"}
+        ]""")!!
+        assertEquals(listOf("one@example.com", "two@example.com", null), providers.map { accountLine(it, providers) })
+    }
+
     @Test fun badPayloadsParseToNull() {
         assertNull(parseProviders(null))
         assertNull(parseProviders(""))

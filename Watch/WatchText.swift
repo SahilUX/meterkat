@@ -92,8 +92,9 @@ enum WatchText {
 
     /// "Claude, 5-hour limit, 42 percent used, resets in 2 hours 14 minutes".
     static func spokenSummary(provider: WatchProvider, window: WatchWindow, now: Date) -> String {
-        var parts = [provider.name, windowName(window).lowercasedFirst,
-                     "\(Int(percent(window, now: now).rounded())) percent used"]
+        var parts = [provider.name] + [provider.account].compactMap { $0 }
+        parts += [windowName(window).lowercasedFirst,
+                  "\(Int(percent(window, now: now).rounded())) percent used"]
         if let reset = window.resetsAt {
             parts.append(hasPassed(reset, now: now) ? "has reset" : "resets in \(spokenDuration(reset.timeIntervalSince(now)))")
         }

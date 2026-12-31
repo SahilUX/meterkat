@@ -36,6 +36,11 @@ struct WatchProvider: Codable, Equatable, Identifiable {
     var name: String
     var status: String
     var windows: [WatchWindow]
+    /// Sent when the provider has several accounts, which share `id`.
+    var account: String? = nil
+
+    /// Tells two accounts of one provider apart.
+    var key: String { "\(id)|\(account ?? "")" }
 }
 
 struct WatchWindow: Codable, Equatable, Identifiable {

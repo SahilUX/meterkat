@@ -351,6 +351,219 @@ class HistoryTests(AccountCase):
         self.assertNotIn("accountSeries", meterkat.history_payload(self.poller.history, self.poller.build()))
 
 
+class AddedAccountTests(AccountCase):
+    """Providers whose further accounts are added in the config."""
+
+    def setUp(self):
+        super().setUp()
+        for name in ("OPENROUTER_API_KEY", "ZAI_API_KEY", "Z_AI_API_KEY", "DEEPSEEK_API_KEY", "TOKEN_HARBOR_API_KEY",
+                     "OPENCODE_API_KEY", "GH_TOKEN", "GITHUB_TOKEN", "KIMI_SHARE_DIR", "MMX_CONFIG_DIR",
+                     "BAILIAN_CONFIG_DIR", "GEMINI_CLI_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "APPDATA"):
+            os.environ.pop(name, None)
+
+    def only(self, *pids):
+        table = {"openrouter": meterkat.fetch_openrouter, "zai": meterkat.fetch_zai, "copilot": meterkat.fetch_copilot,
+                 "deepseek": meterkat.fetch_deepseek, "tokenharbor": meterkat.fetch_token_harbor,
+                 "opencode": meterkat.fetch_opencode, "gemini": meterkat.fetch_gemini, "kimi": meterkat.fetch_kimi,
+                 "minimax": meterkat.fetch_minimax, "cursor": meterkat.fetch_cursor,
+                 "bailian": meterkat.fetch_bailian_coding_plan}
+        patch = mock.patch.object(meterkat, "PROVIDERS", [(pid, pid, table[pid]) for pid in pids])
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def answer(self, url, headers, *args, **kwargs):
+        sent = headers.get("Authorization") or headers["Cookie"]
+        reply = next(v for k, v in self.replies.items() if sent.endswith(k))
+        reply = reply(url) if callable(reply) else reply
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    def openrouter(self, used):
+        return {"data": {"limit": 100, "limit_remaining": 100 - used, "limit_reset": "monthly"}}
+
+    def build(self):
+        return self.poller.build()["providers"]
+
+    def config_command(self, *argv, key=""):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch("sys.stdin", io.StringIO(key + "\n")), \
+                mock.patch.object(meterkat, "CONFIG_DIR", self.home):
+            cfg = meterkat.read_json_file(self.config) or {"token": "t", "port": 1}
+            args = argparse.Namespace(config_action=argv[0], provider=argv[1], name=None, folder=None)
+            for name, value in zip(argv[2::2], argv[3::2]):
+                setattr(args, name, value)
+            code = meterkat.cmd_config(args, cfg)
+        return code, out.getvalue()
+
+    def test_a_named_key_is_a_second_account(self):
+        self.only("openrouter")
+        self.write("config.json", {"openrouterKey": "k-one", "accountKeys": {"openrouter": {"work": "k-two"}}})
+        self.replies = {"k-one": self.openrouter(10), "k-two": self.openrouter(70)}
+        one, two = self.build()
+        self.assertEqual([("default", 10.0), ("work", 70.0)],
+                         [(p["account"], p["windows"][0]["percent"]) for p in (one, two)])
+        self.assertNotIn("accountId", one)
+        self.assertRegex(two["accountId"], "^[0-9a-f]{12}$")
+        self.assertNotIn("k-two", json.dumps([one, two]))
+
+    def test_one_key_changes_nothing(self):
+        self.only("openrouter")
+        self.write("config.json", {"openrouterKey": "k-one"})
+        self.replies = {"k-one": self.openrouter(10)}
+        only, = self.build()
+        self.assertIsNone(only["account"])
+        self.assertNotIn("accountId", only)
+
+    def test_the_same_key_twice_shows_once(self):
+        self.only("openrouter")
+        self.write("config.json", {"openrouterKey": "k-one", "accountKeys": {"openrouter": {"a": "k-one", "b": "k-two",
+                                                                                            "c": "k-two"}}})
+        self.replies = {"k-one": self.openrouter(10), "k-two": self.openrouter(70)}
+        self.assertEqual(["default", "b"], [p["account"] for p in self.build()])
+
+    def test_history_stays_with_the_first_account(self):
+        self.only("openrouter")
+        self.replies = {"k-one": self.openrouter(10), "k-two": self.openrouter(70)}
+        self.write("config.json", {"openrouterKey": "k-one"})
+        self.build()
+        self.write("config.json", {"openrouterKey": "k-one", "accountKeys": {"openrouter": {"work": "k-two"}}})
+        added = self.build()[1]
+        series = self.poller.history.series
+        self.assertEqual({"openrouter|key_limit", "openrouter#%s|key_limit" % added["accountId"]}, set(series))
+        self.assertEqual({10.0}, {p[1] for p in series["openrouter|key_limit"]})
+
+    def test_a_refused_key_says_which_one_and_leaves_the_other_alone(self):
+        self.only("openrouter")
+        self.write("config.json", {"openrouterKey": "k-one", "accountKeys": {"openrouter": {"work": "k-two"}}})
+        self.replies = {"k-one": self.openrouter(10), "k-two": meterkat.ProviderError("Key rejected", http_code=401)}
+        one, two = self.build()
+        self.assertEqual("ok", one["status"])
+        self.assertEqual(("error", 'Key rejected (saved key "work")'), (two["status"], two["error"]))
+
+    def test_a_replaced_key_never_shows_the_old_ones_reading(self):
+        self.only("openrouter")
+        self.write("config.json", {"openrouterKey": "k-one", "accountKeys": {"openrouter": {"work": "k-two"}}})
+        self.replies = {"k-one": self.openrouter(10), "k-two": self.openrouter(70),
+                        "k-new": meterkat.ProviderError("Down", transient=True)}
+        self.build()
+        self.write("config.json", {"openrouterKey": "k-one", "accountKeys": {"openrouter": {"work": "k-new"}}})
+        self.assertEqual(("error", []), (self.build()[1]["status"], self.build()[1]["windows"]))
+
+    def test_two_copilot_tokens_of_one_login_show_once(self):
+        self.only("copilot")
+        self.write("config.json", {"copilotToken": "k-one", "accountKeys": {"copilot": {"a": "k-two", "b": "k-three"}}})
+        plan = {"copilot_plan": "individual", "quota_snapshots": {}}
+        self.replies = {"k-one": dict(plan, login="one"), "k-two": dict(plan, login="One"),
+                        "k-three": dict(plan, login="three")}
+        self.assertEqual(["one", "three"], [p["account"] for p in self.build()])
+
+    def test_every_other_key_provider_reads_each_key(self):
+        weekly = {"on_plan": False, "reset_at": RESET}
+        cases = {
+            "zai": lambda n: {"limits": [{"type": "TOKENS_LIMIT", "percentage": n}]},
+            "tokenharbor": lambda n: dict(weekly, used_pct=n),
+            "deepseek": lambda n: {"balance_infos": [{"currency": "USD", "total_balance": str(n)}]},
+        }
+        for pid, reply in cases.items():
+            with self.subTest(pid):
+                self.only(pid)
+                self.write("config.json", {meterkat.API_KEY_KEYS[pid]: "k-one", "accountKeys": {pid: {"work": "k-two"}}})
+                self.replies = {"k-one": reply(11), "k-two": reply(22)}
+                one, two = self.build()
+                self.assertEqual(("default", "work"), (one["account"], two["account"]))
+                self.assertIn("11", json.dumps(one["windows"] + one.get("details", [])))
+                self.assertIn("22", json.dumps(two["windows"] + two.get("details", [])))
+
+    def test_a_second_opencode_key_has_no_local_spend(self):
+        self.only("opencode")
+        self.write(".local/share/opencode/auth.json", {"opencode-go": {"type": "api", "key": "k-one"}})
+        self.write("config.json", {"accountKeys": {"opencode": {"work": "k-two"}}})
+        self.replies = {"k-one": {}, "k-two": {}}
+        with mock.patch.object(meterkat, "opencode_local_details", return_value=[("Zen", "$1")]):
+            one, two = self.build()
+        self.assertIn("details", one)
+        self.assertNotIn("details", two)
+
+    def test_added_folders_are_read_apart(self):
+        def gemini(percent):
+            return lambda url: ({"cloudaicompanionProject": "p"} if url == meterkat.GEMINI_LOAD_URL else
+                                {"buckets": [{"remainingFraction": 1 - percent / 100.0, "resetTime": RESET}]})
+        kimi = {"usage": {"limit": 100, "used": 30, "resetTime": RESET}}
+        minimax = {"model_remains": [{"model_name": "MiniMax-M2", "current_interval_total_count": 100,
+                                      "current_interval_usage_count": 40}]}
+        cases = {
+            "gemini": (".gemini", "oauth_creds.json", lambda t: {"access_token": t}, gemini(20)),
+            "kimi": (".kimi", "credentials/kimi-code.json", lambda t: {"access_token": t}, kimi),
+            "minimax": (".mmx", "config.json", lambda t: {"oauth": {"access_token": t}}, minimax),
+        }
+        for pid, (folder, name, creds, reply) in cases.items():
+            with self.subTest(pid):
+                self.only(pid)
+                self.write("%s/%s" % (folder, name), creds("k-one"))
+                self.write("work/%s/%s" % (pid, name), creds("k-two"))
+                other = os.path.join(self.home, "work", pid)
+                self.write("config.json", {"accountFolders": {pid: [other]}})
+                asked = []
+
+                def seen(url, reply=reply):
+                    asked.append(1)
+                    return reply(url) if callable(reply) else reply
+                self.replies = {"k-one": meterkat.ProviderError("Down"), "k-two": seen}
+                one, two = self.build()
+                self.assertEqual(("error", "default"), (one["status"], one["account"]))
+                self.assertEqual(("ok", local("~/work/" + pid)), (two["status"], two["account"]), two)
+                self.assertTrue(asked)
+
+    def test_added_cursor_and_alibaba_folders_use_their_own_token(self):
+        self.only("cursor", "bailian")
+        cursor, bailian = os.path.join(self.home, "work", "cursor"), os.path.join(self.home, "work", "bailian")
+        self.write("work/bailian/config.json", {"access_token": "b-two"})
+        self.write("work/cursor/User/globalStorage/state.vscdb", "")
+        self.write("config.json", {"accountFolders": {"cursor": [cursor], "bailian": [bailian]}})
+        read = []
+
+        def auth(path):
+            read.append(path)
+            return {"cursorAuth/accessToken": jwt({"sub": "auth0|user_2", "exp": 1}),
+                    "cursorAuth/cachedEmail": "two@example.com"}
+        with mock.patch.object(meterkat, "read_cursor_auth", side_effect=auth), \
+                mock.patch.object(meterkat, "open_url", side_effect=OSError("offline")) as opened:
+            providers = self.build()
+        self.assertEqual({meterkat.cursor_state_db(cursor)}, set(read))
+        self.assertEqual("Bearer b-two", opened.call_args[0][0].get_header("Authorization"))
+        self.assertEqual(["not_signed_in", "error"], [p["status"] for p in providers if p["id"] == "cursor"])
+        self.assertEqual("two@example.com", providers[1]["account"])
+
+    def test_set_key_with_a_name(self):
+        self.only("zai", "opencode")
+        self.assertEqual(1, self.config_command("set-key", "zai", "name", "work", key="k-two")[0])
+        self.assertEqual(0, self.config_command("set-key", "zai", key="k-one")[0])
+        code, out = self.config_command("set-key", "zai", "name", "Work", key="k-two-is-long")
+        self.assertEqual(0, code, out)
+        self.assertNotIn("k-two-is-long", out)
+        self.assertEqual(0, self.config_command("set-key", "zai", "name", "work", key="k-three")[0])
+        saved = meterkat.read_json_file(self.config)
+        self.assertEqual(("k-one", {"zai": {"work": "k-three"}}), (saved["zaiKey"], saved["accountKeys"]))
+        zai = next(p for p in meterkat.detect_providers(saved) if p["id"] == "zai")
+        self.assertEqual('saved key, saved key "work"', zai["source"])
+        self.assertEqual(2, self.config_command("set-key", "zai", "name", "Default", key="x")[0])
+        self.assertEqual(2, self.config_command("set-key", "opencode", key="x")[0])
+        self.assertEqual(1, self.config_command("unset-key", "zai", "name", "home")[0])
+        self.assertEqual(0, self.config_command("unset-key", "zai", "name", "WORK")[0])
+        saved = meterkat.read_json_file(self.config)
+        self.assertEqual("k-one", saved["zaiKey"])
+        self.assertNotIn("accountKeys", saved)
+
+    def test_add_folder_needs_a_sign_in(self):
+        self.only("kimi")
+        folder = os.path.join(self.home, "work", "kimi")
+        self.assertEqual(1, self.config_command("add-folder", "kimi", "folder", folder)[0])
+        self.write("work/kimi/credentials/kimi-code.json", {"access_token": "k-two"})
+        self.assertEqual(0, self.config_command("add-folder", "kimi", "folder", folder)[0])
+        self.assertEqual({"kimi": [folder]}, meterkat.read_json_file(self.config)["accountFolders"])
+
+
 class CommandTests(AccountCase):
     def setUp(self):
         super().setUp()

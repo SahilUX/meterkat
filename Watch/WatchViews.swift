@@ -34,7 +34,7 @@ struct WatchHomeContent: View {
     private func loaded(_ usage: WatchUsage) -> some View {
         let isSample = usage.isSample == true
         let primary = usage.providers.first { !$0.windows.isEmpty }
-        let others = usage.providers.filter { $0.id != primary?.id }
+        let others = usage.providers.filter { $0.key != primary?.key }
         WatchStatusRow(usage: usage, now: now)
         if let primary, let window = primary.windows.first {
             NavigationLink {
@@ -46,7 +46,7 @@ struct WatchHomeContent: View {
         }
         if !others.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
-                ForEach(others) { provider in
+                ForEach(others, id: \.key) { provider in
                     NavigationLink {
                         WatchProviderDetail(provider: provider, isSample: isSample, now: now)
                     } label: {
@@ -118,6 +118,7 @@ struct WatchPrimaryBlock: View {
                     .frame(width: 8, height: 8)
                     .accessibilityHidden(true)
             }
+            WatchAccountLine(provider: provider)
             Text(WatchText.windowName(window))
                 .brandFont(.meta)
                 .foregroundStyle(Brand.inkSecondary)
@@ -175,6 +176,19 @@ struct WatchProviderRow: View {
 
     var body: some View {
         let window = provider.windows.first
+        VStack(alignment: .leading, spacing: 0) {
+            row(window)
+            WatchAccountLine(provider: provider)
+        }
+        .frame(minHeight: 28)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(window.map { WatchText.spokenSummary(provider: provider, window: $0, now: now) }
+                            ?? "\(provider.name), no limit data")
+        .accessibilityHint("Shows every limit")
+    }
+
+    private func row(_ window: WatchWindow?) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             ProviderLogo(providerID: provider.id)
                 .frame(width: 14, height: 14)
@@ -203,12 +217,21 @@ struct WatchProviderRow: View {
                     .lineLimit(1)
             }
         }
-        .frame(minHeight: 28)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(window.map { WatchText.spokenSummary(provider: provider, window: $0, now: now) }
-                            ?? "\(provider.name), no limit data")
-        .accessibilityHint("Shows every limit")
+    }
+}
+
+/// Which account this is, when the provider has several.
+struct WatchAccountLine: View {
+    let provider: WatchProvider
+
+    var body: some View {
+        if let account = provider.account {
+            Text(account)
+                .brandFont(.meta)
+                .foregroundStyle(Brand.inkSecondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
     }
 }
 
@@ -234,6 +257,7 @@ struct WatchProviderDetail: View {
                     .lineLimit(2)
                     .minimumScaleFactor(0.8)
                     .accessibilityAddTraits(.isHeader)
+                WatchAccountLine(provider: provider)
                 if provider.windows.isEmpty {
                     Text(provider.status == "ok" ? "No limit data" : provider.status.replacingOccurrences(of: "_", with: " "))
                         .brandFont(.body)

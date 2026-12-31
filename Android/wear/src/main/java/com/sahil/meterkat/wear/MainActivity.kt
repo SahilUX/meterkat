@@ -154,6 +154,7 @@ internal fun WatchApp(providers: List<WatchProvider>, updated: String, attached:
             if (provider != null) WearList {
                 provider.let { p ->
                     item { Text(p.name, style = MaterialTheme.typography.title1) }
+                    accountLine(p, providers)?.let { item { AccountText(it) } }
                     p.windows.sortedBy { windowRank(it.id) }.forEachIndexed { index, window -> item { LimitValue(p, window, index == 0) } }
                     if (p.windows.isEmpty()) item { Text("No limits reported", color = Sub) }
                     item { Text(syncStatus(providers, updated), fontSize = 14.sp, color = Sub) }
@@ -223,6 +224,7 @@ private fun WatchDashboard(
                     Column(Modifier.fillMaxWidth().clickable { openProvider(index) }) {
                         Icon(androidx.compose.ui.res.painterResource(providerIcon(provider.id)), null,
                             Modifier.size(18.dp), tint = Color(providerTint(provider.id)))
+                        accountLine(provider, providers)?.let { AccountText(it) }
                         if (window != null) LimitValue(provider, window, index == 0)
                         else {
                             Text(provider.name, fontSize = 17.sp)
@@ -235,6 +237,12 @@ private fun WatchDashboard(
         }
         item { PlainChip("Settings", openSettings) }
     }
+}
+
+@Composable
+private fun AccountText(account: String) {
+    Text(account, color = Sub, fontSize = 14.sp, maxLines = 1, textAlign = TextAlign.Center,
+        overflow = androidx.compose.ui.text.style.TextOverflow.MiddleEllipsis, modifier = Modifier.fillMaxWidth())
 }
 
 @Composable

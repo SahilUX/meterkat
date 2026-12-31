@@ -102,6 +102,16 @@ meterkat usage --provider openai --account work@   # one account only
 
 An account signed in to two folders shows once. Each account keeps its own history and forecasts. The API cost estimate stays on the primary account, because the CLIs' logs don't say which account a session used.
 
+Other providers' further accounts are added by hand, after the first one works:
+
+```sh
+meterkat config set-key openrouter --name work     # also: copilot, deepseek, opencode, tokenharbor, zai
+meterkat config unset-key openrouter --name work
+meterkat config add-folder gemini ~/work/.gemini   # also: bailian, cursor, kimi, minimax
+```
+
+A folder is the one the CLI keeps its sign-in in: what `~/.gemini`, `~/.bailian`, `~/.kimi` or `~/.mmx` is for the first account, or the folder Cursor was started with (`--user-data-dir`). An account the provider gives no name for shows as its key's name or its folder, and the first one as `default`. These have only been tested with made-up accounts. Antigravity keeps its sign-in in the system keyring, so it has one account.
+
 In `/v1/usage`, entries with the same `id` are told apart by `account` and `accountId`. In `/v1/history`, `series` holds the primary account's and `accountSeries` the others'.
 
 ### `meterkat watch`

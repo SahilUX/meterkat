@@ -374,6 +374,13 @@ final class VisualProofs: XCTestCase {
             try await draw("home-sample", WatchHomeContent(usage: watchSample, now: now))
             try await draw("home-old", WatchHomeContent(usage: watchOld, now: now))
             try await draw("home-empty", WatchHomeContent(usage: nil, now: now))
+            var twoAccounts = watchRecent
+            var second = twoAccounts.providers[0]
+            twoAccounts.providers[0].account = "one@example.com"
+            second.account = "second.account@example.com"
+            twoAccounts.providers.insert(second, at: 1)
+            try await draw("home-two-accounts", WatchHomeContent(usage: twoAccounts, now: now))
+            try await draw("detail-two-accounts", WatchProviderDetail(provider: second, now: now), bar: "Usage", back: true)
             try await draw("detail", WatchProviderDetail(provider: provider, now: now), back: true)
             try await draw("detail-sample", WatchProviderDetail(provider: provider, isSample: true, now: now), back: true)
             try await draw("about", proofAbout, back: true)

@@ -15,6 +15,7 @@ data class WatchProvider(
     val windows: List<WatchWindow> = emptyList(),
     val stale: Boolean = false,
     val sourceIsStale: Boolean = false,
+    val account: String? = null,
 )
 
 @Serializable
@@ -47,6 +48,10 @@ fun parseProviders(payload: String?): List<WatchProvider>? =
     payload?.takeIf { it.isNotBlank() }
         ?.let { runCatching { usageJson.decodeFromString<List<WatchProvider>>(it) }.getOrNull() }
         ?.filter { it.status != "not_signed_in" }
+
+/** The account to show with a provider: only when another account of the same provider is listed. */
+fun accountLine(provider: WatchProvider, all: List<WatchProvider>): String? =
+    provider.account?.takeIf { it.isNotBlank() && all.count { other -> other.id == provider.id } > 1 }
 
 /** Ordering of a provider's windows: the session first, then the week, month and day. */
 fun windowRank(id: String) = when {
