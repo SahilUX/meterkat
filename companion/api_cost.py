@@ -6,6 +6,7 @@ https://developers.openai.com/api/docs/pricing ).
 """
 
 import glob
+import hashlib
 import tempfile
 import json
 import os
@@ -220,15 +221,22 @@ class FileCache:
             del self.files[path]
 
 
-def parsed_files(root, cutoff, parser, cache):
-    """Yield (path, parsed) for every log file under `root` modified since `cutoff`."""
+def parsed_files(roots, cutoff, parser, cache):
+    """Yield (index of its root, parsed) for every log file under `roots` modified since `cutoff`. A file
+    that two roots reach through a link belongs to the first."""
     cache = FileCache() if cache is None else cache
-    seen = []
-    for path in log_files(root, cutoff):
-        seen.append(path)
-        parsed = cache.parse(path, parser)
-        if parsed is not None:
-            yield path, parsed
+    seen, real = [], set()
+    for index, root in enumerate(roots):
+        for path in log_files(root, cutoff):
+            if len(roots) > 1:
+                target = os.path.realpath(path)
+                if target in real:
+                    continue
+                real.add(target)
+            seen.append(path)
+            parsed = cache.parse(path, parser)
+            if parsed is not None:
+                yield index, parsed
     cache.forget_except(seen)
 
 
@@ -270,7 +278,8 @@ class ClaudeFileCache(FileCache):
         self.db.execute("PRAGMA cache_size = -2048")
         columns = "id BLOB, stamp REAL, model BLOB, fresh REAL, cached REAL, w5 REAL, w1 REAL, output REAL"
         self.db.execute(f"CREATE TABLE messages (file INTEGER, {columns}, UNIQUE(file, id))")
-        self.db.execute(f"CREATE TABLE winners ({columns}, UNIQUE(id))")
+        # `root` stays that of the first file with the message.
+        self.db.execute(f"CREATE TABLE winners (root INTEGER, {columns}, UNIQUE(id))")
         self.file_conflict = self.keep_largest("messages", ("file", "id"))
         self.winner_conflict = self.keep_largest("winners", ("id",))
         self.next_file = 0
@@ -314,44 +323,69 @@ class ClaudeFileCache(FileCache):
                 self.db.execute("DELETE FROM messages WHERE file = ?", (self.files[path][1],))
         super().forget_except(paths)
 
-    def entries(self, root, cutoff):
-        files = tuple(file_id for _, file_id in parsed_files(root, cutoff, self.parse_messages, self))
+    def entries(self, roots, cutoff):
+        files = tuple(parsed_files(roots, cutoff, self.parse_messages, self))
         selection = (cutoff, files)
         if selection != self.selection:
             with self.db:
                 self.db.execute("DELETE FROM winners")
-                for file_id in files:
+                for root, file_id in files:
                     self.db.execute(f"""
                         INSERT INTO winners
-                        SELECT id, stamp, model, fresh, cached, w5, w1, output
+                        SELECT ?, id, stamp, model, fresh, cached, w5, w1, output
                         FROM messages WHERE file = ? AND stamp >= ? ORDER BY rowid
                         {self.winner_conflict}
-                    """, (file_id, cutoff))
+                    """, (root, file_id, cutoff))
             self.selection = selection
-        return self.db.execute("SELECT stamp, model, fresh, cached, w5, w1, output FROM winners ORDER BY rowid")
+        return self.db.execute("SELECT root, stamp, model, fresh, cached, w5, w1, output FROM winners ORDER BY rowid")
 
 
-def claude_entries(root, cutoff, cache=None):
+def claude_entries(roots, cutoff, cache=None):
+    """(root index, time, model, cost, parts, evidence) of each message. Claude Code's logs name no account."""
     cache = ClaudeFileCache() if cache is None else cache
     @lru_cache(maxsize=4096)
     def price(model, tokens):
         model = model.decode("utf-8", "surrogatepass") if model is not None else None
         return model_name(model, CLAUDE_RATES), claude_cost(model, tokens)
 
-    for when, model, fresh, read, write5, write1, output in cache.entries(root, cutoff):
+    for root, when, model, fresh, read, write5, write1, output in cache.entries(roots, cutoff):
         name, cost = price(model, (fresh, read, write5, write1, output))
-        yield when, name, cost, (fresh, output, read, write5 + write1)
+        yield root, when, name, cost, (fresh, output, read, write5 + write1), None
+
+
+def account_key(*parts):
+    """A short id for an account that doesn't give away its email or provider id."""
+    return hashlib.sha256(" ".join(str(p) for p in parts).encode("utf-8", "surrogatepass")).hexdigest()[:12]
+
+
+WEEK_MINUTES = 7 * 24 * 60
+
+
+def weekly_reset(limits):
+    """When the weekly window in a token_count event's `rate_limits` resets (epoch seconds), or None."""
+    for window in limits.values() if isinstance(limits, dict) else ():
+        if isinstance(window, dict) and window.get("window_minutes") == WEEK_MINUTES:
+            return usable_count(window.get("resets_at"))
+    return None
 
 
 def codex_file_entries(path):
+    """(time, model, cost, parts, evidence) of each request, where the evidence of who paid is (key of the
+    account that started the session, weekly reset the request reported), each None when not logged."""
     previous = {}
-    model = None
+    model = creator = None
+    evidence = {}  # one tuple per distinct value: a session has thousands of events and few of these
     entries = []
     fields = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens")
     for row in file_rows(path):
         payload = row.get("payload") or {}
         if not isinstance(payload, dict):
             continue
+        # A fork's file also has its parent's session_meta, after its own.
+        if row.get("type") == "session_meta" and creator is None:
+            workspace, user = payload.get("creator_account_id"), payload.get("creator_user_id")
+            if workspace and user:
+                creator = account_key("openai", workspace, user)
         if row.get("type") == "turn_context":
             model = payload.get("model") or model
         if row.get("type") != "event_msg" or payload.get("type") != "token_count":
@@ -368,16 +402,45 @@ def codex_file_entries(path):
         when = timestamp(row.get("timestamp"))
         if when is not None and any(delta.values()):
             fresh, cached, written, output = codex_tokens(delta)
+            why = (creator, weekly_reset(payload.get("rate_limits")))
             entries.append((when, model_name(model, OPENAI_RATES), codex_cost(model, delta),
-                            (fresh, output, cached, written)))
+                            (fresh, output, cached, written), evidence.setdefault(why, why)))
     return entries
 
 
-def codex_entries(root, cutoff, cache=None):
-    for _, entries in parsed_files(root, cutoff, codex_file_entries, cache):
+def codex_entries(roots, cutoff, cache=None):
+    """As claude_entries, with the evidence of codex_file_entries."""
+    for root, entries in parsed_files(roots, cutoff, codex_file_entries, cache):
         for entry in entries:
             if entry[0] >= cutoff:
-                yield entry
+                yield (root, *entry)
+
+
+RESET_TOLERANCE = 10  # seconds: the same reset is reported a few seconds apart
+MAX_RESETS = 200
+
+
+def add_reset(saved, key, reset):
+    """Remember that the account's weekly window resets at `reset`."""
+    known = saved.setdefault("resets", {}).setdefault(key, [])
+    if not any(abs(reset - other) <= RESET_TOLERANCE / 2 for other in known):
+        known.append(int(reset))
+        del known[:-MAX_RESETS]
+
+
+def payer(evidence, resets):
+    """The key of the account that paid for a request, or None when the log doesn't say. The reset it
+    reported decides when only one account has it: a session can be resumed on another account than the
+    one that started it."""
+    if evidence is None:
+        return None
+    creator, reset = evidence
+    if reset is not None:
+        owners = [key for key, known in resets.items()
+                  if any(abs(reset - other) <= RESET_TOLERANCE for other in known)]
+        if len(owners) == 1:
+            return owners[0]
+    return creator
 
 
 # Period name -> length in seconds; None is everything in the ledger.
@@ -506,72 +569,191 @@ def save_ledger(path, providers):
         pass
 
 
-def estimates(now=None, claude_root=None, codex_root=None, ledger_path=None, claude_stats=None, caches=None):
+NOBODY = ""  # stands in for an account key; that of a first account whose id isn't known is None
+
+
+class Folder:
+    """One log folder. `key` is the account its requests belong to when the logs don't say."""
+
+    def __init__(self, root, home, key, saved):
+        self.root, self.home, self.key, self.saved = root, home, key, saved
+        self.scanned = {}
+        self.shares = {}  # account key -> days, as `scanned`, of the requests the logs say it paid for
+
+
+def log_folders(base, name, accounts, saved):
+    """The folders to scan: `base`, the CLI's usual one, then any others the accounts have. Accounts can
+    share a folder through a link: what its logs don't say stays with the first account, or with nobody
+    in a folder that the first account doesn't use."""
+    users, homes = {}, {}
+    for account in accounts:
+        for home in account["homes"]:
+            real = os.path.realpath(os.path.join(home, name))
+            homes.setdefault(real, home)
+            users.setdefault(real, set()).add(account["key"])
+    first = accounts[0]["key"] if accounts else None
+    base_real = os.path.realpath(base)
+    owners = users.pop(base_real, set())
+    folders = [Folder(base, os.path.dirname(base), owners.pop() if len(owners) == 1 else first, saved)]
+    for real, owners in users.items():
+        key = first if first in owners else owners.pop() if len(owners) == 1 else NOBODY
+        # Kept apart from the usual folder's days, which companions before 2.5.51 read and write too.
+        kept = saved.setdefault("folders", {}).setdefault(account_key("folder", real), {})
+        folders.append(Folder(os.path.join(homes[real], name), homes[real], key, kept))
+    return folders
+
+
+def update_days(folder, stats_path):
+    """Bring the folder's saved days up to date with what was scanned."""
+    days = folder.saved.setdefault("days", {})
+    shares = folder.saved.setdefault("accounts", {})
+    estimated = set(folder.saved.get("estimatedDays") or [])
+    # A day's logs only shrink when the CLI deletes them, so keep the larger count.
+    for day, models in folder.scanned.items():
+        whole = day not in days or day in estimated or day_total(models) >= day_total(days[day])
+        if whole:
+            days[day] = models
+            estimated.discard(day)
+        for key in set(shares) | set(folder.shares):
+            share = folder.shares.get(key, {}).get(day, {})
+            kept = shares.setdefault(key, {})
+            if whole or day_total(share) > day_total(kept.get(day, {})):
+                kept[day] = share
+            if not kept.get(day):
+                kept.pop(day, None)
+    first_logged = min(folder.scanned) if folder.scanned else None
+    for day, models in (claude_stats_days(stats_path) if stats_path else {}).items():
+        if day not in days and (first_logged is None or day < first_logged):
+            days[day] = models
+            estimated.add(day)
+    folder.saved["estimatedDays"] = sorted(estimated)
+
+
+def without_shares(models, shares):
+    """One day's rows less those of `shares` ([rows]), or None when the shares don't fit in the day."""
+    if any(model not in models for share in shares for model in share):
+        return None
+    left = {}
+    for model, row in models.items():
+        taken = [share[model] for share in shares if model in share]
+        if not taken:
+            left[model] = row
+            continue
+        counts = [row[i] - sum(t[i] for t in taken) for i in (0, 1, 2, 3, 5, 6)]
+        usd = (row[4] or 0) - sum(t[4] or 0 for t in taken)
+        if min(counts) < 0 or usd < -1e-6:
+            return None
+        if any(counts):
+            left[model] = counts[:4] + [max(0.0, usd) if counts[4] else None] + counts[4:]
+    return left
+
+
+def split_days(folder, keys):
+    """[(account key, day, rows)] of the folder's saved days, for the accounts in `keys`. The rows of any
+    other account the logs name stay with the folder's own."""
+    shares = {key: days for key, days in folder.saved["accounts"].items() if key in keys and key != folder.key}
+    result = []
+    for day, models in folder.saved["days"].items():
+        named = {key: days[day] for key, days in shares.items() if day in days}
+        rest = without_shares(models, list(named.values())) if named else models
+        if rest is None:
+            named, rest = {}, models
+        result += [(key, day, rows) for key, rows in named.items()] + [(folder.key, day, rest)]
+    return result
+
+
+def estimates(now=None, claude_root=None, codex_root=None, ledger_path=None, claude_stats=None, caches=None,
+              accounts=None):
     """Return only totals, coverage and model names; never return log content.
 
     All time comes from a ledger of daily totals kept at `ledger_path`, so it
     still counts days whose logs the CLI has since deleted. `caches` is a dict the
-    caller keeps between calls, so later scans only read the files that changed."""
+    caller keeps between calls, so later scans only read the files that changed.
+
+    `accounts` is {provider id: [{"key", "homes", "reset" (its weekly one, epoch seconds)}]}, the first
+    account first. Its totals are under the provider id, and every account's, or None, under "id#key"."""
     now = time.time() if now is None else now
     claude_dir = os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude")
+    if claude_stats is None and claude_root is None:
+        claude_stats = os.path.join(claude_dir, "stats-cache.json")
     sources = {
-        "claude": (claude_root or os.path.join(claude_dir, "projects"), claude_entries),
-        "openai": (codex_root or os.path.expanduser("~/.codex/sessions"), codex_entries),
+        "claude": (claude_root or os.path.join(claude_dir, "projects"), "projects", claude_entries),
+        "openai": (codex_root or os.path.expanduser("~/.codex/sessions"), "sessions", codex_entries),
     }
     ledger = load_ledger(ledger_path)
     caches = {} if caches is None else caches
     result = {}
-    for provider, (root, reader) in sources.items():
-        totals = {period: Totals() for period in PERIODS if PERIODS[period]}
-        scanned = {}
+    for provider, (base, name, reader) in sources.items():
+        known = (accounts or {}).get(provider) or []
+        first = known[0]["key"] if known else None
+        keys = [first] + [a["key"] for a in known[1:]]
+        saved = ledger.setdefault(provider, {})
+        for account in known:
+            if account["key"] and account.get("reset"):
+                add_reset(saved, account["key"], account["reset"])
+        resets = saved.get("resets") or {}
+        folders = log_folders(base, name, known, saved)
+        totals = {key: {period: Totals() for period in PERIODS} for key in keys}
         if provider not in caches:
             caches[provider] = ClaudeFileCache() if provider == "claude" else FileCache()
-        for when, model, cost, parts in reader(root, 0, caches[provider]):
+        payers = {}
+        for index, when, model, cost, parts, evidence in reader([f.root for f in folders], 0, caches[provider]):
             # Zero-token entries, such as Claude Code's <synthetic> messages, aren't requests.
             if when > now or not sum(parts):
                 continue
-            add_to_day(scanned, when, model, cost, parts)
+            folder = folders[index]
+            add_to_day(folder.scanned, when, model, cost, parts)
+            if evidence not in payers:
+                payers[evidence] = payer(evidence, resets)
+            key = payers[evidence]
+            if key is not None:
+                add_to_day(folder.shares.setdefault(key, {}), when, model, cost, parts)
+            if key is None or key not in totals:
+                key = folder.key
+            if key == NOBODY:
+                continue
             for period, length in PERIODS.items():
                 if length and when >= now - length:
                     # Tokens count for every model, priced or not.
-                    totals[period].add_entry(model, cost, parts)
+                    totals[key][period].add_entry(model, cost, parts)
 
-        saved = ledger.setdefault(provider, {})
-        days = saved.setdefault("days", {})
-        estimated = set(saved.get("estimatedDays") or [])
-        # A day's logs only shrink when the CLI deletes them, so keep the larger count.
-        for day, models in scanned.items():
-            if day not in days or day in estimated or day_total(models) >= day_total(days[day]):
-                days[day] = models
-                estimated.discard(day)
-        if provider == "claude":
-            first_logged = min(scanned) if scanned else None
-            if claude_stats is None and claude_root is None:
-                claude_stats = os.path.join(claude_dir, "stats-cache.json")
-            stats = claude_stats_days(claude_stats) if claude_stats else {}
-            for day, models in stats.items():
-                if day not in days and (first_logged is None or day < first_logged):
-                    days[day] = models
-                    estimated.add(day)
-        saved["estimatedDays"] = sorted(estimated)
+        since, estimated = {}, {}
+        for folder in folders:
+            stats = None
+            if provider == "claude":
+                stats = claude_stats
+                if folder is not folders[0]:
+                    stats = os.path.join(folder.home, "stats-cache.json")
+                    if claude_stats and os.path.realpath(stats) == os.path.realpath(claude_stats):
+                        stats = None
+            update_days(folder, stats)
+            guessed = set(folder.saved["estimatedDays"])
+            for key, day, models in split_days(folder, keys):
+                if key == NOBODY or not models:
+                    continue
+                since[key] = min(day, since.get(key, day))
+                if day in guessed:
+                    estimated[key] = max(day, estimated.get(key, day))
+                for model, row in models.items():
+                    totals[key]["all"].add(model, row[:4], row[4], row[5], row[6])
 
-        everything = Totals()
-        for models in days.values():
-            for model, row in models.items():
-                everything.add(model, row[:4], row[4], row[5], row[6])
-        totals["all"] = everything
-        if not days:
-            continue
-        week, month = totals["week"], totals["month"]
-        result[provider] = {
-            # Read by apps before 2.2.
-            "weekUSD": round(week.usd, 4), "monthUSD": round(month.usd, 4),
-            "weekTokens": int(sum(week.parts)), "monthTokens": int(sum(month.parts)),
-            "priced": month.priced, "unpriced": month.unpriced,
-            "since": min(days) + "T00:00:00Z",
-            "periods": {period: totals[period].payload() for period in PERIODS},
-        }
-        if estimated:
-            result[provider]["estimatedThrough"] = max(estimated) + "T23:59:59Z"
+        for key in keys:
+            payload = None
+            if key in since:
+                week, month = totals[key]["week"], totals[key]["month"]
+                payload = {
+                    # Read by apps before 2.2.
+                    "weekUSD": round(week.usd, 4), "monthUSD": round(month.usd, 4),
+                    "weekTokens": int(sum(week.parts)), "monthTokens": int(sum(month.parts)),
+                    "priced": month.priced, "unpriced": month.unpriced,
+                    "since": since[key] + "T00:00:00Z",
+                    "periods": {period: totals[key][period].payload() for period in PERIODS},
+                }
+                if key in estimated:
+                    payload["estimatedThrough"] = estimated[key] + "T23:59:59Z"
+            if key == first and payload:
+                result[provider] = payload
+            if key is not None:
+                result["%s#%s" % (provider, key)] = payload
     save_ledger(ledger_path, ledger)
     return result
