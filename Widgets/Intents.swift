@@ -75,10 +75,20 @@ struct WidgetProviderOptions: DynamicOptionsProvider {
     }
 }
 
-/// The accounts of the providers that have several, by the name the app shows.
-struct WidgetAccountOptions: DynamicOptionsProvider {
+/// The accounts of the widget's provider when it has several, by the name the app shows.
+struct UsageLimitAccountOptions: DynamicOptionsProvider {
+    @IntentParameterDependency<UsageLimitIntent>(\.$provider) var intent
+
     func results() async throws -> [String] {
-        SharedStore.lastSnapshot?.accountChoices ?? []
+        SharedStore.lastSnapshot?.accountChoices(of: intent?.provider.providerID) ?? []
+    }
+}
+
+struct ProviderLimitsAccountOptions: DynamicOptionsProvider {
+    @IntentParameterDependency<ProviderLimitsIntent>(\.$provider) var intent
+
+    func results() async throws -> [String] {
+        SharedStore.lastSnapshot?.accountChoices(of: intent?.provider.providerID) ?? []
     }
 }
 
@@ -119,7 +129,7 @@ struct UsageLimitIntent: WidgetConfigurationIntent {
 
     /// Nil: the provider's primary account.
     @Parameter(title: "Account", description: "For a provider with several accounts.",
-               optionsProvider: WidgetAccountOptions())
+               optionsProvider: UsageLimitAccountOptions())
     var account: String?
 
     var selectedProvider: ProviderID {
@@ -147,7 +157,7 @@ struct ProviderLimitsIntent: WidgetConfigurationIntent {
 
     /// Nil: the provider's primary account.
     @Parameter(title: "Account", description: "For a provider with several accounts.",
-               optionsProvider: WidgetAccountOptions())
+               optionsProvider: ProviderLimitsAccountOptions())
     var account: String?
 
     var selectedProvider: ProviderID {

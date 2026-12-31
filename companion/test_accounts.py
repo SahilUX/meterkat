@@ -38,6 +38,8 @@ class AccountCase(unittest.TestCase):
                       mock.patch.object(meterkat, "CONFIG_PATH", self.config),
                       mock.patch.object(meterkat, "IS_MAC", False),
                       mock.patch.object(meterkat, "log"),
+                      mock.patch.object(meterkat, "KEY_ID_ROUNDS", 1),
+                      mock.patch.dict(meterkat._key_ids, clear=True),
                       mock.patch.object(meterkat, "PROVIDERS", [("claude", "Claude", meterkat.fetch_claude),
                                                                 ("openai", "ChatGPT", meterkat.fetch_openai)]),
                       mock.patch.object(meterkat, "http_get_json", side_effect=self.answer),
@@ -45,6 +47,8 @@ class AccountCase(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
         self.poller = meterkat.Poller(history=meterkat.History(os.path.join(self.home, "history.json")))
+
+    real_http_get_json = staticmethod(meterkat.http_get_json)
 
     def answer(self, url, headers, *args, **kwargs):
         reply = self.replies[headers["Authorization"][len("Bearer "):]]
@@ -296,6 +300,22 @@ class FailureTests(AccountCase):
         self.assertEqual([p.get("apiCost") for p in self.entries()], [{"weekUSD": 5}, None])
 
 
+    def test_a_sign_in_that_names_nobody_never_shows_the_last_ones_numbers(self):
+        os.remove(os.path.join(self.home, ".codex_2", "auth.json"))
+        def nameless(token):
+            self.write(".codex/auth.json", {"tokens": {"access_token": token}})
+        named = self.codex(".codex", "someone", expires=4e9)
+        for then in (lambda: nameless("t-new"), lambda: self.codex(".codex", "someone", expires=4e9)):
+            self.poller = meterkat.Poller()
+            nameless("t-old")
+            self.codex_reply("t-old", 30)
+            self.assertEqual(30.0, self.entries()[0]["windows"][0]["percent"])
+            then()
+            self.replies["t-new"] = self.replies[named] = meterkat.ProviderError("Down", transient=True)
+            now, = self.entries()
+            self.assertEqual(("error", []), (now["status"], now["windows"]))
+
+
 class HistoryTests(AccountCase):
     def setUp(self):
         super().setUp()
@@ -403,17 +423,132 @@ class AddedAccountTests(AccountCase):
         one, two = self.build()
         self.assertEqual([("default", 10.0), ("work", 70.0)],
                          [(p["account"], p["windows"][0]["percent"]) for p in (one, two)])
-        self.assertNotIn("accountId", one)
-        self.assertRegex(two["accountId"], "^[0-9a-f]{12}$")
+        for provider in (one, two):
+            self.assertRegex(provider["accountId"], "^[0-9a-f]{12}$")
+            self.assertEqual(provider["accountId"], provider["accountIdentity"])
+        self.assertNotEqual(one["accountId"], two["accountId"])
         self.assertNotIn("k-two", json.dumps([one, two]))
 
-    def test_one_key_changes_nothing(self):
+    def test_one_key_gets_no_name(self):
         self.only("openrouter")
         self.write("config.json", {"openrouterKey": "k-one"})
         self.replies = {"k-one": self.openrouter(10)}
         only, = self.build()
         self.assertIsNone(only["account"])
-        self.assertNotIn("accountId", only)
+
+    def test_a_replaced_key_starts_its_own_history(self):
+        self.only("openrouter")
+        self.replies = {"k-one": self.openrouter(10), "k-two": self.openrouter(70), "k-new": self.openrouter(80)}
+        ids = []
+        for first, work in (("k-one", "k-two"), ("k-one", "k-new"), ("k-new", "k-two")):
+            self.write("config.json", {"openrouterKey": first, "accountKeys": {"openrouter": {"work": work}}})
+            ids.append([p["accountId"] for p in self.build()])
+        self.assertEqual({"openrouter|key_limit": {10.0},
+                          "openrouter#%s|key_limit" % ids[0][1]: {70.0},
+                          "openrouter#%s|key_limit" % ids[1][1]: {80.0}},
+                         {k: {p[1] for p in v} for k, v in self.poller.history.series.items()})
+
+    def test_history_kept_under_a_name_moves_to_the_account(self):
+        self.only("openrouter")
+        self.replies = {"k-one": self.openrouter(10), "k-two": self.openrouter(70)}
+        self.write("config.json", {"openrouterKey": "k-one", "accountKeys": {"openrouter": {"Work": "k-two"}}})
+        old = "openrouter#%s|key_limit" % meterkat.account_key("openrouter", "key", "work")
+        self.poller.history.series[old] = [[int(time.time()) - 60, 65.0]]
+        two = self.build()[1]
+        self.assertNotIn(old, self.poller.history.series)
+        self.assertEqual([65.0, 70.0],
+                         [p[1] for p in self.poller.history.series["openrouter#%s|key_limit" % two["accountId"]]])
+
+    def test_an_account_id_is_the_same_everywhere_and_not_a_plain_hash(self):
+        with mock.patch.object(meterkat, "KEY_ID_ROUNDS", 600_000):
+            found = meterkat.key_account_id("zai", "sk-made-up")
+        meterkat._key_ids.clear()
+        with mock.patch.object(meterkat, "KEY_ID_ROUNDS", 600_000):
+            self.assertEqual(found, meterkat.key_account_id("zai", "sk-made-up"))
+            self.assertNotEqual(found, meterkat.key_account_id("openrouter", "sk-made-up"))
+        for text in ("sk-made-up", "zai sk-made-up", "meterkat account id zaisk-made-up"):
+            self.assertNotEqual(found, hashlib.sha256(text.encode()).hexdigest()[:12])
+
+    def test_unusable_keys_are_refused(self):
+        self.only("openrouter")
+        for bad in ("FAKE\rSECRET-ONE", "FAKE SECRET-ONE", "FAK\u00e9SECRET-ONE", "FAKE\x00SECRET-ONE"):
+            for name in (None, "work"):
+                with self.subTest(bad=bad, name=name):
+                    self.write("config.json", {"token": "t", "port": 1, "openrouterKey": "k-one"})
+                    argv = ("name", name) if name else ()
+                    code, out = self.config_command("set-key", "openrouter", *argv, key=bad)
+                    self.assertEqual(1, code)
+                    self.assertNotIn("SECRET-ONE", out)
+                    with open(self.config) as f:
+                        self.assertNotIn("SECRET-ONE", f.read())
+            self.write("config.json", {"openrouterKey": bad})
+            with mock.patch.object(meterkat, "http_get_json", self.real_http_get_json):
+                only, = self.build()
+            self.assertEqual("error", only["status"])
+            self.assertNotIn("SECRET-ONE", json.dumps(only) + str(meterkat.log.call_args_list))
+
+    def test_server_errors_are_shortened(self):
+        body = io.BytesIO(b'{"error": "bad key sk-made-up-key"}')
+        error = meterkat.urllib.error.HTTPError("https://example.com", 500, "x", {}, body)
+        with mock.patch.object(meterkat, "open_url", side_effect=error):
+            with self.assertRaises(meterkat.ProviderError) as raised:
+                self.real_http_get_json("https://example.com", {"Authorization": "Bearer sk-made-up-key"}, "no")
+        self.assertNotIn("sk-made-up-key", str(raised.exception) + raised.exception.body)
+
+    def test_unexpected_errors_name_their_kind(self):
+        self.only("openrouter")
+        self.write("config.json", {"openrouterKey": "k-one"})
+        self.replies = {"k-one": ValueError("bad value k-one")}
+        only, = self.build()
+        self.assertEqual("Companion error: ValueError", only["error"])
+        self.assertNotIn("k-one", str(meterkat.log.call_args_list))
+
+    def test_one_malformed_folder_leaves_the_others(self):
+        self.only("gemini", "minimax")
+        quota = lambda url: ({"cloudaicompanionProject": "p"} if url == meterkat.GEMINI_LOAD_URL else
+                             {"buckets": [{"remainingFraction": 0.8, "resetTime": RESET}]})
+        self.replies = {"k-good": quota}
+        self.write("bad/oauth_creds.json", {"access_token": ["x"], "id_token": {"a": 1}})
+        self.write("good/oauth_creds.json", {"access_token": "k-good"})
+        self.write(".gemini/oauth_creds.json", {"access_token": {"also": "bad"}})
+        self.write("bad/config.json", {"api_key": ["x"], "oauth": {"access_token": 5}})
+        self.write("config.json", {"accountFolders": {"gemini": [os.path.join(self.home, "bad"), os.path.join(self.home, "good")],
+                                                      "minimax": [os.path.join(self.home, "bad")]}})
+        gemini = [p for p in self.build() if p["id"] == "gemini"]
+        self.assertEqual(["not_signed_in", "ok"], [p["status"] for p in gemini])
+
+    def test_another_sign_in_then_a_failure_never_shows_the_old_numbers(self):
+        kimi = {"usage": {"limit": 100, "used": 30, "resetTime": RESET}}
+        self.only("kimi")
+        for folder in (".kimi", "work/kimi"):
+            with self.subTest(folder):
+                self.poller = meterkat.Poller()
+                self.write(".kimi/credentials/kimi-code.json", {"access_token": "k-first"})
+                path = folder + "/credentials/kimi-code.json"
+                self.write(path, {"access_token": "k-old"})
+                self.write("config.json", {"accountFolders": {"kimi": [os.path.join(self.home, "work/kimi")]}})
+                self.replies = {"k-first": kimi, "k-old": kimi, "k-new": meterkat.ProviderError("Down", transient=True)}
+                self.assertEqual("ok", self.build()[-1]["status"])
+                self.replies["k-old"] = meterkat.ProviderError("Down", transient=True)
+                index = 0 if folder == ".kimi" else 1
+                self.assertEqual(30.0, self.build()[index]["windows"][0]["percent"])  # the same account's last reading
+                self.write(path, {"access_token": "k-new"})
+                changed = self.build()[index]
+                self.assertEqual(("error", []), (changed["status"], changed["windows"]))
+
+    def test_labels_say_which_account_they_mean_across_computers(self):
+        self.only("kimi")
+        self.replies = {"k-one": {"usage": {"limit": 100, "used": 30}}, "k-two": {"usage": {"limit": 100, "used": 40}}}
+        self.write(".kimi/credentials/kimi-code.json", {"access_token": "k-one"})
+        self.write("config.json", {"companionId": "one"})
+        self.assertNotIn("accountIdentity", self.build()[0])
+        self.write("work/kimi/credentials/kimi-code.json", {"access_token": "k-two"})
+        folders = {"kimi": [os.path.join(self.home, "work/kimi")]}
+        seen = set()
+        for computer in ("one", "two"):
+            self.write("config.json", {"companionId": computer, "accountFolders": folders})
+            seen |= {p["accountIdentity"] for p in self.build()}
+        self.assertEqual(4, len(seen))
 
     def test_the_same_key_twice_shows_once(self):
         self.only("openrouter")

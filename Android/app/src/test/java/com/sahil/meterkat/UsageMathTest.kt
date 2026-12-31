@@ -318,4 +318,39 @@ class UsageMathTest {
         val passed = UsageWindow("w", label = "w", percent = 112.0, resetsAt = "2026-01-01T00:00:00Z", windowSeconds = 18000)
         assertEquals(0.0, passed.reportedPercent(now), 0.0)
     }
+
+    private fun labelled(name: String?, identity: String, percent: Double) =
+        provider(account = name).copy(
+            accountIdentity = identity,
+            windows = listOf(UsageWindow("five_hour", "limit", "Five hours", percent, reset, 18000)),
+        )
+
+    private fun percents(vararg clients: ClientRecord) =
+        ClientMerge.merge(clients.toList(), UsagePreferences()).providers.associate { it.account to it.windows[0].percent }
+
+    @Test
+    fun theSameLabelForTwoKeysStaysTwoAccounts() {
+        assertEquals(
+            mapOf("default" to 10.0, "work" to 20.0, "default (Mini)" to 30.0, "Work (Mini)" to 40.0),
+            percents(
+                client("a", "Mac", labelled("default", "k1", 10.0), labelled("work", "k2", 20.0)),
+                client("b", "Mini", labelled("default", "k3", 30.0), labelled("Work", "k4", 40.0)),
+            ),
+        )
+        assertEquals(
+            mapOf("Mac" to 1.0, "Mini" to 2.0),
+            percents(client("a", "Mac", labelled(null, "k1", 1.0)), client("b", "Mini", labelled(null, "k2", 2.0))),
+        )
+    }
+
+    @Test
+    fun oneKeyOnTwoComputersIsOneAccountWhateverItsLabels() {
+        assertEquals(
+            mapOf("default" to 10.0, "work" to 20.0),
+            percents(
+                client("a", "Mac", labelled("default", "k1", 10.0), labelled("work", "k2", 20.0)),
+                client("b", "Mini", labelled(null, "k2", 20.0)),
+            ),
+        )
+    }
 }

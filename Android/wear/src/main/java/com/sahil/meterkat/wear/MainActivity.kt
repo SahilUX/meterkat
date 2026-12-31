@@ -133,7 +133,7 @@ internal fun WatchApp(providers: List<WatchProvider>, updated: String, attached:
                 attached,
                 updates,
                 checkNote,
-                openProvider = { nav.navigate("provider/$it") },
+                openProvider = { nav.navigate("provider/${android.net.Uri.encode(it)}") },
                 openSettings = { nav.navigate("settings") },
                 openUpdate = { nav.navigate("update") },
                 checkForUpdates = {
@@ -148,8 +148,8 @@ internal fun WatchApp(providers: List<WatchProvider>, updated: String, attached:
                 },
             )
         }
-        composable("provider/{index}") { entry ->
-            val provider = entry.arguments?.getString("index")?.toIntOrNull()?.let { providers.getOrNull(it) }
+        composable("provider/{key}") { entry ->
+            val provider = providers.find { it.key == entry.arguments?.getString("key") }
             LaunchedEffect(provider) { if (provider == null) nav.popBackStack() }
             if (provider != null) WearList {
                 provider.let { p ->
@@ -209,7 +209,7 @@ internal fun PlainChip(label: String, onClick: () -> Unit) {
 @Composable
 private fun WatchDashboard(
     providers: List<WatchProvider>, updated: String, attached: Boolean,
-    updates: UpdateState, checkNote: String?, openProvider: (Int) -> Unit,
+    updates: UpdateState, checkNote: String?, openProvider: (String) -> Unit,
     openSettings: () -> Unit, openUpdate: () -> Unit, checkForUpdates: () -> Unit,
 ) {
     WearList {
@@ -221,7 +221,7 @@ private fun WatchDashboard(
             providers.forEachIndexed { index, provider ->
                 val window = provider.windows.minByOrNull { windowRank(it.id) }
                 item {
-                    Column(Modifier.fillMaxWidth().clickable { openProvider(index) }) {
+                    Column(Modifier.fillMaxWidth().clickable { openProvider(provider.key) }) {
                         Icon(androidx.compose.ui.res.painterResource(providerIcon(provider.id)), null,
                             Modifier.size(18.dp), tint = Color(providerTint(provider.id)))
                         accountLine(provider, providers)?.let { AccountText(it) }

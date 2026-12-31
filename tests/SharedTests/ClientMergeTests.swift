@@ -158,6 +158,46 @@ final class ClientMergeTests: XCTestCase {
     }
 
     /// Two accounts of one provider on one computer: each keeps its own series.
+    private func labelled(_ name: String?, _ identity: String, _ percent: Double) -> ProviderUsage {
+        var usage = provider(id: "zai", account: name, windows: [fiveHour(percent)])
+        usage.accountIdentity = identity
+        return usage
+    }
+
+    private func percents(_ clients: [PairedClient]) throws -> [String: Double] {
+        let providers = try XCTUnwrap(ClientMerge.snapshot(clients)).providers
+        return Dictionary(uniqueKeysWithValues: providers.map { ($0.account ?? "-", $0.windows[0].percent) })
+    }
+
+    func testTheSameLabelForTwoKeysStaysTwoAccounts() throws {
+        let mac = client(UUID(), "Mac", providers: [labelled("default", "k1", 10), labelled("work", "k2", 20)])
+        let mini = client(UUID(), "Mini", providers: [labelled("default", "k3", 30), labelled("Work", "k4", 40)])
+        XCTAssertEqual(try percents([mac, mini]), ["default": 10, "work": 20, "default (Mini)": 30, "Work (Mini)": 40])
+    }
+
+    func testOneKeyOnTwoComputersIsOneAccountWhateverItsLabels() throws {
+        let mac = client(UUID(), "Mac", providers: [labelled("default", "k1", 10), labelled("work", "k2", 20)])
+        let mini = client(UUID(), "Mini", providers: [labelled(nil, "k2", 20)])
+        XCTAssertEqual(try percents([mac, mini]), ["default": 10, "work": 20])
+        XCTAssertEqual(try percents([client(UUID(), "A", providers: [labelled(nil, "k1", 5)]),
+                                     client(UUID(), "B", providers: [labelled(nil, "k1", 5)])]), ["-": 5])
+    }
+
+    func testTwoComputersWithOneUnnamedKeyEachShowBoth() throws {
+        XCTAssertEqual(try percents([client(UUID(), "Mac", providers: [labelled(nil, "k1", 1)]),
+                                     client(UUID(), "Mini", providers: [labelled(nil, "k2", 2)])]), ["Mac": 1, "Mini": 2])
+    }
+
+    func testARenamedAccountKeepsItsHistory() throws {
+        var mini = client(UUID(), "Mini", providers: [labelled("work", "k4", 40)])
+        mini.history = UsageHistory(generatedAt: referenceNow, series: [], accountSeries: [
+            UsageSeries(provider: "zai", window: "five_hour", resetsAt: nil, windowSeconds: nil, points: [], account: "work")
+        ])
+        let clients = [client(UUID(), "Mac", providers: [labelled("work", "k2", 20)]), mini]
+        let history = try XCTUnwrap(ClientMerge.history(clients, snapshot: ClientMerge.snapshot(clients)))
+        XCTAssertEqual(history.series.map(\.provider), ["zai|work (mini)"])
+    }
+
     func testEachAccountGetsItsOwnHistory() throws {
         let json = """
         {"generatedAt": "2026-10-25T00:00:00Z",

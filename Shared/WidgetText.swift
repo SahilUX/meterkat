@@ -23,6 +23,7 @@ enum WidgetText {
     static func unavailable(snapshot: UsageSnapshot?, usage: ProviderUsage?) -> String {
         guard snapshot != nil else { return "No data yet" }
         guard let usage else { return "Not available" }
+        if usage.status == ProviderUsage.accountNotFound { return "Account not found" }
         if usage.status == "not_signed_in" { return "Not signed in" }
         if usage.isNoPlan { return "No plan limits" }
         if !usage.isOK && usage.windows.isEmpty { return usage.error ?? "Error" }

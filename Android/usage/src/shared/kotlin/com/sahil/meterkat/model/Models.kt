@@ -42,6 +42,13 @@ data class ProviderUsage(
     val breakdown: UsageBreakdown? = null,
     val apiCost: ApiCost? = null,
     val stale: Boolean = false,
+    /**
+     * Sent when [account] is missing or only a label ("work"), which can mean another account on another
+     * computer: the same value is the same account, a different one isn't. Companion 2.5.49+.
+     */
+    val accountIdentity: String? = null,
+    /** The name the computer uses, when combining several gave the account another one. Added here. */
+    val reportedAccount: String? = null,
     val sourceClientId: String? = null,
     val sourceClientName: String? = null,
     val sourceIsStale: Boolean = false,

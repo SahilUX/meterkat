@@ -326,18 +326,27 @@ enum ClientMerge {
         // A machine whose provider errored may not report the account. If
         // every other machine agrees on one account, it's the same login.
         var accounts: [String: Set<String>] = [:]
-        for usage in snapshots.flatMap(\.providers) {
+        let names = labels(clients)
+        let named = clients.map { client in
+            (client.snapshot?.providers ?? []).map { usage -> ProviderUsage in
+                guard let identity = usage.accountIdentity else { return usage }
+                var usage = usage
+                usage.reportedAccount = usage.account
+                usage.account = names["\(usage.id)|\(identity)"]
+                return usage
+            }
+        }
+        for usage in named.joined() {
             if let account = usage.account?.trimmingCharacters(in: .whitespacesAndNewlines), !account.isEmpty {
                 accounts[usage.id, default: []].insert(account.lowercased())
             }
         }
-        for client in clients {
-            guard let snapshot = client.snapshot else { continue }
-            for var usage in snapshot.providers {
+        for (client, reported) in zip(clients, named) {
+            for var usage in reported {
                 usage.sourceClientID = client.id
                 usage.sourceClientName = client.name
                 usage.sourceIsStale = unavailable.contains(client.id)
-                if usage.identityKey.hasSuffix("|unknown"), usage.status != "not_signed_in",
+                if usage.accountIdentity == nil, usage.identityKey.hasSuffix("|unknown"), usage.status != "not_signed_in",
                    let known = accounts[usage.id], known.count == 1 {
                     usage.account = known.first
                 }
@@ -375,6 +384,48 @@ enum ClientMerge {
                              host: clients.first?.snapshot?.host,
                              companionVersion: clients.first?.snapshot?.companionVersion,
                              providers: providers)
+    }
+
+    /// "provider|identity" -> the name to show for an account whose name is only a label. The same
+    /// account can have two names, and two accounts the same one; the later of those gets its computer's name too.
+    static func labels(_ clients: [PairedClient]) -> [String: String] {
+        struct Account { var provider: String, key: String, names: [String], computer: String }
+        var accounts: [Account] = []
+        for client in clients {
+            for usage in client.snapshot?.providers ?? [] {
+                guard let identity = usage.accountIdentity else { continue }
+                let key = "\(usage.id)|\(identity)"
+                let name = usage.account?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if let index = accounts.firstIndex(where: { $0.key == key }) {
+                    accounts[index].names.append(name)
+                } else {
+                    accounts.append(Account(provider: usage.id, key: key, names: [name], computer: client.name))
+                }
+            }
+        }
+        func name(_ account: Account) -> String {
+            let given = account.names.filter { !$0.isEmpty }
+            return given.first { $0.lowercased() != "default" } ?? given.first ?? ""
+        }
+        var result: [String: String] = [:]
+        for group in Dictionary(grouping: accounts, by: \.provider).values {
+            var used = Set<String>()
+            for account in group {
+                let own = name(account)
+                let isShared = group.filter { name($0).lowercased() == own.lowercased() }.count > 1
+                if own.isEmpty, !isShared { continue }
+                var shown = own.isEmpty ? account.computer : own
+                if used.contains(shown.lowercased()), !own.isEmpty { shown = "\(own) (\(account.computer))" }
+                let base = shown
+                var number = 2
+                while !used.insert(shown.lowercased()).inserted {
+                    shown = "\(base) \(number)"
+                    number += 1
+                }
+                result[account.key] = shown
+            }
+        }
+        return result
     }
 
     static func history(_ clients: [PairedClient], snapshot: UsageSnapshot?) -> UsageHistory? {

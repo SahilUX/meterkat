@@ -20,16 +20,16 @@ struct UsageSnapshot: Codable, Equatable {
         Set(Dictionary(grouping: providers.filter { $0.account != nil }, by: \.id).filter { $0.value.count > 1 }.keys)
     }
 
-    /// The accounts a widget can be set to: those of the providers that have several.
-    var accountChoices: [String] {
+    /// The accounts a widget can be set to: those of `id`, or of every provider without one, when it has several.
+    func accountChoices(of id: ProviderID?) -> [String] {
         let several = idsWithSeveralAccounts
         var seen = Set<String>()
-        return providers.filter { several.contains($0.id) }.compactMap(\.account).filter { seen.insert($0.lowercased()).inserted }
+        return providers.filter { several.contains($0.id) && (id == nil || $0.id == id?.rawValue) }
+            .compactMap(\.account).filter { seen.insert($0.lowercased()).inserted }
     }
 
-    /// This snapshot with only `account` left of `id`'s accounts, for a widget set to it. An account that is
-    /// gone leaves none, so the widget never shows another one's numbers under it. A name that
-    /// belongs to another provider's account, left from before the widget's provider was changed, is ignored.
+    /// This snapshot with only `account` left of `id`'s accounts, for a widget set to it. In place of an
+    /// account `id` doesn't have is an entry that says so, never another account's numbers.
     func choosing(account: String?, of id: ProviderID) -> UsageSnapshot {
         guard let account, !account.isEmpty else { return self }
         func isChosen(_ usage: ProviderUsage) -> Bool {
@@ -37,10 +37,12 @@ struct UsageSnapshot: Codable, Equatable {
             named.account = account
             return named.identityKey == usage.identityKey
         }
-        let chosen = providers.filter(isChosen)
-        if !chosen.isEmpty, !chosen.contains(where: { $0.id == id.rawValue }) { return self }
         var result = self
         result.providers = providers.filter { $0.id != id.rawValue || isChosen($0) }
+        if result.provider(id) == nil {
+            result.providers.append(ProviderUsage(id: id.rawValue, name: provider(id)?.name ?? id.displayName, account: account,
+                                                  status: ProviderUsage.accountNotFound, windows: []))
+        }
         return result
     }
 }
@@ -129,10 +131,18 @@ struct ProviderUsage: Codable, Equatable, Identifiable {
     /// The last good usage, re-served because the CLI's token expired
     /// (`error` says so). `fetchedAt` is when it was fetched.
     var stale: Bool? = nil
+    /// Sent when `account` is missing or only a label ("work"), which can mean another account on
+    /// another computer: the same value is the same account, a different one isn't. Companion 2.5.49+.
+    var accountIdentity: String? = nil
+    /// The name the computer uses, when combining several gave the account another one. Added by the phone.
+    var reportedAccount: String? = nil
     /// Added by the phone when combining multiple companions.
     var sourceClientID: UUID? = nil
     var sourceClientName: String? = nil
     var sourceIsStale: Bool? = nil
+
+    /// The status of the entry `choosing(account:of:)` puts in for an account that is gone.
+    static let accountNotFound = "account_not_found"
 
     /// Opens the app on this provider's page, or on the first page once the provider has gone.
     var appURL: URL? { Self.appURL(identityKey: identityKey) }
@@ -605,9 +615,10 @@ struct UsageHistory: Codable, Equatable {
             guard item.provider == provider.id else { return false }
             // An older companion has one account and doesn't name it.
             guard let account = item.account else { return true }
-            var owner = provider
+            var owner = provider, named = provider
             owner.account = account
-            return owner.identityKey == provider.identityKey
+            named.account = provider.reportedAccount ?? provider.account
+            return owner.identityKey == named.identityKey
         }
     }
 

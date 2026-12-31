@@ -11,9 +11,18 @@ object ClientMerge {
         loading: Boolean = false,
         onboardingDone: Boolean = true,
     ): MeterkatState {
+        val labels = labels(clients)
+        val named =
+            clients.map { c ->
+                c to
+                    c.snapshot?.providers.orEmpty().map { p ->
+                        if (p.accountIdentity == null) p
+                        else p.copy(account = labels["${p.id}|${p.accountIdentity}"], reportedAccount = p.account)
+                    }
+            }
         val accounts =
-            clients
-                .flatMap { it.snapshot?.providers.orEmpty() }
+            named
+                .flatMap { it.second }
                 .groupBy { it.id }
                 .mapValues { (_, ps) ->
                     ps.mapNotNull {
@@ -24,13 +33,13 @@ object ClientMerge {
                         }
                         .toSet()
                 }
-        val candidates = clients.flatMap { c ->
-            c.snapshot?.providers.orEmpty().map { p ->
+        val candidates = named.flatMap { (c, reported) ->
+            reported.map { p ->
                 val known = accounts[p.id].orEmpty()
                 p.copy(
                     account =
                         p.account?.takeIf { it.isNotBlank() }
-                            ?: known.singleOrNull()?.takeIf { p.status != "not_signed_in" },
+                            ?: known.singleOrNull()?.takeIf { p.status != "not_signed_in" && p.accountIdentity == null },
                     sourceClientId = c.id,
                     sourceClientName = c.name,
                     sourceIsStale = c.error != null,
@@ -71,7 +80,7 @@ object ClientMerge {
                     it.provider == p.id &&
                         // An older companion has one account and doesn't name it.
                         (it.account == null ||
-                            it.account.trim().equals(p.account?.trim(), ignoreCase = true)) &&
+                            it.account.trim().equals((p.reportedAccount ?: p.account)?.trim(), ignoreCase = true)) &&
                         p.windows.any { w ->
                             w.id == it.window && instant(w.resetsAt) == instant(it.resetsAt)
                         }
@@ -95,6 +104,41 @@ object ClientMerge {
             generated,
             onboardingDone = onboardingDone,
         )
+    }
+
+    private class Labelled(val provider: String, val key: String, val computer: String, val names: List<String>) {
+        val name = names.filter { it.isNotEmpty() }.let { given ->
+            given.firstOrNull { !it.equals("default", ignoreCase = true) } ?: given.firstOrNull().orEmpty()
+        }
+    }
+
+    /**
+     * "provider|identity" -> the name to show for an account whose name is only a label. The same account
+     * can have two names, and two accounts the same one; the later of those gets its computer's name too.
+     */
+    fun labels(clients: List<ClientRecord>): Map<String, String> {
+        val reported = clients.flatMap { c ->
+            c.snapshot?.providers.orEmpty().filter { it.accountIdentity != null }.map { c.name to it }
+        }
+        val accounts = reported.groupBy { (_, p) -> "${p.id}|${p.accountIdentity}" }.map { (key, ps) ->
+            Labelled(ps[0].second.id, key, ps[0].first, ps.map { it.second.account?.trim().orEmpty() })
+        }
+        val result = mutableMapOf<String, String>()
+        for (group in accounts.groupBy { it.provider }.values) {
+            val used = mutableSetOf<String>()
+            for (account in group) {
+                val shared = group.count { it.name.equals(account.name, ignoreCase = true) } > 1
+                if (account.name.isEmpty() && !shared) continue
+                var shown = account.name.ifEmpty { account.computer }
+                if (shown.lowercase(java.util.Locale.ROOT) in used && account.name.isNotEmpty())
+                    shown = "${account.name} (${account.computer})"
+                val base = shown
+                var number = 2
+                while (!used.add(shown.lowercase(java.util.Locale.ROOT))) shown = "$base ${number++}"
+                result[account.key] = shown
+            }
+        }
+        return result
     }
 
     private fun sum(a: Long?, b: Long?): Long? =

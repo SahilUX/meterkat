@@ -56,7 +56,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.48"
+VERSION = "2.5.49"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -344,8 +344,38 @@ class CredentialSafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         return new
 
 
+SENDABLE = re.compile(r"[\x20-\x7e]*")
+CREDENTIAL_HEADERS = ("authorization", "cookie")
+
+
+def usable_key(key):
+    """Whether `key` can be sent in a request header: printable ASCII without spaces."""
+    return bool(re.fullmatch(r"[\x21-\x7e]+", key))
+
+
+def without_credentials(text, headers):
+    """`text` without any credential sent in `headers`, in case a server repeats it in its answer."""
+    for name, value in headers.items():
+        if name.lower() in CREDENTIAL_HEADERS:
+            for part in re.split(r"[\s;=]+|%3A%3A", str(value)):
+                if len(part) >= 8:
+                    text = text.replace(part, "[hidden]")
+    return text
+
+
+def describe_error(e):
+    """An unexpected error's type and place, without its message."""
+    trace = e.__traceback__
+    while trace is not None and trace.tb_next is not None:
+        trace = trace.tb_next
+    where = " (%s:%d)" % (os.path.basename(trace.tb_frame.f_code.co_filename), trace.tb_lineno) if trace else ""
+    return type(e).__name__ + where
+
+
 def open_url(req, timeout):
     """Open `req` with the companion's TLS context and a redirect handler that keeps credentials on their host."""
+    if not all(SENDABLE.fullmatch(str(value)) for value in req.headers.values()):
+        raise ProviderError("The saved key or sign-in has characters that can't be sent. Save it again.")
     opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=SSL_CONTEXT),
                                          CredentialSafeRedirectHandler())
     return opener.open(req, timeout=timeout)
@@ -366,7 +396,7 @@ def http_get_json(url, headers, auth_message, json_body=None, timeout=None):
     except urllib.error.HTTPError as e:
         snippet = ""
         try:
-            snippet = e.read().decode("utf-8", "replace").strip()[:200]
+            snippet = without_credentials(e.read().decode("utf-8", "replace"), headers).strip()[:200]
         except Exception:
             pass
         if e.code in (401, 403):
@@ -1775,8 +1805,7 @@ def read_github_token():
     return source[1] if source else None
 
 
-def gh_login_hint():
-    """True when gh's own config (hosts.yml) records a github.com login."""
+def gh_hosts_path():
     env = os.environ.get("GH_CONFIG_DIR")
     if env:
         directory = os.path.expanduser(env)
@@ -1784,9 +1813,13 @@ def gh_login_hint():
         directory = os.path.join(os.environ["APPDATA"], "GitHub CLI")
     else:
         directory = os.path.join(xdg_config_home(), "gh")
-    path = os.path.join(directory, "hosts.yml")
+    return os.path.join(directory, "hosts.yml")
+
+
+def gh_login_hint():
+    """True when gh's own config (hosts.yml) records a github.com login."""
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(gh_hosts_path(), "r", encoding="utf-8") as f:
             return re.search(r"(?m)^github\.com:", f.read()) is not None
     except OSError:
         return False
@@ -2034,7 +2067,7 @@ def fetch_gemini(home=None):
     name = "Gemini CLI"
     path = os.path.join(home or gemini_dir(), "oauth_creds.json")
     creds = read_json_file(path) if os.path.exists(path) else None
-    if not isinstance(creds, dict) or not creds.get("access_token"):
+    if not isinstance(creds, dict) or not text_or_none(creds.get("access_token")):
         return provider_result("gemini", name, status="not_signed_in", fetched=False,
                                error=GEMINI_NOT_SIGNED_IN)
     account = gemini_account(creds, home)
@@ -3613,6 +3646,24 @@ def account_key(*parts):
     return hashlib.sha256(" ".join(str(p) for p in parts).encode("utf-8")).hexdigest()[:12]
 
 
+KEY_ID_ROUNDS = 600_000
+_key_ids = {}  # (provider id, digest of a key) -> its account id
+
+
+def key_account_id(pid, key):
+    """A short id for the account of an API key, the same on every computer that has the key. Slow to
+    compute on purpose, so nobody can test guesses of the key against it."""
+    slot = (pid, hashlib.sha256(key.encode("utf-8")).digest())  # memory only
+    if slot not in _key_ids:
+        _key_ids[slot] = hashlib.pbkdf2_hmac(
+            "sha256", key.encode("utf-8"), ("meterkat account id " + pid).encode("utf-8"), KEY_ID_ROUNDS).hex()[:12]
+    return _key_ids[slot]
+
+
+def text_or_none(value):
+    return value.strip() or None if isinstance(value, str) else None
+
+
 def codex_sign_in(home):
     """The ChatGPT sign-in in a Codex folder: {"key", "email", "expired"}, None without one, or UNREADABLE."""
     path = os.path.join(home, "auth.json")
@@ -3620,7 +3671,7 @@ def codex_sign_in(home):
     if auth is None and os.path.exists(path):
         return UNREADABLE
     tokens = auth.get("tokens") if isinstance(auth, dict) else None
-    if not isinstance(tokens, dict) or not tokens.get("access_token"):
+    if not isinstance(tokens, dict) or not text_or_none(tokens.get("access_token")):
         return None
     claims = jwt_claims(tokens.get("id_token") or "")
     claims = claims if isinstance(claims, dict) else {}
@@ -3631,7 +3682,7 @@ def codex_sign_in(home):
     user = auth_claims.get("chatgpt_user_id") or auth_claims.get("user_id") or claims.get("sub") or email
     expires = to_float((jwt_claims(tokens["access_token"]) or {}).get("exp"))
     return {"key": account_key("openai", workspace, user) if workspace or user else None, "email": email,
-            "expired": bool(expires and expires < time.time())}
+            "expired": bool(expires and expires < time.time()), "token": tokens["access_token"]}
 
 
 def claude_sign_in(home):
@@ -3644,13 +3695,14 @@ def claude_sign_in(home):
     creds = read_json_file(os.path.join(home, ".credentials.json"))
     oauth = creds.get("claudeAiOauth") if isinstance(creds, dict) else None
     oauth = oauth if isinstance(oauth, dict) else {}
-    if not who and not oauth.get("accessToken"):
+    token = text_or_none(oauth.get("accessToken"))
+    if not who and not token:
         return None
     # On a Mac the token in use is in the keychain, so this file's date says nothing.
     expires = None if IS_MAC else to_float(oauth.get("expiresAt"))
     return {"key": account_key("claude", who, account.get("organizationUuid")) if who else None,
             "email": account.get("emailAddress") or None,
-            "expired": bool(expires and expires / 1000.0 < time.time())}
+            "expired": bool(expires and expires / 1000.0 < time.time()), "token": token}
 
 
 # Provider id -> (primary folder, default folder name, sign-in reader, the CLI's folder variable).
@@ -3690,7 +3742,11 @@ def find_accounts(pid, cfg=None, remembered=None):
     remembered = {} if remembered is None else remembered
     accounts, by_key = [], {}
     for home in account_homes(pid, cfg):
-        info = read(home)
+        try:
+            info = read(home)
+        except Exception as e:  # one broken folder mustn't hide the others
+            log("%s: couldn't read the sign-in in %s: %s" % (pid, tilde(home), describe_error(e)))
+            info = None
         unreadable = info is UNREADABLE
         if unreadable:
             info = remembered.get(home)
@@ -3703,7 +3759,7 @@ def find_accounts(pid, cfg=None, remembered=None):
         if key is None and accounts:
             key = account_key(pid, "folder", os.path.realpath(home))
         entry = {"home": home, "key": key, "email": info.get("email"), "known": known,
-                 "expired": info.get("expired", False)}
+                 "expired": info.get("expired", False), "token": info.get("token")}
         twin = by_key.get(key) if key else None
         if twin is not None:
             # The same account in two folders: use the one whose token still works.
@@ -3719,12 +3775,12 @@ def find_accounts(pid, cfg=None, remembered=None):
 def _minimax_token(home=None):
     cfg = read_minimax_config(home)
     oauth = cfg.get("oauth") if isinstance(cfg.get("oauth"), dict) else {}
-    return oauth.get("access_token") or cfg.get("api_key")
+    return text_or_none(oauth.get("access_token")) or text_or_none(cfg.get("api_key"))
 
 
 def _gemini_token(home=None):
     creds = read_json_file(os.path.join(home or gemini_dir(), "oauth_creds.json"))
-    return creds.get("access_token") if isinstance(creds, dict) else None
+    return text_or_none(creds.get("access_token")) if isinstance(creds, dict) else None
 
 
 def _cursor_token(home=None):
@@ -3748,12 +3804,58 @@ NAMED_KEYS = {
 }
 # Provider id -> reader of the token in a folder, or in the CLI's own one when called without.
 ADDED_FOLDERS = {
-    "bailian": lambda home=None: _bailian_credentials(home)[0].get("access_token"),
+    "bailian": lambda home=None: text_or_none(_bailian_credentials(home)[0].get("access_token")),
     "cursor": _cursor_token,
     "gemini": _gemini_token,
     "kimi": read_kimi_token,
     "minimax": _minimax_token,
 }
+
+
+def folder_login(pid, home=None):
+    """Whose sign-in a CLI folder holds, when its files say so: a Gemini email or a Cursor user."""
+    if pid == "gemini":
+        creds = read_json_file(os.path.join(home or gemini_dir(), "oauth_creds.json"))
+        return gemini_account(creds, home) if isinstance(creds, dict) else None
+    if pid == "cursor":
+        claims = jwt_claims(_cursor_token(home) or "")
+        return text_or_none(claims.get("sub")) if isinstance(claims, dict) else None
+    return None
+
+
+def gh_active_user():
+    """The github.com user `gh` is switched to, from its config file."""
+    try:
+        with open(gh_hosts_path(), "r", encoding="utf-8") as f:
+            host = re.search(r"(?ms)^github\.com:\n(.*?)(?=^\S|\Z)", f.read())
+    except OSError:
+        return None
+    user = re.search(r"(?m)^    user: *(\S+)", host.group(1)) if host else None
+    return user.group(1) if user else None
+
+
+def _copilot_sign_in():
+    for var in ("GH_TOKEN", "GITHUB_TOKEN"):
+        env = (os.environ.get(var) or "").strip()
+        if env:
+            return env
+    return saved_api_key("copilot") or gh_active_user()
+
+
+def sign_in_mark(pid, home=None):
+    """Something that changes when another account signs in where this provider's first account (or the one
+    in `home`) is read from, or None when that can't be told. A login where the files name one, else
+    the credential itself, which some CLIs also renew for the same account. Kept in memory only."""
+    try:
+        if pid == "copilot":
+            return _copilot_sign_in()
+        if pid in NAMED_KEYS:
+            return NAMED_KEYS[pid]()
+        if pid in ADDED_FOLDERS:
+            return folder_login(pid, home) or ADDED_FOLDERS[pid](home)
+    except Exception as e:
+        log("%s: couldn't check for another sign-in: %s" % (pid, describe_error(e)))
+    return None
 
 
 def named_keys(pid, cfg):
@@ -3765,32 +3867,46 @@ def named_keys(pid, cfg):
 
 
 def added_accounts(pid, cfg=None):
-    """The accounts added in the config after the first one: {"key", "label", "where", "fetch" (arguments
-    for the provider's fetch), "secret"}. A key or token that another account already uses is left out."""
+    """The accounts added in the config after the first one: {"key" (its account id), "was" (its id before
+    2.5.49), "label", "where", "fetch" (arguments for the provider's fetch), "secret"}. A key or token
+    that another account already uses is left out."""
     if cfg is None:
         cfg = read_json_file(CONFIG_PATH)
     found = []
     if pid in NAMED_KEYS:
         for name, key in named_keys(pid, cfg).items():
-            found.append({"key": account_key(pid, "key", name.lower()), "label": name,
+            found.append({"key": key_account_id(pid, key), "was": account_key(pid, "key", name.lower()), "label": name,
                           "where": 'saved key "%s"' % name, "fetch": {"key": key}, "secret": key})
         first = NAMED_KEYS[pid]
     elif pid in ADDED_FOLDERS:
         folders = cfg.get("accountFolders") if isinstance(cfg, dict) else None
         listed = folders.get(pid) if isinstance(folders, dict) else None
         for home in listed if isinstance(listed, list) else []:
-            if isinstance(home, str) and home:
-                home = os.path.expanduser(home)
-                found.append({"key": account_key(pid, "folder", os.path.realpath(home)), "label": tilde(home),
-                              "where": tilde(home), "fetch": {"home": home}, "secret": ADDED_FOLDERS[pid](home)})
+            if not isinstance(home, str) or not home:
+                continue
+            home = os.path.expanduser(home)
+            try:
+                secret, login = ADDED_FOLDERS[pid](home), folder_login(pid, home)
+            except Exception as e:  # one broken folder mustn't hide the others
+                log("%s: couldn't read the sign-in in %s: %s" % (pid, tilde(home), describe_error(e)))
+                continue
+            folder_id = account_key(pid, "folder", os.path.realpath(home))
+            found.append({"key": account_key(pid, "login", login.lower()) if login else folder_id, "was": folder_id,
+                          "label": tilde(home), "where": tilde(home), "fetch": {"home": home}, "secret": secret})
         first = ADDED_FOLDERS[pid]
     if not found:
         return []
-    used, accounts = {first()} if first else set(), []
+    try:
+        used = {first()} if first else set()
+    except Exception as e:
+        log("%s: couldn't read the first account: %s" % (pid, describe_error(e)))
+        used = set()
+    accounts, ids = [], set()
     for account in found:
-        if account["secret"] and account["secret"] in used:
+        if (account["secret"] and account["secret"] in used) or account["key"] in ids:
             continue
         used.add(account["secret"])
+        ids.add(account["key"])
         accounts.append(account)
     return accounts
 
@@ -3901,6 +4017,15 @@ class History:
         if account in (None, owner) or (owner is None and primary):
             return "%s|%s" % (provider, window)
         return "%s#%s|%s" % (provider, account, window)
+
+    def adopt(self, provider, old, new):
+        """Give the series kept under an account's `old` id to its `new` one, unless that has its own."""
+        with self.lock:
+            before, after = "%s#%s|" % (provider, old), "%s#%s|" % (provider, new)
+            if old == new or any(key.startswith(after) for key in self.series):
+                return
+            for key in [key for key in self.series if key.startswith(before)]:
+                self.series[after + key[len(before):]] = self.series.pop(key)
 
     def record(self, snapshot):
         """Append each ok window's percent when it changed or HISTORY_MIN_GAP passed; save once.
@@ -4141,6 +4266,15 @@ PROVIDERS = [
     ("antigravity", "Antigravity", fetch_antigravity),
 ]
 PROVIDER_IDS = [pid for pid, _, _ in PROVIDERS]
+
+
+FETCHERS = {pid: fn for pid, _, fn in PROVIDERS}
+SIGN_IN_CHANGED = "The sign-in changed during the check; it will be read again shortly."
+
+
+def computer_id():
+    cfg = read_json_file(CONFIG_PATH)
+    return str(cfg.get("companionId") or short_hostname()) if isinstance(cfg, dict) else short_hostname()
 
 
 def disabled_providers(cfg=None):
@@ -4393,8 +4527,7 @@ class Poller:
         self.cost_scanning = False  # guarded by state_lock
         self.cost_files = {}  # parsed log files, kept between scans
         self.sign_ins = {}  # provider id -> {folder: last sign-in read from it}
-        self.primary_keys = {}  # provider id -> the primary account's key
-        self.named_keys = {}  # slot -> the saved key it was last read with
+        self.marks = {}  # slot -> sign_in_mark (or the account's key) its readings belong to
 
     def _jobs(self, active):
         """[(provider id, name, fetch, slot, account)] with one job per account. `account` is None for a
@@ -4407,39 +4540,59 @@ class Poller:
             try:
                 accounts = find_accounts(pid, remembered=self.sign_ins.setdefault(pid, {}))
             except Exception as e:
-                log("%s: couldn't look for more accounts: %r" % (pid, e))
+                log("%s: couldn't look for more accounts: %s" % (pid, describe_error(e)))
                 jobs.append((pid, name, fn, pid, None))
                 continue
             for i, account in enumerate(accounts):
                 slot = pid if i == 0 else "%s#%s" % (pid, account["key"])
-                if i == 0 and account["key"]:
-                    if self.primary_keys.get(pid, account["key"]) != account["key"]:
-                        # Another account signed in here: the last one's readings and back-off aren't its.
-                        for state in (self.last_good, self.backoff_until, self.backoff_message):
-                            state.pop(pid, None)
-                    self.primary_keys[pid] = account["key"]
+                self._forget_others(slot, account["known"] or account["token"])
                 jobs.append((pid, name, functools.partial(self._fetch_signed_in, pid, fn, account), slot, account))
         return jobs
 
+    def _forget_others(self, slot, mark):
+        """Drop a slot's last good reading and back-off when another account has signed in there."""
+        if mark is None:
+            return
+        if self.marks.get(slot, mark) != mark:
+            for state in (self.last_good, self.backoff_until, self.backoff_message):
+                state.pop(slot, None)
+        self.marks[slot] = mark
+
     def _added_jobs(self, pid, name, fn):
-        """The jobs of a provider whose further accounts come from the config. Its first account has no
-        accountId, so its history stays where it was before the second one was added."""
+        """The jobs of a provider whose further accounts come from the config."""
         try:
             added = added_accounts(pid)
         except Exception as e:
-            log("%s: couldn't read the added accounts: %r" % (pid, e))
+            log("%s: couldn't read the added accounts: %s" % (pid, describe_error(e)))
             added = []
-        jobs = [(pid, name, fn, pid, {"key": None, "label": FIRST_ACCOUNT, "added": False} if added else None)]
+        if fn is not FETCHERS.get(pid):
+            return [(pid, name, fn, pid, None)]
+        mark = sign_in_mark(pid)
+        self._forget_others(pid, mark)
+        # A key says whose account it is. A folder's sign-in may not, so without a second account it gets no
+        # id and keeps its place in the history.
+        first = {"key": key_account_id(pid, mark) if mark and pid in NAMED_KEYS and pid != "copilot" else None,
+                 "label": FIRST_ACCOUNT if added else None, "added": False, "home": None}
+        jobs = [(pid, name, functools.partial(self._fetch_unchanged, pid, fn, mark, None), pid, first)]
         for account in added:
-            slot = "%s#%s" % (pid, account["key"])
-            key = account["fetch"].get("key")
-            if self.named_keys.get(slot, key) != key:
-                # A new key under an old name can be another account's.
-                for state in (self.last_good, self.backoff_until, self.backoff_message):
-                    state.pop(slot, None)
-            self.named_keys[slot] = key
-            jobs.append((pid, name, functools.partial(fn, **account["fetch"]), slot, dict(account, added=True)))
+            if self.history is not None:
+                self.history.adopt(pid, account["was"], account["key"])
+            slot, home = "%s#%s" % (pid, account["key"]), account["fetch"].get("home")
+            fetch = functools.partial(fn, **account["fetch"])
+            if home:
+                mark = sign_in_mark(pid, home)
+                self._forget_others(slot, mark)
+                fetch = functools.partial(self._fetch_unchanged, pid, fetch, mark, home)
+            jobs.append((pid, name, fetch, slot, dict(account, added=True, home=home)))
         return jobs
+
+    @staticmethod
+    def _fetch_unchanged(pid, fetch, mark, home):
+        """The usage, unless another account signed in during the check: it could be either one's."""
+        result = fetch()
+        if mark is not None and sign_in_mark(pid, home) not in (mark, None):
+            raise ProviderError(SIGN_IN_CHANGED, transient=True)
+        return result
 
     @staticmethod
     def _fetch_signed_in(pid, fn, account):
@@ -4448,8 +4601,11 @@ class Poller:
         primary, _, sign_in, _ = ACCOUNT_FOLDERS[pid]
         result = fn() if account["home"] == primary() else fn(account["home"])
         now = sign_in(account["home"])
-        if now is UNREADABLE or (now or {}).get("key") != account["known"]:
-            raise ProviderError("The sign-in changed during the check; it will be read again shortly.", transient=True)
+        changed = now is UNREADABLE or (now or {}).get("key") != account["known"]
+        if not changed and account["known"] is None and account["token"]:
+            changed = (now or {}).get("token") != account["token"]
+        if changed:
+            raise ProviderError(SIGN_IN_CHANGED, transient=True)
         return result
 
     def _fetch_account(self, pid, name, fn, slot, account):
@@ -4458,10 +4614,19 @@ class Poller:
         if account is None:
             return result
         if "added" in account:
-            if account["added"] and result.get("status") != "not_signed_in":
+            if result.get("status") == "not_signed_in":
+                return result
+            if account["key"]:
                 result["accountId"] = account["key"]
-                if result.get("error"):
-                    result["error"] += " (%s)" % account["where"]
+            if not result.get("account"):
+                # The apps join accounts by name. This one's name is only a label, which another computer
+                # can use for another account, so say which account it is.
+                if account["home"] or (account["label"] and pid in ADDED_FOLDERS):
+                    result["accountIdentity"] = account_key(pid, "computer", computer_id(), account["home"] or "")
+                elif account["key"]:
+                    result["accountIdentity"] = account["key"]
+            if account["added"] and result.get("error"):
+                result["error"] += " (%s)" % account["where"]
             return result
         if account["key"] and result.get("status") != "not_signed_in":
             result["accountId"] = account["key"]
@@ -4517,8 +4682,8 @@ class Poller:
                                        error=e.fallback_message or str(e))
             return provider_result(pid, name, status=e.status, error=str(e))
         except Exception as e:  # never let one provider break the snapshot
-            log("%s: unexpected error: %r" % (slot, e))
-            return provider_result(pid, name, status="error", error="Companion error: %s" % e)
+            log("%s: unexpected error: %s" % (slot, describe_error(e)))
+            return provider_result(pid, name, status="error", error="Companion error: %s" % type(e).__name__)
         if result.get("status") == "ok":
             self.last_good[slot] = (now, result)
         elif result.get("error") in EXPIRED_TOKEN_ERRORS:
@@ -4537,7 +4702,7 @@ class Poller:
         kept, groups = [], {}
         for result, job in zip(providers, jobs):
             account = job[4]
-            if account is not None:
+            if account is not None and account.get("label", True):
                 group = groups.setdefault(job[0], [])
                 login = str(result.get("account") or "").strip().lower()
                 if account.get("added") and login and login in [str(r.get("account") or "").strip().lower()
@@ -4666,7 +4831,7 @@ class Poller:
                         catching_up = reset_pending(self.snapshot, time.time())
                     self._refresh(min_age=RESET_RETRY_SECONDS if catching_up else min_age)
                 except Exception as e:
-                    log("poll failed: %r" % e)
+                    log("poll failed: %s" % describe_error(e))
 
         threading.Thread(target=run, name="snapshot-poll", daemon=True).start()
 
@@ -5305,7 +5470,7 @@ def make_handler(poller, cfg, port, bind_host, pairing_codes=None, store=None, g
                     # Filter here too, so a provider disabled since the last build disappears at once.
                     snap = without_providers(snap, disabled_providers())
                 except Exception as e:
-                    log("snapshot failed: %r" % e)
+                    log("snapshot failed: %s" % describe_error(e))
                     return self._send_json(500, {"error": "snapshot failed"})
                 if path == "/v1/usage":
                     return self._send_json(200, dict(snap, companionId=cfg.get("companionId")))
@@ -6910,6 +7075,9 @@ def cmd_config(args, cfg):
         if not key:
             print("No key given; nothing saved.")
             return 1
+        if not usable_key(key):
+            print("That key has characters a key can't have, such as a space or a line break. Copy it again; nothing saved.")
+            return 1
         if label:
             set_named_key(cfg, args.provider, label, key)
         else:
@@ -7217,7 +7385,10 @@ def _setup(args, cfg, interactive):
         for p in wanted:
             kind = "token" if p["id"] == "copilot" else "API key"
             key = ask_secret("  %s %s (Enter to skip): " % (p["name"], kind))
-            if key:
+            if key and not usable_key(key):
+                print("  That key has characters a key can't have, so it wasn't saved. Try again with: "
+                      "meterkat config set-key %s" % p["id"])
+            elif key:
                 cfg[API_KEY_KEYS[p["id"]]] = key
                 chosen.add(p["id"])
                 print("  Saved %s." % mask_token(key))

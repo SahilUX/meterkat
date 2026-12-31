@@ -234,6 +234,14 @@ class WatchUsageLogicTest {
         assertEquals(listOf("one@example.com", "two@example.com", null), providers.map { accountLine(it, providers) })
     }
 
+    @Test fun anAccountsKeySurvivesAnotherOrder() {
+        val one = WatchProvider("openai", "ChatGPT", status = "ok", account = "One@example.com")
+        val two = one.copy(account = "work")
+        assertEquals(two, listOf(two.copy(), one).find { it.key == two.key })
+        assertEquals(two, listOf(one, two.copy()).find { it.key == two.key })
+        assertTrue(one.key != two.key)
+    }
+
     @Test fun badPayloadsParseToNull() {
         assertNull(parseProviders(null))
         assertNull(parseProviders(""))

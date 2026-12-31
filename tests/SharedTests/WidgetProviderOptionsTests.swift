@@ -56,7 +56,9 @@ final class WidgetProviderOptionsTests: XCTestCase {
             usage("claude", "solo@example.com", 5), usage("openai", "one@example.com", 35),
             usage("openai", "Two@example.com", 47)
         ])
-        XCTAssertEqual(snapshot.accountChoices, ["one@example.com", "Two@example.com"])
+        XCTAssertEqual(snapshot.accountChoices(of: .openai), ["one@example.com", "Two@example.com"])
+        XCTAssertEqual(snapshot.accountChoices(of: nil), ["one@example.com", "Two@example.com"])
+        XCTAssertEqual(snapshot.accountChoices(of: .claude), [])
         func shown(_ account: String?, _ id: ProviderID = .openai) -> Double? {
             snapshot.choosing(account: account, of: id).provider(id)?.windows.first?.percent
         }
@@ -64,8 +66,20 @@ final class WidgetProviderOptionsTests: XCTestCase {
         XCTAssertEqual(shown("two@example.com"), 47)
         XCTAssertNil(shown("gone@example.com"))
         // The widget was moved to Claude and still holds a ChatGPT account.
-        XCTAssertEqual(shown("two@example.com", .claude), 5)
+        XCTAssertNil(shown("two@example.com", .claude))
         XCTAssertEqual(snapshot.choosing(account: "two@example.com", of: .openai).providers.count, 2)
+    }
+
+    func testAChosenAccountThatIsGoneIsNamedAsUnavailable() throws {
+        // Another provider has an account of the same name.
+        let snapshot = UsageSnapshot(generatedAt: referenceNow, providers: [
+            usage("claude", "work", 5), usage("openai", "one@example.com", 35), usage("openai", "two@example.com", 47)
+        ])
+        let shown = try XCTUnwrap(snapshot.choosing(account: "work", of: .openai).provider(.openai))
+        XCTAssertEqual(shown.account, "work")
+        XCTAssertTrue(shown.windows.isEmpty)
+        XCTAssertEqual(WidgetText.unavailable(snapshot: snapshot, usage: shown), "Account not found")
+        XCTAssertEqual(snapshot.choosing(account: "work", of: .claude).provider(.claude)?.windows.first?.percent, 5)
     }
 
     func testWatchKeepsAccountsApart() throws {

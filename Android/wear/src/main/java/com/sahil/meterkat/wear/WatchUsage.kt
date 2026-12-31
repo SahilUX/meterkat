@@ -16,7 +16,10 @@ data class WatchProvider(
     val stale: Boolean = false,
     val sourceIsStale: Boolean = false,
     val account: String? = null,
-)
+) {
+    /** Tells two accounts of one provider apart, and stays the same from one sync to the next. */
+    val key: String get() = "$id|${account?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()}"
+}
 
 @Serializable
 data class WatchWindow(
