@@ -184,6 +184,7 @@ final class CompanionModel: ObservableObject {
         }
     }
 
+    /// `provider` is the entry's `identityKey`, so two accounts never share a series.
     static func historyKey(provider: String, window: String) -> String { "\(provider)/\(window)" }
 
     func samples(provider: String, window: String) -> [UsageSample] {
@@ -289,17 +290,18 @@ final class CompanionModel: ObservableObject {
         }
     }
 
-    /// The local companion names each series by provider id ("claude").
-    /// `DemoData` names them by account ("claude|sample.user@…"), so only the
-    /// part before "|" is kept.
+    /// The local companion names each series by provider id ("claude") and account.
+    /// `DemoData` names them by `identityKey` ("claude|sample.user@…").
     private func apply(_ decoded: UsageHistory) {
         var byWindow: [String: [UsageSample]] = [:]
         var forecasts: [String: UsagePredictionData] = [:]
-        for series in decoded.series {
-            let provider = series.provider.split(separator: "|").first.map(String.init) ?? series.provider
-            let key = Self.historyKey(provider: provider, window: series.window)
-            byWindow[key] = series.samples.sorted { $0.date < $1.date }
-            if let prediction = series.prediction { forecasts[key] = prediction }
+        for provider in snapshot?.providers ?? [] {
+            let named = decoded.series.filter { $0.provider == provider.identityKey }
+            for series in named + decoded.series(for: provider) {
+                let key = Self.historyKey(provider: provider.identityKey, window: series.window)
+                byWindow[key] = series.samples.sorted { $0.date < $1.date }
+                if let prediction = series.prediction { forecasts[key] = prediction }
+            }
         }
         history = byWindow
         predictions = forecasts

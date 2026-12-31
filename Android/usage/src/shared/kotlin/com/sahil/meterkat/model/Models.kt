@@ -158,7 +158,12 @@ data class CostPeriod(
 @Serializable data class ModelTokens(val model: String, val tokens: Long, val usd: Double? = null)
 
 @Serializable
-data class UsageHistory(val generatedAt: String, val series: List<UsageSeries> = emptyList())
+data class UsageHistory(
+    val generatedAt: String,
+    val series: List<UsageSeries> = emptyList(),
+    /** The series of a provider's further accounts (companion 2.5.47 and later). */
+    val accountSeries: List<UsageSeries> = emptyList(),
+)
 
 @Serializable
 data class UsageSeries(
@@ -168,6 +173,7 @@ data class UsageSeries(
     val windowSeconds: Long? = null,
     val points: List<List<Double>> = emptyList(),
     val prediction: UsagePredictionData? = null,
+    val account: String? = null,
 )
 
 @Serializable

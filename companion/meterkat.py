@@ -19,7 +19,9 @@ import contextlib
 import base64
 import calendar
 import concurrent.futures
+import functools
 import getpass
+import glob
 import hashlib
 import hmac
 import http.client
@@ -54,7 +56,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.46"
+VERSION = "2.5.47"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -493,45 +495,69 @@ CLAUDE_EXPIRED = "Claude token expired — run `claude` once on this machine to 
 
 def claude_config_dir():
     env = os.environ.get("CLAUDE_CONFIG_DIR")
-    return os.path.expanduser(env) if env else os.path.join(os.path.expanduser("~"), ".claude")
+    return os.path.expanduser(env) if env else default_claude_dir()
 
 
-def claude_keychain_services():
-    """Keychain items Claude Code may store its credentials under, most specific first."""
-    services = []
-    env = os.environ.get("CLAUDE_CONFIG_DIR")
-    if env:
-        digest = hashlib.sha256(os.path.expanduser(env).encode()).hexdigest()[:8]
-        services.append("Claude Code-credentials-" + digest)
-    services.append("Claude Code-credentials")
-    return services
+def default_claude_dir():
+    return os.path.join(os.path.expanduser("~"), ".claude")
+
+
+def claude_account_file(home):
+    """Where Claude Code records the signed-in account of the config folder `home`."""
+    base = os.path.expanduser("~") if home == default_claude_dir() else home
+    return os.path.join(base, ".claude.json")
+
+
+def read_claude_account(home):
+    data = read_json_file(claude_account_file(home))
+    account = data.get("oauthAccount") if isinstance(data, dict) else None
+    return account if isinstance(account, dict) else {}
+
+
+def claude_keychain_services(home=None):
+    """Keychain items Claude Code may store its credentials under, most specific first. With `home`,
+    only that config folder's own item: the other one belongs to another account."""
+    def own(path):
+        return "Claude Code-credentials-" + hashlib.sha256(path.encode()).hexdigest()[:8]
+
+    shared = "Claude Code-credentials"
+    if home is not None:
+        return [shared if home == default_claude_dir() else own(home)]
+    if not os.environ.get("CLAUDE_CONFIG_DIR"):
+        return [shared]
+    mine = read_claude_account(claude_config_dir()).get("accountUuid")
+    other = read_claude_account(default_claude_dir()).get("accountUuid")
+    return [own(claude_config_dir())] + ([] if other and mine != other else [shared])
 
 
 KEYCHAIN_ITEM_MISSING = 44  # `security`: "The specified item could not be found in the keychain."
 
 
-def claude_signed_in_hint():
-    """True when .claude.json records a signed-in account: the one in CLAUDE_CONFIG_DIR when that
-    is set, else ~/.claude.json."""
+def claude_signed_in_hint(home=None):
+    """True when .claude.json records a signed-in account: the one in `home` or CLAUDE_CONFIG_DIR when
+    that is set, else ~/.claude.json."""
+    if home is not None:
+        return bool(read_claude_account(home))
     env = os.environ.get("CLAUDE_CONFIG_DIR")
     base = os.path.expanduser(env) if env else os.path.expanduser("~")
     data = read_json_file(os.path.join(base, ".claude.json"))
     return isinstance(data, dict) and isinstance(data.get("oauthAccount"), dict) and bool(data["oauthAccount"])
 
 
-def read_claude_credentials_checked():
+def read_claude_credentials_checked(home=None):
     """(credentials or None, keychain_failed). `keychain_failed` is True when a macOS keychain
     read failed for a reason other than a missing item, or the item is missing while
     ~/.claude.json shows an account (Claude Code may be rewriting it)."""
     failed = False
     if IS_MAC:
-        hint = claude_signed_in_hint()
+        hint = claude_signed_in_hint(home)
         missing = "exit %d:" % KEYCHAIN_ITEM_MISSING
         deadline = time.monotonic() + KEYCHAIN_TOTAL_SECONDS
-        for service in claude_keychain_services():
+        for service in claude_keychain_services(home):
             out, failure = read_secret_with_retry(
                 ["security", "find-generic-password", "-s", service, "-w"], "Claude keychain item",
-                expected=None if hint else (lambda f: f.startswith(missing)), deadline=deadline)
+                # Another folder's missing item is most often one left behind: not worth holding up the poll.
+                expected=None if hint and home is None else (lambda f: f.startswith(missing)), deadline=deadline)
             if failure is None:
                 try:
                     return json.loads(out.strip()), False
@@ -540,7 +566,7 @@ def read_claude_credentials_checked():
                     log("Claude keychain item: %s" % failure)
             if hint or not failure.startswith(missing):
                 failed = True
-    return read_json_file(os.path.join(claude_config_dir(), ".credentials.json")), failed
+    return read_json_file(os.path.join(home or claude_config_dir(), ".credentials.json")), failed
 
 
 def read_claude_credentials():
@@ -548,7 +574,9 @@ def read_claude_credentials():
     return read_claude_credentials_checked()[0]
 
 
-def claude_account_email():
+def claude_account_email(home=None):
+    if home is not None:
+        return read_claude_account(home).get("emailAddress") or None
     env = os.environ.get("CLAUDE_CONFIG_DIR")
     candidates = []
     if env:
@@ -791,12 +819,13 @@ def claude_plan_name(subscription, tier):
 
 
 
-def fetch_claude():
+def fetch_claude(home=None):
+    """Usage of the account signed in to the config folder `home` (default: the primary one)."""
     name = "Claude"
-    creds, keychain_failed = read_claude_credentials_checked()
+    creds, keychain_failed = read_claude_credentials_checked(home)
     oauth = creds.get("claudeAiOauth") if isinstance(creds, dict) else None
     if not isinstance(oauth, dict) or not oauth.get("accessToken"):
-        if keychain_failed and claude_signed_in_hint():
+        if keychain_failed and claude_signed_in_hint(home):
             # Claude Code rewrites the item when it renews its token, so one read can fail while the
             # user is still signed in. Let the Poller serve the last good reading.
             raise ProviderError("Could not read Claude Code's credentials from the keychain", transient=True,
@@ -805,7 +834,7 @@ def fetch_claude():
                                error=CLAUDE_NOT_SIGNED_IN)
     plan = oauth.get("subscriptionType") or None
     plan_name = claude_plan_name(plan, oauth.get("rateLimitTier"))
-    account = claude_account_email()
+    account = claude_account_email(home)
     expires = to_float(oauth.get("expiresAt"))
     if expires and expires / 1000.0 < time.time():
         return provider_result("claude", name, status="error", plan=plan, account=account, error=CLAUDE_EXPIRED,
@@ -1204,12 +1233,17 @@ def openai_headers(access, account_id):
     return headers
 
 
-def fetch_openai():
+def fetch_openai(home=None):
+    """Usage of the account signed in to the Codex folder `home` (default: the primary one)."""
     name = "ChatGPT"
-    auth = read_json_file(os.path.join(codex_home(), "auth.json"))
+    path = os.path.join(home or codex_home(), "auth.json")
+    auth = read_json_file(path)
     tokens = auth.get("tokens") if isinstance(auth, dict) else None
     if not isinstance(tokens, dict) or not tokens.get("access_token"):
         msg = "Codex CLI is not signed in with ChatGPT on this machine — run `codex login`."
+        if auth is None and os.path.exists(path):  # Codex may be rewriting it
+            raise ProviderError("Could not read Codex's sign-in file", transient=True,
+                                fallback_status="not_signed_in", fallback_message=msg)
         if isinstance(auth, dict) and auth.get("OPENAI_API_KEY"):
             msg = "Codex CLI is using an API key; plan usage needs a ChatGPT sign-in (`codex login`)."
         return provider_result("openai", name, status="not_signed_in", error=msg, fetched=False)
@@ -3555,6 +3589,149 @@ def fetch_bailian_coding_plan():
 
 
 # --------------------------------------------------------------------------
+# Several accounts of one provider
+# --------------------------------------------------------------------------
+
+UNREADABLE = object()  # a sign-in file is there but can't be read right now
+BACKUP_FOLDER = re.compile(r"bak|backup", re.I)
+
+
+def account_key(*parts):
+    """A short id for an account that doesn't give away its email or provider id."""
+    return hashlib.sha256(" ".join(str(p) for p in parts).encode("utf-8")).hexdigest()[:12]
+
+
+def codex_sign_in(home):
+    """The ChatGPT sign-in in a Codex folder: {"key", "email", "expired"}, None without one, or UNREADABLE."""
+    path = os.path.join(home, "auth.json")
+    auth = read_json_file(path)
+    if auth is None and os.path.exists(path):
+        return UNREADABLE
+    tokens = auth.get("tokens") if isinstance(auth, dict) else None
+    if not isinstance(tokens, dict) or not tokens.get("access_token"):
+        return None
+    claims = jwt_claims(tokens.get("id_token") or "")
+    claims = claims if isinstance(claims, dict) else {}
+    auth_claims = claims.get("https://api.openai.com/auth")
+    auth_claims = auth_claims if isinstance(auth_claims, dict) else {}
+    email = claims.get("email") if isinstance(claims.get("email"), str) else None
+    workspace = tokens.get("account_id") or auth_claims.get("chatgpt_account_id")
+    user = auth_claims.get("chatgpt_user_id") or auth_claims.get("user_id") or claims.get("sub") or email
+    expires = to_float((jwt_claims(tokens["access_token"]) or {}).get("exp"))
+    return {"key": account_key("openai", workspace, user) if workspace or user else None, "email": email,
+            "expired": bool(expires and expires < time.time())}
+
+
+def claude_sign_in(home):
+    """The sign-in of a Claude Code config folder, as codex_sign_in. Doesn't touch the keychain."""
+    path = claude_account_file(home)
+    if read_json_file(path) is None and os.path.exists(path):
+        return UNREADABLE
+    account = read_claude_account(home)
+    who = account.get("accountUuid") or account.get("emailAddress")
+    creds = read_json_file(os.path.join(home, ".credentials.json"))
+    oauth = creds.get("claudeAiOauth") if isinstance(creds, dict) else None
+    oauth = oauth if isinstance(oauth, dict) else {}
+    if not who and not oauth.get("accessToken"):
+        return None
+    # On a Mac the token in use is in the keychain, so this file's date says nothing.
+    expires = None if IS_MAC else to_float(oauth.get("expiresAt"))
+    return {"key": account_key("claude", who, account.get("organizationUuid")) if who else None,
+            "email": account.get("emailAddress") or None,
+            "expired": bool(expires and expires / 1000.0 < time.time())}
+
+
+# Provider id -> (primary folder, default folder name, sign-in reader, the CLI's folder variable).
+ACCOUNT_FOLDERS = {
+    "claude": (claude_config_dir, ".claude", claude_sign_in, "CLAUDE_CONFIG_DIR"),
+    "openai": (codex_home, ".codex", codex_sign_in, "CODEX_HOME"),
+}
+
+
+def account_homes(pid, cfg=None):
+    """Folders that may hold a sign-in of this provider, the primary one first: the CLI's own folder, the
+    ones next to it in the home folder (~/.codex_2, ~/.claude-work) and those from `config add-folder`."""
+    primary, name, _, _ = ACCOUNT_FOLDERS[pid]
+    if cfg is None:
+        cfg = read_json_file(CONFIG_PATH)
+    folders = cfg.get("accountFolders") if isinstance(cfg, dict) else None
+    listed = folders.get(pid) if isinstance(folders, dict) else None
+    listed = [os.path.expanduser(p) for p in listed if isinstance(p, str) and p] if isinstance(listed, list) else []
+    default = os.path.join(os.path.expanduser("~"), name)
+    siblings = [p for p in sorted(glob.glob(glob.escape(default) + "*"))
+                if p != default and not BACKUP_FOLDER.search(os.path.basename(p))]
+    homes = [primary()]
+    seen = {os.path.realpath(homes[0])}
+    for home in [default] + siblings + listed:
+        if os.path.realpath(home) not in seen and os.path.isdir(home):
+            seen.add(os.path.realpath(home))
+            homes.append(home)
+    return homes
+
+
+def find_accounts(pid, cfg=None, remembered=None):
+    """One entry per account, the primary first: {"home", "key", "email", "known"}. The primary is
+    listed even when it isn't signed in; its key is None when its account isn't known. `known` is the
+    account's own key, without the stand-in made from the folder. `remembered`
+    ({folder: sign-in}) stands in for a file that can't be read right now."""
+    read = ACCOUNT_FOLDERS[pid][2]
+    remembered = {} if remembered is None else remembered
+    accounts, by_key = [], {}
+    for home in account_homes(pid, cfg):
+        info = read(home)
+        unreadable = info is UNREADABLE
+        if unreadable:
+            info = remembered.get(home)
+        else:
+            remembered[home] = info
+        if info is None and accounts:
+            continue
+        info = info or {}
+        key = known = info.get("key")
+        if key is None and accounts:
+            key = account_key(pid, "folder", os.path.realpath(home))
+        entry = {"home": home, "key": key, "email": info.get("email"), "known": known,
+                 "expired": info.get("expired", False)}
+        twin = by_key.get(key) if key else None
+        if twin is not None:
+            # The same account in two folders: use the one whose token still works.
+            if twin["expired"] and not entry["expired"]:
+                twin.update(entry)
+            continue
+        if key:
+            by_key[key] = entry
+        accounts.append(entry)
+    return accounts
+
+
+def name_accounts(results, homes):
+    """Give each of one provider's results its own `account`. The apps tell accounts apart by it, and take
+    one without a name for the same login as the other."""
+    used = set()
+    for result, home in zip(results, homes):
+        if result.get("status") == "not_signed_in":
+            continue
+        name = result.get("account") or tilde(home)
+        if name.strip().lower() in used:
+            name = "%s (%s)" % (name, tilde(home))
+        used.add(name.strip().lower())
+        result["account"] = name
+
+
+def same_account(provider, wanted):
+    """Whether `wanted` (an email, an accountId, or part of the name) means this provider entry."""
+    wanted, name = wanted.strip().lower(), str(provider.get("account") or "").strip().lower()
+    return bool(wanted) and (wanted == str(provider.get("accountId") or "").lower() or wanted in name)
+
+
+def pick_accounts(entries, wanted):
+    """The entries `wanted` means: an exact name or id beats a part of one."""
+    exact = [p for p in entries if wanted.strip().lower() in (str(p.get("account") or "").strip().lower(),
+                                                              str(p.get("accountId") or "").lower())]
+    return exact or [p for p in entries if same_account(p, wanted)]
+
+
+# --------------------------------------------------------------------------
 # History
 # --------------------------------------------------------------------------
 
@@ -3591,11 +3768,14 @@ def downsample(points, limit):
 
 
 class History:
-    """Per-window usage points ({"provider|window": [[epoch, percent], ...]}) kept on disk."""
+    """Per-window usage points ({"provider|window": [[epoch, percent], ...]}) kept on disk.
+    `owners` says whose a "provider|window" series is ({provider: accountId}): the first primary
+    account seen. Any other account's are "provider#accountId|window"."""
 
     def __init__(self, path):
         self.path = path
         self.lock = threading.Lock()
+        self.owners = {}
         self.series = self._load()
         self.last_seen = {}  # series key -> time of the latest reading, stored or not
 
@@ -3618,7 +3798,18 @@ class History:
                     if t is not None and pct is not None:
                         clean.append([int(t), pct])
             series[str(key)] = clean
+        owners = data.get("owners")
+        if isinstance(owners, dict):
+            self.owners = {str(k): v for k, v in owners.items() if isinstance(v, str)}
         return series
+
+    def _key(self, provider, window, account, primary):
+        owner = self.owners.get(provider)
+        if account is None and owner is not None:
+            account = "unknown"  # never the owner's: it may be anyone's
+        if account in (None, owner) or (owner is None and primary):
+            return "%s|%s" % (provider, window)
+        return "%s#%s|%s" % (provider, account, window)
 
     def record(self, snapshot):
         """Append each ok window's percent when it changed or HISTORY_MIN_GAP passed; save once.
@@ -3629,16 +3820,19 @@ class History:
         now = int(time.time())
         changed = False
         with self.lock:
-            for provider in snapshot.get("providers") or []:
+            for provider, primary in with_primary(snapshot):
                 fetched = epoch_seconds(provider.get("fetchedAt"))
                 if provider.get("status") != "ok" or fetched is None:
                     continue
                 t = int(fetched)
+                account = provider.get("accountId")
+                if primary and account and provider.get("id") not in self.owners:
+                    self.owners[provider.get("id")] = account
                 for w in provider.get("windows") or []:
                     pct = to_float(w.get("percent"))
                     if pct is None:
                         continue
-                    key = "%s|%s" % (provider.get("id"), w.get("id"))
+                    key = self._key(provider.get("id"), w.get("id"), account, primary)
                     points = self.series.setdefault(key, [])
                     if points and t <= points[-1][0]:
                         continue
@@ -3673,15 +3867,24 @@ class History:
             os.chmod(directory, 0o700)
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w") as f:
-                json.dump({"version": 1, "series": self.series}, f, separators=(",", ":"))
+                json.dump({"version": 1, "series": self.series, "owners": self.owners}, f, separators=(",", ":"))
             os.chmod(tmp, 0o600)
             os.replace(tmp, self.path)
         except OSError as e:
             log("history: cannot write %s: %s" % (self.path, e))
 
-    def points(self, provider, window, since):
+    def points(self, provider, window, since, account=None, primary=True):
         with self.lock:
-            return [list(p) for p in self.series.get("%s|%s" % (provider, window), []) if p[0] >= since]
+            return [list(p) for p in self.series.get(self._key(provider, window, account, primary), [])
+                    if p[0] >= since]
+
+
+def with_primary(snapshot):
+    """(provider entry, whether it's the first of its id) for each entry of a snapshot."""
+    seen = set()
+    for p in snapshot.get("providers") or []:
+        yield p, p.get("id") not in seen
+        seen.add(p.get("id"))
 
 
 HISTORY_RESET_DROP = 5.0  # percent points: a fall this big between two readings is a reset
@@ -3729,10 +3932,12 @@ def recent_points(points, minutes, now):
 
 def history_payload(history, snapshot, provider=None, window=None, recent_minutes=None):
     """GET /v1/history: the current cycle of every window in the snapshot, ending at now.
-    `recent_minutes` adds `recent` to each series: that span without downsampling or dips."""
+    `recent_minutes` adds `recent` to each series: that span without downsampling or dips.
+    A provider's further accounts are in `accountSeries`, because older clients look a series up by
+    provider and window alone and would mix the accounts."""
     now = int(time.time())
-    series = []
-    for p in snapshot.get("providers") or []:
+    series, account_series = [], []
+    for p, primary in with_primary(snapshot):
         if provider and p.get("id") != provider:
             continue
         for w in p.get("windows") or []:
@@ -3741,7 +3946,7 @@ def history_payload(history, snapshot, provider=None, window=None, recent_minute
             resets, secs = w.get("resetsAt"), to_float(w.get("windowSeconds"))
             end = epoch_seconds(resets)
             since = end - secs if end is not None and secs else now - 86400
-            points = history.points(p.get("id"), w.get("id"), since) if history else []
+            points = history.points(p.get("id"), w.get("id"), since, p.get("accountId"), primary) if history else []
             pct = to_float(w.get("percent"))
             if p.get("status") == "ok" and not p.get("stale") and pct is not None:
                 if points and points[-1][0] >= now:
@@ -3763,11 +3968,16 @@ def history_payload(history, snapshot, provider=None, window=None, recent_minute
                 "points": downsample(points, HISTORY_SERVED_POINTS),
                 "prediction": prediction,
             }
+            if p.get("account"):
+                entry["account"] = p["account"]
             if recent_minutes is not None:
                 # Dips go first: one that began before the span would hide the level it came from.
                 entry["recent"] = recent_points(without_dips(points, low_is_refill=True), recent_minutes, now)
-            series.append(entry)
-    return {"generatedAt": now_iso(), "series": series}
+            (series if primary else account_series).append(entry)
+    result = {"generatedAt": now_iso(), "series": series}
+    if account_series:
+        result["accountSeries"] = account_series
+    return result
 
 
 def usage_prediction(window, points, now):
@@ -4004,6 +4214,10 @@ def detect_providers(cfg):
     for pid, name, _ in PROVIDERS:
         try:
             source, hint = DETECTORS[pid]()
+            if pid in ACCOUNT_FOLDERS:
+                others = [tilde(a["home"]) for a in find_accounts(pid, cfg)[1:]]
+                if others:
+                    source, hint = ", ".join(([source] if source else []) + others), None
         except Exception as e:  # one unreadable file mustn't hide the rest
             source, hint = None, "Couldn't check: %s" % e
         result.append({
@@ -4077,59 +4291,121 @@ class Poller:
         self.poll_seconds = 0  # set by start_polling; /health reports it for `meterkat watch`
         self.snapshot = None
         self.snapshot_time = 0.0
-        self.last_good = {}   # provider id -> (monotonic time, result)
-        self.backoff_until = {}  # provider id -> monotonic time
-        self.backoff_message = {}  # provider id -> what to report during its backoff, when it isn't a rate limit
+        # The next three are kept per account: under the provider id for the primary one, else "id#accountId".
+        self.last_good = {}   # -> (monotonic time, result)
+        self.backoff_until = {}  # -> monotonic time
+        self.backoff_message = {}  # -> what to report during its backoff, when it isn't a rate limit
         self.cost_cache = {}
         self.cost_cache_time = 0.0
         self.cost_scanning = False  # guarded by state_lock
         self.cost_files = {}  # parsed log files, kept between scans
+        self.sign_ins = {}  # provider id -> {folder: last sign-in read from it}
+        self.primary_keys = {}  # provider id -> the primary account's key
 
-    def _fetch_one(self, pid, name, fn):
-        result = self._fetch_result(pid, name, fn)
+    def _jobs(self, active):
+        """[(provider id, name, fetch, slot, account)] with one job per account. `account` is None for a
+        provider that has only ever one."""
+        jobs = []
+        for pid, name, fn in active:
+            if fn not in (fetch_claude, fetch_openai):
+                jobs.append((pid, name, fn, pid, None))
+                continue
+            try:
+                accounts = find_accounts(pid, remembered=self.sign_ins.setdefault(pid, {}))
+            except Exception as e:
+                log("%s: couldn't look for more accounts: %r" % (pid, e))
+                jobs.append((pid, name, fn, pid, None))
+                continue
+            for i, account in enumerate(accounts):
+                slot = pid if i == 0 else "%s#%s" % (pid, account["key"])
+                if i == 0 and account["key"]:
+                    if self.primary_keys.get(pid, account["key"]) != account["key"]:
+                        # Another account signed in here: the last one's readings and back-off aren't its.
+                        for state in (self.last_good, self.backoff_until, self.backoff_message):
+                            state.pop(pid, None)
+                    self.primary_keys[pid] = account["key"]
+                jobs.append((pid, name, functools.partial(self._fetch_signed_in, pid, fn, account), slot, account))
+        return jobs
+
+    @staticmethod
+    def _fetch_signed_in(pid, fn, account):
+        """One account's usage. A reading taken while another account signed in to its folder is thrown
+        away: it could be either one's."""
+        primary, _, sign_in, _ = ACCOUNT_FOLDERS[pid]
+        result = fn() if account["home"] == primary() else fn(account["home"])
+        now = sign_in(account["home"])
+        if now is UNREADABLE or (now or {}).get("key") != account["known"]:
+            raise ProviderError("The sign-in changed during the check; it will be read again shortly.", transient=True)
+        return result
+
+    def _fetch_account(self, pid, name, fn, slot, account):
+        # A copy: the original is kept as the slot's last good reading.
+        result = dict(self._fetch_one(pid, name, fn, slot))
+        if account is None:
+            return result
+        if account["key"] and result.get("status") != "not_signed_in":
+            result["accountId"] = account["key"]
+            result["account"] = result.get("account") or account["email"]
+        if result.get("error") and account["home"] != ACCOUNT_FOLDERS[pid][0]():
+            command = "claude" if pid == "claude" else "codex"
+            _, default, _, variable = ACCOUNT_FOLDERS[pid]
+            # Claude Code keeps the usual folder's sign-in elsewhere once the variable names that folder.
+            usual = account["home"] == os.path.join(os.path.expanduser("~"), default)
+            if IS_WINDOWS:  # its shells have no `VAR=value command`
+                result["error"] += (" Unset %s first." % variable if usual
+                                    else " Set %s=%s first." % (variable, tilde(account["home"])))
+            else:
+                setting = "env -u " + variable if usual else "%s=%s" % (variable, tilde(account["home"]))
+                result["error"] = result["error"].replace("`" + command, "`%s %s" % (setting, command))
+        return result
+
+    def _fetch_one(self, pid, name, fn, slot=None):
+        slot = slot or pid
+        result = self._fetch_result(pid, name, fn, slot)
         # Keep the account on failures so the phone still matches this
         # machine to the same login on other computers.
-        good = self.last_good.get(pid)
+        good = self.last_good.get(slot)
         if not result.get("account") and result.get("status") != "not_signed_in" and good:
             result = dict(result, account=good[1].get("account"))
         return result
 
-    def _fetch_result(self, pid, name, fn):
+    def _fetch_result(self, pid, name, fn, slot=None):
+        slot = slot or pid
         now = time.monotonic()
-        if self.backoff_until.get(pid, 0) > now:
-            good = self.last_good.get(pid)
+        if self.backoff_until.get(slot, 0) > now:
+            good = self.last_good.get(slot)
             if good and now - good[0] < LAST_GOOD_MAX_AGE:
                 return without_expired_resets(good[1])
             return provider_result(pid, name, status="error",
-                                   error=self.backoff_message.get(pid) or "Rate limited by provider; retrying shortly.")
+                                   error=self.backoff_message.get(slot) or "Rate limited by provider; retrying shortly.")
         try:
             result = fn()
         except ProviderError as e:
             if e.rate_limited:
-                self.backoff_until[pid] = now + max(e.retry_after or 0, 120)
+                self.backoff_until[slot] = now + max(e.retry_after or 0, 120)
                 if e.fallback_message:
-                    self.backoff_message[pid] = e.fallback_message
+                    self.backoff_message[slot] = e.fallback_message
                 else:
-                    self.backoff_message.pop(pid, None)
-            good = self.last_good.get(pid)
+                    self.backoff_message.pop(slot, None)
+            good = self.last_good.get(slot)
             if e.transient and good and now - good[0] < LAST_GOOD_MAX_AGE:
-                log("%s: %s (serving last good data)" % (pid, e))
+                log("%s: %s (serving last good data)" % (slot, e))
                 return without_expired_resets(good[1])
-            log("%s: %s" % (pid, e))
+            log("%s: %s" % (slot, e))
             if e.transient and e.fallback_status:
                 return provider_result(pid, name, status=e.fallback_status, fetched=False,
                                        error=e.fallback_message or str(e))
             return provider_result(pid, name, status=e.status, error=str(e))
         except Exception as e:  # never let one provider break the snapshot
-            log("%s: unexpected error: %r" % (pid, e))
+            log("%s: unexpected error: %r" % (slot, e))
             return provider_result(pid, name, status="error", error="Companion error: %s" % e)
         if result.get("status") == "ok":
-            self.last_good[pid] = (now, result)
+            self.last_good[slot] = (now, result)
         elif result.get("error") in EXPIRED_TOKEN_ERRORS:
             # CLIs renew their token only when next used, so an idle one expires
             # while it still works. Keep the last limits, marked stale; their
             # old fetchedAt keeps them out of the history.
-            good = self.last_good.get(pid)
+            good = self.last_good.get(slot)
             if good and now - good[0] < EXPIRED_LAST_GOOD_MAX_AGE:
                 return dict(without_expired_resets(good[1]), stale=True, error=result["error"])
         return result
@@ -4154,8 +4430,8 @@ class Poller:
                     if self.snapshot is not None:
                         # A copy: handlers may be serializing the old one.
                         self.snapshot = dict(self.snapshot, providers=[
-                            dict(p, apiCost=estimate[p["id"]]) if estimate.get(p.get("id")) else p
-                            for p in self.snapshot.get("providers") or []])
+                            dict(p, apiCost=estimate[p["id"]]) if primary and estimate.get(p.get("id")) else p
+                            for p, primary in with_primary(self.snapshot)])
             except Exception as e:  # local logs must never break plan usage
                 log("api cost: scan failed: %r" % e)
                 with self.lock:
@@ -4174,14 +4450,23 @@ class Poller:
         # Re-read config.json each time so `meterkat config disable/enable` applies without a restart.
         disabled = disabled_providers()
         active = [p for p in PROVIDERS if p[0] not in disabled]
-        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(active))) as pool:
-            futures = [pool.submit(self._fetch_one, pid, name, fn) for pid, name, fn in active]
-            providers = [f.result() for f in futures]
+        jobs = self._jobs(active)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(jobs))) as pool:
+            providers = [f.result() for f in [pool.submit(self._fetch_account, *job) for job in jobs]]
+        # A folder left behind after signing out isn't an account; only the primary one says "not signed in".
+        kept = [(p, job) for p, job in zip(providers, jobs) if job[3] == job[0] or p.get("status") != "not_signed_in"]
+        providers, jobs = [p for p, _ in kept], [job for _, job in kept]
+        for pid in ACCOUNT_FOLDERS:
+            group = [(result, job[4]["home"]) for result, job in zip(providers, jobs) if job[0] == pid and job[4]]
+            if len(group) > 1:
+                name_accounts([result for result, _ in group], [home for _, home in group])
         self.scan_costs_in_background()
-        for provider in providers:
+        for provider, primary in with_primary({"providers": providers}):
             provider.setdefault("stale", False)
+            # The CLIs' logs don't say which account paid for a session, and their folders can share one
+            # log folder, so the whole estimate stays with the primary account.
             estimate = self.cost_cache.get(provider["id"])
-            if estimate:
+            if estimate and primary:
                 provider["apiCost"] = estimate
         snapshot = {
             "generatedAt": now_iso(),
@@ -5274,6 +5559,12 @@ def cmd_usage(args, cfg):
     if args.provider:
         snapshot = dict(snapshot, providers=[p for p in snapshot.get("providers", [])
                                              if p["id"] == args.provider])
+    if args.account:
+        found = pick_accounts(snapshot.get("providers") or [], args.account)
+        if not found:
+            print("meterkat: no account matches %r." % args.account, file=sys.stderr)
+            return 1
+        snapshot = dict(snapshot, providers=found)
     snapshot = usage_with_predictions(snapshot, port, cfg["token"], args.provider)
     print(json.dumps(snapshot, indent=2))
     return 0
@@ -5315,11 +5606,10 @@ def usage_with_predictions(snapshot, port, token, provider=None):
         code, history = local_get(port, path, token, timeout=HTTP_TIMEOUT + 5)
     except Exception:
         code, history = None, None
-    series = history.get("series") if code == 200 and isinstance(history, dict) else None
     found = {}
-    for s in series if isinstance(series, list) else []:
-        if isinstance(s, dict) and isinstance(s.get("prediction"), dict):
-            found[(s.get("provider"), s.get("window"))] = s["prediction"]
+    for s in history_series(history) if code == 200 else []:
+        if isinstance(s.get("prediction"), dict):
+            found[(s.get("provider"), s.get("account"), s.get("window"))] = s["prediction"]
     now = time.time()
     providers = []
     for p in snapshot["providers"]:
@@ -5327,7 +5617,7 @@ def usage_with_predictions(snapshot, port, token, provider=None):
             windows = []
             for w in p["windows"]:
                 if isinstance(w, dict):
-                    pace, pred = window_pace(p, w, now), found.get((p.get("id"), w.get("id")))
+                    pace, pred = window_pace(p, w, now), found.get((p.get("id"), p.get("account") or None, w.get("id")))
                     if pace is not None:
                         w = dict(w, pace=pace)
                     if pred is not None:
@@ -5337,6 +5627,14 @@ def usage_with_predictions(snapshot, port, token, provider=None):
             p = dict(p, windows=windows)
         providers.append(p)
     return dict(snapshot, providers=providers)
+
+
+def history_series(history):
+    """Every series of a /v1/history response: the primary accounts' and the others'."""
+    if not isinstance(history, dict):
+        return []
+    lists = [history.get(k) for k in ("series", "accountSeries")]
+    return [s for items in lists if isinstance(items, list) for s in items if isinstance(s, dict)]
 
 
 def cmd_history(args, cfg):
@@ -5438,11 +5736,20 @@ def cmd_reset(args, cfg):
         except OSError:
             print("meterkat: couldn't acquire the reset lock. Nothing was sent.", file=sys.stderr)
             return 1
-        return _reset_one()
+        home = None
+        if getattr(args, "account", None):
+            found = pick_accounts([{"account": a["email"] or tilde(a["home"]), "accountId": a["key"], "home": a["home"]}
+                                   for a in find_accounts("openai")], args.account)
+            if len(found) != 1:
+                print("meterkat: %d Codex accounts match %r. Nothing was sent." % (len(found), args.account),
+                      file=sys.stderr)
+                return 1
+            home = found[0]["home"]
+        return _reset_one(home)
 
 
-def _reset_one():
-    auth = read_json_file(os.path.join(codex_home(), "auth.json"))
+def _reset_one(home=None):
+    auth = read_json_file(os.path.join(home or codex_home(), "auth.json"))
     tokens = auth.get("tokens") if isinstance(auth, dict) else None
     if not isinstance(tokens, dict) or not tokens.get("access_token"):
         print("meterkat: Codex isn't signed in with ChatGPT on this computer. Run `codex login`.", file=sys.stderr)
@@ -5885,6 +6192,23 @@ def watch_providers(args):
     return out
 
 
+def watch_accounts(snapshot, history, provider_id, account=None):
+    """(snapshot, history, the account's name) with only one account of `provider_id` left in both: the
+    primary one, or the one `account` means. The name is None when there is only one to pick from and
+    none was asked for."""
+    entries = [p for p in snapshot.get("providers") or [] if p.get("id") == provider_id]
+    chosen = pick_accounts(entries, account)[:1] if account else entries[:1]
+    name = (chosen[0].get("account") or "primary account") if chosen and (len(entries) > 1 or account) else None
+    others = [p for p in snapshot.get("providers") or [] if p.get("id") != provider_id]
+    if history is not None and chosen:
+        mine = [s for s in history_series(history) if s.get("provider") == provider_id
+                and (s.get("account") or None) == (chosen[0].get("account") or None)]
+        # A companion before 2.5.47 has one account and doesn't name it.
+        mine = mine or [s for s in history.get("series") or [] if isinstance(s, dict) and "account" not in s]
+        history = dict(history, series=mine)
+    return dict(snapshot, providers=others + chosen), history, name
+
+
 class WatchStopped(BaseException):
     """Raised by cmd_watch's signal handlers; BaseException so no `except Exception` swallows it."""
 
@@ -5954,16 +6278,24 @@ def _watch_loop(args, cfg):
     rate_failed = False
     pace_states = {}      # provider -> watch_pace_check's state after the last poll
     providers = watch_providers(args)
+    if args.account is not None and (len(providers) > 1 or not args.account.strip()):
+        print("meterkat watch: --account needs a name and exactly one --provider", file=sys.stderr)
+        return 2
     label = ",".join(providers)
     port = args.port or cfg["port"]
     since, warned_poll, errored = None, False, False
     states = {}        # provider -> last state key printed
+    names = {}         # provider -> the account being watched, when there is a choice
     tripped = set()    # providers that reached a threshold (continuous mode)
     max_age = WATCH_MAX_READING_AGE
     history_query = "/v1/history?recent=%d" % math.ceil(max([v[1] for v in rates.values() if v is not None] or [0]))
 
     def emit(events):
         for ev in events:
+            name = names.get(ev["provider"])
+            if name:
+                ev = dict(ev, account=name,
+                          message=ev["message"].replace(ev["provider"], "%s (%s)" % (ev["provider"], name), 1))
             line = json.dumps({k: v for k, v in ev.items() if k != "message"}) if args.json else ev["message"]
             print(line, flush=True)
 
@@ -5998,8 +6330,22 @@ def _watch_loop(args, cfg):
         for pid in providers:
             if pid in tripped:
                 continue
-            key, events = watch_check(snapshot, pid, thresholds, max_age=max_age)
-            no_reading = args.once and key != "limit" and watch_no_reading(snapshot, pid, max_age)
+            matches = pick_accounts([p for p in snapshot.get("providers") or [] if p.get("id") == pid],
+                                    args.account) if args.account else []
+            if len(matches) > 1:
+                print("meterkat watch: %d accounts match %r; use a full email or accountId"
+                      % (len(matches), args.account), file=sys.stderr)
+                return 2
+            picked, _, name = watch_accounts(snapshot, None, pid, args.account)
+            if name != names.get(pid):
+                states.pop(pid, None)
+                pace_states.pop(pid, None)
+                rate_over = {k for k in rate_over if k[0] != pid}
+            names[pid] = name
+            key, events = watch_check(picked, pid, thresholds, max_age=max_age)
+            if key == "absent" and args.account:
+                events = [dict(ev, message="WARN %s has no account matching %r" % (pid, args.account)) for ev in events]
+            no_reading = args.once and key != "limit" and watch_no_reading(picked, pid, max_age)
             if no_reading:  # exit 4 must not come with an OK line
                 events = [dict(ev, event="WARN", message="WARN no usable reading: %s" % ev["message"][len("OK "):])
                           if ev["event"] == "OK" else ev for ev in events]
@@ -6027,7 +6373,8 @@ def _watch_loop(args, cfg):
                 for pid in providers:
                     if pid in tripped:
                         continue
-                    verdicts, trips = watch_rate_check(snapshot, history, pid, rates)
+                    picked, own_history, _ = watch_accounts(snapshot, history, pid, args.account)
+                    verdicts, trips = watch_rate_check(picked, own_history, pid, rates)
                     fresh = []
                     for ev in trips:
                         if (pid, ev["windowId"]) not in rate_over:
@@ -6042,7 +6389,8 @@ def _watch_loop(args, cfg):
             for pid in providers:
                 if pid in tripped:
                     continue
-                pace_states[pid], events = watch_pace_check(snapshot, pid, pace_tolerance, pace_states.get(pid),
+                picked = watch_accounts(snapshot, None, pid, args.account)[0]
+                pace_states[pid], events = watch_pace_check(picked, pid, pace_tolerance, pace_states.get(pid),
                                                             max_age=max_age)
                 any_pace = any_pace or bool(pace_states[pid]["over"])
                 any_no_reading = any_no_reading or bool(pace_states[pid]["unknown"])
@@ -6119,8 +6467,10 @@ def _time_left(iso):
     return "%dh %dm" % (mins // 60, mins % 60) if mins >= 60 else "%dm" % mins
 
 
-def usage_summary(provider):
+def usage_summary(provider, with_account=False):
     head = str(provider.get("name") or provider.get("id"))
+    if with_account and provider.get("account"):
+        head += " %s" % provider["account"]
     if provider.get("planName") or provider.get("plan"):
         head += " (%s)" % (provider.get("planName") or provider["plan"])
     if provider.get("status") != "ok":
@@ -6161,8 +6511,9 @@ def cmd_status(args, cfg):
     if code != 200 or not isinstance(snap, dict):
         print("Usage:    request failed (%s)" % (code or "no response"))
         return 1
+    ids = [p.get("id") for p in snap.get("providers") or []]
     for p in snap.get("providers") or []:
-        print("  " + usage_summary(p))
+        print("  " + usage_summary(p, with_account=ids.count(p.get("id")) > 1))
     disabled = disabled_providers(cfg)
     for pid, name, _ in PROVIDERS:
         if pid in disabled:
@@ -6405,6 +6756,23 @@ def cmd_config(args, cfg):
         cfg.pop(API_KEY_KEYS[args.provider], None)
         save_config(cfg)
         print("Deleted the saved %s key." % name)
+        return 0
+    if action in ("add-folder", "remove-folder"):
+        folder = os.path.abspath(os.path.expanduser(args.folder))
+        folders = cfg.get("accountFolders") if isinstance(cfg.get("accountFolders"), dict) else {}
+        listed = [p for p in folders.get(args.provider) or [] if os.path.expanduser(str(p)) != folder]
+        if action == "add-folder":
+            if ACCOUNT_FOLDERS[args.provider][2](folder) in (None, UNREADABLE):
+                print("No sign-in found in %s; nothing saved." % tilde(folder))
+                return 1
+            listed.append(folder)
+        folders = {k: v for k, v in dict(folders, **{args.provider: listed}).items() if v}
+        cfg.pop("accountFolders", None)
+        if folders:
+            cfg["accountFolders"] = folders
+        save_config(cfg)
+        print("%s %s." % ("Tracking the account in" if action == "add-folder" else "Forgot", tilde(folder)))
+        print("The running service picks this up within a couple of minutes (or run `meterkat restart`).")
         return 0
     if action == "announce":
         if args.state == "off":
@@ -7177,18 +7545,24 @@ def build_parser():
                                    "share of the window's time gone; delta: percent used minus that, in points) "
                                    "and `prediction`, each left out when it can't be worked out.")
     p.add_argument("--provider", choices=PROVIDER_IDS, help="include only this provider in the output")
+    p.add_argument("--account", metavar="NAME", help="only the account with this email or accountId (or a part of "
+                                                     "the email), when a provider has several")
     p.add_argument("--refresh", action="store_true", help="request a fresh snapshot (rate-limited by the service)")
     p = sub.add_parser("history", parents=[common],
                        help="print usage history and per-window rate projections")
     p.add_argument("--provider", choices=PROVIDER_IDS, help="include only this provider")
     p.add_argument("--window", help="include only this window id, such as five_hour or weekly")
     if internal_build():
-        sub.add_parser("reset", help="use one saved Codex limit reset, after you confirm it")
+        p = sub.add_parser("reset", help="use one saved Codex limit reset, after you confirm it")
+        p.add_argument("--account", metavar="NAME", help="which Codex account (default: the primary one)")
     p = sub.add_parser("watch", parents=[common],
                        help="wait until a provider's usage crosses a threshold (exit 3), for agent runs")
     p.add_argument("--provider", action="append", type=watch_provider_list, metavar="ID",
                    help="provider to watch (default claude); repeat or comma-separate to watch several in one "
                         "process: --provider claude --provider openai")
+    p.add_argument("--account", metavar="NAME",
+                   help="which account to watch when the provider has several: its email, a part of it, or its "
+                        "accountId (default: the primary one, from the CLI's own folder). Needs one --provider")
     p.add_argument("--at", action="append", metavar="[KIND=]PCT",
                    help="threshold in percent used: 85 for every kind, or session=85, weekly=95, "
                         "model=off; repeatable (default session=85, others 95)")
@@ -7237,6 +7611,12 @@ def build_parser():
     s.add_argument("provider", choices=PROVIDER_IDS)
     s = csub.add_parser("enable", help="fetch and serve a disabled provider again")
     s.add_argument("provider", choices=PROVIDER_IDS)
+    for action, text in (("add-folder", "also track the account signed in to this CLI folder. Folders next to the "
+                                        "usual one, such as ~/.codex_2 or ~/.claude-work, are found without it"),
+                         ("remove-folder", "forget a folder added with add-folder")):
+        s = csub.add_parser(action, help=text)
+        s.add_argument("provider", choices=sorted(ACCOUNT_FOLDERS))
+        s.add_argument("folder")
     s = csub.add_parser("set-key", help="save a provider API key for the service (prompts, or reads stdin)")
     s.add_argument("provider", choices=sorted(API_KEY_KEYS))
     s = csub.add_parser("unset-key", help="delete a saved provider API key")

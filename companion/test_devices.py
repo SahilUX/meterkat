@@ -270,7 +270,7 @@ class PairingTests(ServerCase):
     def test_history_serves_recent_points_only_when_asked(self):
         history = {"claude|w": [[int(time.time()) - 1800, 10.0], [int(time.time()) - 700, 40.0]]}
         self.poller.history = mock.Mock()
-        self.poller.history.points.side_effect = lambda p, w, since: [list(x) for x in history["%s|%s" % (p, w)]]
+        self.poller.history.points.side_effect = lambda p, w, since, account=None, primary=True: [list(x) for x in history["%s|%s" % (p, w)]]
         snap = {"providers": [{"id": "claude", "status": "ok", "windows": [{"id": "w", "percent": 60.0}]}]}
         with mock.patch.object(self.poller, "get", return_value=snap):
             for query, expected in (("", None), ("?recent=10", [40.0, 60.0]), ("?recent=60", [10.0, 40.0, 60.0]),

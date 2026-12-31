@@ -156,4 +156,25 @@ final class ClientMergeTests: XCTestCase {
 
         XCTAssertNil(ClientMerge.history(clients, snapshot: nil))
     }
+
+    /// Two accounts of one provider on one computer: each keeps its own series.
+    func testEachAccountGetsItsOwnHistory() throws {
+        let json = """
+        {"generatedAt": "2026-10-25T00:00:00Z",
+         "series": [{"provider": "claude", "account": "user@example.com", "window": "weekly", "points": [[1, 35]]}],
+         "accountSeries": [{"provider": "claude", "account": "Two@example.com", "window": "weekly", "points": [[1, 47]]}]}
+        """
+        let history = try JSONDecoder.usage.decode(UsageHistory.self, from: Data(json.utf8))
+        var second = provider()
+        second.account = "two@example.com"
+        var third = provider()
+        third.account = "three@example.com"
+        let clients = [client(firstID, "Mac", providers: [provider(), second, third], history: history)]
+        let snapshot = try XCTUnwrap(ClientMerge.snapshot(clients))
+        XCTAssertEqual(snapshot.providers.count, 3)
+        let merged = try XCTUnwrap(ClientMerge.history(clients, snapshot: snapshot))
+        XCTAssertEqual(merged.series(provider: "claude|user@example.com", window: "weekly")?.points, [[1, 35]])
+        XCTAssertEqual(merged.series(provider: "claude|two@example.com", window: "weekly")?.points, [[1, 47]])
+        XCTAssertNil(merged.series(provider: "claude|three@example.com", window: "weekly"))
+    }
 }

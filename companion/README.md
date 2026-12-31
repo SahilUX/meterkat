@@ -90,6 +90,20 @@ To let an AI tool read the limits, save `SKILL.md` from Settings in the iPhone o
 
 `usage --provider ID` filters the output's `providers` array and keeps the snapshot metadata. Use `openai` for ChatGPT. A disabled provider returns an empty array. Combine it with `--refresh` to request a fresh snapshot; the service still refreshes all enabled providers.
 
+### Several accounts
+
+Meterkat reads every Codex and Claude Code sign-in on the computer and lists each account as its own entry. The primary one comes first: `$CODEX_HOME` or `~/.codex`, and `$CLAUDE_CONFIG_DIR` or `~/.claude`. Then come folders next to those that hold a sign-in, such as `~/.codex_2` or `~/.claude-work` (names with `bak` or `backup` are skipped), and any you add:
+
+```sh
+meterkat config add-folder openai ~/work/codex     # or: claude
+meterkat config remove-folder openai ~/work/codex
+meterkat usage --provider openai --account work@   # one account only
+```
+
+An account signed in to two folders shows once. Each account keeps its own history and forecasts. The API cost estimate stays on the primary account, because the CLIs' logs don't say which account a session used.
+
+In `/v1/usage`, entries with the same `id` are told apart by `account` and `accountId`. In `/v1/history`, `series` holds the primary account's and `accountSeries` the others'.
+
 ### `meterkat watch`
 
 `watch` is for agent runs that must stop before a plan limit. It reads one or more providers (`--provider`, default `claude`) from the running service and prints a line when the reading moves 10 points, goes stale, or fails: `OK claude: 5-hour 66%, Weekly 23%, Fable 0%`, `WARN …`, or `ERROR …`. When a window reaches its threshold it prints one `LIMIT` line per window and exits 3:
@@ -99,6 +113,8 @@ LIMIT claude session (5-hour) 86% >= 85%, resets 2026-10-17 00:09 +04 (resetsAt 
 ```
 
 `--provider` repeats, and also takes a comma list, so one process guards several providers: `meterkat watch --provider claude --provider openai`. Each provider keeps its own state and prints only its own changes, and `--at` thresholds apply to every provider. When one provider reaches a threshold, its `LIMIT` lines print and `watch` keeps watching the others; it exits 3 once every provider has tripped, or on the first `LIMIT` with `--exit-on-any`. With `--once`, it prints one line per provider and exits 3 if any is at a threshold, else 5 if any is over a `--rate` threshold, else 6 if any is over `--pace`, else 4 if any has no usable reading or an unknown pace, else 0. The unavailable-service `ERROR` prints once per process. A repeated provider counts once.
+
+When a provider has several accounts, `watch` guards the primary one and names it in every line (`account` in `--json`). `--account` picks another by email, part of an email, or `accountId`, and needs exactly one `--provider`. A name that fits several accounts exits 2.
 
 `--at PCT` sets every window kind, `--at KIND=PCT` sets one kind, and `--at KIND=off` ignores it. The flag repeats. Without `--at`, `session` is 85% and every other kind is 95%. Windows whose reset time has passed are ignored. `--json` prints one JSON object per line instead, with `event` (`OK`, `WARN`, `ERROR`, `LIMIT`), `provider`, and for `LIMIT` the `kind`, `windowId`, `label`, `percent`, `threshold`, and `resetsAt`. `OK` events carry the current `windows` readings; under `--once`, an `OK` event converted to a no-reading `WARN` also carries `windows` and `stale`.
 
