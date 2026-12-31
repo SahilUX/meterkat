@@ -473,7 +473,7 @@ fun OfflineNote(message: String, savedAt: String?, now: Instant, rejected: Boole
         Icon(Icons.Default.SignalWifiOff, null, Modifier.padding(top = 2.dp).size(20.dp), tint = colors.ink)
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                if (rejected) "The companion no longer accepts this phone" else "Can't reach the companion",
+                if (rejected) "Your computer no longer accepts this phone" else "Can't reach your computer",
                 style = MaterialTheme.typography.labelLarge,
                 color = colors.ink,
             )

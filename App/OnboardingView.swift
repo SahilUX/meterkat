@@ -485,7 +485,7 @@ private struct WelcomeStep: View {
                 .foregroundStyle(Brand.ink)
 
             StepSection("Where your data stays") {
-                Text("The companion sends each provider sign-in only to its own provider to check usage. Meterkat on this iPhone only reads usage numbers from it, over your home network or Tailscale.")
+                Text("Meterkat on your computer sends each provider sign-in only to its own provider to check usage. Meterkat on this iPhone only reads usage numbers from it, over your home network or Tailscale.")
             }
         }
     }
@@ -494,9 +494,9 @@ private struct WelcomeStep: View {
 private struct CompanionStep: View {
     var body: some View {
         StepScroll {
-            StepTitle("Set up the companion")
+            StepTitle("Set up your computer")
 
-            Text("Your numbers come from a small companion on your Mac or Linux machine. It reads the sign-ins already there for Claude Code, Codex, GitHub Copilot, Gemini CLI, Cursor and others. The companion sends each provider sign-in only to its own provider.")
+            Text("Your numbers come from Meterkat on your Mac or Linux machine. It reads the sign-ins already there for Claude Code, Codex, GitHub Copilot, Gemini CLI, Cursor and others. Meterkat on your computer sends each provider sign-in only to its own provider.")
                 .brandFont(.body)
                 .foregroundStyle(Brand.ink)
 

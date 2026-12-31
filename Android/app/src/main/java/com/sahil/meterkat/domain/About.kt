@@ -19,7 +19,7 @@ object About {
     const val ARCHIVO_LICENCE = "https://github.com/google/fonts/blob/main/ofl/archivo/OFL.txt"
     const val METERKAT_LICENCE = "https://github.com/SahilUX/meterkat/blob/main/LICENSE"
     const val FOOTNOTE =
-        "The companion sends each provider sign-in only to its own provider. Meterkat's apps only read usage numbers from it."
+        "Meterkat on your computer sends each provider sign-in only to its own provider. The other apps only read usage numbers from it."
 
     /** The rows above the closing paragraph. The tip row ("Support my work" on the phone) is for Android, Mac and Wear builds only. */
     fun entries(versionName: String, build: Int, includeTip: Boolean = true): List<AboutEntry> =

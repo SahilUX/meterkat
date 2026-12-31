@@ -781,13 +781,13 @@ internal fun SetupScreen(scan: () -> Unit, paste: () -> Unit, tryDemo: (() -> Un
                     color = colors.ink,
                 )
                 Text(
-                    "Meterkat reads your Claude, ChatGPT, Copilot, Gemini, Cursor and other plan limits from a small companion on your Mac or Linux machine.",
+                    "See your Claude, ChatGPT, Copilot, Gemini, Cursor and other plan limits from Meterkat on your Mac or Linux machine.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = colors.ink,
                 )
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SectionTitle("1. Install the companion")
+                SectionTitle("1. Install Meterkat on your computer")
                 androidx.compose.foundation.text.selection.SelectionContainer {
                     Text(
                         INSTALL_COMMAND,
@@ -852,7 +852,7 @@ internal fun PairingDialog(
             Text(if (ownerFor == null) "Pair a client" else "Get owner access", style = MaterialTheme.typography.headlineLarge)
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    if (ownerFor == null) "Paste or scan the Meterkat link from your companion."
+                    if (ownerFor == null) "Paste or scan the Meterkat link from your computer."
                     else
                         "Owner access lets this phone list and revoke the devices paired with ${ownerFor.name}. Run meterkat pair --owner on that computer, then paste or scan the link it shows. The link works once, for five minutes."
                 )

@@ -348,7 +348,7 @@ object PairingLinks {
                 uri.fragment == null &&
                 uri.path.orEmpty().isEmpty()
         ) {
-            "Use a meterkat://pair link from your companion."
+            "Use a meterkat://pair link from your computer."
         }
         val pairs =
             uri.rawQuery

@@ -10,14 +10,14 @@ struct ClientsView: View {
 
     var body: some View {
         List {
-            PageHeader("Clients", subtitle: store.clients.isEmpty ? nil : "Computers running the companion")
+            PageHeader("Clients", subtitle: store.clients.isEmpty ? nil : "Computers running Meterkat")
             if store.clients.isEmpty {
                 BrandSection {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("No clients yet")
                             .brandFont(.label)
                             .foregroundStyle(Brand.ink)
-                        MetaText("Pair a computer running the companion with the plus at the top.")
+                        MetaText("Pair a computer running Meterkat with the plus at the top.")
                     }
                     .padding(.vertical, 8)
                 }
@@ -229,7 +229,7 @@ struct ClientPageView: View {
                 SettingsValueRow("System") { Text(system) }
             }
             if let version = machineInfo?.companionVersion ?? client.snapshot?.companionVersion {
-                SettingsValueRow("Companion version") { Text(version) }
+                SettingsValueRow("Meterkat version") { Text(version) }
             }
             SettingsValueRow("Access") { Text(client.ownerDeviceID != nil ? "Owner" : "Viewer") }
             if let error = store.clientErrors[clientID] {
@@ -255,7 +255,7 @@ struct ClientPageView: View {
                 group.addTask {
                     switch await CompanionClient.probe(route: route, token: config.token) {
                     case .success(let snapshot):
-                        return (route, .connected(snapshot.host ?? "companion"))
+                        return (route, .connected(snapshot.host ?? "your computer"))
                     case .failure(let error):
                         return (route, .failed(error.localizedDescription))
                     }
@@ -478,14 +478,14 @@ struct CompanionSettingsView: View {
                 }
                 connectionSection
                 if isPairing {
-                    BrandSection("Get the companion") {
+                    BrandSection("Get Meterkat for your computer") {
                         GetCompanion("Open this page on your computer to install it:")
                     }
                 }
                 if !isPairing {
                     // A rotated or revoked token: pair this same client again, keeping its name
                     // and history (saveAndTest updates it in place rather than adding a client).
-                    BrandSection("Replace pairing", footer: "Use a new pairing link from the companion when this iPhone's token was revoked or replaced.") {
+                    BrandSection("Replace pairing", footer: "Use a new pairing link from your computer when this iPhone's token was revoked or replaced.") {
                         Button("Scan QR code") { showScanner = true }
                             .buttonStyle(PlainActionStyle())
                             .disabled(isTesting)
@@ -662,7 +662,7 @@ struct CompanionSettingsView: View {
         let test = await ConnectionTest.run(config) { route, result in
             guard let index = routeChecks.firstIndex(where: { $0.route == route }) else { return }
             switch result {
-            case .success(let snapshot): routeChecks[index].status = .connected(snapshot.host ?? "companion")
+            case .success(let snapshot): routeChecks[index].status = .connected(snapshot.host ?? "your computer")
             case .failure(let error): routeChecks[index].status = .failed(error.localizedDescription)
             }
         }

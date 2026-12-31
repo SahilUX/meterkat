@@ -36,7 +36,7 @@ fun reachability(client: ClientRecord): Reachability =
         else -> Reachability.Checking
     }
 
-const val UNREACHABLE_ERROR = "Couldn't reach this client. Check the companion, pairing link, or Tailscale."
+const val UNREACHABLE_ERROR = "Couldn't reach this client. Check that Meterkat is running on it, the pairing link, or Tailscale."
 
 /** [ClientRecord.authRejected] outlasts a later network failure; this is about the latest answer. */
 fun isRejectedNow(client: ClientRecord): Boolean = client.authRejected && client.error != UNREACHABLE_ERROR

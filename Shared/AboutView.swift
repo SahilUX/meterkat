@@ -61,7 +61,7 @@ struct AboutView: View {
                     AboutLink(title: "GitHub ↗\u{FE0E}", url: Self.source)
                 }
 
-                Text("The companion sends each provider sign-in only to its own provider. Meterkat's apps only read usage numbers from it.")
+                Text("Meterkat on your computer sends each provider sign-in only to its own provider. The other apps only read usage numbers from it.")
                     .brandFont(.body)
                     .foregroundStyle(Brand.ink)
                     .fixedSize(horizontal: false, vertical: true)

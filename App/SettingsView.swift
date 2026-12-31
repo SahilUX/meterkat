@@ -161,7 +161,7 @@ struct SettingsView: View {
                 SettingsRowLabel(title: "Clients", subtitle: clientsSummary)
             }
         } footer: {
-            Text("Each client is a computer running the companion. The default client supplies a provider that more than one client reports. Devices that can read a computer's usage are under its client.")
+            Text("Each client is a computer running Meterkat. The default client supplies a provider that more than one client reports. Devices that can read a computer's usage are under its client.")
         }
     }
 
@@ -231,7 +231,7 @@ struct SettingsView: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 Button("Save Meterkat skill") { exportingSkill = true }
-                MetaText("Save SKILL.md to Downloads in Files, then add it to your AI tool on the computer running the companion.")
+                MetaText("Save SKILL.md to Downloads in Files, then add it to your AI tool on the computer running Meterkat.")
             }
             Link("Privacy policy", destination: URL(string: "https://sahilsaleem.com/apps/meterkat/privacy")!)
                 .underline()

@@ -126,7 +126,7 @@ fun SettingsScreen(
         }
         item { SwitchRow("Check for updates automatically", null, updates.autoCheck, setAutoCheck) }
         state.clients.firstOrNull()?.snapshot?.companionVersion?.let {
-            item { TextRow("Companion", it) }
+            item { TextRow("On your computer", it) }
         }
 
         // Help and About
@@ -367,7 +367,7 @@ private fun ClientsEmpty(pair: () -> Unit) {
                 textAlign = TextAlign.Center,
             )
             Text(
-                "Pair a computer running the companion to see its usage here.",
+                "Pair a computer running Meterkat to see its usage here.",
                 Modifier.padding(top = 8.dp),
                 style = MaterialTheme.typography.bodyLarge,
                 color = colors.inkSecondary,
@@ -399,7 +399,7 @@ private fun MachineSummary(c: ClientRecord) {
     val details =
         listOfNotNull(
             systemLabel(c.platform, c.headless),
-            (c.companionVersion ?: c.snapshot?.companionVersion)?.let { "Companion $it" },
+            (c.companionVersion ?: c.snapshot?.companionVersion)?.let { "Meterkat $it" },
             roleLabel(c.role),
         )
     if (details.isNotEmpty()) MetaText(details.joinToString(" · "))

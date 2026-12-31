@@ -262,13 +262,15 @@ struct PairedClient: Codable, Equatable, Identifiable {
     }
 
     /// The name used when a client is added without one.
-    static let defaultName = "Default companion"
+    static let defaultName = "My computer"
+    /// What builds up to 2.11 saved as the default name.
+    private static let oldDefaultName = "Default companion"
 
-    /// True for a name the app made up ("Default companion", "Client 2"),
+    /// True for a name the app made up ("My computer", "Client 2"),
     /// which the companion's hostname may replace. A name the user typed is kept.
     static func isPlaceholderName(_ name: String) -> Bool {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty || trimmed == Self.defaultName { return true }
+        if trimmed.isEmpty || trimmed == Self.defaultName || trimmed == Self.oldDefaultName { return true }
         guard trimmed.hasPrefix("Client ") else { return false }
         let number = trimmed.dropFirst("Client ".count)
         return !number.isEmpty && number.allSatisfy(\.isNumber)

@@ -337,7 +337,7 @@ private fun WelcomeStep() {
     )
     StepSection("Where your data stays") {
         Text(
-            "The companion sends each provider sign-in only to its own provider to check usage. Meterkat on this phone only reads usage numbers from it, over your home network or Tailscale.",
+            "Meterkat on your computer sends each provider sign-in only to its own provider to check usage. Meterkat on this phone only reads usage numbers from it, over your home network or Tailscale.",
             style = MaterialTheme.typography.bodyLarge,
             color = colors.ink,
         )
@@ -347,9 +347,9 @@ private fun WelcomeStep() {
 @Composable
 private fun CompanionStep() {
     val colors = MaterialTheme.meterkat
-    StepTitle("Set up the companion")
+    StepTitle("Set up your computer")
     Text(
-        "Your numbers come from a small companion on your Mac or Linux machine. It reads the sign-ins already there for Claude Code, Codex, OpenCode, GitHub Copilot, Gemini CLI, Antigravity CLI, Cursor, Kimi Code, MiniMax and Alibaba Model Studio (and OpenRouter, Z.ai, DeepSeek or Token Harbor API keys, if you add them). The companion sends each provider sign-in only to its own provider.",
+        "Your numbers come from Meterkat on your Mac or Linux machine. It reads the sign-ins already there for Claude Code, Codex, OpenCode, GitHub Copilot, Gemini CLI, Antigravity CLI, Cursor, Kimi Code, MiniMax and Alibaba Model Studio (and OpenRouter, Z.ai, DeepSeek or Token Harbor API keys, if you add them). Meterkat on your computer sends each provider sign-in only to its own provider.",
         style = MaterialTheme.typography.bodyLarge,
         color = colors.ink,
     )
@@ -681,7 +681,7 @@ private fun ReadingStep(state: MeterkatState, paired: Boolean) {
             }
         paired ->
             Text(
-                "Connected. Your first numbers arrive as soon as the companion has read your providers, usually within a minute.",
+                "Connected. Your first numbers arrive as soon as your computer has read your providers, usually within a minute.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = colors.ink,
             )

@@ -10,12 +10,12 @@ enum CompanionError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .notConfigured: return "Companion not paired yet."
-        case .badURL: return "Companion URL is invalid."
-        case .unauthorized: return "Companion rejected the pairing token."
-        case .http(let code): return "Companion returned HTTP \(code)."
+        case .notConfigured: return "No computer is paired yet."
+        case .badURL: return "The computer's address is invalid."
+        case .unauthorized: return "Your computer rejected the pairing token."
+        case .http(let code): return "Your computer returned HTTP \(code)."
         case .decoding(let detail): return "Unexpected response: \(detail)"
-        case .unreachable(let failures): return "Couldn't reach the companion. " + failures.joined(separator: " ")
+        case .unreachable(let failures): return "Couldn't reach your computer. " + failures.joined(separator: " ")
         }
     }
 
