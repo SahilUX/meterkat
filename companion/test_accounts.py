@@ -839,6 +839,30 @@ class AddedAccountTests(AccountCase):
         self.assertEqual("k-one", saved["zaiKey"])
         self.assertNotIn("accountKeys", saved)
 
+    def test_a_key_is_saved_for_one_account_only(self):
+        self.only("zai")
+        self.assertEqual(0, self.config_command("set-key", "zai", key="k-one")[0])
+        self.assertEqual(0, self.config_command("set-key", "zai", "name", "work", key="k-two")[0])
+        for key in ("k-one", "k-two"):
+            code, out = self.config_command("set-key", "zai", "name", "home", key=key)
+            self.assertEqual(1, code)
+            self.assertIn("Another account already uses this key", out)
+            self.assertNotIn(key, out)
+        # Saving an account's own key again changes nothing.
+        self.assertEqual(0, self.config_command("set-key", "zai", "name", "work", key="k-two")[0])
+        self.assertEqual({"zai": {"work": "k-two"}}, meterkat.read_json_file(self.config)["accountKeys"])
+
+    def test_detect_says_how_an_account_is_added(self):
+        self.only("openrouter", "claude", "gemini")
+        ways = {p["id"]: p["addsAccounts"] for p in meterkat.detect_providers({})}
+        self.assertEqual(("key", "folder", "folder"),
+                         tuple(ways[p] for p in ("openrouter", "claude", "gemini")))
+
+    def test_an_id_or_folder_that_starts_with_a_dash(self):
+        parse = meterkat.build_parser().parse_args
+        self.assertEqual("-work", parse(["config", "add-folder", "--", "kimi", "-work"]).folder)
+        self.assertEqual("-id", parse(["config", "hide-account", "--", "kimi", "-id"]).account)
+
     def test_add_folder_needs_a_sign_in(self):
         self.only("kimi")
         folder = os.path.join(self.home, "work", "kimi")

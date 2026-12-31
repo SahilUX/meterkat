@@ -21,19 +21,22 @@ class DebugScreensActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // `--ez meterkat_debug_accounts true` shows several accounts of one provider.
+        val severalAccounts = intent.getBooleanExtra("meterkat_debug_accounts", false)
         val initial = intent.getStringExtra("meterkat_debug_screen") ?: "clients"
         setContent {
             var page by remember { mutableStateOf(initial.removePrefix("settings.")) }
             val now = remember { Instant.now() }
-            var clients by remember { mutableStateOf(listOf(DemoData.client(now).copy(name = "Studio Mac", role = "owner", routes = listOf(CompanionRoute("local", "https://example.invalid"))))) }
-            var preferences by remember { mutableStateOf(UsagePreferences(graphs = true)) }
+            var clients by remember { mutableStateOf(listOf(if (severalAccounts) DebugAccounts.client(now) else DemoData.client(now).copy(name = "Studio Mac", role = "owner", routes = listOf(CompanionRoute("local", "https://example.invalid"))))) }
+            var preferences by remember { mutableStateOf(if (severalAccounts) DebugAccounts.preferences(now) else UsagePreferences(graphs = true)) }
             val state = ClientMerge.merge(clients, preferences)
             val client = clients.firstOrNull()
-            val provider = state.providers.firstOrNull()
+            val shown = ProviderList.displayed(state.providers, preferences, now)
+            val provider = shown.firstOrNull()
             MeterkatTheme {
                 Scaffold(topBar = {
                     Row(Modifier.statusBarsPadding().padding(16.dp)) {
-                        Text(if (page == "client" || page == "device") "" else page.replaceFirstChar(Char::uppercase), Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge)
+                        Text(if (page == "client" || page == "device" || page.startsWith("account:") || page.startsWith("provider:")) "" else page.replaceFirstChar(Char::uppercase), Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge)
                         if (page == "clients") IconButton({ page = "pair" }) { Icon(Icons.Default.Add, "Pair a client") }
                     }
                 }) { padding ->
@@ -50,6 +53,11 @@ class DebugScreensActivity : ComponentActivity() {
                             page == "settings" -> SettingsScreen(state, { page = it }, {}, { preferences = it })
                             page == "providers" -> ProvidersScreen(state, { page = it }, { preferences = it })
                             page.startsWith("provider:") -> ProviderSettingsScreen(page.substringAfter(':'), state, { page = it }, { preferences = it })
+                            // account:<provider>:<its place in the list, from 0>
+                            page.startsWith("account:") -> page.split(':').let { (_, id, index) ->
+                                ProviderList.accounts(id, state.providers, preferences).getOrNull(index.toInt())
+                            }?.let { AccountSettingsScreen(it.identityKey, state, { preferences = it }) }
+                            page == "widgets" -> DebugWidgets(state, now)
                             page == "alerts" -> AlertsScreen(state, { page = it }, {})
                             page.startsWith("alerts:") || page.startsWith("provider-alerts:") -> ProviderAlertsScreen(page.substringAfter(':'), state, { preferences = it })
                             page == "display" -> AppearanceScreen(preferences) { preferences = it }
@@ -61,7 +69,7 @@ class DebugScreensActivity : ComponentActivity() {
                                     "update.error" -> com.sahil.meterkat.update.UpdatePhase.Failed("Couldn't download the update.")
                                     else -> com.sahil.meterkat.update.UpdatePhase.Idle
                                 }, {}, {}, {})
-                            page == "usage" -> UsagePage(state, true, now, state.providers, provider, provider?.identityKey.orEmpty(), null, com.sahil.meterkat.update.UpdatePhase.Idle, {}, {}, { _, _ -> page = "window" }, { page = "costs" }, {}, {})
+                            page == "usage" -> UsagePage(state, true, now, shown, provider, provider?.identityKey.orEmpty(), null, com.sahil.meterkat.update.UpdatePhase.Idle, {}, {}, { _, _ -> page = "window" }, { page = "costs" }, {}, {})
                             page == "window" && provider != null -> WindowDetails(provider, provider.windows.first(), preferences, state.history, now, true, {})
                             page == "costs" && provider != null -> ApiCostSheet(provider, {})
                             page.startsWith("onboarding-provider:") -> SheetBody({}) {

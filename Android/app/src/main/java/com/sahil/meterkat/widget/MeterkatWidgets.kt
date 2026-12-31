@@ -255,7 +255,7 @@ private fun SpokenColumn(sheet: Sheet, column: Int, top: Float, open: Action, mo
 }
 
 /** Draws the widget for [state], and returns what a tap opens: the provider widgets open their provider, the others the app. */
-private fun Sheet.draw(context: Context, state: MeterkatState, selection: WidgetSelection, kind: WidgetKind, family: Family,
+internal fun Sheet.draw(context: Context, state: MeterkatState, selection: WidgetSelection, kind: WidgetKind, family: Family,
     now: Instant): Pair<ProviderUsage, UsageWindow?>? {
     if (state.clients.isEmpty()) {
         message(WIDGET_NOT_PAIRED, Tone.INK, link = family != Family.RECTANGULAR)

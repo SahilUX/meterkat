@@ -152,6 +152,28 @@ fun ProviderSelector(
                     contentAlignment = Alignment.Center,
                 ) {
                     ProviderGlyph(p.id, 24, if (chosen) colors.onAmber else Color.Unspecified)
+                    p.accountNumber?.let { number ->
+                        // Its size stays put at large text sizes, so it can't cover the logo.
+                        val density = androidx.compose.ui.platform.LocalDensity.current
+                        Box(
+                            Modifier.align(Alignment.TopEnd)
+                                .padding(2.dp)
+                                .size(16.dp)
+                                .background(if (chosen) colors.onAmber else colors.ink, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "$number",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = with(density) { 11.dp.toSp() },
+                                    lineHeight = with(density) { 14.dp.toSp() },
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                ),
+                                color = if (chosen) Color.White else colors.ground,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                     if (p.hasProblem())
                         ProblemDot(
                             if (chosen) colors.amber else colors.ground,
