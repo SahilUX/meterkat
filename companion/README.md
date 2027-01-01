@@ -353,7 +353,7 @@ Claude and ChatGPT may include `apiCost` in the snapshot:
 
 `weekTokens` and `monthTokens` add up input, cached input, cache writes, and output. They include models without listed prices.
 
-The companion reads assistant token counts from `~/.claude/projects/**/*.jsonl` and cumulative token counts from `~/.codex/sessions/**/*.jsonl`. It counts each Claude message and each Codex token increase once. The 7-day and 30-day periods roll back from the current time.
+The companion reads assistant token counts from `~/.claude/projects/**/*.jsonl` and cumulative token counts from `~/.codex/sessions/**/*.jsonl`. It counts each Claude message and each Codex token increase once. The 7-day and 30-day periods roll back from the current time. It doesn't follow links inside those folders, and skips `memory` and `notes` folders. A `projects` or `sessions` folder that is itself a link is read only when it leads to another Claude or Codex folder, such as `~/.codex_2/sessions` to `~/.codex/sessions`. A folder that can't be opened yet is left out until it can be.
 
 With several accounts, each has its own estimate, and together they add up to all the logs. A folder that only one account is signed in to is that account's. When Codex accounts share a `sessions` folder through a link, each request goes to the account whose weekly reset it reports, else to the one that started the session. Claude Code's logs name no account, so a shared `projects` folder stays with the first account, as does any Codex request without evidence. Meterkat doesn't check a hidden account, so a session started on another account and continued on a hidden one counts for the account that started it.
 

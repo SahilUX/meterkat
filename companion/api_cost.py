@@ -5,13 +5,13 @@ https://platform.claude.com/docs/en/about-claude/pricing (OpenAI: 2026-12-21,
 https://developers.openai.com/api/docs/pricing ).
 """
 
-import glob
 import hashlib
 import tempfile
 import json
 import os
 import re
 import sqlite3
+import threading
 import time
 import weakref
 from datetime import datetime, timezone
@@ -172,13 +172,86 @@ def codex_cost(model, usage):
     return sum(n * rate for n, rate in zip(tokens, rates)) / 1_000_000
 
 
-def log_files(root, cutoff):
-    for path in glob.iglob(os.path.join(root, "**", "*.jsonl"), recursive=True):
+OPEN_SECONDS = 5
+_openable = set()
+_opening = {}  # folder -> (the thread opening it, when it started)
+
+
+def can_open(folder):
+    """Whether the folder can be read now. macOS holds the first read of a protected folder (Documents, a
+    disk) until the person answers its question, so the wait is on a thread of its own, and is short."""
+    if folder in _openable:
+        return True
+    thread, since = _opening.get(folder, (None, 0))
+    if thread is not None and thread.is_alive():
+        thread.join(max(0, since + OPEN_SECONDS - time.monotonic()))
+        return folder in _openable
+
+    refused = []
+
+    def attempt():
         try:
-            if os.path.getmtime(path) >= cutoff:
-                yield path
+            with os.scandir(folder) as entries:
+                next(entries, None)
+        except (FileNotFoundError, NotADirectoryError):
+            return  # nothing there to wait for, but there may be later
+        except OSError as e:
+            refused.append(e)
+            return
+        _openable.add(folder)
+
+    thread = threading.Thread(target=attempt, name="open-folder", daemon=True)
+    thread.start()
+    _opening[folder] = (thread, time.monotonic())
+    thread.join(OPEN_SECONDS)
+    return not thread.is_alive() and not refused
+
+
+def is_link(path):
+    """Whether `path` is a link, a Windows junction included."""
+    try:
+        stat = os.lstat(path)
+    except OSError:
+        return False
+    # Other reparse points, such as OneDrive's, are ordinary files. 0xA0000003 is IO_REPARSE_TAG_MOUNT_POINT.
+    return os.path.islink(path) or getattr(stat, "st_reparse_tag", 0) == 0xA0000003
+
+
+def is_inside(path, folders):
+    """Whether `path`, with its links followed, is one of `folders` or in one."""
+    path = os.path.normcase(os.path.realpath(path))
+    for folder in folders:
+        folder = os.path.normcase(os.path.realpath(folder))
+        if path == folder or path.startswith(folder.rstrip(os.sep) + os.sep):
+            return True
+    return False
+
+
+# Folders of notes that Claude Code keeps among its logs.
+NOT_LOGS = {"memory", "notes"}
+
+
+def log_files(root, cutoff):
+    """Every log file under `root` modified since `cutoff`. Never follows a link out of `root`: people link
+    notes and projects from here, and those can be anywhere."""
+    folders = [root] if root and can_open(root) else []
+    while folders:
+        try:
+            with os.scandir(folders.pop()) as listing:
+                entries = list(listing)
         except OSError:
             continue
+        for entry in entries:
+            try:
+                if entry.name.startswith(".") or entry.is_symlink():
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    if entry.name not in NOT_LOGS and not is_link(entry.path):
+                        folders.append(entry.path)
+                elif entry.name.endswith(".jsonl") and os.path.getmtime(entry.path) >= cutoff:
+                    yield entry.path
+            except OSError:
+                continue
 
 
 def file_rows(path):
@@ -604,13 +677,29 @@ class Folder:
         self.shares = {}  # account key -> days, as `scanned`, of the requests the logs say it paid for
 
 
-def log_folders(base, name, accounts, saved):
+def own_folders(base, accounts):
+    """The folders whose logs may be read: those of the accounts, and the CLI's own ones in the home folder.
+    A log folder that links anywhere else isn't followed."""
+    usual = os.path.dirname(base)
+    home = os.path.expanduser("~")
+    prefix = ".codex" if os.path.basename(base) == "sessions" else ".claude"
+    try:
+        named = [os.path.join(home, entry) for entry in os.listdir(home) if entry.startswith(prefix)]
+    except OSError:
+        named = []
+    # One of these that is itself a link leads to wherever it likes.
+    return [usual] + [h for a in accounts for h in a["homes"]] + [path for path in named if not is_link(path)]
+
+
+def log_folders(base, name, accounts, saved, own):
     """The folders to scan: `base`, the CLI's usual one, then any others the accounts have. Accounts can
     share a folder through a link: what its logs don't say stays with the first account, or with nobody
     in a folder that the first account doesn't use."""
     users, homes = {}, {}
     for account in accounts:
         for home in account["homes"]:
+            if not is_inside(os.path.join(home, name), own):
+                continue
             real = os.path.realpath(os.path.join(home, name))
             homes.setdefault(real, home)
             users.setdefault(real, set()).add(account["key"])
@@ -730,12 +819,13 @@ def estimates(now=None, claude_root=None, codex_root=None, ledger_path=None, cla
             if account["key"] and account.get("reset"):
                 add_reset(saved, account["key"], account["reset"])
         resets = saved.get("resets") or {}
-        folders = log_folders(base, name, known, saved)
+        own = own_folders(base, known)
+        folders = log_folders(base, name, known, saved, own)
         totals = {key: {period: Totals() for period in PERIODS} for key in keys}
         if provider not in caches:
             caches[provider] = ClaudeFileCache() if provider == "claude" else FileCache()
         payers = {}
-        for index, when, model, cost, parts, evidence in reader([f.root for f in folders], 0, caches[provider]):
+        for index, when, model, cost, parts, evidence in reader([f.root if is_inside(f.root, own) else None for f in folders], 0, caches[provider]):
             # Zero-token entries, such as Claude Code's <synthetic> messages, aren't requests.
             if when > now or not sum(parts):
                 continue
@@ -759,8 +849,9 @@ def estimates(now=None, claude_root=None, codex_root=None, ledger_path=None, cla
         for folder in folders:
             stats = {}
             if provider == "claude":
-                own = claude_stats if folder is folders[0] else os.path.join(folder.home, "stats-cache.json")
-                stats = claude_stats_days(own) if own else {}
+                cache_file = claude_stats if folder is folders[0] else os.path.join(folder.home, "stats-cache.json")
+                readable = cache_file and is_inside(cache_file, own) and can_open(os.path.dirname(cache_file))
+                stats = claude_stats_days(cache_file) if readable else {}
                 # A day that an earlier folder's cache has too was copied or linked from there.
                 stats = {day: models for day, models in stats.items() if models not in stats_seen.get(day, [])}
                 for day, models in stats.items():
