@@ -221,23 +221,34 @@ class FileCache:
             del self.files[path]
 
 
-def parsed_files(roots, cutoff, parser, cache):
-    """Yield (index of its root, parsed) for every log file under `roots` modified since `cutoff`. A file
-    that two roots reach through a link belongs to the first."""
-    cache = FileCache() if cache is None else cache
-    seen, real = [], set()
+def distinct_files(roots, cutoff, names_unique):
+    """(index of its root, path) of every log file under `roots` modified since `cutoff`. A file that two
+    roots reach through a link belongs to the first. With `names_unique`, files of one name are copies of
+    one log, and only the longest counts."""
+    if len(roots) == 1:
+        return [(0, path) for path in log_files(roots[0], cutoff)]
+    found = {}  # identity -> (size, index, path)
     for index, root in enumerate(roots):
         for path in log_files(root, cutoff):
-            if len(roots) > 1:
-                target = os.path.realpath(path)
-                if target in real:
-                    continue
-                real.add(target)
-            seen.append(path)
-            parsed = cache.parse(path, parser)
-            if parsed is not None:
-                yield index, parsed
-    cache.forget_except(seen)
+            name = os.path.basename(path) if names_unique else os.path.realpath(path)
+            try:
+                size = os.path.getsize(path) if names_unique else 0
+            except OSError:
+                continue
+            if name not in found or size > found[name][0]:
+                found[name] = (size, index, path)
+    return [(index, path) for _, index, path in found.values()]
+
+
+def parsed_files(roots, cutoff, parser, cache, names_unique=False):
+    """Yield (index of its root, parsed) for the distinct_files."""
+    cache = FileCache() if cache is None else cache
+    files = distinct_files(roots, cutoff, names_unique)
+    for index, path in files:
+        parsed = cache.parse(path, parser)
+        if parsed is not None:
+            yield index, parsed
+    cache.forget_except([path for _, path in files])
 
 
 def claude_file_messages(path):
@@ -410,7 +421,7 @@ def codex_file_entries(path):
 
 def codex_entries(roots, cutoff, cache=None):
     """As claude_entries, with the evidence of codex_file_entries."""
-    for root, entries in parsed_files(roots, cutoff, codex_file_entries, cache):
+    for root, entries in parsed_files(roots, cutoff, codex_file_entries, cache, names_unique=True):
         for entry in entries:
             if entry[0] >= cutoff:
                 yield (root, *entry)
@@ -554,6 +565,17 @@ def load_ledger(path):
         return {}
 
 
+def drop_damaged(saved):
+    """Remove a field of the per-account split that isn't what save_ledger wrote; the next scan rebuilds it."""
+    folders = saved.get("folders")
+    nested = [f for f in folders.values() if isinstance(f, dict)] if isinstance(folders, dict) else []
+    for part in [saved] + nested:
+        for field, kind in (("accounts", dict), ("folders", dict), ("resets", list)):
+            value = part.get(field)
+            if field in part and not (isinstance(value, dict) and all(isinstance(v, kind) for v in value.values())):
+                del part[field]
+
+
 def save_ledger(path, providers):
     if not path:
         return
@@ -569,6 +591,7 @@ def save_ledger(path, providers):
         pass
 
 
+FOLDER_FIELDS = ("days", "accounts", "estimatedDays")
 NOBODY = ""  # stands in for an account key; that of a first account whose id isn't known is None
 
 
@@ -593,18 +616,25 @@ def log_folders(base, name, accounts, saved):
             users.setdefault(real, set()).add(account["key"])
     first = accounts[0]["key"] if accounts else None
     base_real = os.path.realpath(base)
+    kept = saved.setdefault("folders", {})
+    base_id, before = account_key("folder", base_real), saved.get("folder")
+    if before != base_id and before in [account_key("folder", real) for real in users]:
+        # The usual folder changed and the former one is still in use: each keeps its own days.
+        kept[before] = {field: saved.pop(field) for field in FOLDER_FIELDS if field in saved}
+        saved.update(kept.pop(base_id, {}))
+    saved["folder"] = base_id
     owners = users.pop(base_real, set())
     folders = [Folder(base, os.path.dirname(base), owners.pop() if len(owners) == 1 else first, saved)]
     for real, owners in users.items():
         key = first if first in owners else owners.pop() if len(owners) == 1 else NOBODY
         # Kept apart from the usual folder's days, which companions before 2.5.51 read and write too.
-        kept = saved.setdefault("folders", {}).setdefault(account_key("folder", real), {})
-        folders.append(Folder(os.path.join(homes[real], name), homes[real], key, kept))
+        folders.append(Folder(os.path.join(homes[real], name), homes[real], key,
+                              kept.setdefault(account_key("folder", real), {})))
     return folders
 
 
-def update_days(folder, stats_path):
-    """Bring the folder's saved days up to date with what was scanned."""
+def update_days(folder, stats):
+    """Bring the folder's saved days up to date with what was scanned, and with the days of its stats cache."""
     days = folder.saved.setdefault("days", {})
     shares = folder.saved.setdefault("accounts", {})
     estimated = set(folder.saved.get("estimatedDays") or [])
@@ -614,15 +644,20 @@ def update_days(folder, stats_path):
         if whole:
             days[day] = models
             estimated.discard(day)
-        for key in set(shares) | set(folder.shares):
-            share = folder.shares.get(key, {}).get(day, {})
-            kept = shares.setdefault(key, {})
-            if whole or day_total(share) > day_total(kept.get(day, {})):
-                kept[day] = share
-            if not kept.get(day):
-                kept.pop(day, None)
+        fresh = {key: share[day] for key, share in folder.shares.items() if day in share}
+        kept = {} if whole else {key: share[day] for key, share in shares.items() if day in share}
+        merged = {key: max((rows[key] for rows in (fresh, kept) if key in rows), key=day_total)
+                  for key in set(fresh) | set(kept)}
+        # Shares seen at different times can overlap once a log is gone or its payer is known better.
+        if without_shares(days[day], list(merged.values())) is None:
+            merged = fresh
+        for key in set(shares) | set(merged):
+            share = shares.setdefault(key, {})
+            share.pop(day, None)
+            if merged.get(key):
+                share[day] = merged[key]
     first_logged = min(folder.scanned) if folder.scanned else None
-    for day, models in (claude_stats_days(stats_path) if stats_path else {}).items():
+    for day, models in stats.items():
         if day not in days and (first_logged is None or day < first_logged):
             days[day] = models
             estimated.add(day)
@@ -630,7 +665,8 @@ def update_days(folder, stats_path):
 
 
 def without_shares(models, shares):
-    """One day's rows less those of `shares` ([rows]), or None when the shares don't fit in the day."""
+    """One day's rows less those of `shares` ([rows]), or None when their tokens don't fit in the day. Their
+    prices may not match: the day can be from before its model had one."""
     if any(model not in models for share in shares for model in share):
         return None
     left = {}
@@ -641,8 +677,9 @@ def without_shares(models, shares):
             continue
         counts = [row[i] - sum(t[i] for t in taken) for i in (0, 1, 2, 3, 5, 6)]
         usd = (row[4] or 0) - sum(t[4] or 0 for t in taken)
-        if min(counts) < 0 or usd < -1e-6:
+        if min(counts[:4]) < 0:
             return None
+        counts[4:] = [max(0, n) for n in counts[4:]]
         if any(counts):
             left[model] = counts[:4] + [max(0.0, usd) if counts[4] else None] + counts[4:]
     return left
@@ -688,6 +725,7 @@ def estimates(now=None, claude_root=None, codex_root=None, ledger_path=None, cla
         first = known[0]["key"] if known else None
         keys = [first] + [a["key"] for a in known[1:]]
         saved = ledger.setdefault(provider, {})
+        drop_damaged(saved)
         for account in known:
             if account["key"] and account.get("reset"):
                 add_reset(saved, account["key"], account["reset"])
@@ -717,15 +755,16 @@ def estimates(now=None, claude_root=None, codex_root=None, ledger_path=None, cla
                     # Tokens count for every model, priced or not.
                     totals[key][period].add_entry(model, cost, parts)
 
-        since, estimated = {}, {}
+        since, estimated, stats_seen = {}, {}, {}
         for folder in folders:
-            stats = None
+            stats = {}
             if provider == "claude":
-                stats = claude_stats
-                if folder is not folders[0]:
-                    stats = os.path.join(folder.home, "stats-cache.json")
-                    if claude_stats and os.path.realpath(stats) == os.path.realpath(claude_stats):
-                        stats = None
+                own = claude_stats if folder is folders[0] else os.path.join(folder.home, "stats-cache.json")
+                stats = claude_stats_days(own) if own else {}
+                # A day that an earlier folder's cache has too was copied or linked from there.
+                stats = {day: models for day, models in stats.items() if models not in stats_seen.get(day, [])}
+                for day, models in stats.items():
+                    stats_seen.setdefault(day, []).append(models)
             update_days(folder, stats)
             guessed = set(folder.saved["estimatedDays"])
             for key, day, models in split_days(folder, keys):

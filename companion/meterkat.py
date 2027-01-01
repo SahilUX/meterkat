@@ -4832,10 +4832,14 @@ class Poller:
 
     @staticmethod
     def _cost_of(estimate, provider, primary):
-        """The API cost to serve with an entry. One whose account the scan didn't know is new, so only
-        the first account has one."""
-        slot = "%s#%s" % (provider.get("id"), provider.get("accountId"))
-        return estimate[slot] if slot in estimate else estimate.get(provider.get("id")) if primary else None
+        """The API cost to serve with an entry. An account that signed in since the scan has none yet, unless
+        the scan didn't know whose the first one's is."""
+        pid = provider.get("id")
+        slot, first = "%s#%s" % (pid, provider.get("accountId")), estimate.get(pid)
+        if slot in estimate:
+            return estimate[slot]
+        known = any(cost is first for name, cost in estimate.items() if name.startswith("%s#" % pid))
+        return first if primary and not (known and provider.get("accountId")) else None
 
     def scan_costs_in_background(self, providers=()):
         """Reading the CLIs' logs takes minutes on a busy machine, so it never holds up

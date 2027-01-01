@@ -302,6 +302,10 @@ class FailureTests(AccountCase):
         self.poller.cost_cache.update({"openai#" + first["accountId"]: {"weekUSD": 5},
                                        "openai#" + second["accountId"]: {"weekUSD": 1}})
         self.assertEqual([p.get("apiCost") for p in self.entries()], [{"weekUSD": 5}, {"weekUSD": 1}])
+        # Another account signed in to the first folder since the scan.
+        cost = {"weekUSD": 5}
+        self.assertIsNone(self.poller._cost_of({"openai": cost, "openai#old": cost}, first, True))
+        self.assertEqual(self.poller._cost_of({"openai": cost, "openai#old": None}, first, True), cost)
 
     def test_accounts_given_to_the_cost_scan(self):
         first, second = self.entries()

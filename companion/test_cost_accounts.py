@@ -176,6 +176,42 @@ class CostAccountTests(unittest.TestCase):
         # Signed out: its folder isn't another account's.
         self.assertEqual(self.scan(accounts=self.accounts[:1])["openai"]["periods"]["all"]["tokens"], 100)
 
+    def test_a_copied_codex_folder_counts_once(self):
+        self.write("a.jsonl", meta(1), used(100))
+        write_rows(os.path.join(self.root, "work", "sessions"), "a.jsonl", [MODEL, meta(1), used(100), used(107, RESETS[TWO])])
+        self.accounts[1]["homes"] = [os.path.join(self.root, "work")]
+        self.assertEqual(self.tokens(self.scan()), (100, 7))
+
+    def test_shares_seen_at_different_times_keep_the_day_total(self):
+        three = api_cost.account_key("openai", "space-3", "user-3")
+        self.accounts.append(self.account(three, ".codex_2"))
+        self.write("b.jsonl", meta(2), used(100))
+        self.write("c.jsonl", meta(3), used(30))
+        self.scan()
+        os.remove(os.path.join(self.sessions, "c.jsonl"))
+        self.write("b.jsonl", meta(2), used(100), used(120))
+        result = self.scan()
+        self.assertEqual([(result["openai#" + k] or {"periods": {"all": {"tokens": 0}}})["periods"]["all"]["tokens"]
+                          for k in (ONE, TWO, three)], [10, 120, 0])
+
+    def test_a_day_saved_before_its_model_had_a_price(self):
+        self.write("b.jsonl", meta(2), used(30))
+        with open(self.ledger, "w") as f:
+            json.dump({"version": 1, "providers": {"openai": {"days": {
+                "2026-09-30": {"gpt-6-sol": [0, 130, 0, 0, None, 0, 2]}}}}}, f)
+        result = self.scan()
+        self.assertEqual([result["openai#" + k]["periods"]["all"]["tokens"] for k in (ONE, TWO)], [100, 30])
+
+    def test_a_damaged_split_is_rebuilt(self):
+        self.write("a.jsonl", meta(1), used(100))
+        self.write("b.jsonl", meta(2), used(30))
+        for damage in ({"accounts": None}, {"accounts": {TWO: []}}, {"folders": None}, {"folders": {"x": None}},
+                       {"resets": {"x": None}}, {"folders": {"x": {"accounts": 5}}}):
+            with self.subTest(damage=damage):
+                with open(self.ledger, "w") as f:
+                    json.dump({"version": 1, "providers": {"openai": damage}}, f)
+                self.assertEqual(self.tokens(self.scan()), (100, 30))
+
     def test_unchanged_files_are_not_read_again(self):
         self.write("a.jsonl", meta(2), used(100, RESETS[ONE]))
         self.accounts[0]["reset"] = None
@@ -219,6 +255,29 @@ class ClaudeCostAccountTests(unittest.TestCase):
         self.write("a", "1.jsonl", ("m", 10))
         self.write("b", "2.jsonl", ("n", 5))
         self.assertEqual(self.scan(("two", "b"), ("one", "a")), [5, 10])
+
+    def test_the_usual_folder_can_change(self):
+        self.write("a", "1.jsonl", ("m", 100))
+        self.write("b", "2.jsonl", ("n", 5))
+        homes = {"one": "a", "two": "b"}
+        for base, order in (("a", ("one", "two")), ("b", ("two", "one")), ("a", ("one", "two"))):
+            result = api_cost.estimates(
+                NOW, os.path.join(self.root, base, "projects"), os.path.join(self.root, "none"),
+                ledger_path=os.path.join(self.root, "costs.json"),
+                accounts={"claude": [{"key": k, "homes": [os.path.join(self.root, homes[k])]} for k in order]})
+            self.assertEqual([result["claude#" + k]["periods"]["all"]["tokens"] for k in ("one", "two")], [100, 5], base)
+
+    def test_a_copied_stats_cache_counts_once(self):
+        self.write("a", "1.jsonl", ("m", 10))
+        self.write("b", "2.jsonl", ("n", 5))
+        for home in "ab":
+            with open(os.path.join(self.root, home, "stats-cache.json"), "w") as f:
+                json.dump({"dailyModelTokens": [{"date": "2026-07-01", "tokensByModel": {"claude-opus-5-6": 40}}]}, f)
+        accounts = [{"key": k, "homes": [os.path.join(self.root, h)]} for k, h in (("one", "a"), ("two", "b"))]
+        result = api_cost.estimates(NOW, os.path.join(self.root, "a", "projects"), os.path.join(self.root, "none"),
+                                    claude_stats=os.path.join(self.root, "a", "stats-cache.json"),
+                                    accounts={"claude": accounts})
+        self.assertEqual([result["claude#" + k]["periods"]["all"]["tokens"] for k in ("one", "two")], [50, 5])
 
     def test_an_older_stats_cache_of_a_further_folder(self):
         self.write("a", "1.jsonl", ("m", 10))
