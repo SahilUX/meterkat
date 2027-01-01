@@ -57,7 +57,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.50"
+VERSION = "2.5.52"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -3656,10 +3656,7 @@ BACKUP_FOLDER = re.compile(r"bak|backup", re.I)
 FIRST_ACCOUNT = "default"  # names a provider's first account when it has others and the provider gives no name
 FIRST_ID = "first"  # the first account's id in `hiddenAccounts` when its files don't say whose it is
 
-
-def account_key(*parts):
-    """A short id for an account that doesn't give away its email or provider id."""
-    return hashlib.sha256(" ".join(str(p) for p in parts).encode("utf-8", "surrogatepass")).hexdigest()[:12]
+account_key = api_cost.account_key
 
 
 KEY_ID_ROUNDS = 600_000
@@ -3731,7 +3728,8 @@ ACCOUNT_FOLDERS = {
 
 def account_homes(pid, cfg=None):
     """Folders that may hold a sign-in of this provider, the primary one first: the CLI's own folder, the
-    ones next to it in the home folder (~/.codex_2, ~/.claude-work) and those from `config add-folder`."""
+    ones next to it in the home folder (~/.codex_2, ~/.claude-work) and those from `config add-folder`. Leaves
+    out a folder next to it that leads elsewhere, itself or its sign-in file, and a further folder that can't be opened yet."""
     primary, name, _, _ = ACCOUNT_FOLDERS[pid]
     if cfg is None:
         cfg = read_json_file(CONFIG_PATH)
@@ -3739,12 +3737,21 @@ def account_homes(pid, cfg=None):
     listed = folders.get(pid) if isinstance(folders, dict) else None
     listed = [os.path.expanduser(p) for p in listed if isinstance(p, str) and p] if isinstance(listed, list) else []
     default = os.path.join(os.path.expanduser("~"), name)
+    parent = os.path.realpath(os.path.dirname(default))
+
+    def leads_elsewhere(home):
+        for path in [home] + [os.path.join(home, file) for file in ("auth.json", ".claude.json", ".credentials.json")]:
+            real = os.path.realpath(path)
+            if not (api_cost.is_inside(real, [parent]) and os.path.relpath(real, parent).startswith(name)):
+                return True
+        return False
+
     siblings = [p for p in sorted(glob.glob(glob.escape(default) + "*"))
-                if p != default and not BACKUP_FOLDER.search(os.path.basename(p))]
+                if p != default and not BACKUP_FOLDER.search(os.path.basename(p)) and not leads_elsewhere(p)]
     homes = [primary()]
     seen = {os.path.realpath(homes[0])}
     for home in [default] + siblings + listed:
-        if os.path.realpath(home) not in seen and os.path.isdir(home):
+        if os.path.realpath(home) not in seen and os.path.isdir(home) and api_cost.can_open(home):
             seen.add(os.path.realpath(home))
             homes.append(home)
     return homes
@@ -3753,14 +3760,15 @@ def account_homes(pid, cfg=None):
 def find_accounts(pid, cfg=None, remembered=None):
     """One entry per account, the primary first: {"home", "key", "email", "known"}. The primary is
     listed even when it isn't signed in; its key is None when its account isn't known. `known` is the
-    account's own key, without the stand-in made from the folder. `remembered`
+    account's own key, without the stand-in made from the folder. `homes` is every folder signed in to the
+    account, `home` the one to use. `remembered`
     ({folder: sign-in}) stands in for a file that can't be read right now."""
     read = ACCOUNT_FOLDERS[pid][2]
     remembered = {} if remembered is None else remembered
     accounts, by_key = [], {}
     for home in account_homes(pid, cfg):
         try:
-            info = read(home)
+            info = read(home) if api_cost.can_open(home) else UNREADABLE
         except Exception as e:  # one broken folder mustn't hide the others
             log("%s: couldn't read the sign-in in %s: %s" % (pid, tilde(home), describe_error(e)))
             info = None
@@ -3775,13 +3783,15 @@ def find_accounts(pid, cfg=None, remembered=None):
         key = known = info.get("key")
         if key is None and accounts:
             key = account_key(pid, "folder", os.path.realpath(home))
-        entry = {"home": home, "key": key, "email": info.get("email"), "known": known,
+        entry = {"home": home, "homes": [home], "key": key, "email": info.get("email"), "known": known,
                  "expired": info.get("expired", False), "token": info.get("token")}
         twin = by_key.get(key) if key else None
         if twin is not None:
             # The same account in two folders: use the one whose token still works.
+            homes = twin["homes"] + [home]
             if twin["expired"] and not entry["expired"]:
                 twin.update(entry)
+            twin["homes"] = homes
             continue
         if key:
             by_key[key] = entry
@@ -4685,6 +4695,9 @@ class Poller:
         """One account's usage. A reading taken while another account signed in to its folder is thrown
         away: it could be either one's."""
         primary, _, sign_in, _ = ACCOUNT_FOLDERS[pid]
+        if not api_cost.can_open(account["home"]):
+            raise ProviderError("Meterkat can't open %s. If this computer asks for permission, answer it."
+                                % tilde(account["home"]), transient=True)
         result = fn() if account["home"] == primary() else fn(account["home"])
         now = sign_in(account["home"])
         if now is UNREADABLE:
@@ -4811,10 +4824,40 @@ class Poller:
                 name_accounts([result for result, _ in group], [label for _, label in group])
         return kept
 
-    def scan_costs_in_background(self):
+    def _cost_accounts(self, providers):
+        """Whose logs to read, for api_cost.estimates: every account with a folder, hidden ones too, so that
+        what they used isn't added to another's."""
+        accounts = {}
+        for pid in ACCOUNT_FOLDERS:
+            resets = {}
+            for p in providers:
+                window = next((w for w in p.get("windows") or [] if w.get("id") == "weekly"), {})
+                # An unused window's reset moves along with the clock.
+                if p.get("id") == pid and p.get("accountId") and to_float(window.get("percent")):
+                    resets[p["accountId"]] = epoch_seconds(window.get("resetsAt"))
+            try:
+                found = find_accounts(pid, remembered=dict(self.sign_ins.get(pid) or {}))
+            except Exception as e:
+                log("%s: couldn't look for more accounts: %s" % (pid, describe_error(e)))
+                found = []
+            accounts[pid] = [{"key": a["key"], "homes": a["homes"], "reset": resets.get(a["key"])} for a in found]
+        return accounts
+
+    @staticmethod
+    def _cost_of(estimate, provider, primary):
+        """The API cost to serve with an entry. An account that signed in since the scan has none yet, unless
+        the scan didn't know whose the first one's is."""
+        pid = provider.get("id")
+        slot, first = "%s#%s" % (pid, provider.get("accountId")), estimate.get(pid)
+        if slot in estimate:
+            return estimate[slot]
+        known = any(cost is first for name, cost in estimate.items() if name.startswith("%s#" % pid))
+        return first if primary and not (known and provider.get("accountId")) else None
+
+    def scan_costs_in_background(self, providers=()):
         """Reading the CLIs' logs takes minutes on a busy machine, so it never holds up
         plan usage: snapshots carry the last estimate, and a finished scan patches the
-        current snapshot."""
+        current snapshot. `providers` are the entries just fetched."""
         if self.cost_cache_time and time.monotonic() - self.cost_cache_time < COST_SCAN_SECONDS:
             return
         with self.state_lock:
@@ -4824,15 +4867,17 @@ class Poller:
 
         def run():
             try:
-                estimate = api_cost.estimates(ledger_path=cost_ledger_path(), caches=self.cost_files)
+                estimate = api_cost.estimates(ledger_path=cost_ledger_path(), caches=self.cost_files,
+                                              accounts=self._cost_accounts(providers))
                 with self.lock:
                     self.cost_cache = estimate
                     self.cost_cache_time = time.monotonic()
                     if self.snapshot is not None:
                         # A copy: handlers may be serializing the old one.
                         self.snapshot = dict(self.snapshot, providers=[
-                            dict(p, apiCost=estimate[p["id"]]) if primary and estimate.get(p.get("id")) else p
-                            for p, primary in with_primary(self.snapshot)])
+                            dict(p, apiCost=cost) if cost else {k: v for k, v in p.items() if k != "apiCost"}
+                            for p, cost in [(p, self._cost_of(estimate, p, primary))
+                                            for p, primary in with_primary(self.snapshot)]])
             except Exception as e:  # local logs must never break plan usage
                 log("api cost: scan failed: %s" % describe_error(e))
                 with self.lock:
@@ -4861,13 +4906,11 @@ class Poller:
             if job[4] and job[4].get("primary") is False:
                 provider["primary"] = False
         providers = self._name_all(providers, jobs)
-        self.scan_costs_in_background()
+        self.scan_costs_in_background(providers)
         for provider, primary in with_primary({"providers": providers}):
             provider.setdefault("stale", False)
-            # The CLIs' logs don't say which account paid for a session, and their folders can share one
-            # log folder, so the whole estimate stays with the primary account.
-            estimate = self.cost_cache.get(provider["id"])
-            if estimate and primary:
+            estimate = self._cost_of(self.cost_cache, provider, primary)
+            if estimate:
                 provider["apiCost"] = estimate
         snapshot = {
             "generatedAt": now_iso(),

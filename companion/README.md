@@ -100,7 +100,7 @@ meterkat config remove-folder openai ~/work/codex
 meterkat usage --provider openai --account work@   # one account only
 ```
 
-An account signed in to two folders shows once. Each account keeps its own history and forecasts. The API cost estimate stays on the primary account, because the CLIs' logs don't say which account a session used.
+An account signed in to two folders shows once. Each account keeps its own history and forecasts. Each also has its own [API cost estimate](#api-cost-estimate).
 
 Other providers' further accounts are added by hand, after the first one works:
 
@@ -353,7 +353,9 @@ Claude and ChatGPT may include `apiCost` in the snapshot:
 
 `weekTokens` and `monthTokens` add up input, cached input, cache writes, and output. They include models without listed prices.
 
-The companion reads assistant token counts from `~/.claude/projects/**/*.jsonl` and cumulative token counts from `~/.codex/sessions/**/*.jsonl`. It counts each Claude message and each Codex token increase once. The 7-day and 30-day periods roll back from the current time.
+The companion reads assistant token counts from `~/.claude/projects/**/*.jsonl` and cumulative token counts from `~/.codex/sessions/**/*.jsonl`. It counts each Claude message and each Codex token increase once. The 7-day and 30-day periods roll back from the current time. It doesn't follow links inside those folders, and skips `memory` and `notes` folders. A `projects` or `sessions` folder that is itself a link is read only when it leads to another Claude or Codex folder, such as `~/.codex_2/sessions` to `~/.codex/sessions`. A folder that can't be opened yet is left out until it can be.
+
+With several accounts, each has its own estimate, and together they add up to all the logs. A folder that only one account is signed in to is that account's. When Codex accounts share a `sessions` folder through a link, each request goes to the account whose weekly reset it reports, else to the one that started the session. Claude Code's logs name no account, so a shared `projects` folder stays with the first account, as does any Codex request without evidence. Meterkat doesn't check a hidden account, so a session started on another account and continued on a hidden one counts for the account that started it.
 
 The calculation uses standard API rates for input, cached input, cache writes, and output. The rates come from [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing), checked December 28, 2026, and [OpenAI pricing](https://developers.openai.com/api/docs/pricing), checked December 21, 2026. Claude Haiku 5.5 is priced per request: a request whose prompt (input, cache reads and cache writes) is over 100,000 tokens uses the higher long-prompt rates. Every listed OpenAI model except gpt-5.3-codex works the same way above 272,000 input tokens per request. The Codex estimate uses Standard rates; the session logs don't record a service tier, so Fast and Ultrafast are not priced separately. Unknown models are excluded and counted in `unpriced`.
 
