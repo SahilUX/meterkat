@@ -37,6 +37,45 @@ notary_auth() {
     fi
 }
 
+# The SHA-1 of the valid Developer ID Application identity that expires last. Several can be in the
+# keychain with the same name, so the hash picks one.
+developer_id_identity() {
+    local dir hash file expires
+    dir=$(mktemp -d "${TMPDIR:-/tmp}/meterkat-certs.XXXXXXXX")
+    security find-certificate -a -c "Developer ID Application" -p | awk -v dir="$dir" '
+        /BEGIN CERTIFICATE/ { n++ } n { print > (dir "/" n ".pem") }'
+    security find-identity -v -p codesigning | awk -v team="($TEAM_ID)" '/Developer ID Application/ && index($0, team) {print $2}' |
+        while read -r hash; do
+            for file in "$dir"/*.pem; do
+                [ "$(openssl x509 -in "$file" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')" = "$hash" ] || continue
+                expires=$(openssl x509 -in "$file" -noout -enddate | sed 's/.*=//')
+                echo "$(LC_ALL=C date -j -u -f '%b %e %H:%M:%S %Y %Z' "$expires" +%s) $hash"
+                break
+            done
+        done | sort -n | tail -1 | cut -d' ' -f2
+    rm -r "$dir"
+}
+
+# Stops unless the app and all the code inside it carry the certificate `$2`: Xcode can pick another
+# one of the same name on export.
+check_signer() {
+    local app="$1" wanted="$2" dir item signer
+    dir=$(mktemp -d "${TMPDIR:-/tmp}/meterkat-signer.XXXXXXXX")
+    find "$app" -type d \( -name '*.app' -o -name '*.appex' -o -name '*.xpc' -o -name '*.framework' \) -print \
+        -o -type f -perm -u+x -print > "$dir/items"
+    while read -r item; do
+        # Scripts and other files that aren't code.
+        [ -d "$item" ] || file -b "$item" | grep -q Mach-O || continue
+        signer=none
+        if codesign -d --extract-certificates="$dir/cert" "$item" 2>/dev/null && [ -f "$dir/cert0" ]; then
+            signer=$(openssl x509 -inform DER -in "$dir/cert0" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')
+            rm "$dir"/cert*
+        fi
+        [ "$signer" = "$wanted" ] || { echo "$item is signed with $signer, not $wanted." >&2; rm -r "$dir"; exit 1; }
+    done < "$dir/items"
+    rm -r "$dir"
+}
+
 install=false
 notarize=false
 for arg in "$@"; do
@@ -58,7 +97,7 @@ xcodegen generate --quiet
 mkdir -p "$OUT"
 
 if $notarize; then
-    identity=$(security find-identity -v -p codesigning | awk -v team="($TEAM_ID)" '/Developer ID Application/ && index($0, team) {print $2; exit}')
+    identity=$(developer_id_identity)
     [ -n "$identity" ] || { echo "No Developer ID Application identity for team $TEAM_ID in the keychain." >&2; exit 1; }
     archive="$OUT/MeterkatMac.xcarchive"
     xcodebuild -project Meterkat.xcodeproj -scheme MeterkatMac -configuration Release -destination "generic/platform=macOS" \
@@ -74,12 +113,15 @@ if $notarize; then
     <key>teamID</key>
     <string>$TEAM_ID</string>
     <key>signingStyle</key>
-    <string>automatic</string>
+    <string>manual</string>
+    <key>signingCertificate</key>
+    <string>$identity</string>
 </dict>
 </plist>
 PLIST
     xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$options" \
         -exportPath "$OUT" -quiet
+    check_signer "$OUT/$APP_NAME" "$identity"
     # Notarize the app first (from a throwaway zip) so its ticket can be stapled inside the DMG.
     zip="$OUT/Meterkat-notarize.zip"
     ditto -c -k --keepParent "$OUT/$APP_NAME" "$zip"
