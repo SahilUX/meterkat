@@ -57,7 +57,7 @@ import devices
 import discovery
 import qr
 
-VERSION = "2.5.51"
+VERSION = "2.5.52"
 DEFAULT_PORT = 47300
 DEFAULT_CACHE_SECONDS = 60
 DEFAULT_POLL_SECONDS = 120
@@ -3728,7 +3728,8 @@ ACCOUNT_FOLDERS = {
 
 def account_homes(pid, cfg=None):
     """Folders that may hold a sign-in of this provider, the primary one first: the CLI's own folder, the
-    ones next to it in the home folder (~/.codex_2, ~/.claude-work) and those from `config add-folder`."""
+    ones next to it in the home folder (~/.codex_2, ~/.claude-work) and those from `config add-folder`. Leaves
+    out a link next to it that leads elsewhere, and a further folder that can't be opened yet."""
     primary, name, _, _ = ACCOUNT_FOLDERS[pid]
     if cfg is None:
         cfg = read_json_file(CONFIG_PATH)
@@ -3736,12 +3737,18 @@ def account_homes(pid, cfg=None):
     listed = folders.get(pid) if isinstance(folders, dict) else None
     listed = [os.path.expanduser(p) for p in listed if isinstance(p, str) and p] if isinstance(listed, list) else []
     default = os.path.join(os.path.expanduser("~"), name)
+    parent = os.path.realpath(os.path.dirname(default))
+
+    def leads_elsewhere(path):
+        folder, target = os.path.split(os.path.realpath(path))
+        return folder != parent or not target.startswith(name)
+
     siblings = [p for p in sorted(glob.glob(glob.escape(default) + "*"))
-                if p != default and not BACKUP_FOLDER.search(os.path.basename(p))]
+                if p != default and not BACKUP_FOLDER.search(os.path.basename(p)) and not leads_elsewhere(p)]
     homes = [primary()]
     seen = {os.path.realpath(homes[0])}
     for home in [default] + siblings + listed:
-        if os.path.realpath(home) not in seen and os.path.isdir(home):
+        if os.path.realpath(home) not in seen and os.path.isdir(home) and api_cost.can_open(home):
             seen.add(os.path.realpath(home))
             homes.append(home)
     return homes
