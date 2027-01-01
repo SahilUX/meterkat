@@ -147,6 +147,11 @@ class CostFolderTests(unittest.TestCase):
             return real(path)
         return mock.patch.object(os, "scandir", scandir)
 
+    def finish_opening(self, folder):
+        for path, (thread, _) in list(api_cost._opening.items()):
+            if os.path.realpath(path) == folder:
+                thread.join()
+
     def test_a_folder_waiting_for_permission_does_not_hold_up_the_others(self):
         write_rows(self.path(".claude-work", "projects"), "w.jsonl", [message("w", 5)])
         answered = threading.Event()
@@ -159,7 +164,7 @@ class CostFolderTests(unittest.TestCase):
             result = api_cost.estimates(NOW, accounts=accounts)
             self.assertEqual(result["claude#" + accounts["claude"][1]["key"]]["weekTokens"], 5)
             answered.set()
-            api_cost._opening[self.path(".claude", "projects")][0].join()
+            self.finish_opening(self.path(".claude", "projects"))
             self.assertEqual(self.scan()[0], {"claude": 10, "openai": 100})
 
     def test_a_refused_folder_does_not_stop_the_others(self):
@@ -202,7 +207,7 @@ class CostFolderTests(unittest.TestCase):
         with self.blocked(added, lambda: answered.wait(30)):
             self.assertEqual(len(meterkat.find_accounts("openai")), 2)
             answered.set()
-            api_cost._opening[added][0].join()
+            self.finish_opening(added)
             self.assertEqual(len(meterkat.find_accounts("openai")), 3)
 
 
