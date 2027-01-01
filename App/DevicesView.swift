@@ -277,6 +277,7 @@ struct OwnerAccessSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showScanner = false
     @State private var isWorking = false
+    @State private var isOnScreen = false
     @State private var message: String?
     /// An owner link for this machine by name, at an address that isn't saved for it.
     @State private var unknownAddressLink: CompanionConfig?
@@ -339,6 +340,8 @@ struct OwnerAccessSheet: View {
             )
         }
         .brandSheet()
+        .onAppear { isOnScreen = true }
+        .onDisappear { isOnScreen = false }
     }
 
     private func paste() {
@@ -377,7 +380,11 @@ struct OwnerAccessSheet: View {
                 dismiss()
             } catch {
                 Haptics.play(.error)
-                message = error.localizedDescription
+                if isOnScreen {
+                    message = error.localizedDescription
+                } else {
+                    store.pairingMessage = error.localizedDescription
+                }
             }
         }
     }

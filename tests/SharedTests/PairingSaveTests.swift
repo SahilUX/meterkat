@@ -133,4 +133,34 @@ final class PairingSaveTests: XCTestCase {
         let old = await test(config(home, tail, token: "new"), answers: [home: String?.none, tail: "bbb"])
         XCTAssertEqual(old.companionID, "bbb")
     }
+
+    func testASavedAddressLeftOutIsNamed() {
+        let both = config(home, tail, token: "saved")
+        let localOnly = PairingSave.droppedNote(from: both, to: config(home, token: "new"))
+        XCTAssertTrue(localOnly.contains("remote address: \(tail)"), localOnly)
+        XCTAssertFalse(localOnly.contains(home), localOnly)
+        XCTAssertTrue(PairingSave.droppedNote(from: both, to: config(nil, tail, token: "new")).contains("local address: \(home)"))
+        XCTAssertEqual(PairingSave.droppedNote(from: both, to: config(moved, tail, token: "new")), "", "Moved, not left out")
+        XCTAssertEqual(PairingSave.droppedNote(from: config(home, token: "saved"), to: both), "")
+        XCTAssertEqual(PairingSave.droppedNote(from: both, to: both), "")
+    }
+
+    func testAnOpenedLinkSaysWhetherTheComputerIsNew() {
+        XCTAssertEqual(PairingSave.linkOutcome(change: nil, error: nil, isOwner: false), "Client added.")
+        XCTAssertEqual(PairingSave.linkOutcome(change: nil, error: nil, isOwner: true), "Client added with owner access.")
+        XCTAssertEqual(PairingSave.linkOutcome(change: "Mac was already paired.", error: nil, isOwner: false), "Mac was already paired.")
+        XCTAssertTrue(PairingSave.linkOutcome(change: nil, error: "Timed out", isOwner: false).hasSuffix("couldn't be reached: Timed out"))
+    }
+
+    func testAFailedTestSaysWhatToCheck() async {
+        let refused = await test(config(home, token: "typo"))
+        XCTAssertTrue(refused.wasRejected)
+        let silent = await ConnectionTest.run(config(home, token: "new"), probe: { _, _ in .failure(URLError(.timedOut)) },
+                                              onResult: { _, _ in })
+        XCTAssertFalse(silent.wasRejected)
+        for editing in [true, false] {
+            XCTAssertFalse(PairingSave.advice(rejected: false, editing: editing).contains("token"))
+        }
+        XCTAssertTrue(PairingSave.advice(rejected: true, editing: true).contains("Replace pairing"), "That page has no token field")
+    }
 }

@@ -224,7 +224,8 @@ final class UsageStore: ObservableObject {
             return .saved(addPairing(config, name: name), nil)
         case .keep(let known):
             let outcome = known.map { "\(self.name(of: $0)) keeps its saved pairing" } ?? "nothing was saved"
-            return .notSaved("Couldn't connect, so \(outcome). Check the address and token.")
+            return .notSaved("Couldn't connect, so \(outcome). "
+                + PairingSave.advice(rejected: test.wasRejected, editing: editing != nil))
         case .taken(let known):
             return .notSaved("This machine is already paired, as \(self.name(of: known)).")
         case .confirm(let known):
@@ -239,12 +240,15 @@ final class UsageStore: ObservableObject {
         let isOther = client.isOther(than: test.companionID)
         let losesOwner = client.ownerDeviceID != nil
             && (isOther || !client.keepsOwnerAccess(replacedBy: config, fromLink: fromLink))
+        // Typed on the client's own page, a cleared address was the user's choice.
+        let dropped = editing == nil || fromLink ? PairingSave.droppedNote(from: client.config, to: config) : ""
         if isOther { forgetOwnerAccess(id) }
         guard updatePairing(id, name: editing == nil ? "" : name, config: config, fromLink: fromLink) else {
             return .notSaved("That client was removed.")
         }
-        if editing != nil { return .saved(id, losesOwner ? "\(client.name) has a new pairing.\(Self.ownerNote(true))" : nil) }
-        return .saved(id, "\(client.name) was already paired. Its pairing is updated.\(Self.ownerNote(losesOwner))")
+        let changes = dropped + Self.ownerNote(losesOwner)
+        if editing != nil { return .saved(id, changes.isEmpty ? nil : "\(client.name) has a new pairing.\(changes)") }
+        return .saved(id, "\(client.name) was already paired. Its pairing is updated.\(changes)")
     }
 
     private func name(of id: UUID) -> String { clients.first { $0.id == id }?.name ?? "this machine" }
@@ -357,19 +361,18 @@ final class UsageStore: ObservableObject {
             return .ready(paired, deviceID: deviceID, nil)
         }
         let losesOwner = known.ownerDeviceID != nil && (deviceID == nil || !known.keepsOwnerAccess(movingTo: routes))
-        let earlier = Self.earlierDevice(known.usageDeviceID, replacedBy: deviceID)
+        let changes = PairingSave.droppedNote(from: known.config, to: paired) + Self.ownerNote(losesOwner)
+            + Self.earlierDevice(known.usageDeviceID, replacedBy: deviceID)
         if losesOwner { forgetOwnerAccess(known.id) }
         if editing != nil {
-            let note = Self.ownerNote(losesOwner) + earlier
-            if !note.isEmpty { pairingMessage = "\(known.name) has a new pairing.\(note)" }
+            if !changes.isEmpty { pairingMessage = "\(known.name) has a new pairing.\(changes)" }
             return .ready(paired, deviceID: deviceID, nil)
         }
         guard let index = clients.firstIndex(where: { $0.id == known.id }) else { return .ready(paired, deviceID: deviceID, nil) }
         replacePairing(at: index, with: paired, usageDeviceID: deviceID)
         persistClients()
         _ = await fetchClients()
-        return .updated(known.id, "\(known.name) was already paired. Its pairing is updated."
-            + Self.ownerNote(losesOwner) + earlier)
+        return .updated(known.id, "\(known.name) was already paired. Its pairing is updated.\(changes)")
     }
 
     /// A link's addresses and token replace the saved ones together. Keeping an old address would send
@@ -421,7 +424,7 @@ final class UsageStore: ObservableObject {
             Task { for id in old { try? await OwnerAPI.revoke(id, routes: routes, token: token) } }
         }
         _ = await fetchClients()
-        return .updated(known.id, "Owner access added to \(known.name).")
+        return .updated(known.id, "Owner access added to \(known.name).\(PairingSave.droppedNote(from: known.config, to: paired))")
     }
 
     /// Gives up a redeemed pairing that isn't saved: revokes what an owner can, and says what the
@@ -654,6 +657,8 @@ final class UsageStore: ObservableObject {
         Task {
             do {
                 let id: UUID
+                // Not `pairingMessage`: closing its alert during the fetch clears it.
+                var change: String?
                 if newConfig.pairingCode != nil {
                     switch try await redeem(newConfig) {
                     case .updated(_, let change):
@@ -672,17 +677,13 @@ final class UsageStore: ObservableObject {
                         return
                     case .saved(let saved, let note):
                         id = saved
-                        pairingMessage = note
+                        change = note
                     }
                 }
                 let error = await fetch(id)
                 Haptics.play(error == nil ? .success : .error)
-                if let error {
-                    pairingMessage = "Pairing saved, but the client couldn't be reached: \(error)"
-                } else if pairingMessage == nil {
-                    let isOwner = clients.first { $0.id == id }?.ownerDeviceID != nil
-                    pairingMessage = isOwner ? "Client added with owner access." : "Client added."
-                }
+                let isOwner = clients.first { $0.id == id }?.ownerDeviceID != nil
+                pairingMessage = PairingSave.linkOutcome(change: change, error: error, isOwner: isOwner)
             } catch {
                 Haptics.play(.error)
                 pairingMessage = error.localizedDescription
@@ -737,15 +738,7 @@ final class UsageStore: ObservableObject {
         // A pairing may have changed while requests were in flight.
         guard requested.map(\.id) == clients.map(\.id),
               zip(requested, clients).allSatisfy({ pair in pair.0.config == pair.1.config }) else { return nil }
-        // Owner access may have been added or dropped while the requests were in flight.
-        clients = result.clients.map { fetched in
-            var client = fetched
-            if let now = clients.first(where: { $0.id == fetched.id }) {
-                client.ownerDeviceID = now.ownerDeviceID
-                client.usageDeviceID = now.usageDeviceID
-            }
-            return client
-        }
+        clients = ClientMerge.reconciled(result.clients, requested: requested, current: clients, saved: SharedStore.clients)
         clientErrors = result.errors
         // The demo began while this was in flight, and real numbers arrived: they win.
         if result.didFetch { endDemo(returningToSetup: false) }

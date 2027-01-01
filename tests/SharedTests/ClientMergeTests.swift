@@ -269,4 +269,31 @@ final class ClientMergeTests: XCTestCase {
         XCTAssertEqual(merged.series(provider: "claude|two@example.com", window: "weekly")?.points, [[1, 47]])
         XCTAssertNil(merged.series(provider: "claude|three@example.com", window: "weekly"))
     }
+
+    func testALateFailedFetchKeepsWhatAWidgetSaved() {
+        let before = client(firstID, "Mac", providers: [provider(windows: [fiveHour(10)])])
+        let widget = client(firstID, "Mac", generatedAt: referenceNow.addingTimeInterval(60), providers: [provider(windows: [fiveHour(30)])])
+        func settle(_ fetched: PairedClient, saved: PairedClient) -> PairedClient? {
+            ClientMerge.reconciled([fetched], requested: [before], current: [before], saved: [saved]).first
+        }
+        XCTAssertEqual(settle(before, saved: widget), widget)
+        XCTAssertEqual(settle(widget, saved: before), widget, "A newer answer still wins")
+        XCTAssertEqual(settle(client(firstID, "Mac", providers: nil), saved: widget)?.snapshot, widget.snapshot)
+        var moved = widget
+        moved.config = CompanionConfig(localURL: "192.168.1.66:47300", remoteURL: nil, token: "fake-token")
+        XCTAssertEqual(settle(before, saved: moved), before, "Another pairing's usage")
+    }
+
+    func testAFetchKeepsARenameAndOwnerAccessMadeMeanwhile() {
+        let before = client(firstID, "Client 1", providers: nil)
+        var fetched = client(firstID, "studio", providers: [provider()])
+        var now = before
+        now.ownerDeviceID = "owner"
+        let named = ClientMerge.reconciled([fetched], requested: [before], current: [now], saved: [before])[0]
+        XCTAssertEqual(named.name, "studio", "The name its computer gave")
+        XCTAssertEqual(named.ownerDeviceID, "owner")
+        now.name = "Work Mac"
+        fetched.ownerDeviceID = "old"
+        XCTAssertEqual(ClientMerge.reconciled([fetched], requested: [before], current: [now], saved: [before])[0].name, "Work Mac")
+    }
 }

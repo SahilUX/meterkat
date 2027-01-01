@@ -39,8 +39,9 @@ enum UsageLoader {
               zip(current, clients).allSatisfy({ $0.0.config == $0.1.config }) else {
             return Result(snapshot: SharedStore.lastSnapshot, isStale: true, isPaired: true)
         }
-        SharedStore.clients = result.clients
-        let snapshot = SharedStore.merge(result.clients, unavailable: Set(result.errors.keys)) ?? SharedStore.lastSnapshot
+        let settled = ClientMerge.reconciled(result.clients, requested: clients, current: current, saved: current)
+        SharedStore.clients = settled
+        let snapshot = SharedStore.merge(settled, unavailable: Set(result.errors.keys)) ?? SharedStore.lastSnapshot
         if result.didFetch { SharedStore.lastSnapshot = snapshot }
         return Result(snapshot: snapshot,
                       isStale: !result.didFetch,

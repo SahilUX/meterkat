@@ -150,7 +150,7 @@ extension View {
             Button("Replace \(question.name)", role: .destructive) { store.answerReplacement(question.id, true) }
             Button("Cancel", role: .cancel) { store.answerReplacement(question.id, false) }
         } message: { question in
-            Text("Replace the saved connection for \(question.name) with \(question.addresses)?")
+            Text("Replace the saved connection for \(question.name) with \(question.addresses)? Continue only if this pairing comes from \(question.name).")
         }
     }
 }
