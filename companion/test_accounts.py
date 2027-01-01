@@ -295,9 +295,29 @@ class FailureTests(AccountCase):
             error = self.entries("claude")[1]["error"]
         self.assertIn("Unset CLAUDE_CONFIG_DIR" if meterkat.IS_WINDOWS else "`env -u CLAUDE_CONFIG_DIR claude`", error)
 
-    def test_cost_stays_on_the_primary(self):
+    def test_each_account_has_its_own_cost(self):
+        first, second = self.entries()
         self.poller.cost_cache = {"openai": {"weekUSD": 5}}
         self.assertEqual([p.get("apiCost") for p in self.entries()], [{"weekUSD": 5}, None])
+        self.poller.cost_cache.update({"openai#" + first["accountId"]: {"weekUSD": 5},
+                                       "openai#" + second["accountId"]: {"weekUSD": 1}})
+        self.assertEqual([p.get("apiCost") for p in self.entries()], [{"weekUSD": 5}, {"weekUSD": 1}])
+        # Another account signed in to the first folder since the scan.
+        cost = {"weekUSD": 5}
+        self.assertIsNone(self.poller._cost_of({"openai": cost, "openai#old": cost}, first, True))
+        self.assertEqual(self.poller._cost_of({"openai": cost, "openai#old": None}, first, True), cost)
+
+    def test_accounts_given_to_the_cost_scan(self):
+        first, second = self.entries()
+        self.write("config.json", {"hiddenAccounts": {"openai": [second["accountId"]]}})
+        shown = self.entries()
+        shown[0]["windows"] = [{"id": "weekly", "percent": 4.0, "resetsAt": "2026-10-04T00:00:00Z"}]
+        found = self.poller._cost_accounts(shown)["openai"]
+        self.assertEqual([(a["key"], a["homes"], a["reset"]) for a in found],
+                         [(first["accountId"], [os.path.join(self.home, ".codex")], 1791072000),
+                          (second["accountId"], [os.path.join(self.home, ".codex_2")], None)])
+        shown[0]["windows"][0]["percent"] = 0.0
+        self.assertIsNone(self.poller._cost_accounts(shown)["openai"][0]["reset"])
 
 
     def test_a_sign_in_that_names_nobody_never_shows_the_last_ones_numbers(self):
