@@ -156,9 +156,13 @@ enum NotificationManager {
             let parts = identifier.dropFirst(resetPrefix.count).split(separator: ".", maxSplits: 1).map(String.init)
             guard parts.count == 2,
                   AlertRules.keepsReminder(alertID: parts[0], computer: computer(request.content.userInfo),
-                                           snapshot: snapshot, computers: computers),
-                  let id = ProviderID(rawValue: String(parts[0].split(separator: "_").first ?? "")) else { return true }
-            return !(settings.isEnabled(id.rawValue) && settings[id].announcesReset(of: parts[1]))
+                                           snapshot: snapshot, computers: computers) else { return true }
+            guard let provider = snapshot.providers.first(where: { $0.alertID == parts[0] }) else {
+                guard let id = ProviderID(rawValue: String(parts[0].split(separator: "_").first ?? "")) else { return true }
+                return !(settings.isEnabled(id.rawValue) && settings[id].announcesReset(of: parts[1]))
+            }
+            return !(settings.isEnabled(provider.id) && settings.isShown(provider)
+                && settings.alerts(for: provider).announcesReset(of: parts[1]))
         }.map(\.identifier)
         if !stale.isEmpty {
             center.removePendingNotificationRequests(withIdentifiers: stale)

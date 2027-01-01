@@ -5,8 +5,14 @@ import Foundation
 // changes, and the text it draws. The widget extension only draws.
 
 extension WatchUsage {
-    /// The payload for a snapshot (the iPhone's side). `isSample` marks the demo data.
-    init(snapshot: UsageSnapshot, isSample: Bool = false, now: Date = .now) {
+    /// The payload for a snapshot (the iPhone's side), as `settings` shows it. `isSample` marks the demo data.
+    init(snapshot full: UsageSnapshot, settings: UsageSettings = UsageSettings(), isSample: Bool = false, now: Date = .now) {
+        let snapshot = settings.displayed(full)
+        let hiddenAccounts = settings.hiddenAccounts(in: full).map {
+            WatchProvider(id: $0.id, name: $0.name, status: ProviderUsage.accountHidden, windows: [],
+                          account: $0.account, accountNames: $0.namesForWatch)
+        }
+        hidden = hiddenAccounts.isEmpty ? nil : hiddenAccounts
         self.isSample = isSample ? true : nil
         updatedAt = snapshot.generatedAt
         providers = snapshot.providers.map { provider in
@@ -16,18 +22,33 @@ extension WatchUsage {
                           windows: WidgetText.windows(of: provider).map {
                 WatchWindow(id: $0.id, label: $0.label, percent: $0.effectivePercent(at: now), resetsAt: $0.resetsAt,
                             reportedPercent: $0.reportedPercent(at: now))
-            })
+            }, account: provider.accountTitle, accountNames: provider.namesForWatch)
         }
     }
 
     /// The payload as a snapshot, so the widget helpers (`WidgetText`, `UsageFormat`) can read
     /// it. The payload doesn't carry window lengths, so these windows have no pace marker.
     var snapshot: UsageSnapshot {
-        UsageSnapshot(
+        let peers = Dictionary(grouping: providers, by: \.id).mapValues { $0.map { AccountPeer(name: $0.account) } }
+        var positions: [String: Int] = [:]
+        return UsageSnapshot(
             generatedAt: updatedAt, host: nil, companionVersion: nil,
             providers: providers.map { provider in
+                let accounts = peers[provider.id] ?? []
+                let position = positions[provider.id, default: 0]
+                positions[provider.id] = position + 1
+                return Self.usage(provider, peers: accounts.count > 1 ? accounts : nil, position: position)
+            })
+    }
+
+    /// The hidden accounts as `UsageSnapshot.choosing` takes them.
+    var hiddenAccounts: [ProviderUsage] {
+        (hidden ?? []).map { Self.usage($0, peers: nil, position: 0) }
+    }
+
+    private static func usage(_ provider: WatchProvider, peers: [AccountPeer]?, position: Int) -> ProviderUsage {
                 ProviderUsage(
-                    id: provider.id, name: provider.name, plan: nil, account: nil, status: provider.status,
+                    id: provider.id, name: provider.name, plan: nil, account: provider.account, status: provider.status,
                     error: nil, fetchedAt: nil,
                     windows: provider.windows.map {
                         // `shownPercent`, not the capped `percent`: complication text reads
@@ -36,8 +57,16 @@ extension WatchUsage {
                         UsageWindow(id: $0.id, kind: WatchComplication.kind(ofWindow: $0.id), label: $0.label,
                                     percent: $0.shownPercent, resetsAt: $0.resetsAt, windowSeconds: nil)
                     },
-                    details: nil, breakdown: nil)
-            })
+                    details: nil, breakdown: nil, accountNames: provider.accountNames,
+                    accountPeers: peers, accountPosition: peers == nil ? nil : position)
+    }
+}
+
+private extension ProviderUsage {
+    var namesForWatch: [String]? {
+        if let accountNames { return accountNames }
+        guard let account, !account.isEmpty else { return nil }
+        return [Self.normalized(account)]
     }
 }
 
@@ -47,8 +76,13 @@ struct WatchLimitChoice: Equatable {
     var provider: ProviderID?
     /// Nil: the provider's most-used limit.
     var slot: WindowSlot?
+    /// Nil: whichever of the provider's accounts has the most-used limit.
+    var account: String? = nil
 
     static let mostUsed = WatchLimitChoice(provider: nil, slot: nil)
+
+    /// The chosen account; the setting can come back empty.
+    var namedAccount: String? { account.flatMap { $0.isEmpty ? nil : $0 } }
 }
 
 /// The limit a complication draws.
@@ -60,6 +94,33 @@ struct WatchLimit: Equatable {
     /// name the iPhone sent for a provider this build doesn't know.
     var shortName: String {
         provider.providerID?.displayName ?? provider.name
+    }
+
+    /// "Claude work", or "Claude" for the provider's only account.
+    func name(account limit: Int) -> String {
+        provider.shortAccount(limit).map { "\(shortName) \($0)" } ?? shortName
+    }
+
+    /// "5h #2": the window and, beside other accounts, which one it is.
+    var tinyLabel: String {
+        WidgetText.tinyLabel(window) + (provider.accountNumber.map { " #\($0)" } ?? "")
+    }
+}
+
+/// Why a complication has no limit to draw, although the iPhone has synced.
+struct WatchUnavailable: Equatable {
+    /// "Claude: off", "Claude second.account".
+    var title: String
+    /// "Account not found"; nil when the title says it all.
+    var reason: String?
+    /// "Off" or "N/A", in place of the percentage.
+    var value: String
+
+    var text: String { reason.map { "\(title): \($0)" } ?? title }
+    /// Longest first, for the inline complication.
+    var inlineVariants: [String] {
+        guard reason != nil else { return [title, value] }
+        return [text, "\(title): \(value == "Off" ? "off" : "no data")", value]
     }
 }
 
@@ -98,27 +159,49 @@ enum WatchComplication {
     /// - Nil when the provider isn't in the payload or has no limits.
     static func resolve(_ choice: WatchLimitChoice, in snapshot: UsageSnapshot, at date: Date) -> WatchLimit? {
         let candidates = snapshot.providers.filter { !$0.windows.isEmpty }
-        if let id = choice.provider {
-            guard let provider = candidates.first(where: { $0.id == id.rawValue }) else { return nil }
-            if let slot = choice.slot, let window = provider.widgetWindow(for: slot) {
-                return WatchLimit(provider: provider, window: window)
-            }
-            return mostUsed(in: [provider], at: date)
+        guard let id = choice.provider else { return mostUsed(in: candidates, at: date) }
+        let accounts = candidates.filter { provider in
+            provider.id == id.rawValue && (choice.namedAccount.map(provider.isNamed) ?? true)
         }
-        return mostUsed(in: candidates, at: date)
+        if let slot = choice.slot {
+            let limits = accounts.compactMap { account in account.widgetWindow(for: slot).map { WatchLimit(provider: account, window: $0) } }
+            if let limit = mostUsed(limits, at: date) { return limit }
+        }
+        return mostUsed(in: accounts, at: date)
+    }
+
+    /// What to say when `resolve` finds nothing: the provider or the account is off, or the account is gone.
+    static func unavailable(_ choice: WatchLimitChoice, usage: WatchUsage?, enabledProviderIDs: [String]?) -> WatchUnavailable? {
+        guard let provider = choice.provider else { return nil }
+        if enabledProviderIDs?.contains(provider.rawValue) == false {
+            return WatchUnavailable(title: "\(provider.displayName): off", value: "Off")
+        }
+        guard let usage, let account = choice.namedAccount,
+              let entry = usage.snapshot.choosing(account: account, of: provider, hidden: usage.hiddenAccounts).provider(provider)
+        else { return nil }
+        let title = "\(provider.displayName) \(AccountName.short([account], at: 0, limit: 14))"
+        switch entry.status {
+        case ProviderUsage.accountHidden: return WatchUnavailable(title: title, reason: "Turned off in Meterkat", value: "Off")
+        case ProviderUsage.accountNotFound: return WatchUnavailable(title: title, reason: "Account not found", value: "N/A")
+        default: return nil
+        }
     }
 
     private static func mostUsed(in providers: [ProviderUsage], at date: Date) -> WatchLimit? {
+        mostUsed(providers.flatMap { provider in
+            WidgetText.windows(of: provider).map { WatchLimit(provider: provider, window: $0) }
+        }, at: date)
+    }
+
+    private static func mostUsed(_ limits: [WatchLimit], at date: Date) -> WatchLimit? {
         var best: WatchLimit?
         var bestPercent = -1.0
-        for provider in providers {
-            for window in WidgetText.windows(of: provider) {
-                let percent = window.effectivePercent(at: date)
-                // Strictly greater: on a tie the first provider and window win.
-                if percent > bestPercent {
-                    best = WatchLimit(provider: provider, window: window)
-                    bestPercent = percent
-                }
+        for limit in limits {
+            let percent = limit.window.effectivePercent(at: date)
+            // Strictly greater: on a tie the first provider and window win.
+            if percent > bestPercent {
+                best = limit
+                bestPercent = percent
             }
         }
         return best
@@ -177,7 +260,9 @@ enum WatchComplication {
         let percent = UsageFormat.percent(limit.window.reportedPercent(at: date))
         let countdown = WidgetText.countdown(limit.window, at: date)
         let sample = isSample ? "Sample " : ""
-        var variants = ["\(sample)\(limit.shortName) \(percent) · \(countdown)", "\(sample)\(limit.shortName) \(percent)"]
+        let name = limit.name(account: 14)
+        var variants = ["\(sample)\(name) \(percent) · \(countdown)", "\(sample)\(name) \(percent)"]
+        if let number = limit.provider.accountNumber { variants.append("\(sample)\(limit.shortName) #\(number) \(percent)") }
         if isSample { variants.append("Sample \(percent)") }
         return variants
     }
@@ -191,7 +276,7 @@ enum WatchComplication {
     /// resets in 3 days".
     static func spokenSummary(_ limit: WatchLimit, at date: Date) -> String {
         UsageGraphText.spokenSummary(
-            provider: limit.shortName,
+            provider: limit.provider.spokenName(limit.shortName),
             window: WidgetText.windowName(limit.window, providerID: limit.provider.providerID),
             usedPercent: limit.window.reportedPercent(at: date), mode: .used,
             resetsAt: limit.window.resetsAt, updatedAt: nil, now: date)

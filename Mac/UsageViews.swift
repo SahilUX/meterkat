@@ -84,7 +84,7 @@ extension CompanionModel {
         for provider in providers where provider.isOK {
             for window in provider.windows {
                 items.append((Key(provider: provider, window: window),
-                              projection(provider: provider.id, window: window, now: now)))
+                              projection(provider: provider.identityKey, window: window, now: now)))
             }
         }
         guard let best = UsageProjection.earliestRunOut(items) else { return nil }
@@ -141,9 +141,9 @@ struct ConnectionStatus: View {
 
     private var problemText: String {
         switch model.state {
-        case .notInstalled: return "Companion not set up"
-        case .failed: return "Companion error"
-        default: return "Can't reach the companion"
+        case .notInstalled: return "Meterkat setup incomplete"
+        case .failed: return "Meterkat error"
+        default: return "Can't connect to Meterkat"
         }
     }
 }
@@ -293,9 +293,9 @@ struct WindowGraph: View {
                 window: window,
                 providerID: provider.id,
                 mode: mode,
-                samples: model.samples(provider: provider.id, window: window.id),
+                samples: model.samples(provider: provider.identityKey, window: window.id),
                 now: now,
-                predictionData: model.prediction(provider: provider.id, window: window.id),
+                predictionData: model.prediction(provider: provider.identityKey, window: window.id),
                 isCompact: true,
                 compactChartHeight: chartHeight,
                 showsHeader: true,
@@ -470,7 +470,7 @@ struct WindowDetailView: View {
 
     private func details(provider: ProviderUsage, window: UsageWindow, now: Date) -> some View {
         let freshness = model.freshness(for: provider, now: now)
-        let projection = model.projection(provider: provider.id, window: window, now: now)
+        let projection = model.projection(provider: provider.identityKey, window: window, now: now)
         let title = window.displayTitle(providerID: provider.id)
         let used = window.isReset(at: now) ? 0 : max(window.percent, 0)
         return VStack(alignment: .leading, spacing: 24) {
@@ -509,9 +509,9 @@ struct WindowDetailView: View {
                     window: window,
                     providerID: provider.id,
                     mode: mode,
-                    samples: model.samples(provider: provider.id, window: window.id),
+                    samples: model.samples(provider: provider.identityKey, window: window.id),
                     now: now,
-                    predictionData: model.prediction(provider: provider.id, window: window.id),
+                    predictionData: model.prediction(provider: provider.identityKey, window: window.id),
                     isCompact: true,
                     compactChartHeight: context == .macPopover ? 150 : 220,
                     providerName: provider.name,

@@ -10,8 +10,38 @@ struct UsageSnapshot: Codable, Equatable {
     /// Stays the same when the computer's addresses change.
     var companionId: String? = nil
 
+    /// The provider's first entry: its primary account when it has several.
     func provider(_ id: ProviderID) -> ProviderUsage? {
         providers.first { $0.id == id.rawValue }
+    }
+
+    /// The providers with more than one signed-in account here.
+    private var idsWithSeveralAccounts: Set<String> {
+        Set(Dictionary(grouping: providers.filter { $0.account != nil }, by: \.id).filter { $0.value.count > 1 }.keys)
+    }
+
+    /// The accounts a widget can be set to: those of `id`, or of every provider without one, when it has several.
+    func accountChoices(of id: ProviderID?) -> [String] {
+        let several = idsWithSeveralAccounts
+        var seen = Set<String>()
+        return providers.filter { several.contains($0.id) && (id == nil || $0.id == id?.rawValue) }
+            .compactMap(\.account).filter { seen.insert($0.lowercased()).inserted }
+    }
+
+    /// This snapshot with only `account` left of `id`'s accounts, for a widget set to it. In place of an
+    /// account `id` doesn't have is an entry that says so, never another account's numbers.
+    /// `hidden` are the accounts Settings hides, which are no longer in here.
+    func choosing(account: String?, of id: ProviderID, hidden: [ProviderUsage] = []) -> UsageSnapshot {
+        guard let account, !account.isEmpty else { return self }
+        var result = self
+        result.providers = providers.filter { $0.id != id.rawValue || $0.isNamed(account) }
+        if result.provider(id) == nil {
+            let isHidden = hidden.contains { $0.id == id.rawValue && $0.isNamed(account) }
+            result.providers.append(ProviderUsage(id: id.rawValue, name: provider(id)?.name ?? id.displayName, account: account,
+                                                  status: isHidden ? ProviderUsage.accountHidden : ProviderUsage.accountNotFound,
+                                                  windows: [], accountPeers: [AccountPeer(name: account)], accountPosition: 0))
+        }
+        return result
     }
 }
 
@@ -74,6 +104,10 @@ enum ProviderID: String, CaseIterable, Codable, Identifiable {
     }
 }
 
+struct AccountPeer: Codable, Equatable {
+    var name: String?
+}
+
 struct ProviderUsage: Codable, Equatable, Identifiable {
     var id: String            // "claude" | "openai" | "opencode"
     var name: String          // "Claude" | "ChatGPT" | "OpenCode Go"
@@ -99,12 +133,33 @@ struct ProviderUsage: Codable, Equatable, Identifiable {
     /// The last good usage, re-served because the CLI's token expired
     /// (`error` says so). `fetchedAt` is when it was fetched.
     var stale: Bool? = nil
+    /// Sent when `account` is missing or only a label ("work"), which can mean another account on
+    /// another computer: the same value is the same account, a different one isn't. Companion 2.5.49+.
+    var accountIdentity: String? = nil
+    /// The computer's short id for the account; nil for one it can't tell apart.
+    var accountId: String? = nil
+    /// The name the computer uses, when combining several gave the account another one. Added by the phone,
+    /// like the next two.
+    var reportedAccount: String? = nil
+    /// The account's first name, which `identityKey` keeps when `account` changes. See `AccountNames`.
+    var accountKey: String? = nil
+    /// Every name the account has had here, lowercased.
+    var accountNames: [String]? = nil
+    /// The names of the provider's visible accounts in display order and this one's place among them,
+    /// when there are several. Set by `UsageSettings.displayed`.
+    var accountPeers: [AccountPeer]? = nil
+    var accountPosition: Int? = nil
     /// Added by the phone when combining multiple companions.
     var sourceClientID: UUID? = nil
     var sourceClientName: String? = nil
     var sourceIsStale: Bool? = nil
     /// The computer reported no account, and `ClientMerge` filled in the only one the others report.
     var accountIsAssumed: Bool? = nil
+
+    /// The status of the entry `choosing(account:of:)` puts in for an account that is gone.
+    static let accountNotFound = "account_not_found"
+    /// The same for one that is hidden in Settings.
+    static let accountHidden = "account_hidden"
 
     /// Opens the app on this provider's page, or on the first page once the provider has gone.
     var appURL: URL? { Self.appURL(identityKey: identityKey) }
@@ -123,8 +178,18 @@ struct ProviderUsage: Codable, Equatable, Identifiable {
 
     /// Same provider and account on two computers represent one usage source.
     var identityKey: String {
-        let accountKey = account?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        let accountKey = accountKey ?? Self.normalized(account)
         return accountKey.isEmpty ? Self.unknownIdentityKey(providerID: id) : "\(id)|\(accountKey)"
+    }
+
+    static func normalized(_ account: String?) -> String {
+        account?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+    }
+
+    /// Whether a widget or setting that keeps `name` means this account.
+    func isNamed(_ name: String) -> Bool {
+        let name = Self.normalized(name)
+        return accountNames?.contains(name) ?? (Self.normalized(account) == name)
     }
 
     private static func unknownIdentityKey(providerID: String) -> String { "\(providerID)|unknown" }
@@ -579,6 +644,18 @@ extension ProviderID {
 struct UsageHistory: Codable, Equatable {
     var generatedAt: Date
     var series: [UsageSeries]
+    /// The series of a provider's further accounts. Companion 2.5.47+; `series` has the primary one's.
+    var accountSeries: [UsageSeries]? = nil
+
+    /// The series of one provider entry of the snapshot this history came with. Never another account's.
+    func series(for provider: ProviderUsage) -> [UsageSeries] {
+        (series + (accountSeries ?? [])).filter { item in
+            guard item.provider == provider.id else { return false }
+            // An older companion has one account and doesn't name it.
+            guard let account = item.account else { return true }
+            return ProviderUsage.normalized(account) == ProviderUsage.normalized(provider.reportedAccount ?? provider.account)
+        }
+    }
 
     func series(provider: String, window: String) -> UsageSeries? {
         series.first { $0.provider == provider && $0.window == window }
@@ -593,6 +670,7 @@ struct UsageSeries: Codable, Equatable {
     /// `[epochSeconds, percentUsed]` pairs, oldest first.
     var points: [[Double]]
     var prediction: UsagePredictionData?
+    var account: String? = nil
 
     var samples: [UsageSample] {
         points.compactMap { pair in

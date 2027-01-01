@@ -45,7 +45,7 @@ internal fun WearAbout() {
         item { AboutLink("Meterkat (AGPL-3.0) ↗", "https://github.com/SahilUX/meterkat/blob/main/LICENSE") }
         item { AboutLink("GitHub ↗", "https://github.com/SahilUX/meterkat") }
         item { AboutLink("Support my work ↗", "https://pay.ziina.com/sahil") }
-        item { Text("The companion sends each provider sign-in only to its own provider. Meterkat's apps only read usage numbers from it.", style = MaterialTheme.typography.caption1, color = Sub) }
+        item { Text("Meterkat on your computer sends each provider sign-in only to its own provider. The other apps only read usage numbers from it.", style = MaterialTheme.typography.caption1, color = Sub) }
     }
 }
 

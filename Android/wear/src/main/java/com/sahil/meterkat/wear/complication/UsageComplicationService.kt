@@ -57,11 +57,11 @@ class UsageComplicationService : SuspendingComplicationDataSourceService() {
         resetAt: Instant?,
     ): ComplicationData? {
         val description = PlainComplicationText.Builder(
-            "${model.providerName} ${model.limitTitle} usage, ${model.percent} percent" +
+            listOfNotNull(model.providerName, model.account?.spoken?.let { "$it," }).joinToString(", ") + " ${model.limitTitle} usage, ${model.percent} percent" +
                 if (model.stale) ", out of date" else "",
         ).build()
         val icon = MonochromaticImage.Builder(Icon.createWithResource(this, providerIcon(model.providerId))).build()
-        val title = if (model.stale) "old" else model.limitTitle.take(7)
+        val title = model.shortTitle
         return when (type) {
             ComplicationType.RANGED_VALUE ->
                 RangedValueComplicationData.Builder(model.percent.toFloat(), 0f, 100f, description)
@@ -87,6 +87,7 @@ class UsageComplicationService : SuspendingComplicationDataSourceService() {
                         .build()
                 else PlainComplicationText.Builder(longText).build()
                 LongTextComplicationData.Builder(text, description)
+                    .apply { model.account?.let { setTitle(PlainComplicationText.Builder(it.short(20)).build()) } }
                     .setMonochromaticImage(icon)
                     .setTapAction(tap())
                     .build()

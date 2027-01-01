@@ -3,6 +3,7 @@ package com.sahil.meterkat.domain
 import com.sahil.meterkat.model.ProviderPreferences
 import com.sahil.meterkat.model.ProviderUsage
 import com.sahil.meterkat.model.UsagePreferences
+import com.sahil.meterkat.model.keyUsesApiKey
 import com.sahil.meterkat.model.providerNames
 import com.sahil.meterkat.model.providerSlots
 import java.util.Locale
@@ -21,6 +22,31 @@ object AlertSummary {
             else -> "${names[0]}, ${names[1]} and ${names.size - 2} more"
         }
     }
+
+    /** "4 accounts · 1 hidden", or null for a provider with one account. */
+    fun accounts(id: String, prefs: UsagePreferences, reported: List<ProviderUsage>): String? {
+        val accounts = ProviderList.accounts(id, reported, prefs).ifEmpty { return null }
+        if (accounts.size == 1) return null
+        val hidden = accounts.count { !ProviderList.isShown(it, prefs) }
+        return "${accounts.size} accounts" + if (hidden > 0) " · $hidden hidden" else ""
+    }
+
+    /** "Max plan", or what is wrong. The same words as `ProviderID.statusSummary` on the iPhone. */
+    fun status(usage: ProviderUsage): String =
+        when (usage.status) {
+            "ok" -> usage.planLabel?.let { if (usage.id == "openrouter") "$it tier" else "$it plan" } ?: "Signed in"
+            "not_signed_in" -> if (usage.id in keyUsesApiKey) "No API key on your computer" else "Not signed in on your computer"
+            "no_plan" -> if (usage.id == "opencode") "No Go plan" else "No plan with limits"
+            else -> "Couldn't fetch usage"
+        }
+
+    /** The line under an account in its provider's list: "Max plan · own alerts" or "Hidden". */
+    fun account(usage: ProviderUsage, prefs: UsagePreferences): String =
+        when {
+            !ProviderList.isShown(usage, prefs) -> "Hidden"
+            ProviderList.hasOwnAlerts(usage, prefs) -> "${status(usage)} · own alerts"
+            else -> status(usage)
+        }
 
     /** The limits a provider can remind about: its known slots, then any others it reports. */
     fun windows(id: String, reported: List<ProviderUsage>): List<String> =

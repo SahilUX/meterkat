@@ -75,6 +75,23 @@ struct WidgetProviderOptions: DynamicOptionsProvider {
     }
 }
 
+/// The accounts of the widget's provider when it has several, by the name the app shows.
+struct UsageLimitAccountOptions: DynamicOptionsProvider {
+    @IntentParameterDependency<UsageLimitIntent>(\.$provider) var intent
+
+    func results() async throws -> [String] {
+        SharedStore.displayedSnapshot?.accountChoices(of: intent?.provider.providerID) ?? []
+    }
+}
+
+struct ProviderLimitsAccountOptions: DynamicOptionsProvider {
+    @IntentParameterDependency<ProviderLimitsIntent>(\.$provider) var intent
+
+    func results() async throws -> [String] {
+        SharedStore.displayedSnapshot?.accountChoices(of: intent?.provider.providerID) ?? []
+    }
+}
+
 /// Limit picker for the configurable "Usage Limit" widget.
 enum WindowChoice: String, AppEnum {
     case fiveHour
@@ -110,6 +127,11 @@ struct UsageLimitIntent: WidgetConfigurationIntent {
     @Parameter(title: "Provider", optionsProvider: WidgetProviderOptions())
     var provider: ProviderChoice?
 
+    /// Nil: the provider's primary account.
+    @Parameter(title: "Account", description: "For a provider with several accounts.",
+               optionsProvider: UsageLimitAccountOptions())
+    var account: String?
+
     var selectedProvider: ProviderID {
         (provider ?? .claude).providerID
     }
@@ -132,6 +154,11 @@ struct ProviderLimitsIntent: WidgetConfigurationIntent {
 
     @Parameter(title: "Provider", optionsProvider: WidgetProviderOptions())
     var provider: ProviderChoice?
+
+    /// Nil: the provider's primary account.
+    @Parameter(title: "Account", description: "For a provider with several accounts.",
+               optionsProvider: ProviderLimitsAccountOptions())
+    var account: String?
 
     var selectedProvider: ProviderID {
         (provider ?? .claude).providerID

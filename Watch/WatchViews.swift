@@ -34,23 +34,23 @@ struct WatchHomeContent: View {
     private func loaded(_ usage: WatchUsage) -> some View {
         let isSample = usage.isSample == true
         let primary = usage.providers.first { !$0.windows.isEmpty }
-        let others = usage.providers.filter { $0.id != primary?.id }
+        let others = usage.providers.filter { $0.key != primary?.key }
         WatchStatusRow(usage: usage, now: now)
         if let primary, let window = primary.windows.first {
             NavigationLink {
                 WatchProviderDetail(provider: primary, isSample: isSample, now: now)
             } label: {
-                WatchPrimaryBlock(provider: primary, window: window, now: now)
+                WatchPrimaryBlock(provider: primary, shortAccount: usage.shortAccount(of: primary, limit: 20), window: window, now: now)
             }
             .buttonStyle(.plain)
         }
         if !others.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
-                ForEach(others) { provider in
+                ForEach(others, id: \.key) { provider in
                     NavigationLink {
                         WatchProviderDetail(provider: provider, isSample: isSample, now: now)
                     } label: {
-                        WatchProviderRow(provider: provider, now: now)
+                        WatchProviderRow(provider: provider, shortAccount: usage.shortAccount(of: provider, limit: 20), now: now)
                     }
                     .buttonStyle(.plain)
                 }
@@ -99,6 +99,7 @@ struct WatchStatusRow: View {
 /// The leading value: provider and window named, the value in Archivo, its reset.
 struct WatchPrimaryBlock: View {
     let provider: WatchProvider
+    var shortAccount: String?
     let window: WatchWindow
     let now: Date
 
@@ -118,6 +119,8 @@ struct WatchPrimaryBlock: View {
                     .frame(width: 8, height: 8)
                     .accessibilityHidden(true)
             }
+            WatchAccountLine(account: provider.account, short: shortAccount)
+                .foregroundStyle(Brand.ink)
             Text(WatchText.windowName(window))
                 .brandFont(.meta)
                 .foregroundStyle(Brand.inkSecondary)
@@ -159,6 +162,7 @@ struct WatchValue: View {
 /// Another provider: its name, its leading window's short name and value.
 struct WatchProviderRow: View {
     let provider: WatchProvider
+    var shortAccount: String?
     let now: Date
 
     private var shortName: String {
@@ -175,6 +179,22 @@ struct WatchProviderRow: View {
 
     var body: some View {
         let window = provider.windows.first
+        VStack(alignment: .leading, spacing: 0) {
+            row(window)
+            WatchAccountLine(account: provider.account, short: shortAccount)
+                .foregroundStyle(Brand.inkSecondary)
+                // Under the name: the logo and the space after it.
+                .padding(.leading, 20)
+        }
+        .frame(minHeight: 28)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(window.map { WatchText.spokenSummary(provider: provider, window: $0, now: now) }
+                            ?? "\(provider.name), no limit data")
+        .accessibilityHint("Shows every limit")
+    }
+
+    private func row(_ window: WatchWindow?) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             ProviderLogo(providerID: provider.id)
                 .frame(width: 14, height: 14)
@@ -203,12 +223,23 @@ struct WatchProviderRow: View {
                     .lineLimit(1)
             }
         }
-        .frame(minHeight: 28)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(window.map { WatchText.spokenSummary(provider: provider, window: $0, now: now) }
-                            ?? "\(provider.name), no limit data")
-        .accessibilityHint("Shows every limit")
+    }
+}
+
+/// Which account this is, when the provider has several.
+struct WatchAccountLine: View {
+    let account: String?
+    let short: String?
+
+    var body: some View {
+        if let account {
+            ViewThatFits(in: .horizontal) {
+                Text(account)
+                Text(short ?? account)
+            }
+            .brandFont(.meta)
+            .lineLimit(1)
+        }
     }
 }
 
@@ -228,12 +259,21 @@ struct WatchProviderDetail: View {
                         .brandFont(.label)
                         .foregroundStyle(Brand.ink)
                 }
-                Text(provider.name)
-                    .brandFont(.title)
-                    .foregroundStyle(Brand.ink)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.8)
-                    .accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(provider.name)
+                        .brandFont(.title)
+                        .foregroundStyle(Brand.ink)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.8)
+                        .accessibilityAddTraits(.isHeader)
+                    if let account = provider.account {
+                        Text(AccountName.wrapping(account))
+                            .brandFont(.meta)
+                            .foregroundStyle(Brand.inkSecondary)
+                            .lineLimit(2)
+                            .accessibilityLabel(account)
+                    }
+                }
                 if provider.windows.isEmpty {
                     Text(provider.status == "ok" ? "No limit data" : provider.status.replacingOccurrences(of: "_", with: " "))
                         .brandFont(.body)

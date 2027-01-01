@@ -99,6 +99,6 @@ final class WatchSync: NSObject, WCSessionDelegate {
 
     private func encodedUsage(_ snapshot: UsageSnapshot?, isSample: Bool) -> Data? {
         guard let snapshot else { return nil }
-        return try? JSONEncoder().encode(WatchUsage(snapshot: snapshot, isSample: isSample))
+        return try? JSONEncoder().encode(WatchUsage(snapshot: snapshot, settings: SharedStore.usageSettings, isSample: isSample))
     }
 }

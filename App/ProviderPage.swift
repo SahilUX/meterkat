@@ -191,7 +191,7 @@ struct ProviderProblem: View {
 
     private var rawMessage: String {
         switch provider.status {
-        case "not_signed_in": return provider.error ?? "Not signed in on the companion machine."
+        case "not_signed_in": return provider.error ?? "Not signed in on your computer."
         case "no_plan": return provider.error ?? "This account has no plan with usage limits."
         default: return provider.error ?? "Couldn't fetch usage."
         }

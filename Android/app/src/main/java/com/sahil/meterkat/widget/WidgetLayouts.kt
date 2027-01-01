@@ -1,6 +1,9 @@
 package com.sahil.meterkat.widget
 
 import com.sahil.meterkat.domain.ChartSummary
+import com.sahil.meterkat.domain.accountTitle
+import com.sahil.meterkat.domain.shortAccount
+import com.sahil.meterkat.domain.spokenName
 import com.sahil.meterkat.model.ProviderUsage
 import com.sahil.meterkat.model.UsageWindow
 import com.sahil.meterkat.model.instant
@@ -73,15 +76,29 @@ private const val VALUE_COLUMN = 38f
 
 private fun Sheet.more(count: Int) = if (count > 0) "+$count" else ""
 
-/** Provider logo and name, with the leading provider's dot and "+2" at the end, and the limit's name below. */
-private fun Sheet.title(provider: ProviderUsage, windowName: String?, top: Float, width: Float, dot: Boolean = false, hidden: Int = 0) {
+/**
+ * Provider logo and name, with the leading provider's dot and "+2" at the end, and the limit's name below,
+ * after the account's when the provider has several.
+ */
+private fun Sheet.title(provider: ProviderUsage, windowName: String?, shortWindow: String?, top: Float, width: Float,
+    dot: Boolean = false, hidden: Int = 0) {
     marks += Mark.Logo(provider.id, 0f, top + (line(Type.LABEL) - 14) / 2, 14f)
     val badge = more(hidden)
     val badgeWidth = if (badge.isEmpty()) 0f else 5 + width(badge, Type.META)
     val end = fitted(provider.name, Type.LABEL, Tone.INK, 19f, top, width - 19 - (if (dot) 12 else 0) - 7 - badgeWidth, 0.8f)
     if (dot) marks += Mark.Dot(end + 5, top + (line(Type.LABEL) - 7) / 2)
     if (badge.isNotEmpty()) textEnd(badge, Type.META, Tone.SECONDARY, width, top + (line(Type.LABEL) - line(Type.META)) / 2)
-    if (windowName != null) fitted(windowName, Type.META, Tone.SECONDARY, 0f, top + line(Type.LABEL) + 1, width, 0.8f)
+    val y = top + line(Type.LABEL) + 1
+    val account = provider.shortAccount(14)
+    if (account == null) {
+        if (windowName != null) fitted(windowName, Type.META, Tone.SECONDARY, 0f, y, width, 0.8f)
+        return
+    }
+    val lines = listOf(account to windowName, account to shortWindow, (provider.shortAccount(8) ?: account) to shortWindow)
+    fun after(name: String?) = name?.let { " · $it" }.orEmpty()
+    val (name, limit) = lines.firstOrNull { width(it.first, Type.META) + width(after(it.second), Type.META) <= width } ?: lines.last()
+    val x = fitted(name, Type.META, Tone.INK, 0f, y, width - width(after(limit), Type.META), 0.8f)
+    if (limit != null) text(after(limit), Type.META, Tone.SECONDARY, x, y)
 }
 
 private fun Sheet.titleHeight() = line(Type.LABEL) + 1 + line(Type.META)
@@ -100,23 +117,23 @@ private fun Sheet.leadHeight(type: Type, cached: Boolean) =
 /** Name and limit at the top, value and reset at the bottom of [height] dp. [cache] is the age of an old reading. */
 private fun Sheet.lead(data: WidgetData, provider: ProviderUsage, window: UsageWindow, type: Type, width: Float, height: Float,
     cache: String? = null, dot: Boolean = false, hidden: Int = 0) {
-    title(provider, widgetWindowName(window, provider.id), 0f, width, dot, hidden)
+    title(provider, widgetWindowName(window, provider.id), widgetShortLabel(window), 0f, width, dot, hidden)
     var y = height - line(type) - line(Type.META) * if (cache != null) 2 else 1
     number(data.value(window), data.mode, type, y, width)
     y += line(type)
     fitted(widgetReset(window, data.now), Type.META, Tone.SECONDARY, 0f, y, width, 0.8f)
     if (cache != null) fitted(cache, Type.META, Tone.SECONDARY, 0f, y + line(Type.META), width, 0.8f)
-    say(0f, listOfNotNull("${provider.name}, ${data.spoken(window, provider.id)}", data.cacheAge(provider),
+    say(0f, listOfNotNull("${provider.spokenName()}, ${data.spoken(window, provider.id)}", data.cacheAge(provider),
         if (hidden > 0) "$hidden more" else null).joinToString())
 }
 
 /** What the lead block becomes when a provider has no limit to show. */
-internal fun Sheet.unavailable(provider: ProviderUsage, windowName: String?, value: String, reason: String) {
-    title(provider, windowName, 0f, width)
+internal fun Sheet.unavailable(provider: ProviderUsage, windowName: String?, value: String, reason: String, shortWindow: String? = null) {
+    title(provider, windowName, shortWindow, 0f, width)
     val y = height - line(Type.NUMBER) - line(Type.META)
     number(value, null, Type.NUMBER, y, width)
     fitted(reason, Type.META, Tone.SECONDARY, 0f, y + line(Type.NUMBER), width, 0.8f)
-    say(0f, listOfNotNull(provider.name, windowName, reason).joinToString())
+    say(0f, listOfNotNull(provider.spokenName(), windowName, reason).joinToString())
 }
 
 /** "42%" at the end of a row, in a column that keeps the values in line. */
@@ -142,23 +159,25 @@ private fun Sheet.windowRow(data: WidgetData, window: UsageWindow, x: Float, top
 private fun Sheet.providerRow(data: WidgetData, provider: ProviderUsage, x: Float, top: Float, width: Float, column: Int = 0) {
     val window = widgetFace(provider, data.now)
     val height = if (window == null) line(Type.META) else line(Type.LABEL)
+    val shortName = widgetRowName(provider, 11)
+    val spokenName = provider.spokenName(widgetShortName(provider))
     val meta = top + (height - line(Type.META)) / 2
     marks += Mark.Logo(provider.id, x, top + (height - 12) / 2, 12f)
     if (window == null) {
-        val name = fitted(widgetShortName(provider), Type.META, Tone.INK, x + 17, meta, width - 17, 0.8f)
+        val name = fitted(shortName, Type.META, Tone.INK, x + 17, meta, width - 17, 0.8f)
         val room = x + width - name - 12
         val reason = widgetUnavailable(provider)
         if (width(reason, Type.META) <= room) textEnd(reason, Type.META, Tone.SECONDARY, x + width, meta)
         else fitted(reason, Type.META, Tone.SECONDARY, name + 12, meta, room)
-        return say(top, "${widgetShortName(provider)}, $reason", column)
+        return say(top, "$spokenName, $reason", column)
     }
     val value = rowValue(data.value(window), Type.LABEL, x + width, top)
     val tiny = widgetTinyLabel(window)
     textEnd(tiny, Type.META, Tone.SECONDARY, value - 5, meta)
     // Narrower than any iPhone's, the list shrinks a name further rather than cut it.
     val least = if (column == 1 && this.width < LEAST_MEDIUM) 0.65f else 0.8f
-    fitted(widgetShortName(provider), Type.META, Tone.INK, x + 17, meta, value - 5 - width(tiny, Type.META) - 12 - x - 17, least)
-    say(top, "${widgetShortName(provider)}, ${data.spoken(window, provider.id)}", column)
+    fitted(shortName, Type.META, Tone.INK, x + 17, meta, value - 5 - width(tiny, Type.META) - 12 - x - 17, least)
+    say(top, "$spokenName, ${data.spoken(window, provider.id)}", column)
 }
 
 /** Text over several lines. */
@@ -268,6 +287,9 @@ private enum class Page { SECTIONS, DENSE, ROOMY_RESETS, RESETS, SUMMARY }
 
 private const val SUMMARY_NAME = 92f
 private const val SUMMARY_CELLS = 3
+/** Accounts on one line each in the large size, and in the extra-large size without resets. */
+private const val SUMMARY_ROWS = 8
+private const val TALL_SUMMARY_ROWS = 18
 
 /** The leading limit, then every provider and limit. `AllLimitsWidgetLayout`. */
 internal fun Sheet.allLimits(data: WidgetData, providers: List<ProviderUsage>, tall: Boolean) {
@@ -288,7 +310,10 @@ internal fun Sheet.allLimits(data: WidgetData, providers: List<ProviderUsage>, t
     val top = if (lead == null) 0f else leadHeight(Type.LEAD_NUMBER, cached = false) + 10
     // Under the list: the spacing around an empty spacer, and the footer.
     val room = height - top - 20 - meta
-    fun listed(page: Page) = if (tall || page == Page.SECTIONS || page == Page.DENSE) providers.size else minOf(providers.size, 8)
+    fun listed(page: Page) = when {
+        page == Page.SECTIONS || page == Page.DENSE || (tall && page != Page.SUMMARY) -> providers.size
+        else -> minOf(providers.size, if (tall) TALL_SUMMARY_ROWS else SUMMARY_ROWS)
+    }
     fun listHeight(page: Page, shown: List<ProviderUsage>): Float =
         shown.sumOf { height(page, it).toDouble() }.toFloat() + (shown.size - 1).coerceAtLeast(0) * gap(page) +
             if (shown.size < providers.size) gap(page) + meta else 0f
@@ -332,18 +357,28 @@ private fun Sheet.section(data: WidgetData, provider: ProviderUsage, top: Float,
     val windows = widgetWindows(provider)
     marks += Mark.Logo(provider.id, 0f, top + (label - 13) / 2, 13f)
     val dot = if (leads) 12f else 0f
-    var x = fitted(provider.name, Type.LABEL, Tone.INK, 18f, top, width - 18 - dot - 9)
+    val middle = top + (label - line(Type.META)) / 2
+    val full = provider.accountTitle
+    val short = provider.shortAccount(14)
+    val headings = if (full == null || short == null) listOf(null to provider.planLabel)
+        else listOf(full to provider.planLabel, short to provider.planLabel, short to null)
+    fun after(text: String?) = if (text == null) 0f else 5 + width(text, Type.META)
+    val (account, plan) = headings.firstOrNull {
+        18 + width(provider.name, Type.LABEL) + after(it.first) + dot + after(it.second) + 9 <= width
+    } ?: headings.last()
+    var x = fitted(provider.name, Type.LABEL, Tone.INK, 18f, top, width - 18 - dot - 9 - after(account))
+    if (account != null) x = text(account, Type.META, Tone.INK, x + 5, middle)
     if (leads) {
         marks += Mark.Dot(x + 5, top + (label - 7) / 2)
         x += 12
     }
-    provider.planLabel?.let { fitted(it, Type.META, Tone.SECONDARY, x + 5, top + (label - line(Type.META)) / 2, width - x - 14) }
+    plan?.let { fitted(it, Type.META, Tone.SECONDARY, x + 5, middle, width - x - 14) }
     var y = top + label + if (dense) 1 else 3
     if (windows.isEmpty()) {
         fitted(widgetUnavailable(provider), Type.META, Tone.SECONDARY, 0f, y, width)
-        return say(top, "${provider.name}, ${widgetUnavailable(provider)}")
+        return say(top, "${provider.spokenName()}, ${widgetUnavailable(provider)}")
     }
-    say(top, listOfNotNull(provider.name, provider.planLabel).joinToString())
+    say(top, listOfNotNull(provider.spokenName(), provider.planLabel).joinToString())
     for (window in windows) {
         limitRow(data, window, y, dense)
         y += if (dense) line(Type.META) + 1 else label + 3
@@ -375,8 +410,9 @@ private fun Sheet.summaryRow(data: WidgetData, provider: ProviderUsage, top: Flo
     val meta = line(Type.META)
     val all = widgetWindows(provider)
     val windows = data.rows(all, SUMMARY_CELLS)
-    val name = widgetShortName(provider)
     val badge = more(all.size - windows.size)
+    val name = widgetRowName(provider, if (badge.isNotEmpty()) 8 else if (leads) 10 else 11)
+    val spokenName = provider.spokenName(widgetShortName(provider))
     marks += Mark.Logo(provider.id, 0f, top + (meta - 12) / 2, 12f)
     val room = SUMMARY_NAME - 16 - (if (leads) 11 else 0) - if (badge.isEmpty()) 0f else 4 + width(badge, Type.META)
     var x = fitted(name, Type.META, Tone.INK, 16f, top, room, 0.75f)
@@ -388,7 +424,7 @@ private fun Sheet.summaryRow(data: WidgetData, provider: ProviderUsage, top: Flo
     val cells = SUMMARY_NAME + 8
     if (windows.isEmpty()) {
         fitted(widgetUnavailable(provider), Type.META, Tone.SECONDARY, cells, top, width - cells)
-        return say(top, "$name, ${widgetUnavailable(provider)}")
+        return say(top, "$spokenName, ${widgetUnavailable(provider)}")
     }
     val cell = (width - cells - (SUMMARY_CELLS - 1) * 8) / SUMMARY_CELLS
     windows.forEachIndexed { index, window ->
@@ -399,7 +435,7 @@ private fun Sheet.summaryRow(data: WidgetData, provider: ProviderUsage, top: Flo
         text(value, Type.LABEL, Tone.INK, end + 4, top)
         if (resets) fitted(widgetCountdown(window, data.now), Type.META, Tone.SECONDARY, left, top + line(Type.LABEL), cell)
     }
-    say(top, "$name, " + windows.joinToString { data.spoken(it, provider.id) } + if (badge.isEmpty()) "" else ", ${all.size - windows.size} more")
+    say(top, "$spokenName, " + windows.joinToString { data.spoken(it, provider.id) } + if (badge.isEmpty()) "" else ", ${all.size - windows.size} more")
 }
 
 // MARK: Rectangular
@@ -422,16 +458,19 @@ internal fun Sheet.rectangular(data: WidgetData, provider: ProviderUsage, window
     val cached = data.cacheAge(provider) != null
     val total = meta + (if (meta + number <= room) number else 0f) + (if (withReset) meta else 0f) + if (withOthers) meta else 0f
     var y = ((height - total) / 2).coerceAtLeast(0f)
-    say(0f, listOfNotNull("${provider.name}, ${data.spoken(shown, provider.id)}", data.cacheAge(provider),
+    say(0f, listOfNotNull("${provider.spokenName()}, ${data.spoken(shown, provider.id)}", data.cacheAge(provider),
         others.takeIf { it.isNotEmpty() }?.joinToString { "${it.first} ${data.value(it.second)}" }).joinToString())
 
     marks += Mark.Logo(provider.id, 0f, y + (meta - 12) / 2, 12f)
     if (meta + number > room) {
         val value = rowValue(data.value(shown), Type.META, width, y)
-        fitted("${provider.name} · ${widgetTinyLabel(shown)}" + if (cached) " · cached" else "", Type.META, Tone.INK, 16f, y, value - 20, 0.7f)
+        fitted("${provider.shortAccount(14) ?: provider.name} · ${widgetTinyLabel(shown)}" + if (cached) " · cached" else "", Type.META, Tone.INK, 16f, y, value - 20, 0.7f)
         return
     }
-    fitted("${provider.name} · ${widgetWindowName(shown, provider.id)}", Type.META, Tone.INK, 16f, y, width - 16, 0.7f)
+    val names = provider.shortAccount(14)?.let { account ->
+        listOf("${provider.name} · $account · ${widgetTinyLabel(shown)}", "$account · ${widgetTinyLabel(shown)}")
+    } ?: listOf("${provider.name} · ${widgetWindowName(shown, provider.id)}")
+    fitted(names.firstOrNull { width(it, Type.META) <= width - 16 } ?: names.last(), Type.META, Tone.INK, 16f, y, width - 16, 0.7f)
     y += meta
     marks += Mark.Letters(data.value(shown), Type.NUMBER, size(Type.NUMBER) * size, Tone.INK, 0f, y + size(Type.NUMBER) * size * ASCENT)
     val end = width(data.value(shown), Type.NUMBER, size) + 4

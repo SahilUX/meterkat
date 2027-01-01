@@ -5,6 +5,19 @@ import Foundation
 // share them. Kept apart from WidgetLayouts.swift because the Mac app
 // doesn't compile the layouts.
 
+/// One account in a multi-provider widget: a provider's only one, or one of several.
+struct WidgetAccount: Identifiable, Equatable {
+    let provider: ProviderID
+    let usage: ProviderUsage
+
+    var id: String { usage.identityKey }
+
+    /// What stands beside the logo: the account when there are several, else the provider.
+    func shortName(_ limit: Int) -> String { usage.shortAccount(limit) ?? provider.displayName }
+
+    var spokenName: String { usage.spokenName(provider.displayName) }
+}
+
 enum WidgetText {
     static let turnedOff = "Turned off in \(AppConstants.appName)"
     static let notPaired = "Open \(AppConstants.appName) to pair with your computer"
@@ -23,6 +36,8 @@ enum WidgetText {
     static func unavailable(snapshot: UsageSnapshot?, usage: ProviderUsage?) -> String {
         guard snapshot != nil else { return "No data yet" }
         guard let usage else { return "Not available" }
+        if usage.status == ProviderUsage.accountNotFound { return "Account not found" }
+        if usage.status == ProviderUsage.accountHidden { return turnedOff }
         if usage.status == "not_signed_in" { return "Not signed in" }
         if usage.isNoPlan { return "No plan limits" }
         if !usage.isOK && usage.windows.isEmpty { return usage.error ?? "Error" }
@@ -40,18 +55,18 @@ enum WidgetText {
         return "Your computer isn't reporting any enabled provider."
     }
 
-    /// Enabled providers the snapshot reports and is signed in to: ones with
+    /// The accounts of the enabled providers the snapshot reports and is signed in to: ones with
     /// limits first, then ones that only have a status line, each in
     /// the order chosen in Settings. Providers not signed in on the computer are left
     /// out; with eight providers they'd crowd out the ones in use.
-    static func visibleProviders(snapshot: UsageSnapshot?, settings: UsageSettings) -> [ProviderID] {
+    static func visibleAccounts(snapshot: UsageSnapshot?, settings: UsageSettings) -> [WidgetAccount] {
         guard let snapshot else { return [] }
-        let reported = settings.ordered(settings.enabledProviders, in: snapshot).compactMap { id -> (ProviderID, ProviderUsage)? in
-            guard let usage = snapshot.provider(id), usage.status != "not_signed_in" else { return nil }
-            return (id, usage)
+        let providers = settings.ordered(settings.enabledProviders, in: snapshot).map { id in
+            snapshot.providers.filter { $0.id == id.rawValue && $0.status != "not_signed_in" }
+                .map { WidgetAccount(provider: id, usage: $0) }
         }
-        return reported.filter { !$0.1.windows.isEmpty }.map(\.0)
-            + reported.filter { $0.1.windows.isEmpty }.map(\.0)
+        func hasWindows(_ accounts: [WidgetAccount]) -> Bool { accounts.contains { !$0.usage.windows.isEmpty } }
+        return providers.filter(hasWindows).flatMap { $0 } + providers.filter { !hasWindows($0) }.flatMap { $0 }
     }
 
     /// Every window a provider reports, in display order: 5-hour, weekly,
@@ -110,9 +125,9 @@ enum WidgetText {
         visibleRows(windows, count: count) { $0.effectivePercent(at: date) >= 90 }
     }
 
-    static func providerRows(_ providers: [ProviderID], count: Int, snapshot: UsageSnapshot?, at date: Date) -> [ProviderID] {
-        visibleRows(providers, count: count) { id in
-            (overviewWindow(of: snapshot?.provider(id), at: date)?.effectivePercent(at: date) ?? 0) >= 90
+    static func accountRows(_ accounts: [WidgetAccount], count: Int, at date: Date) -> [WidgetAccount] {
+        visibleRows(accounts, count: count) {
+            (overviewWindow(of: $0.usage, at: date)?.effectivePercent(at: date) ?? 0) >= 90
         }
     }
 
@@ -214,38 +229,38 @@ enum WidgetText {
         return "Cached · \(hours / 24) d ago"
     }
 
-    /// When the oldest cached reading among `ids` was taken, or nil when each of them is fresh.
+    /// When the oldest cached reading among `usages` was taken, or nil when each of them is fresh.
     /// `isStale` marks the whole snapshot as cached; otherwise only a provider that says so counts,
     /// so one with an expired sign-in doesn't mark the others.
-    static func cachedAt(_ ids: [ProviderID], snapshot: UsageSnapshot?, isStale: Bool) -> Date? {
-        ids.compactMap { readingDate($0, snapshot: snapshot, cachedOnly: !isStale) }.min()
+    static func cachedAt(_ usages: [ProviderUsage?], snapshot: UsageSnapshot?, isStale: Bool) -> Date? {
+        usages.compactMap { readingDate($0, snapshot: snapshot, cachedOnly: !isStale) }.min()
     }
 
     /// When a provider's reading was taken; nil without one, or when only cached ones are asked for and it's fresh.
-    private static func readingDate(_ id: ProviderID, snapshot: UsageSnapshot?, cachedOnly: Bool) -> Date? {
-        guard let snapshot, let usage = snapshot.provider(id), !usage.windows.isEmpty,
+    private static func readingDate(_ usage: ProviderUsage?, snapshot: UsageSnapshot?, cachedOnly: Bool) -> Date? {
+        guard let snapshot, let usage, !usage.windows.isEmpty,
               usage.isStale || !cachedOnly else { return nil }
         return usage.fetchedAt ?? snapshot.generatedAt
     }
 
-    /// Longer provider names don't fit beside the age in the medium widget.
+    /// Longer names don't fit beside the age in the medium widget.
     private static let longestCacheLineName = 14
 
     /// The multi-provider widgets' cache line. Every reading cached: "Cached · 12 min ago", or
     /// "Cached · up to 3 d ago" when their ages differ. Only some: "Gemini cached · 3 d ago" or
     /// "2 cached · up to 3 d ago". Nil when none is.
-    static func cacheLine(_ ids: [ProviderID], snapshot: UsageSnapshot?, isStale: Bool, now: Date) -> String? {
-        let cached = ids.compactMap { id in
-            readingDate(id, snapshot: snapshot, cachedOnly: !isStale).map { (id: id, date: $0) }
+    static func cacheLine(_ accounts: [WidgetAccount], snapshot: UsageSnapshot?, isStale: Bool, now: Date) -> String? {
+        let cached = accounts.compactMap { account in
+            readingDate(account.usage, snapshot: snapshot, cachedOnly: !isStale).map { (account: account, date: $0) }
         }
         guard let oldest = cached.map(\.date).min(), let newest = cached.map(\.date).max() else { return nil }
         var line = cacheAge(since: oldest, now: now)
         if line != cacheAge(since: newest, now: now) {
             line = line.replacingOccurrences(of: " · ", with: " · up to ")
         }
-        let all = ids.filter { readingDate($0, snapshot: snapshot, cachedOnly: false) != nil }.count
+        let all = accounts.filter { readingDate($0.usage, snapshot: snapshot, cachedOnly: false) != nil }.count
         if cached.count == all { return line }
-        let name = cached[0].id.displayName
+        let name = cached[0].account.shortName(longestCacheLineName)
         let who = cached.count == 1 && name.count <= longestCacheLineName ? name : String(cached.count)
         return who + " c" + line.dropFirst()
     }
@@ -258,15 +273,15 @@ enum WidgetText {
         return "No reset time"
     }
 
-    /// The provider and window a widget leads with: the most-used overview window of the
-    /// visible providers (the one closest to running out), the first on a tie.
+    /// The account and window a widget leads with: the most-used overview window of the
+    /// visible accounts (the one closest to running out), the first on a tie.
     static func leading(snapshot: UsageSnapshot?, settings: UsageSettings, at date: Date)
-        -> (id: ProviderID, usage: ProviderUsage, window: UsageWindow)? {
-        var best: (id: ProviderID, usage: ProviderUsage, window: UsageWindow)?
-        for id in visibleProviders(snapshot: snapshot, settings: settings) {
-            guard let usage = snapshot?.provider(id), let window = overviewWindow(of: usage, at: date) else { continue }
+        -> (account: WidgetAccount, window: UsageWindow)? {
+        var best: (account: WidgetAccount, window: UsageWindow)?
+        for account in visibleAccounts(snapshot: snapshot, settings: settings) {
+            guard let window = overviewWindow(of: account.usage, at: date) else { continue }
             if best == nil || window.effectivePercent(at: date) > best!.window.effectivePercent(at: date) {
-                best = (id, usage, window)
+                best = (account, window)
             }
         }
         return best

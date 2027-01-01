@@ -141,7 +141,7 @@ struct DashboardView: View {
         } else {
             HStack(spacing: 12) {
                 ProgressView()
-                Text("Connecting to your companion…")
+                Text("Connecting to your computer…")
                     .brandFont(.body)
                     .foregroundStyle(Brand.inkSecondary)
             }
@@ -289,7 +289,7 @@ struct DashboardView: View {
         if store.clients.count > 1 {
             return "Updated \(age) from \(store.clients.count) clients"
         }
-        var text = "Updated \(age) from \(snapshot.host ?? "companion")"
+        var text = "Updated \(age) from \(snapshot.host ?? "your computer")"
         if let route = store.route { text += " via \(route.kind.label)" }
         return text
     }
@@ -369,7 +369,7 @@ private struct OfflineNote: View {
             Image(systemName: "bolt.horizontal.circle")
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(isRejected ? "The companion no longer accepts this iPhone" : "Can't reach the companion")
+                Text(isRejected ? "Your computer no longer accepts this iPhone" : "Can't reach your computer")
                     .brandFont(.label)
                 Text(saved)
                     .brandFont(.meta)
@@ -392,7 +392,7 @@ private struct UnreachableNote: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: "bolt.horizontal.circle")
                     .accessibilityHidden(true)
-                Text(isRejected ? "The companion no longer accepts this iPhone" : "Can't reach the companion")
+                Text(isRejected ? "Your computer no longer accepts this iPhone" : "Can't reach your computer")
                     .brandFont(.label)
             }
             Text(message)
@@ -420,7 +420,7 @@ struct NoProvidersView: View {
                 .accessibilityAddTraits(.isHeader)
             Text(allOff
                  ? "Add one with the plus in Settings, under Providers."
-                 : "The companion isn't reporting any of the providers turned on here. Check Providers and alerts in Settings.")
+                 : "Your computer isn't reporting any of the providers turned on here. Check Providers and alerts in Settings.")
                 .brandFont(.body)
                 .foregroundStyle(Brand.ink)
                 .fixedSize(horizontal: false, vertical: true)
@@ -455,7 +455,7 @@ struct NotPairedView: View {
                         .brandContext(.phoneSheet)
                         .foregroundStyle(Brand.ink)
                         .accessibilityAddTraits(.isHeader)
-                    Text("Meterkat reads your Claude, ChatGPT, Copilot, Gemini, Cursor and other AI plan limits from a small companion running on your Mac or Linux machine.")
+                    Text("See your Claude, ChatGPT, Copilot, Gemini, Cursor and other AI plan limits from Meterkat running on your Mac or Linux machine.")
                         .brandFont(.body)
                         .foregroundStyle(Brand.ink)
                     Text("On a Mac, open the Meterkat menu bar app to show its pairing QR code. On Linux, run `meterkat pair`. You can also enter the addresses and token in Settings.")

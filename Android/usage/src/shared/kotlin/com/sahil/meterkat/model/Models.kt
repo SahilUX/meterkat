@@ -42,11 +42,24 @@ data class ProviderUsage(
     val breakdown: UsageBreakdown? = null,
     val apiCost: ApiCost? = null,
     val stale: Boolean = false,
+    /**
+     * Sent when [account] is missing or only a label ("work"), which can mean another account on another
+     * computer: the same value is the same account, a different one isn't. Companion 2.5.49+.
+     */
+    val accountIdentity: String? = null,
+    /** The name the computer uses, when combining several gave the account another one. Added here, like the next two. */
+    val reportedAccount: String? = null,
+    /** The account's first name, which [identityKey] keeps when [account] changes. See `AccountNames`. */
+    val accountKey: String? = null,
+    /** Every name the account has had here, lowercased. */
+    val accountNames: List<String> = emptyList(),
     val sourceClientId: String? = null,
     val sourceClientName: String? = null,
     val sourceIsStale: Boolean = false,
-    /** The computer reported no account, and `ClientMerge` filled in the only one the others report. */
-    val accountIsAssumed: Boolean = false,
+    /** The names of the provider's visible accounts when there are several. Set by `ProviderList.displayed`. */
+    @kotlinx.serialization.Transient val accountPeers: List<String?>? = null,
+    /** Which of [accountPeers] this one is. */
+    @kotlinx.serialization.Transient val accountPosition: Int? = null,
 ) {
     /** The plan as shown: [planName] as written, else [plan] with a capital first letter. */
     val planLabel: String?
@@ -65,7 +78,25 @@ data class ProviderUsage(
 
     val identityKey: String
         get() =
-            "$id|${account?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: sourceClientId?.let { "unknown@$it" } ?: "unknown"}"
+            "$id|${accountKey ?: account?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: sourceClientId?.let { "unknown@$it" } ?: "unknown"}"
+
+    /** Whether a widget that keeps [key] means this account. */
+    fun answersTo(key: String): Boolean = identityKey == key || accountNames.any { "$id|$it" == key }
+}
+
+/**
+ * Which account each label ("work", "default", or none) means, for accounts sent with an `accountIdentity`.
+ * Widgets and settings keep an account by its name, so a name given once stays with its account: whatever
+ * order the computers are in, whatever other computers call theirs, and after its computer is unpaired.
+ */
+@Serializable
+data class AccountNames(val accounts: List<Account> = emptyList()) {
+    /**
+     * [labels] is what each computer that reported it last called it. [names] has every name it has had,
+     * lowercased; the first is part of its `identityKey`.
+     */
+    @Serializable
+    data class Account(val provider: String, val identity: String, val labels: Map<String, String>, val names: List<String>)
 }
 
 @Serializable
@@ -160,7 +191,12 @@ data class CostPeriod(
 @Serializable data class ModelTokens(val model: String, val tokens: Long, val usd: Double? = null)
 
 @Serializable
-data class UsageHistory(val generatedAt: String, val series: List<UsageSeries> = emptyList())
+data class UsageHistory(
+    val generatedAt: String,
+    val series: List<UsageSeries> = emptyList(),
+    /** The series of a provider's further accounts (companion 2.5.47 and later). */
+    val accountSeries: List<UsageSeries> = emptyList(),
+)
 
 @Serializable
 data class UsageSeries(
@@ -170,6 +206,7 @@ data class UsageSeries(
     val windowSeconds: Long? = null,
     val points: List<List<Double>> = emptyList(),
     val prediction: UsagePredictionData? = null,
+    val account: String? = null,
 )
 
 @Serializable
@@ -237,6 +274,14 @@ data class ProviderPreferences(
     val resetWindows: Set<String> = setOf("five_hour"),
 )
 
+/** What one account does differently from its provider. */
+@Serializable
+data class AccountPreferences(
+    val shown: Boolean = true,
+    /** Its own alerts; null for the provider's. */
+    val alerts: ProviderPreferences? = null,
+)
+
 @Serializable
 data class UsagePreferences(
     val remaining: Boolean = false,
@@ -248,6 +293,10 @@ data class UsagePreferences(
     /** Provider ids in the order the user dragged them to. Ids left out follow in [providerNames] order. */
     val providerOrder: List<String> = emptyList(),
     val providerSort: ProviderSort = ProviderSort(),
+    /** By [ProviderUsage.identityKey], for the accounts that differ from their provider. */
+    val accounts: Map<String, AccountPreferences> = emptyMap(),
+    /** `identityKey`s in the order the user dragged them to. Others follow in the computer's order. */
+    val accountOrder: List<String> = emptyList(),
 )
 
 /** How providers are ordered. A [key] from a newer build reads as the user's own order. */
@@ -281,6 +330,8 @@ data class MeterkatState(
      * the repository reports false, on a fresh install.
      */
     val onboardingDone: Boolean = true,
+    /** To be kept and given back to the next `ClientMerge.merge`. */
+    val accountNames: AccountNames = AccountNames(),
 )
 
 object PairingLinks {
@@ -297,7 +348,7 @@ object PairingLinks {
                 uri.fragment == null &&
                 uri.path.orEmpty().isEmpty()
         ) {
-            "Use a meterkat://pair link from your companion."
+            "Use a meterkat://pair link from your computer."
         }
         val pairs =
             uri.rawQuery

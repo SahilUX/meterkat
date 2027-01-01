@@ -24,7 +24,7 @@ class CompanionHttpError(
 ) :
     IOException(
         if (code == 401 || code == 403) "Pairing token rejected. Generate a new pairing link."
-        else "Companion returned HTTP $code."
+        else "Your computer returned HTTP $code."
     )
 
 /** An answer from the device-management API that the screens explain in their own words. */
@@ -81,7 +81,7 @@ class CompanionTransport {
             }
         }
         throw IOException(
-            "Couldn't reach this client. Check the companion and your network or Tailscale connection."
+            "Couldn't reach this client. Check that Meterkat is running on it, and your network or Tailscale connection."
         )
     }
 
@@ -118,7 +118,7 @@ class CompanionTransport {
                         return runCatching { usageJson.decodeFromString<PairResult>(response.body) }
                             .getOrNull()
                             ?.takeIf { it.token.isNotBlank() }
-                            ?: throw PairingFailed("Companion did not return a pairing token.")
+                            ?: throw PairingFailed("Your computer did not return a pairing token.")
                     400,
                     401 ->
                         throw PairingFailed(
@@ -169,7 +169,7 @@ class CompanionTransport {
         if (response.code == 404)
             throw DeviceApiException(
                 DeviceApiException.Kind.Unsupported,
-                "This companion is older than 2.5.0. Run meterkat update on it to list devices.",
+                "This computer has a Meterkat older than 2.5.0. Run meterkat update on it to list devices.",
             )
         check(response)
         return usageJson.decodeFromString<DeviceList>(response.body)
@@ -245,7 +245,7 @@ class CompanionTransport {
             }
         }
         throw IOException(
-            "Couldn't reach this client. Check the companion and your network or Tailscale connection."
+            "Couldn't reach this client. Check that Meterkat is running on it, and your network or Tailscale connection."
         )
     }
 
@@ -319,14 +319,14 @@ class CompanionTransport {
                                 try {
                                     if (!it.isSuccessful) throw CompanionHttpError(it.code)
                                     val body =
-                                        it.body ?: throw IOException("Empty companion response.")
+                                        it.body ?: throw IOException("Your computer sent an empty answer.")
                                     require(body.contentLength() <= 4 * 1024 * 1024) {
-                                        "Companion response is too large."
+                                        "Your computer's answer is too large."
                                     }
                                     val source = body.source()
                                     source.request(4 * 1024 * 1024 + 1L)
                                     require(source.buffer.size <= 4 * 1024 * 1024) {
-                                        "Companion response is too large."
+                                        "Your computer's answer is too large."
                                     }
                                     val data = source.readUtf8()
                                     if (continuation.isActive) continuation.resume(data)

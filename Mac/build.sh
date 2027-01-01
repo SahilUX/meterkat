@@ -58,9 +58,11 @@ xcodegen generate --quiet
 mkdir -p "$OUT"
 
 if $notarize; then
+    identity=$(security find-identity -v -p codesigning | awk -v team="($TEAM_ID)" '/Developer ID Application/ && index($0, team) {print $2; exit}')
+    [ -n "$identity" ] || { echo "No Developer ID Application identity for team $TEAM_ID in the keychain." >&2; exit 1; }
     archive="$OUT/MeterkatMac.xcarchive"
     xcodebuild -project Meterkat.xcodeproj -scheme MeterkatMac -configuration Release -destination "generic/platform=macOS" \
-        -derivedDataPath "$derived" -archivePath "$archive" archive -quiet
+        -derivedDataPath "$derived" -archivePath "$archive" METERKAT_RUNTIME_SIGN_IDENTITY="$identity" archive -quiet
     options="$OUT/ExportOptions.plist"
     cat > "$options" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -87,8 +89,6 @@ PLIST
     xcrun stapler staple "$OUT/$APP_NAME"
 
     # The download is a DMG: Meterkat.app next to an Applications shortcut to drag it onto.
-    identity=$(security find-identity -v -p codesigning | awk -v team="($TEAM_ID)" '/Developer ID Application/ && index($0, team) {print $2; exit}')
-    [ -n "$identity" ] || { echo "No Developer ID Application identity for team $TEAM_ID in the keychain." >&2; exit 1; }
     dmg="$OUT/Meterkat.dmg"
     stage="$OUT/dmg"
     mkdir -p "$stage"

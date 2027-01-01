@@ -38,7 +38,8 @@ enum Launcher {
                              sheet: value(after: "--sheet"))
         }
         if let path = value(after: "--render-settings") {
-            SettingsPreview.run(path: path, tab: value(after: "--tab"), provider: value(after: "--provider"), size: value(after: "--size"), scale: scale,
+            SettingsPreview.run(path: path, tab: value(after: "--tab"), provider: value(after: "--provider"),
+                                account: value(after: "--account"), size: value(after: "--size"), scale: scale,
                                 dark: dark, demo: demo)
         }
         if let path = value(after: "--render-about") {
@@ -233,7 +234,8 @@ struct MeterkatMacApp: App {
     /// which the main item shows.
     private var separateIDs: Set<String> {
         guard showInMenuBar, iconStyle == .separate else { return [] }
-        return Set(stacks.dropFirst().map(\.providerID)).intersection(ProviderUsage.order)
+        // The first provider's other accounts stay in the main item with it.
+        return Set(stacks.map(\.providerID)).subtracting(stacks.prefix(1).map(\.providerID)).intersection(ProviderUsage.order)
     }
 
     private func providerItem(_ id: String) -> some Scene {
@@ -428,6 +430,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if Launchd.isInstalled, !UserDefaults.standard.bool(forKey: Prefs.setupDone) {
             UserDefaults.standard.set(true, forKey: Prefs.setupDone)
         }
+        Launchd.LoginItem.migrateBundlePath()
         // A normal launch opens the window, which needs a regular app to come
         // forward; the login launch stays in the menu bar.
         let regular = Self.showInDock || !Self.launchedInBackground

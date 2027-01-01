@@ -77,6 +77,7 @@ object TileLayouts {
             .setWidth(dp((screenWidthDp * .76f).coerceIn(120f, 210f)))
             .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
             .addContent(text("${row.providerName} · ${row.limitTitle}", 14f, Ink))
+            .apply { row.account?.let { addContent(text(it, 14f, Sub)) } }
             .addContent(spacer(8f))
             .addContent(text("${row.percent}%", 36f, Ink, bold = true))
             .addContent(text("used", 14f, Sub))

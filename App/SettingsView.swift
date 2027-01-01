@@ -16,6 +16,8 @@ enum SettingsPage: Hashable {
     case about
     case providers
     case provider(ProviderID)
+    /// One of a provider's accounts, by its `identityKey`.
+    case account(ProviderID, String)
     case alerts
     case providerAlerts(ProviderID)
 }
@@ -45,7 +47,7 @@ struct SettingsView: View {
             switch page {
             case .addClient, .client, .clientConnection: return true
             case .clients, .devices, .display, .widgets, .about,
-                 .providers, .provider, .alerts, .providerAlerts: return false
+                 .providers, .provider, .account, .alerts, .providerAlerts: return false
             }
         }
     }
@@ -101,6 +103,7 @@ struct SettingsView: View {
                         .brandNavigationTitle("About")
                 case .providers: ProvidersSettingsView()
                 case .provider(let provider): ProviderSettingsView(provider: provider)
+                case .account(let provider, let key): AccountSettingsView(provider: provider, key: key)
                 case .alerts: AlertsSettingsView()
                 case .providerAlerts(let provider): ProviderAlertsView(provider: provider)
                 }
@@ -158,7 +161,7 @@ struct SettingsView: View {
                 SettingsRowLabel(title: "Clients", subtitle: clientsSummary)
             }
         } footer: {
-            Text("Each client is a computer running the companion. The default client supplies a provider that more than one client reports. Devices that can read a computer's usage are under its client.")
+            Text("Each client is a computer running Meterkat. The default client supplies a provider that more than one client reports. Devices that can read a computer's usage are under its client.")
         }
     }
 
@@ -228,7 +231,7 @@ struct SettingsView: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 Button("Save Meterkat skill") { exportingSkill = true }
-                MetaText("Save SKILL.md to Downloads in Files, then add it to your AI tool on the computer running the companion.")
+                MetaText("Save SKILL.md to Downloads in Files, then add it to your AI tool on the computer running Meterkat.")
             }
             Link("Privacy policy", destination: URL(string: "https://sahilsaleem.com/apps/meterkat/privacy")!)
                 .underline()

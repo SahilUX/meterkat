@@ -109,6 +109,26 @@ class UsageMathTest {
     }
 
     @Test
+    fun eachAccountGetsItsOwnHistory() {
+        fun series(account: String, percent: Double) =
+            UsageSeries("claude", "five_hour", reset, 18000, listOf(listOf(1.0, percent)), account = account)
+        val history =
+            UsageHistory(
+                "2026-01-01T01:00:00Z",
+                listOf(series("same@example.com", 35.0)),
+                listOf(series("Two@example.com", 47.0)),
+            )
+        val both =
+            client("one", "One", provider(), provider(account = "two@example.com"), provider(account = "three@example.com"))
+                .copy(history = history)
+        val merged = ClientMerge.merge(listOf(both), UsagePreferences()).history!!.series
+        assertEquals(
+            mapOf("claude|same@example.com" to 35.0, "claude|two@example.com" to 47.0),
+            merged.associate { it.provider to it.points.single()[1] },
+        )
+    }
+
+    @Test
     fun projectionRejectsResetAndSparseHistoryFallsBackToAverage() {
         val expired =
             UsageWindow(
@@ -297,5 +317,91 @@ class UsageMathTest {
         assertEquals(100.0, window.effectivePercent(now), 0.0)
         val passed = UsageWindow("w", label = "w", percent = 112.0, resetsAt = "2026-01-01T00:00:00Z", windowSeconds = 18000)
         assertEquals(0.0, passed.reportedPercent(now), 0.0)
+    }
+
+    private fun labelled(name: String?, identity: String, percent: Double) =
+        provider(account = name).copy(
+            accountIdentity = identity,
+            windows = listOf(UsageWindow("five_hour", "limit", "Five hours", percent, reset, 18000)),
+        )
+
+    private fun percents(vararg clients: ClientRecord) =
+        ClientMerge.merge(clients.toList(), UsagePreferences()).providers.associate { it.account to it.windows[0].percent }
+
+    @Test
+    fun theSameLabelForTwoKeysStaysTwoAccounts() {
+        assertEquals(
+            mapOf("default" to 10.0, "work" to 20.0, "default (Mini)" to 30.0, "Work (Mini)" to 40.0),
+            percents(
+                client("a", "Mac", labelled("default", "k1", 10.0), labelled("work", "k2", 20.0)),
+                client("b", "Mini", labelled("default", "k3", 30.0), labelled("Work", "k4", 40.0)),
+            ),
+        )
+        assertEquals(
+            mapOf(null to 1.0, "Mini" to 2.0),
+            percents(client("a", "Mac", labelled(null, "k1", 1.0)), client("b", "Mini", labelled(null, "k2", 2.0))),
+        )
+    }
+
+    @Test
+    fun oneKeyOnTwoComputersIsOneAccountWhateverItsLabels() {
+        assertEquals(
+            mapOf("default" to 10.0, "work" to 20.0),
+            percents(
+                client("a", "Mac", labelled("default", "k1", 10.0), labelled("work", "k2", 20.0)),
+                client("b", "Mini", labelled(null, "k2", 20.0)),
+            ),
+        )
+    }
+
+    /** What a widget set to [key] shows after each step, with the names kept in between. */
+    private fun widget(key: String, vararg steps: List<ClientRecord>): List<Double?> {
+        var names = AccountNames()
+        return steps.map { clients ->
+            val state = ClientMerge.merge(clients, UsagePreferences(), accountNames = names)
+            names = state.accountNames
+            state.providers.find { it.answersTo(key) }?.windows?.first()?.percent
+        }
+    }
+
+    @Test
+    fun aChosenAccountStaysTheSameOne() {
+        val mac = client("a", "Mac", labelled("default", "k1", 10.0), labelled("work", "k2", 20.0))
+        val mini = client("b", "Mini", labelled("default", "k3", 30.0), labelled("personal", "k1", 10.0))
+        val chosen = "${provider().id}|default"
+        assertEquals(List(5) { 10.0 }, widget(chosen, listOf(mac), listOf(mac, mini), listOf(mini, mac), listOf(mini), listOf(mini, mac)))
+        val other = client("b", "Mini", labelled("default", "k3", 30.0))
+        assertEquals(listOf(10.0, 10.0, null, 10.0), widget(chosen, listOf(mac), listOf(other, mac), listOf(other), listOf(mac)))
+        val replaced = client("a", "Mac", labelled("default", "k1", 10.0), labelled("work", "k9", 90.0))
+        assertEquals(listOf(20.0, 90.0), widget("${provider().id}|work", listOf(mac), listOf(replaced)))
+    }
+
+    @Test
+    fun anUnnamedKeyIsOneAccountAndKeepsItsWidgetKey() {
+        val mac = client("a", "Mac", labelled(null, "k1", 1.0))
+        val mini = client("b", "Mini", labelled(null, "k1", 1.0))
+        val other = client("b", "Mini", labelled(null, "k2", 2.0))
+        val key = "${provider().id}|unknown@"
+        assertEquals(1, ClientMerge.merge(listOf(mac, mini), UsagePreferences()).providers.size)
+        assertEquals(listOf(1.0, 1.0, 1.0), widget(key + "a", listOf(mac), listOf(mac, other), listOf(other, mac)))
+        assertEquals(1.0, widget(key + "b", listOf(mac, mini)).single())
+        // The key both had is replaced on one of them.
+        val replaced = client("a", "Mac", labelled(null, "k2", 2.0))
+        assertEquals(listOf(null, 2.0), widget("${provider().id}|mac", listOf(mac, mini), listOf(replaced, mini)))
+        assertEquals(listOf(1.0, 1.0), widget(key + "b", listOf(mac, mini), listOf(replaced, mini)))
+        // An account that had no identity while it was the only one.
+        val alone = client("a", "Mac", labelled(null, "", 1.0).copy(accountIdentity = null))
+        val first = client("a", "Mac", labelled("default", "m1", 1.0), labelled("~/work", "m2", 2.0))
+        assertEquals(listOf(1.0, 1.0), widget(key + "a", listOf(alone), listOf(first)))
+        val named = client("a", "Mac", labelled("default", "k1", 1.0), labelled("work", "k2", 2.0))
+        assertEquals(listOf(1.0, 1.0), widget(key + "a", listOf(mac), listOf(named)))
+    }
+
+    @Test
+    fun anOlderComputersLabelIsNotTakenForAnotherKey() {
+        val old = client("a", "Old", provider(account = "work").copy(windows = labelled(null, "", 50.0).windows))
+        val new = client("b", "New", labelled("work", "k2", 20.0))
+        assertEquals(mapOf("work (Old)" to 50.0, "work" to 20.0), percents(new, old))
+        assertEquals(mapOf("work (Old)" to 50.0, "work" to 20.0), percents(old, new))
     }
 }

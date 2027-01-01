@@ -215,7 +215,8 @@ class MeterkatClient:
         """GET /v1/history: the current cycle of every window, with the rate projection.
 
         None when the companion has no history endpoint (older than 2.3.0). It
-        never makes the companion fetch from a provider.
+        never makes the companion fetch from a provider. A series of a provider's
+        further account is marked `further`.
         """
         # Short timeout: the usage sensors never wait long on the chart data.
         status, data = await _json(
@@ -230,4 +231,7 @@ class MeterkatClient:
         series = data.get("series") if isinstance(data, dict) else None
         if not isinstance(series, list):
             raise MeterkatConnectionError("unexpected response")
-        return [s for s in series if isinstance(s, dict)]
+        others = data.get("accountSeries")  # companion 2.5.47+
+        return [s for s in series if isinstance(s, dict)] + [
+            dict(s, further=True) for s in (others if isinstance(others, list) else []) if isinstance(s, dict)
+        ]

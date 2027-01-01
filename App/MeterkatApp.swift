@@ -171,7 +171,8 @@ extension RootView {
 /// Read once from the argument domain of `UserDefaults.standard`.
 enum DebugLaunch {
     /// dashboard, settings, settings.companion, settings.display,
-    /// settings.providers, settings.providers.add (the plus list open), settings.provider.<id>, settings.alerts, settings.alerts.<id>,
+    /// settings.providers, settings.providers.add (the plus list open), settings.provider.<id>,
+    /// settings.account.<id> (its account number `MeterkatDebugAccountIndex`, from 0), settings.alerts, settings.alerts.<id>,
     /// settings.client, settings.client.rename (its rename sheet open), settings.client.connection
     /// (its addresses page), settings.devices, settings.owner (the Get owner access sheet,
     /// for a viewer client), settings.widgets, settings.about,
@@ -188,6 +189,9 @@ enum DebugLaunch {
     /// Runs before the store exists.
     static func prepare() {
         if skipsOnboarding { SharedStore.hasCompletedOnboarding = true }
+        // `-MeterkatDebugAccounts YES` saves a made-up reading with several Claude accounts, one hidden and
+        // one with its own alerts.
+        if UserDefaults.standard.bool(forKey: "MeterkatDebugAccounts") { saveSampleAccounts() }
         // `-MeterkatDebugSampleClientsURL http://host:port` saves two made-up clients
         // (Studio Mac, and Home server on the next port) for screenshots of the Clients pages.
         // `-MeterkatDebugSampleOwner YES` also makes this iPhone an owner of Studio Mac, for the
@@ -203,6 +207,30 @@ enum DebugLaunch {
                 PairedClient(name: "Home server", config: CompanionConfig(localURL: "http://\(host):\(port + 1)", remoteURL: nil, token: "sample-token")),
             ]
         }
+    }
+
+    private static func saveSampleAccounts() {
+        func usage(_ id: ProviderID, _ account: String, _ percent: Double, plan: String, status: String = "ok") -> ProviderUsage {
+            ProviderUsage(id: id.rawValue, name: id.displayName, plan: plan, account: account, status: status, fetchedAt: .now,
+                          windows: status != "ok" ? [] : [
+                              UsageWindow(id: "five_hour", kind: "session", label: "5-hour", percent: percent,
+                                          resetsAt: .now + 5_100, windowSeconds: 18_000),
+                              UsageWindow(id: "weekly", kind: "weekly", label: "Weekly", percent: percent / 2,
+                                          resetsAt: .now + 250_000, windowSeconds: 604_800)
+                          ])
+        }
+        let providers = [usage(.claude, "sam@example.com", 42, plan: "Ultra"), usage(.claude, "second.account@example.com", 88, plan: "Max"),
+                         usage(.claude, "~/.claude-work", 0, plan: "Max", status: "error"), usage(.claude, "old.login@example.com", 3, plan: "Pro"),
+                         usage(.openai, "sam@example.com", 35, plan: "Plus")]
+        var studio = PairedClient(name: "Studio Mac", config: CompanionConfig(localURL: "http://127.0.0.1:9", remoteURL: nil, token: "sample-token"))
+        studio.snapshot = UsageSnapshot(generatedAt: .now, providers: providers)
+        SharedStore.clients = [studio]
+        SharedStore.lastSnapshot = studio.snapshot
+        var settings = UsageSettings()
+        settings[.claude].limitAlerts = true
+        settings.setAlerts(settings[.claude], for: providers[1])
+        settings.setShown(false, providers[3])
+        SharedStore.usageSettings = settings
     }
 
     static var tab: AppTab? {
@@ -228,6 +256,11 @@ enum DebugLaunch {
         case "settings.alerts": return [.alerts]
         default:
             if let provider = provider(after: "settings.provider.") { return [.providers, .provider(provider)] }
+            if let provider = provider(after: "settings.account."),
+               let account = SharedStore.usageSettings.accounts(of: provider, in: SharedStore.lastSnapshot)
+                .dropFirst(UserDefaults.standard.integer(forKey: "MeterkatDebugAccountIndex")).first {
+                return [.providers, .provider(provider), .account(provider, account.identityKey)]
+            }
             if let provider = provider(after: "settings.alerts.") { return [.alerts, .providerAlerts(provider)] }
             return []
         }

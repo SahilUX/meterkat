@@ -225,6 +225,27 @@ class WatchUsageLogicTest {
         assertEquals(32.0, providers[0].windows[0].percent, 0.0)
     }
 
+    @Test fun accountsAreNamedOnlyWhenAProviderHasSeveral() {
+        val providers = parseProviders("""[
+          {"id":"openai","name":"ChatGPT","status":"ok","account":"one@example.com"},
+          {"id":"openai","name":"ChatGPT","status":"ok","account":"two@example.com"},
+          {"id":"claude","name":"Claude","status":"ok","account":"one@example.com"}
+        ]""")!!
+        assertEquals(listOf("one@example.com", "two@example.com", null), providers.map { accountOf(it, providers)?.full })
+    }
+
+    @Test fun anAccountsKeySurvivesAnotherOrder() {
+        val one = WatchProvider("openai", "ChatGPT", status = "ok", account = "One@example.com")
+        val two = one.copy(account = "work")
+        assertEquals(two, listOf(two.copy(), one).find { it.key == two.key })
+        assertEquals(two, listOf(one, two.copy()).find { it.key == two.key })
+        assertTrue(one.key != two.key)
+        // Two computers with an account each that has no name.
+        val unnamed = one.copy(account = null)
+        assertTrue(unnamed.copy(accountKey = "unknown@a").key != unnamed.copy(accountKey = "unknown@b").key)
+        assertTrue(unnamed.copy(sourceClientId = "a").key != unnamed.copy(sourceClientId = "b").key)
+    }
+
     @Test fun badPayloadsParseToNull() {
         assertNull(parseProviders(null))
         assertNull(parseProviders(""))

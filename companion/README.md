@@ -78,7 +78,7 @@ meterkat update                      # git pull the install checkout, reinstall,
 meterkat install | uninstall         # uninstall --purge also deletes the Meterkat Mac app
 ```
 
-`meterkat detect` reads only local files and the Keychain item's existence (no prompt, no network). For each provider it shows where the credentials are, or a hint when they're missing. A key in a shell variable such as `$OPENROUTER_API_KEY` counts as missing, because the background service can't read it. `--json` adds `enabled`, `takesKey`, and `savedKey`, and never includes a key.
+`meterkat detect` reads only local files and the Keychain item's existence (no prompt, no network). For each provider it shows where the credentials are, or a hint when they're missing. A key in a shell variable such as `$OPENROUTER_API_KEY` counts as missing, because the background service can't read it. `--json` adds `enabled`, `takesKey`, `savedKey`, `accounts` (each with its `id`, `name`, `source` and whether it is `hidden`) and `addsAccounts` (how a further account is added: `key`, `folder`, or null), and never includes a key.
 
 Flags: `--host`, `--port`, `--cache-seconds` (default 60), `--poll-seconds` (default 120; 0 turns off background polling). `install` saves `--host`, `--cache-seconds` and `--poll-seconds` into the service definition, and a later `install` or Mac app update keeps them unless you give new ones (`--host 0.0.0.0` listens on every address again).
 
@@ -90,6 +90,32 @@ To let an AI tool read the limits, save `SKILL.md` from Settings in the iPhone o
 
 `usage --provider ID` filters the output's `providers` array and keeps the snapshot metadata. Use `openai` for ChatGPT. A disabled provider returns an empty array. Combine it with `--refresh` to request a fresh snapshot; the service still refreshes all enabled providers.
 
+### Several accounts
+
+Meterkat reads every Codex and Claude Code sign-in on the computer and lists each account as its own entry. The primary one comes first: `$CODEX_HOME` or `~/.codex`, and `$CLAUDE_CONFIG_DIR` or `~/.claude`. Then come folders next to those that hold a sign-in, such as `~/.codex_2` or `~/.claude-work` (names with `bak` or `backup` are skipped), and any you add:
+
+```sh
+meterkat config add-folder openai ~/work/codex     # or: claude
+meterkat config remove-folder openai ~/work/codex
+meterkat usage --provider openai --account work@   # one account only
+```
+
+An account signed in to two folders shows once. Each account keeps its own history and forecasts. The API cost estimate stays on the primary account, because the CLIs' logs don't say which account a session used.
+
+Other providers' further accounts are added by hand, after the first one works:
+
+```sh
+meterkat config set-key openrouter --name work     # also: copilot, deepseek, opencode, tokenharbor, zai
+meterkat config unset-key openrouter --name work
+meterkat config add-folder gemini ~/work/.gemini   # also: bailian, cursor, kimi, minimax
+```
+
+A folder is the one the CLI keeps its sign-in in: what `~/.gemini`, `~/.bailian`, `~/.kimi` or `~/.mmx` is for the first account, or the folder Cursor was started with (`--user-data-dir`). An account the provider gives no name for shows as its key's name or its folder, and the first one as `default`. These have only been tested with made-up accounts. Antigravity keeps its sign-in in the system keyring, so it has one account.
+
+`meterkat config hide-account openai ID` stops checking one account, and `show-account` brings it back; `ID` is the account's `id` in `meterkat detect --json`. Its history is kept, and at least one account of a provider always stays. The Mac app's Settings do the same. Hiding an account on a phone only hides it there.
+
+In `/v1/usage`, entries with the same `id` are told apart by `account` and `accountId`. A name such as `work` or `default` can mean another account on another computer, so those entries also have `accountIdentity`: the same value is the same account, and a different one isn't. For a key it is derived from the key with a slow one-way function, so it is the same on every computer and the key can't be read back from it. Signing in to another account in a folder, or replacing a key, starts that account's own readings. The primary account's entry has no `primary` field; the others have `primary: false`, also when the primary one is hidden. In `/v1/history`, `series` holds the primary account's and `accountSeries` the others'.
+
 ### `meterkat watch`
 
 `watch` is for agent runs that must stop before a plan limit. It reads one or more providers (`--provider`, default `claude`) from the running service and prints a line when the reading moves 10 points, goes stale, or fails: `OK claude: 5-hour 66%, Weekly 23%, Fable 0%`, `WARN …`, or `ERROR …`. When a window reaches its threshold it prints one `LIMIT` line per window and exits 3:
@@ -99,6 +125,8 @@ LIMIT claude session (5-hour) 86% >= 85%, resets 2026-10-17 00:09 +04 (resetsAt 
 ```
 
 `--provider` repeats, and also takes a comma list, so one process guards several providers: `meterkat watch --provider claude --provider openai`. Each provider keeps its own state and prints only its own changes, and `--at` thresholds apply to every provider. When one provider reaches a threshold, its `LIMIT` lines print and `watch` keeps watching the others; it exits 3 once every provider has tripped, or on the first `LIMIT` with `--exit-on-any`. With `--once`, it prints one line per provider and exits 3 if any is at a threshold, else 5 if any is over a `--rate` threshold, else 6 if any is over `--pace`, else 4 if any has no usable reading or an unknown pace, else 0. The unavailable-service `ERROR` prints once per process. A repeated provider counts once.
+
+When a provider has several accounts, `watch` guards the primary one and names it in every line (`account` in `--json`). `--account` picks another by email, part of an email, or `accountId`, and needs exactly one `--provider`. A name that fits several accounts exits 2.
 
 `--at PCT` sets every window kind, `--at KIND=PCT` sets one kind, and `--at KIND=off` ignores it. The flag repeats. Without `--at`, `session` is 85% and every other kind is 95%. Windows whose reset time has passed are ignored. `--json` prints one JSON object per line instead, with `event` (`OK`, `WARN`, `ERROR`, `LIMIT`), `provider`, and for `LIMIT` the `kind`, `windowId`, `label`, `percent`, `threshold`, and `resetsAt`. `OK` events carry the current `windows` readings; under `--once`, an `OK` event converted to a no-reading `WARN` also carries `windows` and `stale`.
 

@@ -75,9 +75,9 @@ enum AlertRules {
     static let maximumAge = 31 * 86_400
 
     static func alertingProviders(_ snapshot: UsageSnapshot, settings: UsageSettings) -> [(ProviderUsage, ProviderSettings)] {
-        snapshot.providers.compactMap { provider in
-            guard provider.isOK, !provider.isStale, settings.isEnabled(provider.id), let id = provider.providerID else { return nil }
-            return (provider, settings[id])
+        settings.displayed(snapshot).providers.compactMap { provider in
+            guard provider.isOK, !provider.isStale, settings.isEnabled(provider.id), provider.providerID != nil else { return nil }
+            return (provider, settings.alerts(for: provider))
         }
     }
 
@@ -107,7 +107,7 @@ enum AlertRules {
             for provider in snapshot.providers where provider.id == limit.providerID && (provider.isOK || provider.isNoPlan) && !provider.isStale {
                 let fetched = asOf(provider, now: now)
                 guard fetched > limit.asOf ?? .min else { continue }
-                let setting = provider.providerID.map { settings[$0].limitThreshold } ?? 100
+                let setting = provider.providerID == nil ? 100 : settings.alerts(for: provider).limitThreshold
                 // The lower of the two, so moving the slider up and back doesn't lose the warning.
                 let refillLine = min(Double(limit.threshold), setting) - refillMargin
                 let window = provider.windows.first { $0.id == limit.windowID }
@@ -166,7 +166,8 @@ enum AlertRules {
     static func keeps(_ warning: LimitWarning, live limits: Set<FiredLimit>, settings: UsageSettings, now: Date) -> Bool {
         let time = now.timeIntervalSince1970
         guard let limit = limits.first(where: warning.isAbout), let id = ProviderID(rawValue: limit.providerID) else { return false }
-        return settings.isEnabled(id.rawValue) && settings[id].limitAlerts
+        let account = settings.accounts.first { ProviderUsage.alertID(providerID: id.rawValue, identityKey: $0.key) == limit.alertID }?.value
+        return settings.isEnabled(id.rawValue) && account?.shown != false && (account?.alerts ?? settings[id]).limitAlerts
             && warning.date.timeIntervalSince1970 + Double(maximumAge) > time
             && warning.cycle.map { $0 + Double(cycleTolerance) > time } ?? true
     }
@@ -197,7 +198,8 @@ enum AlertRules {
 
     /// The provider's windows at or over its threshold, whether or not an alert covers them.
     private static func overLimit(_ provider: ProviderUsage, settings: UsageSettings, now: Date) -> [DueLimit] {
-        guard let threshold = provider.providerID.map({ settings[$0].limitThreshold }) else { return [] }
+        guard provider.providerID != nil else { return [] }
+        let threshold = settings.alerts(for: provider).limitThreshold
         return provider.windows.compactMap { window in
             let percent = window.effectivePercent(at: now)
             guard percent >= threshold else { return nil }

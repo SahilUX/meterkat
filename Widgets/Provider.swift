@@ -40,7 +40,7 @@ enum UsageLoader {
             return Result(snapshot: SharedStore.lastSnapshot, isStale: true, isPaired: true)
         }
         SharedStore.clients = result.clients
-        let snapshot = ClientMerge.snapshot(result.clients, unavailable: Set(result.errors.keys)) ?? SharedStore.lastSnapshot
+        let snapshot = SharedStore.merge(result.clients, unavailable: Set(result.errors.keys)) ?? SharedStore.lastSnapshot
         if result.didFetch { SharedStore.lastSnapshot = snapshot }
         return Result(snapshot: snapshot,
                       isStale: !result.didFetch,
@@ -55,14 +55,16 @@ enum UsageLoader {
         return await load()
     }
 
-    static func entry(_ result: Result, provider: ProviderID = .claude, slot: WindowSlot = .fiveHour,
+    static func entry(_ result: Result, provider: ProviderID = .claude, account: String? = nil, slot: WindowSlot = .fiveHour,
                       date: Date = .now) -> UsageEntry {
         var settings = SharedStore.usageSettings
         if let snapshot = result.snapshot, let adopted = settings.addingNewProviders(from: snapshot) {
             SharedStore.usageSettings = adopted
             settings = adopted
         }
-        return UsageEntry(date: date, snapshot: result.snapshot, isStale: result.isStale,
+        return UsageEntry(date: date, snapshot: result.snapshot.map { snapshot in
+                              settings.displayed(snapshot).choosing(account: account, of: provider, hidden: settings.hiddenAccounts(in: snapshot))
+                          }, isStale: result.isStale,
                           isPaired: result.isPaired, settings: settings,
                           provider: provider, slot: slot)
     }
@@ -128,12 +130,12 @@ struct SingleLimitProvider: AppIntentTimelineProvider {
         if context.isPreview {
             return .sample(provider: provider, slot: slot)
         }
-        return UsageLoader.entry(await UsageLoader.quick(), provider: provider, slot: slot)
+        return UsageLoader.entry(await UsageLoader.quick(), provider: provider, account: configuration.account, slot: slot)
     }
 
     func timeline(for configuration: UsageLimitIntent, in context: Context) async -> Timeline<UsageEntry> {
         let result = await UsageLoader.load()
-        let base = UsageLoader.entry(result, provider: configuration.selectedProvider,
+        let base = UsageLoader.entry(result, provider: configuration.selectedProvider, account: configuration.account,
                                      slot: configuration.slot)
         return UsageLoader.timeline(base: base)
     }
@@ -150,12 +152,12 @@ struct ProviderLimitsProvider: AppIntentTimelineProvider {
         if context.isPreview {
             return .sample(provider: provider)
         }
-        return UsageLoader.entry(await UsageLoader.quick(), provider: provider)
+        return UsageLoader.entry(await UsageLoader.quick(), provider: provider, account: configuration.account)
     }
 
     func timeline(for configuration: ProviderLimitsIntent, in context: Context) async -> Timeline<UsageEntry> {
         let result = await UsageLoader.load()
-        let base = UsageLoader.entry(result, provider: configuration.selectedProvider)
+        let base = UsageLoader.entry(result, provider: configuration.selectedProvider, account: configuration.account)
         return UsageLoader.timeline(base: base)
     }
 }

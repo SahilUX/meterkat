@@ -47,13 +47,21 @@ enum Launchd {
 
         static var isEnabled: Bool { FileManager.default.fileExists(atPath: plist) }
 
+        static func migrateBundlePath() {
+            guard let data = FileManager.default.contents(atPath: plist),
+                  let agent = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                  let arguments = agent["ProgramArguments"] as? [String],
+                  arguments.starts(with: ["/usr/bin/open", "-a"]) else { return }
+            try? setEnabled(true)
+        }
+
         /// Writes or removes the agent. launchd reads it at the next login.
         static func setEnabled(_ enabled: Bool) throws {
             if enabled {
                 let agent: [String: Any] = [
                     "Label": label,
                     // --background: start in the menu bar and Dock without opening the window.
-                    "ProgramArguments": ["/usr/bin/open", "-a", Bundle.main.bundlePath, "--args", "--background"],
+                    "ProgramArguments": ["/usr/bin/open", "-b", "com.sahil.meterkat.mac", "--args", "--background"],
                     "RunAtLoad": true,
                 ]
                 let data = try PropertyListSerialization.data(fromPropertyList: agent, format: .xml, options: 0)
@@ -149,7 +157,7 @@ final class CompanionModel: ObservableObject {
 
     /// Providers in the order chosen in Settings, then any this build doesn't know.
     var providers: [ProviderUsage] {
-        ProviderUsage.sorted(snapshot?.providers ?? [], by: ordered(ProviderID.allCases).map(\.rawValue))
+        ProviderUsage.sorted(snapshot.map(arrangement.displayed)?.providers ?? [], by: ordered(ProviderID.allCases).map(\.rawValue))
     }
 
     func ordered(_ ids: [ProviderID]) -> [ProviderID] { arrangement.ordered(ids, in: snapshot) }
@@ -176,6 +184,7 @@ final class CompanionModel: ObservableObject {
         }
     }
 
+    /// `provider` is the entry's `identityKey`, so two accounts never share a series.
     static func historyKey(provider: String, window: String) -> String { "\(provider)/\(window)" }
 
     func samples(provider: String, window: String) -> [UsageSample] {
@@ -244,15 +253,15 @@ final class CompanionModel: ObservableObject {
             case 401:
                 state = .failed("Token rejected — check config.json")
             default:
-                state = .failed("Companion returned HTTP \(code)")
+                state = .failed("Meterkat returned HTTP \(code)")
             }
         } catch let error as URLError where error.code == .timedOut {
             // The service is up but still waiting on a provider — don't offer Start.
-            state = .failed("Companion is slow to respond")
+            state = .failed("Meterkat is slow to respond")
         } catch is URLError {
             state = .offline
         } catch {
-            state = .failed("Unexpected response from the companion")
+            state = .failed("Unexpected response from Meterkat")
         }
     }
 
@@ -281,17 +290,18 @@ final class CompanionModel: ObservableObject {
         }
     }
 
-    /// The local companion names each series by provider id ("claude").
-    /// `DemoData` names them by account ("claude|sample.user@…"), so only the
-    /// part before "|" is kept.
+    /// The local companion names each series by provider id ("claude") and account.
+    /// `DemoData` names them by `identityKey` ("claude|sample.user@…").
     private func apply(_ decoded: UsageHistory) {
         var byWindow: [String: [UsageSample]] = [:]
         var forecasts: [String: UsagePredictionData] = [:]
-        for series in decoded.series {
-            let provider = series.provider.split(separator: "|").first.map(String.init) ?? series.provider
-            let key = Self.historyKey(provider: provider, window: series.window)
-            byWindow[key] = series.samples.sorted { $0.date < $1.date }
-            if let prediction = series.prediction { forecasts[key] = prediction }
+        for provider in snapshot?.providers ?? [] {
+            let named = decoded.series.filter { $0.provider == provider.identityKey }
+            for series in named + decoded.series(for: provider) {
+                let key = Self.historyKey(provider: provider.identityKey, window: series.window)
+                byWindow[key] = series.samples.sorted { $0.date < $1.date }
+                if let prediction = series.prediction { forecasts[key] = prediction }
+            }
         }
         history = byWindow
         predictions = forecasts

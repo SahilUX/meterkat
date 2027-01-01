@@ -12,7 +12,7 @@ struct UpdatesSettingsSection: View {
 
     var body: some View {
         SettingsGroup(title: "Updates",
-                      intro: "Updating Meterkat also updates its background helper, in one step.") {
+                      intro: "Check for the latest version of Meterkat.") {
             UpdateStatus(placement: .settings)
             SettingsToggle(title: "Automatically check for updates", isOn: $updates.automaticallyChecks)
         }
@@ -51,7 +51,7 @@ struct UpdateProgressList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             UpdateStepRow(name: "Meterkat", status: flow.appStep, detail: flow.stepDetail(isApp: true))
-            UpdateStepRow(name: "Background helper", status: flow.helperStep, detail: flow.stepDetail(isApp: false))
+            UpdateStepRow(name: "Background service", status: flow.helperStep, detail: flow.stepDetail(isApp: false))
         }
     }
 }
@@ -133,7 +133,7 @@ struct UpdateOfferBlock: View {
     private var offerTitle: String {
         if let version = offer.version, !version.isEmpty { return "Meterkat \(version) is ready" }
         return offer.includesApp ? "A new version of Meterkat is ready"
-                                 : "Meterkat's background helper needs an update"
+                                 : "Meterkat needs an update"
     }
 
     var body: some View {
@@ -205,8 +205,8 @@ struct UpdateProgressBlock: View {
     private func headline(_ flow: UpdateFlow) -> String {
         switch flow.phase {
         case .failed(_, let message): return message
-        case .allDone: return flow.appUpdated ? "Meterkat is updated" : "The background helper is updated"
-        case .companionUpdating: return flow.appUpdated ? "Finishing the update" : "Updating the background helper"
+        case .allDone: return "Meterkat is up to date"
+        case .companionUpdating: return "Finishing the update"
         case .installing, .readyToInstall: return "Meterkat will restart to finish"
         default: return "Updating Meterkat"
         }
@@ -216,7 +216,7 @@ struct UpdateProgressBlock: View {
         switch flow.phase {
         case .failed(.companion, _): return updates.errorDetail
         case .allDone: return "Everything is up to date."
-        case .companionUpdating where flow.appUpdated: return "Updating the background helper."
+        case .companionUpdating where flow.appUpdated: return "This may take a few seconds."
         default: return nil
         }
     }

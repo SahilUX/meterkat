@@ -297,10 +297,12 @@ enum PanelPreview {
 /// size (820×520), its default (1100×760, the default) or wide (1600×1000), then exits. With
 /// `--demo`, Providers lists made-up detection results (`DemoProviders`) instead of running the
 /// companion's detection; `--provider openrouter` then shows a page with a saved key,
+/// `--account list|<id>|add|add-taken` with `--provider` shows a provider with several accounts,
 /// `--provider add` the plus sheet alone, and `--provider none` the empty list.
 enum SettingsPreview {
     @MainActor
-    static func run(path: String, tab: String?, provider: String? = nil, size: String?, scale: CGFloat, dark: Bool, demo: Bool) -> Never {
+    static func run(path: String, tab: String?, provider: String? = nil, account: String? = nil, size: String?, scale: CGFloat, dark: Bool, demo: Bool) -> Never {
+        if let account, !["list", "add", "add-taken"].contains(account) { OffscreenRender.setForThisRun("settingsAccount", to: account) }
         if let provider, provider != "add", provider != "none" {
             OffscreenRender.setForThisRun("settingsProvider", to: provider)
         }
@@ -320,6 +322,7 @@ enum SettingsPreview {
             ProviderSetupModel.renderProviders = DemoProviders.detected.map {
                 var detected = $0
                 if provider == "none" { detected.enabled = false }
+                if account != nil { detected.accounts = DemoProviders.accounts[detected.id] ?? [] }
                 return detected
             }
         }
@@ -330,6 +333,18 @@ enum SettingsPreview {
                 .environmentObject(model)
                 .environmentObject(demo ? MachinesModel.demo(providers: model.providers, now: now) : MachinesModel())
                 .environmentObject(UpdateController(preview: UpdateFlow()))
+            if account == "add" || account == "add-taken",
+               let detected = ProviderSetupModel.renderProviders?.first(where: { $0.id == provider }) {
+                let taken = account == "add-taken"
+                let sheet = AddAccountSheet(setup: ProviderSetupModel(), provider: detected, name: taken ? "work" : "",
+                                            folder: taken ? NSHomeDirectory() + "/Clients/acme-codex" : nil,
+                                            problem: !taken ? nil : detected.addsAccounts == .key
+                                                ? .name("You already have an account called work.")
+                                                : .folder("No \(detected.name) sign-in in this folder. Sign in there first, then add it."))
+                    .brandContext(.macWindow).macBrandChrome()
+                let png = await OffscreenRender.png(sheet, width: 440, dark: dark, scale: scale)
+                OffscreenRender.finish(png, path: path, what: "add an account")
+            }
             if provider == "add" {
                 let sheet = AddProviderSheet(setup: ProviderSetupModel(providers: ProviderSetupModel.renderProviders ?? [])) { _ in }
                     .brandContext(.macWindow).macBrandChrome()
@@ -487,14 +502,29 @@ extension MachinesModel {
 enum DemoProviders {
     static let detected: [DetectedProvider] = [
         DetectedProvider(id: "claude", name: "Claude", found: true, source: "macOS Keychain", hint: nil,
-                         enabled: true, takesKey: false, savedKey: false),
+                         enabled: true, takesKey: false, savedKey: false, addsAccounts: .folder),
         DetectedProvider(id: "openai", name: "ChatGPT", found: true, source: "~/.codex/auth.json", hint: nil,
-                         enabled: true, takesKey: false, savedKey: false),
+                         enabled: true, takesKey: false, savedKey: false, addsAccounts: .folder),
         DetectedProvider(id: "openrouter", name: "OpenRouter", found: false, source: nil, hint: nil,
-                         enabled: true, takesKey: true, savedKey: true),
+                         enabled: true, takesKey: true, savedKey: true, addsAccounts: .key),
         DetectedProvider(id: "deepseek", name: "DeepSeek", found: false, source: nil,
                          hint: "Save an API key from platform.deepseek.com. It is only used to read your balance.",
-                         enabled: false, takesKey: true, savedKey: false),
+                         enabled: false, takesKey: true, savedKey: false, addsAccounts: .key),
+    ]
+
+    /// For `--render-settings --account`.
+    static let accounts: [String: [DetectedAccount]] = [
+        "openai": [
+            DetectedAccount(id: "first", name: "sam@example.com", source: "~/.codex", kind: .first, expired: false, hidden: false),
+            DetectedAccount(id: "found", name: "studio.team@example.com", source: "~/.codex_2", kind: .found, expired: false, hidden: false),
+            DetectedAccount(id: "folder", name: "~/Clients/acme-codex", source: "~/Clients/acme-codex", kind: .folder,
+                            expired: true, hidden: false),
+            DetectedAccount(id: "hidden", name: "old.login@example.com", source: "~/.codex-old", kind: .found, expired: false, hidden: true)
+        ],
+        "openrouter": [
+            DetectedAccount(id: "first", name: "default", source: "config.json", kind: .first, expired: false, hidden: false),
+            DetectedAccount(id: "work", name: "work", source: "config.json", kind: .key, expired: false, hidden: false)
+        ]
     ]
 }
 
@@ -653,7 +683,7 @@ enum UpdatesPreview {
             return UpdateController(
                 preview: UpdateFlow(phase: .failed(stage: .companion, message: UpdateFlow.helperFailedAfterAppMessage),
                                     appUpdated: true),
-                errorDetail: CompanionCLI.Failure.noPython.localizedDescription)
+                errorDetail: CompanionCLI.Failure.runtimeMissing.localizedDescription)
         case "done":
             return UpdateController(preview: UpdateFlow(phase: .allDone, appUpdated: true, helperResult: .updated))
         case "done-skip":

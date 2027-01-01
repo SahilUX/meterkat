@@ -232,6 +232,14 @@ struct DashboardView: View {
                         .help("Add a machine (⌘N)")
                         .accessibilityLabel("Add a machine")
                 }
+                if section == .settings, settingsTab == .providers, providersRoute.openID != nil,
+                   providersRoute.openAccount == nil, providersRoute.canAddAccount {
+                    Button { providersRoute.isAddingAccount = true } label: { Image(systemName: "plus") }
+                        .keyButtonStyle(IconButtonStyle())
+                        .keyboardShortcut("n", modifiers: .command)
+                        .help("Add an account (⌘N)")
+                        .accessibilityLabel("Add an account")
+                }
                 if section == .settings, settingsTab == .providers, providersRoute.openID == nil {
                     if providersRoute.canSort { ProviderSortMenu() }
                     Button { providersRoute.isAdding = true } label: { Image(systemName: "plus") }
@@ -355,8 +363,8 @@ struct UsagePage: View {
             }
             if model.snapshot == nil {
                 message(model.state == .connecting
-                        ? "Connecting to the companion…"
-                        : "Usage shows here once the companion on this Mac is running.")
+                        ? "Connecting to Meterkat…"
+                        : "Usage shows here once Meterkat is running on this Mac.")
             } else if model.providers.isEmpty {
                 message("No providers are turned on. Choose them in Settings > Providers.")
             }

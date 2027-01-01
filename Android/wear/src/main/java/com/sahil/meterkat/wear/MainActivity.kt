@@ -19,7 +19,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
@@ -30,6 +33,7 @@ import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.sahil.meterkat.domain.AccountName
 import com.sahil.meterkat.update.AppUpdater
 import com.sahil.meterkat.update.CheckOutcome
 import com.sahil.meterkat.update.UpdateState
@@ -133,7 +137,7 @@ internal fun WatchApp(providers: List<WatchProvider>, updated: String, attached:
                 attached,
                 updates,
                 checkNote,
-                openProvider = { nav.navigate("provider/$it") },
+                openProvider = { nav.navigate("provider/${android.net.Uri.encode(it)}") },
                 openSettings = { nav.navigate("settings") },
                 openUpdate = { nav.navigate("update") },
                 checkForUpdates = {
@@ -148,12 +152,19 @@ internal fun WatchApp(providers: List<WatchProvider>, updated: String, attached:
                 },
             )
         }
-        composable("provider/{index}") { entry ->
-            val provider = entry.arguments?.getString("index")?.toIntOrNull()?.let { providers.getOrNull(it) }
+        composable("provider/{key}") { entry ->
+            val provider = providers.find { it.key == entry.arguments?.getString("key") }
             LaunchedEffect(provider) { if (provider == null) nav.popBackStack() }
             if (provider != null) WearList {
                 provider.let { p ->
                     item { Text(p.name, style = MaterialTheme.typography.title1) }
+                    accountOf(p, providers)?.let { account ->
+                        item {
+                            Text(AccountName.wrapping(account.full), color = Sub, fontSize = 14.sp, maxLines = 2, textAlign = TextAlign.Center,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth().semantics { contentDescription = account.spoken })
+                        }
+                    }
                     p.windows.sortedBy { windowRank(it.id) }.forEachIndexed { index, window -> item { LimitValue(p, window, index == 0) } }
                     if (p.windows.isEmpty()) item { Text("No limits reported", color = Sub) }
                     item { Text(syncStatus(providers, updated), fontSize = 14.sp, color = Sub) }
@@ -208,7 +219,7 @@ internal fun PlainChip(label: String, onClick: () -> Unit) {
 @Composable
 private fun WatchDashboard(
     providers: List<WatchProvider>, updated: String, attached: Boolean,
-    updates: UpdateState, checkNote: String?, openProvider: (Int) -> Unit,
+    updates: UpdateState, checkNote: String?, openProvider: (String) -> Unit,
     openSettings: () -> Unit, openUpdate: () -> Unit, checkForUpdates: () -> Unit,
 ) {
     WearList {
@@ -220,12 +231,14 @@ private fun WatchDashboard(
             providers.forEachIndexed { index, provider ->
                 val window = provider.windows.minByOrNull { windowRank(it.id) }
                 item {
-                    Column(Modifier.fillMaxWidth().clickable { openProvider(index) }) {
+                    Column(Modifier.fillMaxWidth().clickable { openProvider(provider.key) }) {
                         Icon(androidx.compose.ui.res.painterResource(providerIcon(provider.id)), null,
                             Modifier.size(18.dp), tint = Color(providerTint(provider.id)))
-                        if (window != null) LimitValue(provider, window, index == 0)
+                        val account = accountOf(provider, providers)
+                        if (window != null) LimitValue(provider, window, index == 0, account)
                         else {
                             Text(provider.name, fontSize = 17.sp)
+                            account?.let { AccountText(it) }
                             Text(provider.status.replace('_', ' '), fontSize = 14.sp, color = Sub)
                         }
                     }
@@ -238,9 +251,16 @@ private fun WatchDashboard(
 }
 
 @Composable
-internal fun LimitValue(provider: WatchProvider, window: WatchWindow, primary: Boolean) {
+private fun AccountText(account: WatchAccount) {
+    Text(account.short(20), color = Sub, fontSize = 14.sp, maxLines = 1, textAlign = TextAlign.Center,
+        overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { contentDescription = account.spoken })
+}
+
+@Composable
+internal fun LimitValue(provider: WatchProvider, window: WatchWindow, primary: Boolean, account: WatchAccount? = null) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Text("${provider.name} · ${window.label}", fontSize = 17.sp, textAlign = TextAlign.Center)
+        account?.let { AccountText(it) }
         Text("${window.effectivePercent(Instant.now()).toInt()}% used",
             fontSize = if (primary) 36.sp else 24.sp,
             fontFamily = Display, fontWeight = FontWeight.Black,

@@ -337,7 +337,7 @@ private fun WelcomeStep() {
     )
     StepSection("Where your data stays") {
         Text(
-            "The companion sends each provider sign-in only to its own provider to check usage. Meterkat on this phone only reads usage numbers from it, over your home network or Tailscale.",
+            "Meterkat on your computer sends each provider sign-in only to its own provider to check usage. Meterkat on this phone only reads usage numbers from it, over your home network or Tailscale.",
             style = MaterialTheme.typography.bodyLarge,
             color = colors.ink,
         )
@@ -347,9 +347,9 @@ private fun WelcomeStep() {
 @Composable
 private fun CompanionStep() {
     val colors = MaterialTheme.meterkat
-    StepTitle("Set up the companion")
+    StepTitle("Set up your computer")
     Text(
-        "Your numbers come from a small companion on your Mac or Linux machine. It reads the sign-ins already there for Claude Code, Codex, OpenCode, GitHub Copilot, Gemini CLI, Antigravity CLI, Cursor, Kimi Code, MiniMax and Alibaba Model Studio (and OpenRouter, Z.ai, DeepSeek or Token Harbor API keys, if you add them). The companion sends each provider sign-in only to its own provider.",
+        "Your numbers come from Meterkat on your Mac or Linux machine. It reads the sign-ins already there for Claude Code, Codex, OpenCode, GitHub Copilot, Gemini CLI, Antigravity CLI, Cursor, Kimi Code, MiniMax and Alibaba Model Studio (and OpenRouter, Z.ai, DeepSeek or Token Harbor API keys, if you add them). Meterkat on your computer sends each provider sign-in only to its own provider.",
         style = MaterialTheme.typography.bodyLarge,
         color = colors.ink,
     )
@@ -645,7 +645,7 @@ private fun NotSignedInList(
 /** One line under a signed-in provider's name, e.g. "Max plan". */
 private fun providerSummary(id: String, state: MeterkatState): String {
     val usage = state.providers.firstOrNull { it.id == id && it.status != "not_signed_in" }
-        ?: return "Not reported by companion"
+        ?: return "Not reported by your computer"
     return when (usage.status) {
         "ok" -> usage.planLabel?.let { "$it plan" } ?: "Signed in"
         "no_plan" -> "Signed in, no plan with limits"
@@ -655,7 +655,7 @@ private fun providerSummary(id: String, state: MeterkatState): String {
 
 /** Only what the heading doesn't say: that the computer doesn't report the provider at all. */
 private fun providerDetail(id: String, state: MeterkatState): String? =
-    if (hasUsage(state) && state.providers.none { it.id == id }) "Not reported by companion" else null
+    if (hasUsage(state) && state.providers.none { it.id == id }) "Not reported by your computer" else null
 
 /** The first reading: the instrument with the paired computer's first numbers. */
 @Composable
@@ -681,7 +681,7 @@ private fun ReadingStep(state: MeterkatState, paired: Boolean) {
             }
         paired ->
             Text(
-                "Connected. Your first numbers arrive as soon as the companion has read your providers, usually within a minute.",
+                "Connected. Your first numbers arrive as soon as your computer has read your providers, usually within a minute.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = colors.ink,
             )
