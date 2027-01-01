@@ -94,11 +94,7 @@ struct AccountList: View {
 
     @ViewBuilder private func badge(_ number: Int?) -> some View {
         if let number {
-            Text("\(number)")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(Brand.ground)
-                .frame(width: 20, height: 20)
-                .background(Brand.ink, in: Circle())
+            AccountBadge(number: number, size: 20, fontSize: 11)
         } else {
             Image(systemName: "eye.slash")
                 .font(.system(size: 14))
@@ -182,7 +178,9 @@ struct AccountPage: View {
         let index = names.firstIndex { $0.id == account.id } ?? 0
         let full = AccountName.full(names.map(\.name), at: index)
         let short = AccountName.short(names.map(\.name), at: index, limit: 24)
-        let isOnlyShown = !account.hidden && provider.accounts.filter { !$0.hidden }.count == 1
+        let shown = names.filter { !$0.hidden }
+        let isOnlyShown = !account.hidden && shown.count == 1
+        let number = shown.count > 1 ? shown.firstIndex { $0.id == account.id }.map { $0 + 1 } : nil
         let line = AccountStatus.line(account, in: provider, usage: model.usage(of: account, in: provider))
         VStack(alignment: .leading, spacing: 24) {
             VStack(alignment: .leading, spacing: 6) {
@@ -194,6 +192,7 @@ struct AccountPage: View {
                         .brandFont(.title)
                         .foregroundStyle(Brand.ink)
                         .accessibilityAddTraits(.isHeader)
+                    if let number { AccountBadge(number: number, size: 20, fontSize: 11) }
                 }
                 if full != short {
                     Text(full)

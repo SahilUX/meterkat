@@ -52,6 +52,22 @@ final class AccountSettingsTests: XCTestCase {
         XCTAssertEqual(settings.displayed(all).providers.map(\.accountNumber), [nil, nil])
     }
 
+    /// What the badges, the menu bar and VoiceOver on the Mac use.
+    func testNumberedNameFollowsOrderAndHiding() {
+        var settings = UsageSettings()
+        let all = snapshot([one, usage("openai", "other@example.com", 5), two, three])
+        func numbers() -> [Int?] { settings.displayed(all).providers.map(\.accountNumber) }
+        func names() -> [String] { settings.displayed(all).providers.map(\.numberedName) }
+        let claude = one.name, other = usage("openai", nil, 0).name
+        settings.reorderAccounts([three, one, two])
+        XCTAssertEqual(names(), ["\(claude) account 1", "\(claude) account 2", "\(claude) account 3", other])
+        settings.setShown(false, one)
+        XCTAssertEqual(numbers(), [1, 2, nil])
+        XCTAssertEqual(names(), ["\(claude) account 1", "\(claude) account 2", other])
+        settings.setShown(false, two)
+        XCTAssertEqual(names(), [claude, other])
+    }
+
     /// The setting can't be changed any more once the account is the only one, so it mustn't blank the provider.
     func testAHiddenAccountShowsWhenItIsTheOnlyOneLeft() {
         var settings = UsageSettings()

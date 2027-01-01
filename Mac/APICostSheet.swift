@@ -44,12 +44,7 @@ struct APICostSheet: View {
         if let provider = model.provider(key: providerKey) {
             VStack(alignment: .leading, spacing: 32) {
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 6) {
-                        ProviderLogo(providerID: provider.id)
-                            .frame(width: 14, height: 14)
-                            .accessibilityHidden(true)
-                        Text(provider.name).brandFont(.label).foregroundStyle(Brand.ink)
-                    }
+                    SheetProviderLabel(provider: provider)
                     Text("API costs and tokens")
                         .brandFont(.title)
                         .foregroundStyle(Brand.ink)

@@ -272,11 +272,7 @@ private struct AccountRow: View {
 
     @ViewBuilder private var badge: some View {
         if let number {
-            Text("\(number)")
-                .font(.system(size: min(badgeSize, 36) * 0.55, weight: .bold))
-                .foregroundStyle(Brand.ground)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Circle().fill(Brand.ink))
+            AccountBadge(number: number, size: min(badgeSize, 36), fontSize: min(badgeSize, 36) * 0.55)
         } else {
             Image(systemName: "eye.slash")
                 .resizable()

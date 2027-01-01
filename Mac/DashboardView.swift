@@ -376,7 +376,7 @@ struct UsagePage: View {
                                                                       windowID: window.id)
                                       },
                                       onCosts: { costs = CostSelection(providerKey: provider.identityKey) })
-                    .railSection(provider.name, id: provider.identityKey)
+                    .railSection(provider.numberedName, id: provider.identityKey)
             }
         }
     }

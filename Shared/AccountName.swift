@@ -82,6 +82,9 @@ extension ProviderUsage {
     /// Set when the provider has several visible accounts (`UsageSettings.displayed`): 1, 2, …
     var accountNumber: Int? { accountPeers == nil ? nil : accountPosition.map { $0 + 1 } }
 
+    /// "ChatGPT account 2" when the provider has several accounts, else its name.
+    var numberedName: String { accountNumber.map { "\(name) account \($0)" } ?? name }
+
     /// The account's name in full, when there is another one to tell it from.
     var accountTitle: String? {
         guard let accountPeers, let accountPosition, accountPeers.indices.contains(accountPosition) else { return nil }

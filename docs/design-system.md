@@ -162,6 +162,7 @@ The Remaining/Used switch lives only here.
 - `Icon/meterkat.svg` is the approved master: an amber `#FFB000` tile, an ink arc, one needle and a hub, and a small "S.".
 - Platform exports keep it unchanged, except that the "S." moves inward where a circular mask would clip it.
 - The menu bar uses the gauge only (arc, needle and hub) as a template image.
+- A provider with several shown accounts has each one's number in a filled circle (`AccountBadge`): on the logo in the iPhone's provider bar, after the provider's name on the Mac. In the menu bar icon it stands beside the logo, 12 pt wide, with the digit cut out of the circle so a template image can show it. One account: no number, and nothing moves.
 
 ## Native navigation decision, 11 December 2026
 
