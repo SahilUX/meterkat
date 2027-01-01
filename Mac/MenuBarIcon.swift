@@ -117,6 +117,10 @@ struct IconStack {
     }
 
     var providerID: String
+    /// For VoiceOver: "ChatGPT account 2", or only the provider's name.
+    var name: String
+    /// Which account this is, when the provider shows several.
+    var number: Int?
     var bars: [Bar]
 }
 
@@ -137,6 +141,8 @@ enum MenuBarIcon {
     static let logoSize: CGFloat = 12
     static let logoGap: CGFloat = 3
     static let stackGap: CGFloat = 8
+    static let badgeSize: CGFloat = 12
+    static let badgeGap: CGFloat = 2
     static let trackAlpha: CGFloat = 0.3
 
     static func gaugeGlyph() -> NSImage {
@@ -167,8 +173,47 @@ enum MenuBarIcon {
     }
 
     static func width(of stacks: [IconStack], options: IconOptions) -> CGFloat {
-        let stackWidth = barWidth + (options.showLogos ? logoSize + logoGap : 0)
-        return CGFloat(stacks.count) * stackWidth + CGFloat(max(stacks.count - 1, 0)) * stackGap
+        let widths = stacks.map { stack -> CGFloat in
+            guard options.showLogos else { return barWidth }
+            return logoSize + (stack.number.map { badgeGap + badgeWidth($0) } ?? 0) + logoGap + barWidth
+        }
+        return widths.reduce(0, +) + CGFloat(max(stacks.count - 1, 0)) * stackGap
+    }
+
+    /// A circle, or a capsule from 10 up.
+    private static func badgeWidth(_ number: Int) -> CGFloat {
+        badgeSize + CGFloat(String(number).count - 1) * 5
+    }
+
+    /// The account number cut out of a filled circle, so it reads on any menu bar in a template image,
+    /// which has no second colour to draw it in.
+    private static func badgePath(_ number: Int, at origin: CGPoint) -> CGPath {
+        let rect = CGRect(origin: origin, size: CGSize(width: badgeWidth(number), height: badgeSize))
+        let digits = CGMutablePath()
+        let font = NSFont.systemFont(ofSize: 10, weight: .bold)
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: String(number), attributes: [.font: font]))
+        for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
+            let count = CTRunGetGlyphCount(run)
+            var glyphs = [CGGlyph](repeating: 0, count: count)
+            var positions = [CGPoint](repeating: .zero, count: count)
+            CTRunGetGlyphs(run, CFRange(), &glyphs)
+            CTRunGetPositions(run, CFRange(), &positions)
+            for (glyph, position) in zip(glyphs, positions) {
+                guard let path = CTFontCreatePathForGlyph(font, glyph, nil) else { continue }
+                // Glyphs are drawn y-up, the icon y-down.
+                digits.addPath(path, transform: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: position.x, ty: 0))
+            }
+        }
+        let bounds = digits.boundingBoxOfPath
+        var center = CGAffineTransform(translationX: rect.midX - bounds.midX, y: rect.midY - bounds.midY)
+        let circle = CGPath(roundedRect: rect, cornerWidth: badgeSize / 2, cornerHeight: badgeSize / 2, transform: nil)
+        return digits.copy(using: &center).map { circle.subtracting($0) } ?? circle
+    }
+
+    /// "Meterkat", followed by what it shows when a provider has numbered accounts.
+    private static func spokenDescription(_ stacks: [IconStack]) -> String {
+        guard stacks.contains(where: { $0.number != nil }) else { return "Meterkat" }
+        return (["Meterkat"] + stacks.map(\.name)).joined(separator: ", ")
     }
 
     /// A template image (it follows the menu bar's light/dark appearance)
@@ -187,7 +232,7 @@ enum MenuBarIcon {
             return true
         }
         image.isTemplate = !options.colored
-        image.accessibilityDescription = "Meterkat"
+        image.accessibilityDescription = spokenDescription(stacks)
         return image
     }
 
@@ -210,7 +255,13 @@ enum MenuBarIcon {
                 context.addPath(ProviderLogoShape(providerID: stack.providerID).path(in: rect).cgPath)
                 context.setFillColor(color)
                 context.fillPath()
-                x += logoSize + logoGap
+                x += logoSize
+                if let number = stack.number {
+                    context.addPath(badgePath(number, at: CGPoint(x: x + badgeGap, y: (height - badgeSize) / 2)))
+                    context.fillPath()
+                    x += badgeGap + badgeWidth(number)
+                }
+                x += logoGap
             }
             drawStack(stack.bars, x: x, color: color, in: context)
             x += barWidth + stackGap

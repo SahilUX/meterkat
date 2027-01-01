@@ -4,9 +4,9 @@ import SwiftUI
 extension CompanionModel {
     /// The account's entry in the last reading; nil while it is hidden.
     func usage(of account: DetectedAccount, in provider: DetectedProvider) -> ProviderUsage? {
-        let entries = providers.filter { $0.id == provider.id }
-        if let id = account.accountId, let entry = entries.first(where: { $0.accountId == id }) { return entry }
-        return account.kind == .first ? entries.first { $0.accountId == nil } : nil
+        providers.filter { $0.id == provider.id }
+            .account(id: account.accountId, isFirst: account.kind == .first,
+                     others: provider.accounts.filter { $0.id != account.id }.map(\.accountId))
     }
 
     /// A provider's accounts as the app orders them, hidden ones in their place.
@@ -94,11 +94,7 @@ struct AccountList: View {
 
     @ViewBuilder private func badge(_ number: Int?) -> some View {
         if let number {
-            Text("\(number)")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(Brand.ground)
-                .frame(width: 20, height: 20)
-                .background(Brand.ink, in: Circle())
+            AccountBadge(number: number, size: 20, fontSize: 11)
         } else {
             Image(systemName: "eye.slash")
                 .font(.system(size: 14))
@@ -183,7 +179,8 @@ struct AccountPage: View {
         let full = AccountName.full(names.map(\.name), at: index)
         let short = AccountName.short(names.map(\.name), at: index, limit: 24)
         let isOnlyShown = !account.hidden && provider.accounts.filter { !$0.hidden }.count == 1
-        let line = AccountStatus.line(account, in: provider, usage: model.usage(of: account, in: provider))
+        let usage = model.usage(of: account, in: provider)
+        let line = AccountStatus.line(account, in: provider, usage: usage)
         VStack(alignment: .leading, spacing: 24) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 10) {
@@ -194,6 +191,7 @@ struct AccountPage: View {
                         .brandFont(.title)
                         .foregroundStyle(Brand.ink)
                         .accessibilityAddTraits(.isHeader)
+                    if let number = usage?.accountNumber { AccountBadge(number: number, size: 20, fontSize: 11) }
                 }
                 if full != short {
                     Text(full)

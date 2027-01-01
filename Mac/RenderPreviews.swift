@@ -6,13 +6,13 @@ import SwiftUI
 /// dark menu bar, then colored on both; each row has the combined icon
 /// followed by the separate per-provider icons. Uses the saved settings,
 /// which can be overridden per run (e.g. `-barMode remaining`). `--all-providers` draws every
-/// provider the app knows, with the first provider's bars.
+/// provider the app knows, with the first provider's bars. `--demo`, `--accounts` and
+/// `--hide-account` work as in `--render-panel`.
 enum IconPreview {
     @MainActor
     static func run(path: String, scale: CGFloat, allProviders: Bool = false) -> Never {
         Task { @MainActor in
-            let model = CompanionModel(polling: false)
-            await model.refresh()
+            let model = await OffscreenRender.model(demo: CommandLine.arguments.contains("--demo"), now: .now)
             let defaults = UserDefaults.standard
             var stacks = model.iconStacks(mode: BarMode(rawValue: defaults.string(forKey: Prefs.barMode) ?? "") ?? .used,
                                           hidden: Prefs.ids(defaults.string(forKey: Prefs.hiddenProviders) ?? ""))
@@ -22,7 +22,7 @@ enum IconPreview {
             }
             if allProviders, let first = stacks.first {
                 // Every known provider with the first one's bars, to check each logo against both bars.
-                stacks = ProviderID.allCases.map { IconStack(providerID: $0.rawValue, bars: first.bars) }
+                stacks = ProviderID.allCases.map { IconStack(providerID: $0.rawValue, name: $0.displayName, bars: first.bars) }
             }
             let options = IconOptions(showLogos: defaults.bool(forKey: Prefs.showLogos), colored: false,
                                       dimmed: model.state != .online)
@@ -157,6 +157,12 @@ enum OffscreenRender {
         } else {
             await model.refresh()
         }
+        let arguments = CommandLine.arguments
+        func number(after flag: String) -> Int? {
+            arguments.firstIndex(of: flag).flatMap { arguments.indices.contains($0 + 1) ? Int(arguments[$0 + 1]) : nil }
+        }
+        if demo, let count = number(after: "--accounts") { model.sampleAccounts(count) }
+        if let hidden = number(after: "--hide-account") { model.previewHiding(account: hidden, of: ProviderID.openai.rawValue) }
         return model
     }
 }
@@ -185,6 +191,8 @@ enum SetupPreview {
 /// `--render-panel <path.png> [--demo] [--dark] [--expand <provider>/<window>] [--scale <n>]`:
 /// writes the popover as it would look now, then exits. `--demo` uses made-up
 /// numbers instead of this Mac's companion; `--expand` opens one window's detail.
+/// `--accounts <n>` gives the demo n ChatGPT accounts, and `--hide-account <n>` leaves out the nth
+/// one, for this render only. `--expand` and `--costs` open the last account.
 ///
 /// `--render-window <path.png> [--section usage|machines|settings] [--costs <provider>] [--height <n>]
 /// [--machine local|<name>] [--device <name>] [--sheet add-machine|rename-machine]`
@@ -223,7 +231,7 @@ enum PanelPreview {
                     WindowDetailView(selection: selection, mode: mode, snapshotDate: now, scrolls: false) {}
                         .brandContext(.macWindow).environmentObject(model),
                     width: 560, dark: dark, scale: scale)
-            } else if window, let costs, let provider = model.providers.first(where: { $0.id == costs }) {
+            } else if window, let costs, let provider = model.providers.last(where: { $0.id == costs }) {
                 png = await OffscreenRender.png(
                     APICostSheet(providerKey: provider.identityKey) {}
                         .brandContext(.macWindow).environmentObject(model),
@@ -282,11 +290,11 @@ enum PanelPreview {
         }
     }
 
-    /// "claude/weekly" to the first Claude account's weekly window.
+    /// "claude/weekly" to the last Claude account's weekly window.
     @MainActor
     private static func selection(for expand: String, in model: CompanionModel) -> WindowSelection? {
         let parts = expand.split(separator: "/").map(String.init)
-        guard parts.count == 2, let provider = model.providers.first(where: { $0.id == parts[0] }) else { return nil }
+        guard parts.count == 2, let provider = model.providers.last(where: { $0.id == parts[0] }) else { return nil }
         return WindowSelection(providerKey: provider.identityKey, windowID: parts[1])
     }
 }
@@ -489,7 +497,7 @@ extension MachinesModel {
                 DeviceEntry(id: "dev-ha", name: "Home Assistant", role: "viewer", createdAt: ago(5 * 86_400),
                             lastUsedAt: ago(300), hint: nil, current: false),
             ], sharedToken: nil, you: nil),
-            providers: Array(providers.prefix(2)), version: "2.5.23", host: "studio-server", checkedAt: now)
+            providers: providers.filter { ["claude", "openai"].contains($0.id) }, version: "2.5.23", host: "studio-server", checkedAt: now)
         return MachinesModel(demo: [server, mini], statuses: [
             localID: local,
             server.id.uuidString: online,

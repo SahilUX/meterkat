@@ -181,6 +181,7 @@ private struct LinkBadge: View {
 /// machine's facts and providers, muted; and Remove alone at the bottom.
 private struct MachineDetail: View {
     @EnvironmentObject private var machines: MachinesModel
+    @EnvironmentObject private var model: CompanionModel
     let id: String
     let openDevice: (String) -> Void
     let removed: () -> Void
@@ -199,8 +200,10 @@ private struct MachineDetail: View {
                 facts(status)
                 if !status.providers.isEmpty {
                     SettingsGroup(title: "Providers") {
-                        ForEach(status.providers) { provider in
-                            valueRow(provider.name, providerText(provider))
+                        ForEach(providers(status), id: \.identityKey) { provider in
+                            SettingsRow(title: provider.name, detail: provider.accountTitle, number: number(of: provider)) {
+                                valueText(providerText(provider))
+                            }
                         }
                     }
                 }
@@ -253,12 +256,26 @@ private struct MachineDetail: View {
     }
 
     private func valueRow(_ title: String, _ value: String) -> some View {
-        SettingsRow(title: title) {
-            Text(value)
-                .brandFont(.body)
-                .foregroundStyle(Brand.inkSecondary)
-                .textSelection(.enabled)
-        }
+        SettingsRow(title: title) { valueText(value) }
+    }
+
+    private func valueText(_ value: String) -> some View {
+        Text(value)
+            .brandFont(.body)
+            .foregroundStyle(Brand.inkSecondary)
+            .textSelection(.enabled)
+    }
+
+    /// The machine's provider accounts, each provider's together and in the order chosen in Settings.
+    private func providers(_ status: MachinesModel.Status) -> [ProviderUsage] {
+        SharedStore.usageSettings.displayed(UsageSnapshot(generatedAt: .now, providers: status.providers)).providers
+    }
+
+    /// The account's number on this Mac. Another machine's list can hold other accounts, which would
+    /// number the same account differently, so its rows only name them.
+    private func number(of provider: ProviderUsage) -> Int? {
+        guard id == MachinesModel.localID else { return nil }
+        return model.provider(key: provider.identityKey)?.accountNumber
     }
 
     private func providerText(_ provider: ProviderUsage) -> String {

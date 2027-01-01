@@ -131,14 +131,19 @@ struct SettingsGroup<Content: View>: View {
 struct SettingsRow<Control: View>: View {
     let title: String
     var detail: String?
+    /// Which of a provider's accounts the row is for, when there are several.
+    var number: Int?
     @ViewBuilder var control: Control
 
     var body: some View {
         HStack(alignment: .center, spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .brandFont(.label)
-                    .foregroundStyle(Brand.ink)
+                HStack(spacing: 6) {
+                    Text(title)
+                        .brandFont(.label)
+                        .foregroundStyle(Brand.ink)
+                    if let number { AccountBadge(number: number) }
+                }
                 if let detail {
                     Text(detail)
                         .brandFont(.meta)

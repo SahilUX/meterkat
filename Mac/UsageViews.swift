@@ -89,7 +89,7 @@ extension CompanionModel {
         }
         guard let best = UsageProjection.earliestRunOut(items) else { return nil }
         let title = best.id.window.displayTitle(providerID: best.id.provider.id)
-        let named = "\(best.id.provider.name) \(UsageGraphText.spokenWindowName(title))"
+        let named = "\(best.id.provider.numberedName) \(UsageGraphText.spokenWindowName(title))"
         guard let lines = best.projection.bannerLines(title: named, windowSeconds: best.id.window.windowSeconds)
         else { return nil }
         return NextLimit(selection: WindowSelection(providerKey: best.id.provider.identityKey, windowID: best.id.window.id),
@@ -187,10 +187,13 @@ struct ProviderHeader: View {
     }
 
     private var name: some View {
-        Text(provider.name)
-            .brandFont(.section)
-            .foregroundStyle(Brand.ink)
-            .lineLimit(1)
+        HStack(alignment: .center, spacing: 6) {
+            Text(provider.name)
+                .brandFont(.section)
+                .foregroundStyle(Brand.ink)
+                .lineLimit(1)
+            if let number = provider.accountNumber { AccountBadge(number: number) }
+        }
     }
 
     private func metaText(_ meta: String) -> some View {
@@ -209,6 +212,24 @@ struct ProviderHeader: View {
         if provider.isUntested { parts.append("Untested") }
         if let freshness { parts.append(freshness) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
+/// The provider, and which account of it, over a sheet's title.
+struct SheetProviderLabel: View {
+    let provider: ProviderUsage
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ProviderLogo(providerID: provider.id)
+                .frame(width: 14, height: 14)
+                .accessibilityHidden(true)
+            Text(provider.name)
+                .brandFont(.label)
+                .foregroundStyle(Brand.ink)
+            if let number = provider.accountNumber { AccountBadge(number: number) }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -299,7 +320,7 @@ struct WindowGraph: View {
                 isCompact: true,
                 compactChartHeight: chartHeight,
                 showsHeader: true,
-                providerName: provider.name,
+                providerName: provider.numberedName,
                 updatedAt: freshness.updatedAt,
                 isCached: freshness.isCached,
                 freshness: freshness.graphNote,
@@ -475,14 +496,7 @@ struct WindowDetailView: View {
         let used = window.isReset(at: now) ? 0 : max(window.percent, 0)
         return VStack(alignment: .leading, spacing: 24) {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    ProviderLogo(providerID: provider.id)
-                        .frame(width: 14, height: 14)
-                        .accessibilityHidden(true)
-                    Text(provider.name)
-                        .brandFont(.label)
-                        .foregroundStyle(Brand.ink)
-                }
+                SheetProviderLabel(provider: provider)
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(title)
                         .brandFont(.title)
@@ -514,7 +528,7 @@ struct WindowDetailView: View {
                     predictionData: model.prediction(provider: provider.identityKey, window: window.id),
                     isCompact: true,
                     compactChartHeight: context == .macPopover ? 150 : 220,
-                    providerName: provider.name,
+                    providerName: provider.numberedName,
                     updatedAt: freshness.updatedAt,
                     isCached: freshness.isCached,
                     showsOutlook: false

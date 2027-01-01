@@ -377,12 +377,7 @@ struct ProviderBarGlyph: View {
             }
             .overlay(alignment: .topTrailing) {
                 if let number {
-                    Text("\(number)")
-                        .font(.caption2.weight(.bold))
-                        .monospacedDigit()
-                        .foregroundStyle(isSelected ? Color.white : Brand.ground)
-                        .frame(minWidth: 16, minHeight: 16)
-                        .background(isSelected ? Brand.onAmber : Brand.ink, in: Circle())
+                    AccountBadge(number: number, onAmber: isSelected)
                         .padding(2)
                 }
             }

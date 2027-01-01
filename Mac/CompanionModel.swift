@@ -180,7 +180,7 @@ final class CompanionModel: ObservableObject {
                 let values = window.barValues(mode: mode, at: date)
                 return IconStack.Bar(fill: values.fill / 100, marker: values.marker)
             }
-            return IconStack(providerID: provider.id, bars: bars)
+            return IconStack(providerID: provider.id, name: provider.numberedName, number: provider.accountNumber, bars: bars)
         }
     }
 
@@ -314,6 +314,38 @@ final class CompanionModel: ObservableObject {
         apply(DemoData.history(now: now))
         lastUpdated = now
         state = .online
+    }
+
+    /// For the render previews: this many made-up ChatGPT accounts.
+    func sampleAccounts(_ count: Int) {
+        guard var sample = snapshot, let index = sample.providers.firstIndex(where: { $0.id == ProviderID.openai.rawValue }) else { return }
+        let extra = (1..<max(count, 1)).map { offset in
+            var account = sample.providers[index]
+            account.account = offset == 1 ? "studio.team@example.com" : "account.\(offset + 1)@example.com"
+            account.windows = account.windows.map { window in
+                var window = window
+                window.percent = min(window.percent + Double(offset) * 27, 100)
+                return window
+            }
+            for (old, new) in zip(sample.providers[index].windows, account.windows) where old.percent > 0 {
+                let scale = new.percent / old.percent
+                history[Self.historyKey(provider: account.identityKey, window: new.id)] =
+                    samples(provider: sample.providers[index].identityKey, window: old.id).map { point in
+                        var point = point
+                        point.percent *= scale
+                        return point
+                    }
+            }
+            return account
+        }
+        sample.providers.insert(contentsOf: extra, at: index + 1)
+        snapshot = sample
+    }
+
+    /// For the render previews: hides a provider's nth account in this process only.
+    func previewHiding(account number: Int, of provider: String) {
+        guard let usage = providers.first(where: { $0.id == provider && $0.accountNumber == number }) else { return }
+        arrangement.setShown(false, usage)
     }
 
     /// A section owns its pairing request so background refreshes cannot replace its code.
