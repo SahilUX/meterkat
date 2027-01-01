@@ -1,5 +1,6 @@
 package com.sahil.meterkat.background
 
+import com.sahil.meterkat.domain.ProviderList
 import com.sahil.meterkat.model.MeterkatState
 import com.sahil.meterkat.model.ProviderPreferences
 import com.sahil.meterkat.model.ProviderUsage
@@ -72,8 +73,12 @@ internal object AlertRules {
         if (provider.accountIsAssumed) unknownIdentity(provider.id, provider.sourceClientId)
         else provider.identityKey
 
-    private fun settings(state: MeterkatState, providerId: String): ProviderPreferences =
-        state.preferences.providers[providerId] ?: ProviderPreferences()
+    /** The alerts of the account with this [identity], or null when it or its provider is switched off. */
+    private fun settings(state: MeterkatState, identity: String, providerId: String): ProviderPreferences? {
+        val provider = state.preferences.providers[providerId] ?: ProviderPreferences()
+        val account = state.preferences.accounts[identity]
+        return (account?.alerts ?: provider).takeIf { provider.enabled && account?.shown != false }
+    }
 
     /** Keys from 2.11.0 and earlier have the first five parts. */
     fun parse(key: String): FiredLimit? {
@@ -158,7 +163,7 @@ internal object AlertRules {
             if (reset != null && reset <= now) return@forEach
             // The lower of the two, so moving the slider up and back doesn't lose the warning.
             val threshold =
-                minOf(limit.threshold.toDouble(), settings(state, provider.id).limitThreshold)
+                minOf(limit.threshold.toDouble(), ProviderList.alerts(provider, state.preferences).limitThreshold)
             if (window.effectivePercent(now) <= threshold - REFILL_MARGIN) return null
             limit =
                 limit.copy(
@@ -205,9 +210,8 @@ internal object AlertRules {
         now: Instant,
     ): Boolean {
         val limit = limits.firstOrNull { it.tag == tag } ?: return false
-        val settings = settings(state, limit.providerId)
-        return settings.enabled &&
-            settings.limitAlerts &&
+        val settings = settings(state, limit.identity, limit.providerId) ?: return false
+        return settings.limitAlerts &&
             postedAt + MAXIMUM_AGE > now.epochSecond &&
             (cycle == 0L || cycle + CYCLE_TOLERANCE > now.epochSecond)
     }
@@ -221,10 +225,9 @@ internal object AlertRules {
 
     fun dueLimits(state: MeterkatState, limits: Set<FiredLimit>, now: Instant): List<DueLimit> {
         val over =
-            state.providers.filter(::isCurrent).flatMap { provider ->
-                val settings = settings(state, provider.id)
-                if (settings.enabled && settings.limitAlerts) overLimit(provider, state, now) else emptyList()
-            }
+            ProviderList.displayed(state.providers, state.preferences, now)
+                .filter { isCurrent(it) && ProviderList.alerts(it, state.preferences).limitAlerts }
+                .flatMap { overLimit(it, state, now) }
         val covering = limits.toMutableSet()
         // Known accounts first: an unknown one may be any of them, so it mustn't silence two.
         return over.sortedBy { it.fired.hasUnknownAccount }.filter { due ->
@@ -234,7 +237,7 @@ internal object AlertRules {
 
     /** The provider's windows at or over its threshold, whether or not an alert covers them. */
     private fun overLimit(provider: ProviderUsage, state: MeterkatState, now: Instant): List<DueLimit> {
-        val threshold = settings(state, provider.id).limitThreshold
+        val threshold = ProviderList.alerts(provider, state.preferences).limitThreshold
         return provider.windows.mapNotNull { window ->
             val percent = window.effectivePercent(now)
             if (percent < threshold) return@mapNotNull null
@@ -327,9 +330,8 @@ internal object AlertRules {
      * so one for a missing account is dropped a day after its [cycle].
      */
     fun keepsResetAlarm(identity: String, window: String, cycle: Long, state: MeterkatState, now: Instant): Boolean {
-        val settings = settings(state, identity.substringBefore('|'))
-        return settings.enabled &&
-            window in settings.resetWindows &&
+        val settings = settings(state, identity, identity.substringBefore('|')) ?: return false
+        return window in settings.resetWindows &&
             (state.providers.any { it.identityKey == identity } || cycle + 86_400 > now.epochSecond)
     }
 

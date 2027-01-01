@@ -1,6 +1,7 @@
 package com.sahil.meterkat.background
 
 import com.sahil.meterkat.domain.ClientMerge
+import com.sahil.meterkat.model.AccountPreferences
 import com.sahil.meterkat.model.ClientRecord
 import com.sahil.meterkat.model.MeterkatState
 import com.sahil.meterkat.model.ProviderPreferences
@@ -22,6 +23,7 @@ internal class AlertSimulation(vararg computers: String) {
     var clients = computers.map { ClientRecord(it, "Computer", emptyList()) }
     var offline = emptySet<String>()
     var settings = ProviderPreferences()
+    var accounts = emptyMap<String, AccountPreferences>()
     var screen = emptyList<Warning>()
     var fired = emptySet<String>()
 
@@ -30,6 +32,7 @@ internal class AlertSimulation(vararg computers: String) {
             it.clients = clients
             it.offline = offline
             it.settings = settings
+            it.accounts = accounts
             it.screen = screen
             it.fired = fired
         }
@@ -72,7 +75,7 @@ internal class AlertSimulation(vararg computers: String) {
         get() =
             ClientMerge.merge(
                 clients.map { it.copy(error = if (it.id in offline) "Offline" else null) },
-                UsagePreferences(providers = listOf("claude", "openai", "openrouter").associateWith { settings }),
+                UsagePreferences(providers = listOf("claude", "openai", "openrouter").associateWith { settings }, accounts = accounts),
             )
 
     /** Returns the alerts that sound. */

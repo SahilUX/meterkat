@@ -5,6 +5,8 @@ import com.sahil.meterkat.background.AlertSimulation.Companion.B
 import com.sahil.meterkat.background.AlertSimulation.Companion.C
 import com.sahil.meterkat.background.AlertSimulation.Companion.START
 import com.sahil.meterkat.background.AlertSimulation.Companion.WEEK_END
+import com.sahil.meterkat.model.AccountPreferences
+import com.sahil.meterkat.model.ProviderPreferences
 import java.util.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -59,6 +61,41 @@ class AlertScenarioTest {
             sim.report(A, null, fetched = 300, status = status)
             sim.check(WEEK_END + 300, sounds = 0, onScreen = 0, status)
         }
+    }
+
+    // Accounts with settings of their own
+
+    @Test
+    fun aHiddenAccountIsSilentAndItsWarningGoes() {
+        val sim = AlertSimulation(A, B)
+        sim.report(A, 90.0, x, fetched = 0)
+        sim.report(B, 90.0, y, fetched = 0)
+        sim.check(0, sounds = 2, onScreen = 2)
+        sim.accounts = mapOf("claude|$y" to AccountPreferences(shown = false))
+        sim.check(100, sounds = 0, onScreen = 1)
+        assertEquals("meterkat.limit.claude|$x.weekly", sim.screen.single().tag)
+        assertTrue(AlertRules.keepsResetAlarm("claude|$x", "five_hour", 0, sim.state, START))
+        assertFalse(AlertRules.keepsResetAlarm("claude|$y", "five_hour", 0, sim.state, START))
+    }
+
+    @Test
+    fun anAccountUsesItsOwnAlerts() {
+        val sim = AlertSimulation(A, B)
+        sim.accounts =
+            mapOf(
+                "claude|$x" to AccountPreferences(alerts = ProviderPreferences(limitThreshold = 95.0, resetWindows = emptySet())),
+                "claude|$y" to AccountPreferences(alerts = ProviderPreferences(limitThreshold = 50.0)),
+            )
+        sim.report(A, 90.0, x, fetched = 0)
+        sim.report(B, 60.0, y, fetched = 0)
+        sim.check(0, sounds = 1, onScreen = 1)
+        assertEquals("meterkat.limit.claude|$y.weekly", sim.screen.single().tag)
+        assertFalse(AlertRules.keepsResetAlarm("claude|$x", "five_hour", 0, sim.state, START))
+        sim.report(A, 96.0, x, fetched = 100)
+        sim.report(B, 40.0, y, fetched = 100)
+        sim.check(100, sounds = 1, onScreen = 1, "each against its own threshold")
+        sim.accounts = mapOf("claude|$x" to AccountPreferences(alerts = ProviderPreferences(limitAlerts = false)))
+        sim.check(200, sounds = 0, onScreen = 0, "its own alerts are off")
     }
 
     @Test

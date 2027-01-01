@@ -56,6 +56,8 @@ data class ProviderUsage(
     val sourceClientId: String? = null,
     val sourceClientName: String? = null,
     val sourceIsStale: Boolean = false,
+    /** The computer reported no account, and `ClientMerge` filled in the only one the others report. */
+    val accountIsAssumed: Boolean = false,
     /** The names of the provider's visible accounts when there are several. Set by `ProviderList.displayed`. */
     @kotlinx.serialization.Transient val accountPeers: List<String?>? = null,
     /** Which of [accountPeers] this one is. */
