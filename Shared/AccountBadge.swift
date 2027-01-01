@@ -12,14 +12,31 @@ struct AccountBadge: View {
     var onAmber = false
 
     var body: some View {
-        Text("\(number)")
-            .font(fontSize.map { .system(size: $0, weight: .bold) } ?? .caption2.weight(.bold))
-            .monospacedDigit()
-            .foregroundStyle(onAmber ? Color.white : Brand.ground)
-            .padding(.horizontal, number > 9 ? 3 : 0)
-            .frame(minWidth: size, minHeight: size)
-            .background(onAmber ? Brand.onAmber : Brand.ink, in: Capsule())
-            .fixedSize()
-            .accessibilityLabel("account \(number)")
+        RoundAtLeast(side: size) {
+            Text("\(number)")
+                .font(fontSize.map { .system(size: $0, weight: .bold) } ?? .caption2.weight(.bold))
+                .monospacedDigit()
+                .foregroundStyle(onAmber ? Color.white : Brand.ground)
+                .padding(.horizontal, number > 9 ? 3 : 0)
+        }
+        .background(onAmber ? Brand.onAmber : Brand.ink, in: Capsule())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("account \(number)")
+    }
+}
+
+/// At least `side` in both directions and never taller than wide, so the badge stays round when large
+/// text outgrows it.
+private struct RoundAtLeast: Layout {
+    let side: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let content = subviews.first?.sizeThatFits(.unspecified) ?? .zero
+        let height = max(content.height, side)
+        return CGSize(width: max(content.width, height), height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center, proposal: .unspecified)
     }
 }

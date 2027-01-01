@@ -68,6 +68,24 @@ final class AccountSettingsTests: XCTestCase {
         XCTAssertEqual(names(), [claude, other])
     }
 
+    /// Gemini's first account is detected without an id, and its reading has one.
+    func testTheFirstAccountIsFoundUnderAnIdOfItsOwn() {
+        func entry(_ account: String, _ id: String?) -> ProviderUsage {
+            var entry = usage("gemini", account, 1)
+            entry.accountId = id
+            return entry
+        }
+        let entries = [entry("one@example.com", "login-1"), entry("two@example.com", "folder-2")]
+        XCTAssertEqual(entries.account(id: nil, isFirst: true, others: ["folder-2"])?.account, "one@example.com")
+        XCTAssertEqual(entries.account(id: "other", isFirst: true, others: ["folder-2"])?.account, "one@example.com")
+        XCTAssertEqual(entries.account(id: "folder-2", isFirst: false, others: [nil])?.account, "two@example.com")
+        XCTAssertNil(entries.account(id: "gone", isFirst: false, others: [nil]))
+        XCTAssertNil(entries.account(id: nil, isFirst: true, others: []), "Two candidates: no guess")
+        XCTAssertNil([entries[1]].account(id: nil, isFirst: true, others: ["folder-2"]), "The first one is away")
+        let old = [entry("one@example.com", nil), entries[1]]
+        XCTAssertEqual(old.account(id: nil, isFirst: true, others: ["folder-2"])?.account, "one@example.com")
+    }
+
     /// The setting can't be changed any more once the account is the only one, so it mustn't blank the provider.
     func testAHiddenAccountShowsWhenItIsTheOnlyOneLeft() {
         var settings = UsageSettings()

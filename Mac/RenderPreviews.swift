@@ -497,7 +497,7 @@ extension MachinesModel {
                 DeviceEntry(id: "dev-ha", name: "Home Assistant", role: "viewer", createdAt: ago(5 * 86_400),
                             lastUsedAt: ago(300), hint: nil, current: false),
             ], sharedToken: nil, you: nil),
-            providers: Array(providers.prefix(2)), version: "2.5.23", host: "studio-server", checkedAt: now)
+            providers: providers.filter { ["claude", "openai"].contains($0.id) }, version: "2.5.23", host: "studio-server", checkedAt: now)
         return MachinesModel(demo: [server, mini], statuses: [
             localID: local,
             server.id.uuidString: online,

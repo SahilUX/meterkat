@@ -78,6 +78,19 @@ enum AccountName {
     }
 }
 
+extension Array where Element == ProviderUsage {
+    /// The entry of a detected account among its provider's. `others` are the ids of the provider's
+    /// other detected accounts. The first account can be detected without the id its reading has, or
+    /// with another one, so it also takes the one entry nobody else claims.
+    func account(id: String?, isFirst: Bool, others: [String?]) -> ProviderUsage? {
+        if let id, let entry = first(where: { $0.accountId == id }) { return entry }
+        guard isFirst else { return nil }
+        if let entry = first(where: { $0.accountId == nil }) { return entry }
+        let unclaimed = filter { !others.contains($0.accountId) }
+        return unclaimed.count == 1 ? unclaimed[0] : nil
+    }
+}
+
 extension ProviderUsage {
     /// Set when the provider has several visible accounts (`UsageSettings.displayed`): 1, 2, …
     var accountNumber: Int? { accountPeers == nil ? nil : accountPosition.map { $0 + 1 } }

@@ -56,6 +56,26 @@ developer_id_identity() {
     rm -r "$dir"
 }
 
+# Stops unless the app and all the code inside it carry the certificate `$2`: Xcode can pick another
+# one of the same name on export.
+check_signer() {
+    local app="$1" wanted="$2" dir item signer
+    dir=$(mktemp -d "${TMPDIR:-/tmp}/meterkat-signer.XXXXXXXX")
+    find "$app" -type d \( -name '*.app' -o -name '*.appex' -o -name '*.xpc' -o -name '*.framework' \) -print \
+        -o -type f -perm -u+x -print > "$dir/items"
+    while read -r item; do
+        # Scripts and other files that aren't code.
+        [ -d "$item" ] || file -b "$item" | grep -q Mach-O || continue
+        signer=none
+        if codesign -d --extract-certificates="$dir/cert" "$item" 2>/dev/null && [ -f "$dir/cert0" ]; then
+            signer=$(openssl x509 -inform DER -in "$dir/cert0" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')
+            rm "$dir"/cert*
+        fi
+        [ "$signer" = "$wanted" ] || { echo "$item is signed with $signer, not $wanted." >&2; rm -r "$dir"; exit 1; }
+    done < "$dir/items"
+    rm -r "$dir"
+}
+
 install=false
 notarize=false
 for arg in "$@"; do
@@ -101,12 +121,7 @@ if $notarize; then
 PLIST
     xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$options" \
         -exportPath "$OUT" -quiet
-    # Xcode can pick another certificate of the same name on export.
-    signed="$OUT/signed"
-    codesign -d --extract-certificates="$signed" "$OUT/$APP_NAME" 2>/dev/null
-    signed_by=$(openssl x509 -inform DER -in "${signed}0" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')
-    rm "$signed"[0-9]
-    [ "$signed_by" = "$identity" ] || { echo "The app is signed with $signed_by, not $identity." >&2; exit 1; }
+    check_signer "$OUT/$APP_NAME" "$identity"
     # Notarize the app first (from a throwaway zip) so its ticket can be stapled inside the DMG.
     zip="$OUT/Meterkat-notarize.zip"
     ditto -c -k --keepParent "$OUT/$APP_NAME" "$zip"

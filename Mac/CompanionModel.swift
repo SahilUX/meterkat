@@ -327,6 +327,15 @@ final class CompanionModel: ObservableObject {
                 window.percent = min(window.percent + Double(offset) * 27, 100)
                 return window
             }
+            for (old, new) in zip(sample.providers[index].windows, account.windows) where old.percent > 0 {
+                let scale = new.percent / old.percent
+                history[Self.historyKey(provider: account.identityKey, window: new.id)] =
+                    samples(provider: sample.providers[index].identityKey, window: old.id).map { point in
+                        var point = point
+                        point.percent *= scale
+                        return point
+                    }
+            }
             return account
         }
         sample.providers.insert(contentsOf: extra, at: index + 1)

@@ -4,9 +4,9 @@ import SwiftUI
 extension CompanionModel {
     /// The account's entry in the last reading; nil while it is hidden.
     func usage(of account: DetectedAccount, in provider: DetectedProvider) -> ProviderUsage? {
-        let entries = providers.filter { $0.id == provider.id }
-        if let id = account.accountId, let entry = entries.first(where: { $0.accountId == id }) { return entry }
-        return account.kind == .first ? entries.first { $0.accountId == nil } : nil
+        providers.filter { $0.id == provider.id }
+            .account(id: account.accountId, isFirst: account.kind == .first,
+                     others: provider.accounts.filter { $0.id != account.id }.map(\.accountId))
     }
 
     /// A provider's accounts as the app orders them, hidden ones in their place.
@@ -178,10 +178,9 @@ struct AccountPage: View {
         let index = names.firstIndex { $0.id == account.id } ?? 0
         let full = AccountName.full(names.map(\.name), at: index)
         let short = AccountName.short(names.map(\.name), at: index, limit: 24)
-        let shown = names.filter { !$0.hidden }
-        let isOnlyShown = !account.hidden && shown.count == 1
-        let number = shown.count > 1 ? shown.firstIndex { $0.id == account.id }.map { $0 + 1 } : nil
-        let line = AccountStatus.line(account, in: provider, usage: model.usage(of: account, in: provider))
+        let isOnlyShown = !account.hidden && provider.accounts.filter { !$0.hidden }.count == 1
+        let usage = model.usage(of: account, in: provider)
+        let line = AccountStatus.line(account, in: provider, usage: usage)
         VStack(alignment: .leading, spacing: 24) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 10) {
@@ -192,7 +191,7 @@ struct AccountPage: View {
                         .brandFont(.title)
                         .foregroundStyle(Brand.ink)
                         .accessibilityAddTraits(.isHeader)
-                    if let number { AccountBadge(number: number, size: 20, fontSize: 11) }
+                    if let number = usage?.accountNumber { AccountBadge(number: number, size: 20, fontSize: 11) }
                 }
                 if full != short {
                     Text(full)
