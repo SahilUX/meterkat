@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -23,6 +24,9 @@ sys.addaudithook(record)
 
 
 def link(target, path):
+    if sys.platform == "win32" and os.path.isdir(target):
+        import _winapi
+        return _winapi.CreateJunction(target, path)
     try:
         os.symlink(target, path, target_is_directory=os.path.isdir(target))
     except OSError:
@@ -44,7 +48,7 @@ class CostFolderTests(unittest.TestCase):
         for patch in (mock.patch.dict(os.environ, env, clear=True),
                       mock.patch.object(meterkat, "CONFIG_PATH", self.path("config.json")),
                       mock.patch.object(meterkat, "IS_MAC", False), mock.patch.object(meterkat, "log"),
-                      mock.patch.object(api_cost, "OPEN_SECONDS", 0.2)):
+                      mock.patch.object(api_cost, "OPEN_SECONDS", 1)):
             patch.start()
             self.addCleanup(patch.stop)
         self.documents = self.path("Documents", "x")
@@ -88,7 +92,10 @@ class CostFolderTests(unittest.TestCase):
     def test_links_out_of_the_log_folders_are_not_followed(self):
         link(self.documents, self.path(".claude", "projects", "p", "memory"))
         link(self.documents, self.path(".claude", "projects", "elsewhere"))
-        link(os.path.join(self.documents, "outside.jsonl"), self.path(".claude", "projects", "p", "b.jsonl"))
+        if sys.platform != "win32":  # a link to a file needs a privilege there
+            link(os.path.join(self.documents, "outside.jsonl"), self.path(".claude", "projects", "p", "b.jsonl"))
+            os.makedirs(self.path(".codex_4"))
+            link(os.path.join(self.documents, "outside.jsonl"), self.path(".codex_4", "auth.json"))
         link(self.documents, self.path(".codex", "sessions", "old"))
         link(self.documents, self.path(".claude-work", "projects"))
         link(self.documents, self.path(".claude-work", "stats-cache.json"))
@@ -152,7 +159,7 @@ class CostFolderTests(unittest.TestCase):
             result = api_cost.estimates(NOW, accounts=accounts)
             self.assertEqual(result["claude#" + accounts["claude"][1]["key"]]["weekTokens"], 5)
             answered.set()
-            api_cost._opening[self.path(".claude", "projects")].join()
+            api_cost._opening[self.path(".claude", "projects")][0].join()
             self.assertEqual(self.scan()[0], {"claude": 10, "openai": 100})
 
     def test_a_refused_folder_does_not_stop_the_others(self):
@@ -163,6 +170,25 @@ class CostFolderTests(unittest.TestCase):
                 os.makedirs(folder, exist_ok=True)
                 self.assertEqual(self.scan()[0]["openai"], 100)
         self.assertEqual(self.scan()[0]["claude"], 10)
+
+    def test_a_first_account_waiting_for_permission_does_not_hold_up_the_others(self):
+        answered = threading.Event()
+        self.addCleanup(answered.set)
+        with self.blocked(self.path(".codex"), lambda: answered.wait(30)):
+            self.assertEqual(self.scan()[0], {"claude": 10})
+            account = meterkat.find_accounts("openai")[0]
+            with self.assertRaisesRegex(meterkat.ProviderError, "can't open"):
+                meterkat.Poller._fetch_signed_in("openai", self.fail, account)
+
+    def test_two_callers_wait_for_the_same_folder(self):
+        folder, found = self.path(".codex", "sessions"), []
+        with self.blocked(folder, lambda: time.sleep(0.05)):
+            threads = [threading.Thread(target=lambda: found.append(api_cost.can_open(folder))) for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        self.assertEqual(found, [True, True])
 
     def test_an_added_folder_waiting_for_permission_is_left_out(self):
         added = self.path("Desktop", "codex")
@@ -176,7 +202,7 @@ class CostFolderTests(unittest.TestCase):
         with self.blocked(added, lambda: answered.wait(30)):
             self.assertEqual(len(meterkat.find_accounts("openai")), 2)
             answered.set()
-            api_cost._opening[added].join()
+            api_cost._opening[added][0].join()
             self.assertEqual(len(meterkat.find_accounts("openai")), 3)
 
 

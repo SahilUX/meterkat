@@ -174,7 +174,7 @@ def codex_cost(model, usage):
 
 OPEN_SECONDS = 5
 _openable = set()
-_opening = {}  # folder -> the thread still waiting to open it
+_opening = {}  # folder -> (the thread opening it, when it started)
 
 
 def can_open(folder):
@@ -182,28 +182,39 @@ def can_open(folder):
     disk) until the person answers its question, so the wait is on a thread of its own, and is short."""
     if folder in _openable:
         return True
-    waiting = _opening.get(folder)
-    if waiting is not None and waiting.is_alive():
-        return False
-    result = []
+    thread, since = _opening.get(folder, (None, 0))
+    if thread is not None and thread.is_alive():
+        thread.join(max(0, since + OPEN_SECONDS - time.monotonic()))
+        return folder in _openable
+
+    refused = []
 
     def attempt():
         try:
             with os.scandir(folder) as entries:
                 next(entries, None)
-            result.append(True)
         except (FileNotFoundError, NotADirectoryError):
-            result.append(True)  # nothing there to wait for
-        except OSError:
-            result.append(False)
+            return  # nothing there to wait for, but there may be later
+        except OSError as e:
+            refused.append(e)
+            return
+        _openable.add(folder)
 
     thread = threading.Thread(target=attempt, name="open-folder", daemon=True)
-    _opening[folder] = thread
     thread.start()
+    _opening[folder] = (thread, time.monotonic())
     thread.join(OPEN_SECONDS)
-    if result == [True]:
-        _openable.add(folder)
-    return result == [True]
+    return not thread.is_alive() and not refused
+
+
+def is_link(path):
+    """Whether `path` is a link, a Windows junction included."""
+    try:
+        stat = os.lstat(path)
+    except OSError:
+        return False
+    # Other reparse points, such as OneDrive's, are ordinary files. 0xA0000003 is IO_REPARSE_TAG_MOUNT_POINT.
+    return os.path.islink(path) or getattr(stat, "st_reparse_tag", 0) == 0xA0000003
 
 
 def is_inside(path, folders):
@@ -235,7 +246,7 @@ def log_files(root, cutoff):
                 if entry.name.startswith(".") or entry.is_symlink():
                     continue
                 if entry.is_dir(follow_symlinks=False):
-                    if entry.name not in NOT_LOGS:
+                    if entry.name not in NOT_LOGS and not is_link(entry.path):
                         folders.append(entry.path)
                 elif entry.name.endswith(".jsonl") and os.path.getmtime(entry.path) >= cutoff:
                     yield entry.path
@@ -677,7 +688,7 @@ def own_folders(base, accounts):
     except OSError:
         named = []
     # One of these that is itself a link leads to wherever it likes.
-    return [usual] + [h for a in accounts for h in a["homes"]] + [path for path in named if not os.path.islink(path)]
+    return [usual] + [h for a in accounts for h in a["homes"]] + [path for path in named if not is_link(path)]
 
 
 def log_folders(base, name, accounts, saved, own):

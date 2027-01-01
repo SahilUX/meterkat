@@ -3729,7 +3729,7 @@ ACCOUNT_FOLDERS = {
 def account_homes(pid, cfg=None):
     """Folders that may hold a sign-in of this provider, the primary one first: the CLI's own folder, the
     ones next to it in the home folder (~/.codex_2, ~/.claude-work) and those from `config add-folder`. Leaves
-    out a link next to it that leads elsewhere, and a further folder that can't be opened yet."""
+    out a folder next to it that leads elsewhere, itself or its sign-in file, and a further folder that can't be opened yet."""
     primary, name, _, _ = ACCOUNT_FOLDERS[pid]
     if cfg is None:
         cfg = read_json_file(CONFIG_PATH)
@@ -3739,9 +3739,12 @@ def account_homes(pid, cfg=None):
     default = os.path.join(os.path.expanduser("~"), name)
     parent = os.path.realpath(os.path.dirname(default))
 
-    def leads_elsewhere(path):
-        folder, target = os.path.split(os.path.realpath(path))
-        return folder != parent or not target.startswith(name)
+    def leads_elsewhere(home):
+        for path in [home] + [os.path.join(home, file) for file in ("auth.json", ".claude.json", ".credentials.json")]:
+            real = os.path.realpath(path)
+            if not (api_cost.is_inside(real, [parent]) and os.path.relpath(real, parent).startswith(name)):
+                return True
+        return False
 
     siblings = [p for p in sorted(glob.glob(glob.escape(default) + "*"))
                 if p != default and not BACKUP_FOLDER.search(os.path.basename(p)) and not leads_elsewhere(p)]
@@ -3765,7 +3768,7 @@ def find_accounts(pid, cfg=None, remembered=None):
     accounts, by_key = [], {}
     for home in account_homes(pid, cfg):
         try:
-            info = read(home)
+            info = read(home) if api_cost.can_open(home) else UNREADABLE
         except Exception as e:  # one broken folder mustn't hide the others
             log("%s: couldn't read the sign-in in %s: %s" % (pid, tilde(home), describe_error(e)))
             info = None
@@ -4692,6 +4695,9 @@ class Poller:
         """One account's usage. A reading taken while another account signed in to its folder is thrown
         away: it could be either one's."""
         primary, _, sign_in, _ = ACCOUNT_FOLDERS[pid]
+        if not api_cost.can_open(account["home"]):
+            raise ProviderError("Meterkat can't open %s. If this computer asks for permission, answer it."
+                                % tilde(account["home"]), transient=True)
         result = fn() if account["home"] == primary() else fn(account["home"])
         now = sign_in(account["home"])
         if now is UNREADABLE:
