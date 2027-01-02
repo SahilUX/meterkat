@@ -143,6 +143,7 @@ final class PairingSaveTests: XCTestCase {
         XCTAssertEqual(PairingSave.droppedNote(from: both, to: config(moved, tail, token: "new")), "", "Moved, not left out")
         XCTAssertEqual(PairingSave.droppedNote(from: config(home, token: "saved"), to: both), "")
         XCTAssertEqual(PairingSave.droppedNote(from: both, to: both), "")
+        XCTAssertTrue(PairingSave.droppedNote(from: both, to: config(tail, token: "new")).contains("local address: \(home)"), "typed in the other field")
     }
 
     func testAnOpenedLinkSaysWhetherTheComputerIsNew() {
@@ -150,6 +151,8 @@ final class PairingSaveTests: XCTestCase {
         XCTAssertEqual(PairingSave.linkOutcome(change: nil, error: nil, isOwner: true), "Client added with owner access.")
         XCTAssertEqual(PairingSave.linkOutcome(change: "Mac was already paired.", error: nil, isOwner: false), "Mac was already paired.")
         XCTAssertTrue(PairingSave.linkOutcome(change: nil, error: "Timed out", isOwner: false).hasSuffix("couldn't be reached: Timed out"))
+        let both = PairingSave.linkOutcome(change: "Its address was removed.", error: "Timed out", isOwner: false)
+        XCTAssertTrue(both.contains("Timed out") && both.hasSuffix("Its address was removed."), both)
     }
 
     func testAFailedTestSaysWhatToCheck() async {

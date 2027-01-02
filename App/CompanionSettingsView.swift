@@ -685,7 +685,7 @@ struct CompanionSettingsView: View {
             loadConfig()
             let error = await store.fetch(id)
             if error == nil, let note { store.pairingMessage = note }
-            finish(error)
+            finish(error.map { [$0, note].compactMap { $0 }.joined(separator: "\n\n") })
         }
     }
 

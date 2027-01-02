@@ -208,14 +208,14 @@ struct OnboardingView: View {
         VStack(spacing: 0) {
             switch step {
             case .welcome:
-                if store.canStartDemo, !pairing.isChecking {
+                if store.canStartDemo, !pairing.isChecking, !pairing.isRedeeming {
                     Button("Try with sample data") { store.startDemo() }
                         .buttonStyle(PlainActionStyle())
                 }
             case .pair:
                 if !pairing.isConnected {
                     // Not mid-check: the answer decides whether there are real numbers to show.
-                    if store.canStartDemo, !pairing.isChecking {
+                    if store.canStartDemo, !pairing.isChecking, !pairing.isRedeeming {
                         Button("Try with sample data") { store.startDemo() }
                             .buttonStyle(PlainActionStyle())
                     }
@@ -320,7 +320,7 @@ final class PairingModel: ObservableObject {
 
     private var probeTask: Task<Void, Never>?
     /// A one-time code is on its way. A second link would cancel it after the companion may have used it.
-    private var isRedeeming = false
+    @Published private(set) var isRedeeming = false
     /// Whether `config` came from a link rather than the typed fields.
     private var fromLink = true
     /// The user skipped ahead, so a result needs an alert.

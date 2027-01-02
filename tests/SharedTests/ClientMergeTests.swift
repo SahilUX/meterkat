@@ -284,6 +284,12 @@ final class ClientMergeTests: XCTestCase {
         XCTAssertEqual(settle(before, saved: moved), before, "Another pairing's usage")
     }
 
+    func testAClockThatWasAheadDoesNotFreezeUsage() {
+        let ahead = client(firstID, "Mac", generatedAt: referenceNow.addingTimeInterval(86_400), providers: [provider(windows: [fiveHour(10)])])
+        let now = client(firstID, "Mac", generatedAt: referenceNow, providers: [provider(windows: [fiveHour(51)])])
+        XCTAssertEqual(ClientMerge.reconciled([now], requested: [ahead], current: [ahead], saved: [ahead]), [now])
+    }
+
     func testAFetchKeepsARenameAndOwnerAccessMadeMeanwhile() {
         let before = client(firstID, "Client 1", providers: nil)
         var fetched = client(firstID, "studio", providers: [provider()])

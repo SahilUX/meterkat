@@ -93,7 +93,10 @@ enum PairingSave: Equatable {
     /// only a local one was typed. Empty when there is none.
     static func droppedNote(from old: CompanionConfig, to new: CompanionConfig) -> String {
         let kinds = Set(new.routes.map(\.kind))
-        let dropped = old.newRoutes(comparedTo: new).filter { !kinds.contains($0.kind) }
+        let gone = old.newRoutes(comparedTo: new)
+        var dropped = gone.filter { !kinds.contains($0.kind) }
+        // The remote address typed into the local field takes the local one's place.
+        if dropped.isEmpty, new.routes.count < old.routes.count { dropped = gone }
         guard let kind = dropped.first?.kind else { return "" }
         return " It no longer has a \(kind == .remote ? "remote" : "local") address: \(CompanionConfig.addressList(dropped)) was removed."
     }
@@ -101,7 +104,9 @@ enum PairingSave: Equatable {
     /// The message after an opened link was saved and its computer asked for usage. `change` is what
     /// the link changed on a computer saved before; nil for a new one.
     static func linkOutcome(change: String?, error: String?, isOwner: Bool) -> String {
-        if let error { return "Pairing saved, but the client couldn't be reached: \(error)" }
+        if let error {
+            return "Pairing saved, but the client couldn't be reached: \(error)" + (change.map { "\n\n\($0)" } ?? "")
+        }
         return change ?? (isOwner ? "Client added with owner access." : "Client added.")
     }
 }

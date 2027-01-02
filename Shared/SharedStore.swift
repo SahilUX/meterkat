@@ -426,8 +426,12 @@ enum ClientMerge {
                 client.usageDeviceID = now.usageDeviceID
                 if now.name != requested.first(where: { $0.id == client.id })?.name { client.name = now.name }
             }
+            let before = requested.first { $0.id == client.id }?.snapshot
+            // Only what was saved since the request: a computer whose clock was ahead left a date that
+            // would beat every later answer.
             if let other = saved.first(where: { $0.id == client.id }), other.config == client.config,
-               let newer = other.snapshot, newer.generatedAt > client.snapshot?.generatedAt ?? .distantPast {
+               let newer = other.snapshot, newer != before,
+               client.snapshot == before || newer.generatedAt > client.snapshot?.generatedAt ?? .distantPast {
                 client.snapshot = newer
                 client.history = other.history
                 client.lastRoute = other.lastRoute

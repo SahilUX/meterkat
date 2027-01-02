@@ -92,6 +92,8 @@ final class UsageStore: ObservableObject {
     @Published private(set) var isDemo = false
 
     private var autoRefreshTask: Task<Void, Never>?
+    /// What came of owner access that couldn't be saved, for the message that ends the pairing.
+    private var ownerSaveFailure: Task<String, Never>?
     /// The latest alert run; each run waits for the one before it.
     private var alertsTask: Task<Void, Never>?
 
@@ -471,8 +473,10 @@ final class UsageStore: ObservableObject {
         guard !attach(grant, to: id) else { return }
         let routes = clients.first { $0.id == id }?.config.routes ?? []
         forgetOwnerAccess(id)
-        Task {
-            pairingMessage = await Self.discard(grant, routes: routes, because: "Couldn't save the owner token in the Keychain, so owner access wasn't added.").localizedDescription
+        ownerSaveFailure = Task {
+            let text = await Self.discard(grant, routes: routes, because: "Couldn't save the owner token in the Keychain, so owner access wasn't added.").localizedDescription
+            pairingMessage = text
+            return text
         }
     }
 
@@ -485,7 +489,8 @@ final class UsageStore: ObservableObject {
     }
 
     /// Adds owner access to a client that is already paired, from an owner link.
-    func addOwnerAccess(to id: UUID, link: CompanionConfig) async throws {
+    /// Returns what else the link changed, if anything.
+    func addOwnerAccess(to id: UUID, link: CompanionConfig) async throws -> String? {
         guard let code = link.pairingCode else { throw OwnerError.pairingFailed }
         let routes = link.routes
         guard OwnerKeychain.isWritable() else {
@@ -508,6 +513,8 @@ final class UsageStore: ObservableObject {
         if case .ready(_, _, let grant) = try await finishOwnerLink(link, token: reply.token, deviceID: deviceID, known: client) {
             throw await Self.abandon(deviceID, grant, routes: routes, because: Self.removedMeanwhile)
         }
+        let dropped = PairingSave.droppedNote(from: client.config, to: link)
+        return dropped.isEmpty ? nil : "Owner access added to \(client.name).\(dropped)"
     }
 
     /// Drops this iPhone's owner token for a client; the usage token stays.
@@ -654,6 +661,7 @@ final class UsageStore: ObservableObject {
         }
         selectedTab = .settings
         pairingMessage = nil
+        ownerSaveFailure = nil
         Task {
             do {
                 let id: UUID
@@ -682,6 +690,7 @@ final class UsageStore: ObservableObject {
                 }
                 let error = await fetch(id)
                 Haptics.play(error == nil ? .success : .error)
+                if let failure = await ownerSaveFailure?.value { change = [change ?? "Client added.", failure].joined(separator: " ") }
                 let isOwner = clients.first { $0.id == id }?.ownerDeviceID != nil
                 pairingMessage = PairingSave.linkOutcome(change: change, error: error, isOwner: isOwner)
             } catch {
