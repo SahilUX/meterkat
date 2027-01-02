@@ -11,6 +11,7 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
         completionHandler([.banner, .sound, .list])
+        Task { await NotificationManager.clearDeliveredAlerts(presenting: notification) }
     }
 
     /// A tapped alert opens its provider, the way a widget does. Not the `async` form: UIKit wants the
@@ -31,7 +32,11 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
 }
 
 enum NotificationManager {
-    static let resetPrefix = "reset."
+    private static let resetPrefix = "reset."
+    private static let windowKey = "window"
+    private static let cycleKey = "cycle"
+    private static let computerKey = "computer"
+    private static let alertIDKey = "alertID"
     /// The provider's `identityKey` in the `userInfo` of an alert.
     static let providerKey = "provider"
 
@@ -50,11 +55,61 @@ enum NotificationManager {
         await center.notificationSettings().authorizationStatus
     }
 
-    /// Drops scheduled reset alerts and threshold history, e.g. after forgetting the companion.
+    /// Drops alerts and threshold history after forgetting the last companion.
     static func clearAlerts() async {
         let pending = await center.pendingNotificationRequests().map(\.identifier)
         center.removePendingNotificationRequests(withIdentifiers: pending.filter { $0.hasPrefix(resetPrefix) })
+        let delivered = await center.deliveredNotifications().map { $0.request.identifier }
+        center.removeDeliveredNotifications(withIdentifiers: delivered.filter {
+            $0.hasPrefix(resetPrefix) || $0.hasPrefix(LimitWarning.identifierPrefix)
+        })
         SharedStore.firedThresholds = []
+    }
+
+    /// Drops warnings whose limit has reset and all but the newest reset reminder of each account.
+    /// Judges by the saved snapshot. `presenting` is the notification being shown now.
+    static func clearDeliveredAlerts(now: Date = .now, presenting: UNNotification? = nil) async {
+        let delivered = await center.deliveredNotifications()
+        let limits = AlertRules.live(SharedStore.firedThresholds, at: now)
+        let settings = SharedStore.usageSettings
+        let snapshot = SharedStore.lastSnapshot ?? UsageSnapshot(generatedAt: now, host: nil, companionVersion: nil, providers: [])
+        let over = delivered.compactMap(limitWarning).filter {
+            $0.identifier != presenting?.request.identifier
+                && !AlertRules.keeps($0, live: limits, snapshot: snapshot, settings: settings, now: now)
+        }
+        remove(over.map(\.identifier)
+            + AlertRules.supersededReminders(delivered.compactMap(resetReminder), presenting: presenting.flatMap(resetReminder)))
+    }
+
+    private static func remove(_ identifiers: [String]) {
+        guard !identifiers.isEmpty else { return }
+        center.removeDeliveredNotifications(withIdentifiers: identifiers)
+    }
+
+    private static func limitWarning(_ notification: UNNotification) -> LimitWarning? {
+        let request = notification.request
+        let info = request.content.userInfo
+        guard request.identifier.hasPrefix(LimitWarning.identifierPrefix),
+              let identityKey = info[providerKey] as? String else { return nil }
+        // 2.11.0 stored only the provider's key.
+        let alertID = info[alertIDKey] as? String
+            ?? ProviderUsage.alertID(providerID: String(identityKey.prefix { $0 != "|" }), identityKey: identityKey)
+        return LimitWarning(
+            identifier: request.identifier, alertID: alertID,
+            windowID: info[windowKey] as? String
+                ?? LimitWarning.windowID(inOldIdentifier: request.identifier, alertID: alertID),
+            cycle: info[cycleKey] as? Double, computer: computer(info), date: notification.date)
+    }
+
+    private static func computer(_ info: [AnyHashable: Any]) -> UUID? {
+        (info[computerKey] as? String).flatMap(UUID.init(uuidString:))
+    }
+
+    private static func resetReminder(_ notification: UNNotification) -> AlertRules.ResetReminder? {
+        let request = notification.request
+        guard request.identifier.hasPrefix(resetPrefix),
+              let identityKey = request.content.userInfo[providerKey] as? String else { return nil }
+        return .init(identifier: request.identifier, identityKey: identityKey, date: notification.date)
     }
 
     /// Schedules reset alerts and delivers limit alerts for a fresh snapshot,
@@ -62,23 +117,16 @@ enum NotificationManager {
     /// a background task.
     static func process(_ snapshot: UsageSnapshot, now: Date = .now) async {
         let settings = SharedStore.usageSettings
+        await clearObsoleteAlerts(snapshot, settings: settings, now: now)
         await scheduleResetAlerts(snapshot, settings: settings, now: now)
         await deliverLimitAlerts(snapshot, settings: settings, now: now)
-    }
-
-    /// The shown accounts of enabled providers that reported usage, with their alert settings.
-    private static func alertingProviders(_ snapshot: UsageSnapshot, settings: UsageSettings) -> [(ProviderUsage, ProviderSettings)] {
-        settings.displayed(snapshot).providers.compactMap { provider in
-            guard provider.isOK, !provider.isStale, settings.isEnabled(provider.id), provider.providerID != nil else { return nil }
-            return (provider, settings.alerts(for: provider))
-        }
     }
 
     // MARK: Reset alerts
 
     private static func scheduleResetAlerts(_ snapshot: UsageSnapshot, settings: UsageSettings, now: Date) async {
         var wanted = Set<String>()
-        for (provider, providerSettings) in alertingProviders(snapshot, settings: settings) {
+        for (provider, providerSettings) in AlertRules.alertingProviders(snapshot, settings: settings) {
             for window in provider.windows where providerSettings.announcesReset(of: window.id) {
                 guard let resetsAt = window.resetsAt else { continue }
                 let interval = resetsAt.timeIntervalSince(now)
@@ -90,9 +138,11 @@ enum NotificationManager {
                 let content = UNMutableNotificationContent()
                 content.title = "\(provider.name) \(limitName(window)) reset"
                 if let account = provider.account { content.subtitle = account }
-                content.body = "Your \(windowName(window)) is fresh — 100% available."
+                content.body = "The scheduled reset time has passed. Refresh usage to confirm."
                 content.sound = .default
-                content.userInfo = [providerKey: provider.identityKey]
+                var info = [providerKey: provider.identityKey]
+                info[computerKey] = provider.sourceClientID?.uuidString
+                content.userInfo = info
                 let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
                 try? await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: trigger))
             }
@@ -100,74 +150,61 @@ enum NotificationManager {
 
         // Providers that failed this fetch keep whatever was scheduled before,
         // as long as they and the window are still turned on.
-        let unknownProviders = settings.displayed(snapshot).providers.filter { !$0.isOK || $0.isStale }
+        let computers = Set(SharedStore.clients.map(\.id))
         let pending = await center.pendingNotificationRequests()
-        let stale = pending.map(\.identifier).filter { identifier in
+        let stale = pending.filter { request in
+            let identifier = request.identifier
             guard identifier.hasPrefix(resetPrefix), !wanted.contains(identifier) else { return false }
             let parts = identifier.dropFirst(resetPrefix.count).split(separator: ".", maxSplits: 1).map(String.init)
-            guard parts.count == 2, let provider = unknownProviders.first(where: { $0.alertID == parts[0] }) else { return true }
-            return !(settings.isEnabled(provider.id) && settings.alerts(for: provider).announcesReset(of: parts[1]))
-        }
+            guard parts.count == 2,
+                  AlertRules.keepsReminder(alertID: parts[0], computer: computer(request.content.userInfo),
+                                           snapshot: snapshot, computers: computers) else { return true }
+            return !AlertRules.wantsReminder(alertID: parts[0], windowID: parts[1], snapshot: snapshot, settings: settings)
+        }.map(\.identifier)
         if !stale.isEmpty {
             center.removePendingNotificationRequests(withIdentifiers: stale)
         }
     }
 
+    /// Clears the warnings and reminders this snapshot makes obsolete, and lets windows that
+    /// refilled alert again.
+    private static func clearObsoleteAlerts(_ snapshot: UsageSnapshot, settings: UsageSettings, now: Date) async {
+        let delivered = await center.deliveredNotifications()
+        let limits = AlertRules.updated(AlertRules.live(SharedStore.firedThresholds, at: now), snapshot: snapshot, settings: settings,
+                                        computers: Set(SharedStore.clients.map(\.id)), now: now)
+        SharedStore.firedThresholds = Set(limits.map(\.key))
+        let over = delivered.compactMap(limitWarning).filter { !AlertRules.keeps($0, live: limits, snapshot: snapshot, settings: settings, now: now) }
+        remove(over.map(\.identifier) + AlertRules.supersededReminders(delivered.compactMap(resetReminder)))
+    }
+
     // MARK: Limit alerts
 
     private static func deliverLimitAlerts(_ snapshot: UsageSnapshot, settings: UsageSettings, now: Date) async {
-        let nowEpoch = Int(now.timeIntervalSince1970)
-        // Prune keys for cycles that have already reset.
-        var fired = SharedStore.firedThresholds.filter { key in
-            guard let parsed = parse(key) else { return false }
-            return parsed.epoch == 0 || parsed.epoch > nowEpoch
-        }
-
-        for (provider, providerSettings) in alertingProviders(snapshot, settings: settings) where providerSettings.limitAlerts {
-            let threshold = providerSettings.limitThreshold
-            for window in provider.windows {
-                let percent = window.effectivePercent(at: now)
-                guard percent >= threshold else { continue }
-                let epoch = SafeNumber.int(window.resetsAt?.timeIntervalSince1970 ?? 0)
-
-                if !alreadyFired(fired, provider: provider.alertID, window: window.id, threshold: threshold, epoch: epoch) {
-                    let content = UNMutableNotificationContent()
-                    content.title = "\(provider.name) is nearing a limit"
-                    if let account = provider.account { content.subtitle = account }
-                    content.body = limitBody(provider: provider, window: window, percent: percent, mode: settings.barMode, now: now)
-                    content.sound = .default
-                    content.userInfo = [providerKey: provider.identityKey]
-                    let identifier = "threshold.\(provider.alertID).\(window.id).\(Int(threshold))"
-                    try? await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
-                }
-                fired.insert(key(provider: provider.alertID, window: window.id, epoch: epoch, threshold: threshold))
+        let limits = AlertRules.live(SharedStore.firedThresholds, at: now)
+        for due in AlertRules.dueLimits(snapshot, settings: settings, live: limits, now: now) {
+            let (provider, window) = (due.provider, due.window)
+            let content = UNMutableNotificationContent()
+            content.title = "\(provider.name) is nearing a limit"
+            if let account = provider.account { content.subtitle = account }
+            content.body = limitBody(provider: provider, window: window, percent: due.percent, mode: settings.barMode, now: now)
+            content.sound = .default
+            var info: [String: Any] = [providerKey: provider.identityKey, alertIDKey: due.fired.alertID, windowKey: window.id]
+            info[cycleKey] = window.resetsAt?.timeIntervalSince1970
+            info[computerKey] = provider.sourceClientID?.uuidString
+            content.userInfo = info
+            // Saved before posting: showing the alert starts a clean-up, which clears a warning without an entry.
+            SharedStore.firedThresholds.insert(due.fired.key)
+            do {
+                try await center.add(UNNotificationRequest(identifier: due.identifier, content: content, trigger: nil))
+            } catch {
+                // Not posted, for example because notifications are off. The next refresh tries again.
+                SharedStore.firedThresholds.remove(due.fired.key)
+                continue
             }
-        }
-
-        SharedStore.firedThresholds = fired
-    }
-
-    private static func key(provider: String, window: String, epoch: Int, threshold: Double) -> String {
-        "\(provider)|\(window)|\(epoch)|\(Int(threshold))"
-    }
-
-    private static func parse(_ key: String) -> (provider: String, window: String, epoch: Int, threshold: Int)? {
-        let parts = key.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count == 4, let epoch = Int(parts[2]), let threshold = Int(parts[3]) else { return nil }
-        return (parts[0], parts[1], epoch, threshold)
-    }
-
-    /// An alert at this threshold or a higher one already covers the cycle,
-    /// so lowering the slider doesn't alert again. Reset timestamps can
-    /// jitter by a few seconds between fetches; treat anything within
-    /// 5 minutes as the same cycle.
-    private static func alreadyFired(_ fired: Set<String>, provider: String, window: String, threshold: Double, epoch: Int) -> Bool {
-        fired.contains { existing in
-            guard let parsed = parse(existing) else { return false }
-            return parsed.provider == provider
-                && parsed.window == window
-                && parsed.threshold >= Int(threshold)
-                && abs(parsed.epoch - epoch) <= 300
+            let earlier = await center.deliveredNotifications().compactMap(limitWarning).filter {
+                $0.identifier != due.identifier && $0.isAbout(due.fired)
+            }
+            remove(earlier.map(\.identifier))
         }
     }
 

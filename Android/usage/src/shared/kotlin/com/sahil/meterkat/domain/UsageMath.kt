@@ -96,6 +96,7 @@ object ClientMerge {
                     account = if (only?.accountIdentity != null) only.account else lower(only?.account).ifEmpty { p.account?.takeIf(String::isNotBlank) },
                     accountKey = p.accountKey ?: only?.accountKey,
                     accountNames = p.accountNames.ifEmpty { only?.accountNames.orEmpty() },
+                    accountIsAssumed = only != null,
                     sourceClientId = c.id,
                     sourceClientName = c.name,
                     sourceIsStale = c.error != null,

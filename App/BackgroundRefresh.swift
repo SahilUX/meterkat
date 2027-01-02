@@ -42,11 +42,13 @@ enum BackgroundRefresh {
                 }
                 SharedStore.clients = result.clients
                 SharedStore.lastSnapshot = snapshot
-                await NotificationManager.process(snapshot)
                 WidgetCenter.shared.reloadAllTimelines()
+                await NotificationManager.process(snapshot)
                 await WatchSync.shared.publishWhenActive(snapshot)
                 task.setTaskCompleted(success: true)
             } else {
+                // Warnings expire even when no computer answers.
+                await NotificationManager.clearDeliveredAlerts()
                 task.setTaskCompleted(success: false)
             }
         }

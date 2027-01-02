@@ -139,7 +139,8 @@ final class UsageStore: ObservableObject {
         SharedStore.usageSettings = newSettings
         WatchSync.shared.publishSettings()
         WidgetCenter.shared.reloadAllTimelines()
-        if let snapshot { processAlerts(snapshot) }
+        // A background refresh saves a newer snapshot than the one this screen still shows.
+        if let latest = SharedStore.lastSnapshot ?? snapshot { processAlerts(latest) }
     }
 
     /// Fetches from the companion unless a fetch is already running.
@@ -257,7 +258,12 @@ final class UsageStore: ObservableObject {
         if clients.isEmpty, !isDemo { stopAutoRefresh() }
         persistClients()
         publishMerged()
-        if clients.isEmpty { Task { await NotificationManager.clearAlerts() } }
+        if clients.isEmpty {
+            Task { await NotificationManager.clearAlerts() }
+        } else if !isDemo {
+            // The computers left may not have answered yet. The removed one's alerts still have to go.
+            processAlerts(snapshot ?? UsageSnapshot(generatedAt: .now, host: nil, companionVersion: nil, providers: []))
+        }
     }
 
     func makeDefault(_ id: UUID) {

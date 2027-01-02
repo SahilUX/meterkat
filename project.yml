@@ -16,8 +16,8 @@ settings:
     DEVELOPMENT_TEAM: 627Y9R25T5
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "2.11.0"
-    CURRENT_PROJECT_VERSION: "19"
+    MARKETING_VERSION: "2.11.1"
+    CURRENT_PROJECT_VERSION: "24"
 targets:
   Meterkat:
     type: application
@@ -295,6 +295,7 @@ targets:
       - path: Mac/SectionRailModel.swift
       - path: Shared/ChartHaptics.swift
       - path: Shared/BarSlide.swift
+      - path: Shared/AlertRules.swift
       - path: Shared/UsageModels.swift
       - path: Shared/AccountName.swift
       - path: Shared/UsageProjection.swift

@@ -153,6 +153,8 @@ struct ProviderUsage: Codable, Equatable, Identifiable {
     var sourceClientID: UUID? = nil
     var sourceClientName: String? = nil
     var sourceIsStale: Bool? = nil
+    /// The computer reported no account, and `ClientMerge` filled in the only one the others report.
+    var accountIsAssumed: Bool? = nil
 
     /// The status of the entry `choosing(account:of:)` puts in for an account that is gone.
     static let accountNotFound = "account_not_found"
@@ -177,7 +179,7 @@ struct ProviderUsage: Codable, Equatable, Identifiable {
     /// Same provider and account on two computers represent one usage source.
     var identityKey: String {
         let accountKey = accountKey ?? Self.normalized(account)
-        return "\(id)|\(accountKey.isEmpty ? "unknown" : accountKey)"
+        return accountKey.isEmpty ? Self.unknownIdentityKey(providerID: id) : "\(id)|\(accountKey)"
     }
 
     static func normalized(_ account: String?) -> String {
@@ -190,8 +192,27 @@ struct ProviderUsage: Codable, Equatable, Identifiable {
         return accountNames?.contains(name) ?? (Self.normalized(account) == name)
     }
 
-    var alertID: String {
-        id + "_" + identityKey.utf8.map { String(format: "%02x", $0) }.joined()
+    private static func unknownIdentityKey(providerID: String) -> String { "\(providerID)|unknown" }
+
+    var alertID: String { Self.alertID(providerID: id, identityKey: identityKey) }
+
+    /// The account a limit alert is about. An assumed account may be someone else's, so it counts as unknown.
+    /// An account without a name that the computer tells apart by `accountIdentity` is known.
+    var limitAlertID: String {
+        if accountIsAssumed == true { return Self.unknownAlertID(providerID: id) }
+        return accountIdentity != nil && alertID == Self.unknownAlertID(providerID: id) ? Self.namelessAlertID(providerID: id) : alertID
+    }
+
+    static func namelessAlertID(providerID: String) -> String {
+        alertID(providerID: providerID, identityKey: "\(providerID)|=nameless")
+    }
+
+    static func unknownAlertID(providerID: String) -> String {
+        alertID(providerID: providerID, identityKey: unknownIdentityKey(providerID: providerID))
+    }
+
+    static func alertID(providerID: String, identityKey: String) -> String {
+        providerID + "_" + identityKey.utf8.map { String(format: "%02x", $0) }.joined()
     }
 
     /// The plan as shown: `planName` as the companion wrote it, else `plan` capitalized

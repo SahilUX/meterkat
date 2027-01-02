@@ -50,6 +50,7 @@ struct MeterkatApp: App {
         .onChange(of: scenePhase, initial: true) { _, phase in
             switch phase {
             case .active:
+                Task { await NotificationManager.clearDeliveredAlerts() }
                 store.startAutoRefresh()
             case .background:
                 store.stopAutoRefresh()

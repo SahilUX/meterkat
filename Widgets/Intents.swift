@@ -133,7 +133,7 @@ struct UsageLimitIntent: WidgetConfigurationIntent {
     var account: String?
 
     var selectedProvider: ProviderID {
-        (provider ?? WidgetProviderOptions.currentChoices.first ?? .claude).providerID
+        (provider ?? .claude).providerID
     }
 
     @Parameter(title: "Limit", default: .fiveHour)
@@ -161,6 +161,6 @@ struct ProviderLimitsIntent: WidgetConfigurationIntent {
     var account: String?
 
     var selectedProvider: ProviderID {
-        (provider ?? WidgetProviderOptions.currentChoices.first ?? .claude).providerID
+        (provider ?? .claude).providerID
     }
 }
