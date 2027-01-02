@@ -45,7 +45,7 @@ struct AlertSimulation {
         let now = referenceNow.addingTimeInterval(time), snapshot = merged, settings = settings
         let limits = AlertRules.updated(AlertRules.live(fired, at: now), snapshot: snapshot, settings: settings,
                                         computers: Set(clients.map(\.id)), now: now)
-        screen.removeAll { !AlertRules.keeps($0, live: limits, settings: settings, now: now) }
+        screen.removeAll { !AlertRules.keeps($0, live: limits, snapshot: snapshot, settings: settings, now: now) }
         let due = AlertRules.dueLimits(snapshot, settings: settings, live: limits, now: now)
         for alert in due {
             screen.removeAll { $0.identifier == alert.identifier || $0.isAbout(alert.fired) }

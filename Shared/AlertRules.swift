@@ -17,7 +17,7 @@ struct FiredLimit: Hashable {
         "\(alertID)|\(windowID)|\(epoch)|\(threshold)|\(computer?.uuidString ?? "")|\(asOf.map(String.init) ?? "")"
     }
 
-    var providerID: String { alertID.lastIndex(of: "_").map { String(alertID[..<$0]) } ?? alertID }
+    var providerID: String { AlertRules.providerID(ofAlertID: alertID) }
 
     /// Raised without an account, so only its computer tells it from another computer's.
     var hasUnknownAccount: Bool { alertID == ProviderUsage.unknownAlertID(providerID: providerID) }
@@ -163,11 +163,29 @@ enum AlertRules {
 
     // MARK: Warnings
 
-    static func keeps(_ warning: LimitWarning, live limits: Set<FiredLimit>, settings: UsageSettings, now: Date) -> Bool {
+    /// The alerts an account has now, or nil when it or its provider is off. `isIt` finds the account in
+    /// the snapshot. While it is missing there, the settings saved under `alertID` count.
+    private static func activeAlerts(_ alertID: String, snapshot: UsageSnapshot, settings: UsageSettings,
+                                     where isIt: (ProviderUsage) -> Bool) -> ProviderSettings? {
+        guard let id = ProviderID(rawValue: providerID(ofAlertID: alertID)), settings.isEnabled(id.rawValue) else { return nil }
+        if let shown = settings.displayed(snapshot).providers.first(where: isIt) { return settings.alerts(for: shown) }
+        if snapshot.providers.contains(where: { $0.status != "not_signed_in" && isIt($0) }) { return nil }
+        let savedID = alertID == ProviderUsage.namelessAlertID(providerID: id.rawValue)
+            ? ProviderUsage.unknownAlertID(providerID: id.rawValue) : alertID
+        let account = settings.accounts.first { ProviderUsage.alertID(providerID: id.rawValue, identityKey: $0.key) == savedID }?.value
+        return account?.shown == false ? nil : account?.alerts ?? settings[id]
+    }
+
+    static func providerID(ofAlertID alertID: String) -> String { alertID.lastIndex(of: "_").map { String(alertID[..<$0]) } ?? alertID }
+
+    static func keeps(_ warning: LimitWarning, live limits: Set<FiredLimit>, snapshot: UsageSnapshot, settings: UsageSettings,
+                      now: Date) -> Bool {
         let time = now.timeIntervalSince1970
-        guard let limit = limits.first(where: warning.isAbout), let id = ProviderID(rawValue: limit.providerID) else { return false }
-        let account = settings.accounts.first { ProviderUsage.alertID(providerID: id.rawValue, identityKey: $0.key) == limit.alertID }?.value
-        return settings.isEnabled(id.rawValue) && account?.shown != false && (account?.alerts ?? settings[id]).limitAlerts
+        guard let limit = limits.first(where: warning.isAbout) else { return false }
+        let alerts = activeAlerts(limit.alertID, snapshot: snapshot, settings: settings) {
+            $0.limitAlertID == limit.alertID && (!limit.hasUnknownAccount || limit.computer == nil || $0.sourceClientID == limit.computer)
+        }
+        return alerts?.limitAlerts == true
             && warning.date.timeIntervalSince1970 + Double(maximumAge) > time
             && warning.cycle.map { $0 + Double(cycleTolerance) > time } ?? true
     }
@@ -240,6 +258,11 @@ enum AlertRules {
         return reminders.filter { reminder in
             newest[reminder.identityKey].map { reminder.date < $0 } == true
         }.map(\.identifier)
+    }
+
+    /// Whether the account with this `alertID` still wants a reminder when `windowID` resets.
+    static func wantsReminder(alertID: String, windowID: String, snapshot: UsageSnapshot, settings: UsageSettings) -> Bool {
+        activeAlerts(alertID, snapshot: snapshot, settings: settings) { $0.alertID == alertID }?.announcesReset(of: windowID) == true
     }
 
     /// Whether a scheduled reminder that this refresh didn't renew should stay, because its account

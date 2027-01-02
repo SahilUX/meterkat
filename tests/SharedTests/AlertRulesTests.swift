@@ -14,6 +14,72 @@ final class AlertRulesTests: XCTestCase {
         XCTAssertEqual(sim.screen.count, onScreen, "on screen \(message)", line: line)
     }
 
+    // MARK: Several accounts on one computer
+
+    /// One computer's accounts, which it tells apart by `accountIdentity`: (name, percent, fetched).
+    private func report(_ sim: inout AlertSimulation, _ accounts: [(String?, Double, Double)], identified: Bool = true) {
+        sim.clients[0].snapshot = UsageSnapshot(generatedAt: referenceNow, host: nil, companionVersion: nil, providers: accounts.map { name, percent, fetched in
+            var usage = provider(id: "openrouter", account: name, windows: [
+                window(id: "weekly", kind: "weekly", label: "Weekly", percent: percent,
+                       resetsAt: referenceNow.addingTimeInterval(AlertSimulation.weekEnd), windowSeconds: 604_800)])
+            usage.fetchedAt = referenceNow.addingTimeInterval(fetched)
+            usage.accountIdentity = identified ? "key-\(name ?? "first")" : nil
+            return usage
+        })
+    }
+
+    func testTheFirstOfSeveralAccountsIsNotAnUnknownOne() {
+        for first in [nil, "default"] as [String?] {
+            for swapped in [false, true] {
+                var sim = AlertSimulation(a)
+                for time in stride(from: 0.0, to: 500, by: 100) {
+                    let accounts = [(first, 90.0, time), ("work" as String?, 10.0, time + 5)]
+                    report(&sim, swapped ? accounts.reversed() : accounts)
+                    check(&sim, at: time + 10, sounds: time == 0 ? 1 : 0, onScreen: 1, "\(first ?? "nil") \(swapped) \(time)")
+                }
+                report(&sim, [(first, 10, 600), ("work", 10, 600)])
+                check(&sim, at: 600, sounds: 0, onScreen: 0)
+            }
+            var both = AlertSimulation(a)
+            report(&both, [(first, 90, 0), ("work", 90, 0)])
+            check(&both, at: 0, sounds: 2, onScreen: 2, "two known accounts")
+        }
+    }
+
+    func testHiddenAccountsAndTheirOwnAlerts() {
+        var sim = AlertSimulation(a, b)
+        sim.report(a, 90, account: x, fetched: 0)
+        sim.report(b, 90, account: y, fetched: 0)
+        check(&sim, at: 0, sounds: 2, onScreen: 2)
+        sim.settings.accounts["claude|\(y)"] = AccountSettings(shown: false)
+        check(&sim, at: 100, sounds: 0, onScreen: 1)
+        let (first, second) = (ProviderUsage.alertID(providerID: "claude", identityKey: "claude|\(x)"),
+                               ProviderUsage.alertID(providerID: "claude", identityKey: "claude|\(y)"))
+        XCTAssertTrue(AlertRules.wantsReminder(alertID: first, windowID: "five_hour", snapshot: sim.merged, settings: sim.settings))
+        XCTAssertFalse(AlertRules.wantsReminder(alertID: second, windowID: "five_hour", snapshot: sim.merged, settings: sim.settings))
+        // The other account is gone: a hidden only account is shown, and alerts.
+        sim.clients.removeFirst()
+        check(&sim, at: 200, sounds: 1, onScreen: 1)
+        check(&sim, at: 300, sounds: 0, onScreen: 1, "its warning stays")
+        XCTAssertTrue(AlertRules.wantsReminder(alertID: second, windowID: "five_hour", snapshot: sim.merged, settings: sim.settings))
+    }
+
+    func testAMissingAccountKeepsItsOwnReminder() {
+        var sim = AlertSimulation(a)
+        let id = ProviderUsage.alertID(providerID: "claude", identityKey: "claude|\(x)")
+        var alerts = ProviderSettings()
+        alerts.resetAlertWindows = []
+        sim.settings.accounts["claude|\(x)"] = AccountSettings(alerts: alerts)
+        sim.report(a, nil, fetched: 0, status: "error")
+        func wants() -> Bool { AlertRules.wantsReminder(alertID: id, windowID: "five_hour", snapshot: sim.merged, settings: sim.settings) }
+        XCTAssertFalse(wants())
+        alerts.resetAlertWindows = ["five_hour"]
+        sim.settings.accounts["claude|\(x)"] = AccountSettings(alerts: alerts)
+        sim.settings.providers["claude"] = ProviderSettings()
+        sim.settings.providers["claude"]?.resetAlertWindows = []
+        XCTAssertTrue(wants(), "on for this account only")
+    }
+
     // MARK: Who may end a warning
 
     func testComputersWithoutAccountsDoNotSpeakForEachOther() {

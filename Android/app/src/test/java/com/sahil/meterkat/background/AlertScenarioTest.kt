@@ -7,6 +7,9 @@ import com.sahil.meterkat.background.AlertSimulation.Companion.START
 import com.sahil.meterkat.background.AlertSimulation.Companion.WEEK_END
 import com.sahil.meterkat.model.AccountPreferences
 import com.sahil.meterkat.model.ProviderPreferences
+import com.sahil.meterkat.model.ProviderUsage
+import com.sahil.meterkat.model.UsageSnapshot
+import com.sahil.meterkat.model.UsageWindow
 import java.util.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -76,6 +79,55 @@ class AlertScenarioTest {
         assertEquals("meterkat.limit.claude|$x.weekly", sim.screen.single().tag)
         assertTrue(AlertRules.keepsResetAlarm("claude|$x", "five_hour", 0, sim.state, START))
         assertFalse(AlertRules.keepsResetAlarm("claude|$y", "five_hour", 0, sim.state, START))
+    }
+
+    @Test
+    fun aHiddenOnlyAccountIsShownSoItsWarningStays() {
+        val sim = AlertSimulation(B)
+        sim.accounts = mapOf("claude|$y" to AccountPreferences(shown = false))
+        sim.report(B, 90.0, y, fetched = 0)
+        sim.check(0, sounds = 1, onScreen = 1)
+        sim.check(100, sounds = 0, onScreen = 1)
+        assertTrue(AlertRules.keepsResetAlarm("claude|$y", "five_hour", 0, sim.state, START))
+    }
+
+    @Test
+    fun theFirstOfSeveralAccountsIsNotAnUnknownOne() {
+        fun AlertSimulation.accounts(vararg accounts: Triple<String?, Double, Long>) =
+            snapshot(
+                A,
+                UsageSnapshot(
+                    START.toString(),
+                    providers =
+                        accounts.map { (name, percent, fetched) ->
+                            ProviderUsage(
+                                "openrouter",
+                                "OpenRouter",
+                                account = name,
+                                accountIdentity = "key-$name",
+                                status = "ok",
+                                fetchedAt = START.plusSeconds(fetched).toString(),
+                                windows =
+                                    listOf(UsageWindow("weekly", "weekly", "Weekly", percent, START.plusSeconds(WEEK_END).toString())),
+                            )
+                        },
+                ),
+            )
+        for (first in listOf(null, "default")) {
+            for (swapped in listOf(false, true)) {
+                val sim = AlertSimulation(A)
+                for (time in 0L until 500L step 100) {
+                    val accounts = listOf(Triple(first, 90.0, time), Triple("work", 10.0, time + 5))
+                    sim.accounts(*(if (swapped) accounts.reversed() else accounts).toTypedArray())
+                    sim.check(time + 10, sounds = if (time == 0L) 1 else 0, onScreen = 1, "$first $swapped $time")
+                }
+                sim.accounts(Triple(first, 10.0, 600L), Triple("work", 10.0, 600L))
+                sim.check(600, sounds = 0, onScreen = 0)
+            }
+            val both = AlertSimulation(A)
+            both.accounts(Triple(first, 90.0, 0L), Triple("work", 90.0, 0L))
+            both.check(0, sounds = 2, onScreen = 2, "two known accounts")
+        }
     }
 
     @Test

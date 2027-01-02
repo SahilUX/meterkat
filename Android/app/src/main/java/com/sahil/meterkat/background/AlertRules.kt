@@ -25,6 +25,7 @@ internal object AlertRules {
     const val OLD_RESET_TAG = "meterkat.reset.notification."
     const val ACCOUNT_RESET_TAG = "meterkat.reset.account."
     private const val RESET_FIRED = "reset_fired."
+    private const val NAMELESS = "="
     /** Reset times jitter between fetches. Within this many seconds they are the same cycle. */
     const val CYCLE_TOLERANCE = 300L
     /**
@@ -70,14 +71,33 @@ internal object AlertRules {
 
     /** The account a limit alert is about. An assumed account may be someone else's, so it counts as unknown. */
     private fun limitIdentity(provider: ProviderUsage): String =
-        if (provider.accountIsAssumed) unknownIdentity(provider.id, provider.sourceClientId)
-        else provider.identityKey
+        when {
+            provider.accountIsAssumed -> unknownIdentity(provider.id, provider.sourceClientId)
+            // No name, but the computer tells it apart, so it is known.
+            provider.accountIdentity != null && provider.identityKey.startsWith("${provider.id}|unknown") ->
+                "${provider.id}|$NAMELESS${provider.identityKey.substringAfter('|')}"
+            else -> provider.identityKey
+        }
 
-    /** The alerts of the account with this [identity], or null when it or its provider is switched off. */
-    private fun settings(state: MeterkatState, identity: String, providerId: String): ProviderPreferences? {
-        val provider = state.preferences.providers[providerId] ?: ProviderPreferences()
-        val account = state.preferences.accounts[identity]
-        return (account?.alerts ?: provider).takeIf { provider.enabled && account?.shown != false }
+    /**
+     * The alerts an account has now, or null when it or its provider is off. [isIt] finds the account in
+     * [state]. While it is missing there, the settings saved under [identity] count.
+     */
+    private fun activeAlerts(
+        identity: String,
+        state: MeterkatState,
+        now: Instant,
+        isIt: (ProviderUsage) -> Boolean,
+    ): ProviderPreferences? {
+        val preferences = state.preferences
+        val provider = preferences.providers[identity.substringBefore('|')] ?: ProviderPreferences()
+        if (!provider.enabled) return null
+        ProviderList.displayed(state.providers, preferences, now).firstOrNull(isIt)?.let {
+            return ProviderList.alerts(it, preferences)
+        }
+        if (state.providers.any { it.status != "not_signed_in" && isIt(it) }) return null
+        val account = preferences.accounts[identity.replace("|$NAMELESS", "|")]
+        return (account?.alerts ?: provider).takeIf { account?.shown != false }
     }
 
     /** Keys from 2.11.0 and earlier have the first five parts. */
@@ -210,7 +230,7 @@ internal object AlertRules {
         now: Instant,
     ): Boolean {
         val limit = limits.firstOrNull { it.tag == tag } ?: return false
-        val settings = settings(state, limit.identity, limit.providerId) ?: return false
+        val settings = activeAlerts(limit.identity, state, now) { limitIdentity(it) == limit.identity } ?: return false
         return settings.limitAlerts &&
             postedAt + MAXIMUM_AGE > now.epochSecond &&
             (cycle == 0L || cycle + CYCLE_TOLERANCE > now.epochSecond)
@@ -330,7 +350,7 @@ internal object AlertRules {
      * so one for a missing account is dropped a day after its [cycle].
      */
     fun keepsResetAlarm(identity: String, window: String, cycle: Long, state: MeterkatState, now: Instant): Boolean {
-        val settings = settings(state, identity, identity.substringBefore('|')) ?: return false
+        val settings = activeAlerts(identity, state, now) { it.identityKey == identity } ?: return false
         return window in settings.resetWindows &&
             (state.providers.any { it.identityKey == identity } || cycle + 86_400 > now.epochSecond)
     }

@@ -67,13 +67,15 @@ enum NotificationManager {
     }
 
     /// Drops warnings whose limit has reset and all but the newest reset reminder of each account.
-    /// Needs no snapshot. `presenting` is the notification being shown now.
+    /// Judges by the saved snapshot. `presenting` is the notification being shown now.
     static func clearDeliveredAlerts(now: Date = .now, presenting: UNNotification? = nil) async {
         let delivered = await center.deliveredNotifications()
         let limits = AlertRules.live(SharedStore.firedThresholds, at: now)
         let settings = SharedStore.usageSettings
+        let snapshot = SharedStore.lastSnapshot ?? UsageSnapshot(generatedAt: now, host: nil, companionVersion: nil, providers: [])
         let over = delivered.compactMap(limitWarning).filter {
-            $0.identifier != presenting?.request.identifier && !AlertRules.keeps($0, live: limits, settings: settings, now: now)
+            $0.identifier != presenting?.request.identifier
+                && !AlertRules.keeps($0, live: limits, snapshot: snapshot, settings: settings, now: now)
         }
         remove(over.map(\.identifier)
             + AlertRules.supersededReminders(delivered.compactMap(resetReminder), presenting: presenting.flatMap(resetReminder)))
@@ -157,12 +159,7 @@ enum NotificationManager {
             guard parts.count == 2,
                   AlertRules.keepsReminder(alertID: parts[0], computer: computer(request.content.userInfo),
                                            snapshot: snapshot, computers: computers) else { return true }
-            guard let provider = snapshot.providers.first(where: { $0.alertID == parts[0] }) else {
-                guard let id = ProviderID(rawValue: String(parts[0].split(separator: "_").first ?? "")) else { return true }
-                return !(settings.isEnabled(id.rawValue) && settings[id].announcesReset(of: parts[1]))
-            }
-            return !(settings.isEnabled(provider.id) && settings.isShown(provider)
-                && settings.alerts(for: provider).announcesReset(of: parts[1]))
+            return !AlertRules.wantsReminder(alertID: parts[0], windowID: parts[1], snapshot: snapshot, settings: settings)
         }.map(\.identifier)
         if !stale.isEmpty {
             center.removePendingNotificationRequests(withIdentifiers: stale)
@@ -176,7 +173,7 @@ enum NotificationManager {
         let limits = AlertRules.updated(AlertRules.live(SharedStore.firedThresholds, at: now), snapshot: snapshot, settings: settings,
                                         computers: Set(SharedStore.clients.map(\.id)), now: now)
         SharedStore.firedThresholds = Set(limits.map(\.key))
-        let over = delivered.compactMap(limitWarning).filter { !AlertRules.keeps($0, live: limits, settings: settings, now: now) }
+        let over = delivered.compactMap(limitWarning).filter { !AlertRules.keeps($0, live: limits, snapshot: snapshot, settings: settings, now: now) }
         remove(over.map(\.identifier) + AlertRules.supersededReminders(delivered.compactMap(resetReminder)))
     }
 

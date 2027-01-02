@@ -197,7 +197,15 @@ struct ProviderUsage: Codable, Equatable, Identifiable {
     var alertID: String { Self.alertID(providerID: id, identityKey: identityKey) }
 
     /// The account a limit alert is about. An assumed account may be someone else's, so it counts as unknown.
-    var limitAlertID: String { accountIsAssumed == true ? Self.unknownAlertID(providerID: id) : alertID }
+    /// An account without a name that the computer tells apart by `accountIdentity` is known.
+    var limitAlertID: String {
+        if accountIsAssumed == true { return Self.unknownAlertID(providerID: id) }
+        return accountIdentity != nil && alertID == Self.unknownAlertID(providerID: id) ? Self.namelessAlertID(providerID: id) : alertID
+    }
+
+    static func namelessAlertID(providerID: String) -> String {
+        alertID(providerID: providerID, identityKey: "\(providerID)|=nameless")
+    }
 
     static func unknownAlertID(providerID: String) -> String {
         alertID(providerID: providerID, identityKey: unknownIdentityKey(providerID: providerID))
