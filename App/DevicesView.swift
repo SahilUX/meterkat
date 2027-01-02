@@ -277,6 +277,8 @@ struct OwnerAccessSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showScanner = false
     @State private var isWorking = false
+    @State private var isOnScreen = false
+    @State private var change: String?
     @State private var message: String?
     /// An owner link for this machine by name, at an address that isn't saved for it.
     @State private var unknownAddressLink: CompanionConfig?
@@ -339,6 +341,12 @@ struct OwnerAccessSheet: View {
             )
         }
         .brandSheet()
+        .onAppear { isOnScreen = true }
+        .onDisappear {
+            isOnScreen = false
+            // An alert can't open over a sheet that is still closing.
+            if let change { store.pairingMessage = change }
+        }
     }
 
     private func paste() {
@@ -372,12 +380,21 @@ struct OwnerAccessSheet: View {
         Task {
             defer { isWorking = false }
             do {
-                try await store.addOwnerAccess(to: clientID, link: link)
+                let change = try await store.addOwnerAccess(to: clientID, link: link)
                 Haptics.play(.success)
-                dismiss()
+                if isOnScreen {
+                    self.change = change
+                    dismiss()
+                } else if let change {
+                    store.pairingMessage = change
+                }
             } catch {
                 Haptics.play(.error)
-                message = error.localizedDescription
+                if isOnScreen {
+                    message = error.localizedDescription
+                } else {
+                    store.pairingMessage = error.localizedDescription
+                }
             }
         }
     }

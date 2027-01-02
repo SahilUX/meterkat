@@ -101,6 +101,16 @@ struct OnboardingView: View {
             store.pairingMessage = nil
             pairing.message = message
         }
+        .onChange(of: step) { _, step in pairing.isPastPairStep = step.rawValue > OnboardingStep.pair.rawValue }
+        .alert(
+            "Pairing",
+            isPresented: Binding(
+                get: { store.pairingMessage != nil && step.rawValue > OnboardingStep.pair.rawValue },
+                set: { if !$0 { store.pairingMessage = nil } }
+            ),
+            actions: { Button("OK", role: .cancel) {} },
+            message: { Text(store.pairingMessage ?? "") }
+        )
     }
 
     private var transition: AnyTransition {
@@ -198,14 +208,14 @@ struct OnboardingView: View {
         VStack(spacing: 0) {
             switch step {
             case .welcome:
-                if store.canStartDemo, !pairing.isChecking {
+                if store.canStartDemo, !pairing.isChecking, !pairing.isRedeeming {
                     Button("Try with sample data") { store.startDemo() }
                         .buttonStyle(PlainActionStyle())
                 }
             case .pair:
                 if !pairing.isConnected {
                     // Not mid-check: the answer decides whether there are real numbers to show.
-                    if store.canStartDemo, !pairing.isChecking {
+                    if store.canStartDemo, !pairing.isChecking, !pairing.isRedeeming {
                         Button("Try with sample data") { store.startDemo() }
                             .buttonStyle(PlainActionStyle())
                     }
@@ -310,9 +320,11 @@ final class PairingModel: ObservableObject {
 
     private var probeTask: Task<Void, Never>?
     /// A one-time code is on its way. A second link would cancel it after the companion may have used it.
-    private var isRedeeming = false
+    @Published private(set) var isRedeeming = false
     /// Whether `config` came from a link rather than the typed fields.
     private var fromLink = true
+    /// The user skipped ahead, so a result needs an alert.
+    var isPastPairStep = false
 
     var isChecking: Bool { results.contains { $0.status == .checking } }
     var isConnected: Bool { results.contains { $0.status == .connected } }
@@ -337,10 +349,14 @@ final class PairingModel: ObservableObject {
         }
         message = "Redeeming one-time pairing code…"
         probeTask?.cancel()
-        if isChecking {
+        let isSaved = store.clients.contains { $0.config == config }
+        if isChecking || !isSaved {
             results = []
             host = nil
         }
+        // "Try again" would test what was typed before this link.
+        if !isSaved { config = nil }
+        let wasSample = store.isDemo
         isRedeeming = true
         probeTask = Task {
             defer { isRedeeming = false }
@@ -356,7 +372,7 @@ final class PairingModel: ObservableObject {
                     self.fromLink = true
                     check(saved, store: store, announce: true)
                 }
-                report(change, store: store)
+                report(Self.note(change, sampleEnded: wasSample && !store.isDemo), store: store)
             } catch {
                 report(error.localizedDescription, store: store)
                 Haptics.play(.error)
@@ -364,10 +380,15 @@ final class PairingModel: ObservableObject {
         }
     }
 
-    /// Shows a result here, or as an alert once the guide has closed.
+    /// Shows a result here, or as an alert once the Pair step is off screen.
     private func report(_ text: String?, store: UsageStore) {
         message = text
-        if let text, !store.showOnboarding { store.pairingMessage = text }
+        if let text, isPastPairStep || !store.showOnboarding { store.pairingMessage = text }
+    }
+
+    private static func note(_ change: String?, sampleEnded: Bool) -> String? {
+        let parts = [change, sampleEnded ? "The sample data is off now that a computer is paired." : nil].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
     private func check(_ newConfig: CompanionConfig, store: UsageStore, announce: Bool) {
@@ -413,10 +434,13 @@ final class PairingModel: ObservableObject {
             }
         }
         guard !Task.isCancelled else { return }
+        let wasSample = store.isDemo
+        var change: String?
         if !store.clients.contains(where: { $0.config == config }) {
             switch await store.saveTested(config, fromLink: fromLink, test: test) {
             case .saved(_, let note):
-                report(note, store: store)
+                change = note
+                report(Self.note(change, sampleEnded: wasSample && !store.isDemo), store: store)
             case .notSaved(let reason):
                 report(reason, store: store)
                 // It answered but isn't paired, so the step mustn't say it is.
@@ -432,7 +456,10 @@ final class PairingModel: ObservableObject {
         // every route failed, this leaves an error on the dashboard, not a spinner.
         guard !Task.isCancelled else { return }
         if announce { Haptics.play(isConnected ? .success : .error) }
+        let sampleWasOn = store.isDemo
         await store.refresh()
+        // A computer saved earlier that answers now for the first time ends the sample too.
+        if sampleWasOn, !store.isDemo, !Task.isCancelled { report(Self.note(change, sampleEnded: true), store: store) }
     }
 
     private static func shortMessage(for error: Error) -> String {

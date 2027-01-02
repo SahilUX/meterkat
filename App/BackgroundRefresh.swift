@@ -33,14 +33,15 @@ enum BackgroundRefresh {
                 return
             }
             let result = await ClientMerge.refresh(clients)
-            if result.didFetch, let snapshot = SharedStore.merge(result.clients, unavailable: Set(result.errors.keys)) {
-                let current = SharedStore.clients
+            let current = SharedStore.clients
+            let settled = ClientMerge.reconciled(result.clients, requested: clients, current: current, saved: current)
+            if result.didFetch, let snapshot = SharedStore.merge(settled, unavailable: Set(result.errors.keys)) {
                 guard current.map(\.id) == clients.map(\.id),
                       zip(current, clients).allSatisfy({ $0.0.config == $0.1.config }) else {
                     task.setTaskCompleted(success: false)
                     return
                 }
-                SharedStore.clients = result.clients
+                SharedStore.clients = settled
                 SharedStore.lastSnapshot = snapshot
                 WidgetCenter.shared.reloadAllTimelines()
                 await NotificationManager.process(snapshot)

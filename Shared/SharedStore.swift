@@ -414,6 +414,32 @@ enum ClientMerge {
         return (refreshed, errors, didFetch)
     }
 
+    /// `fetched` as it may be saved now. The app, its widgets and background refresh each fetch and
+    /// save the same list, so since the request began (`requested`) another one may have saved newer
+    /// usage (`saved`), and the user may have renamed a client or changed its owner access (`current`).
+    static func reconciled(_ fetched: [PairedClient], requested: [PairedClient], current: [PairedClient],
+                           saved: [PairedClient]) -> [PairedClient] {
+        fetched.map { fetched in
+            var client = fetched
+            if let now = current.first(where: { $0.id == client.id }) {
+                client.ownerDeviceID = now.ownerDeviceID
+                client.usageDeviceID = now.usageDeviceID
+                if now.name != requested.first(where: { $0.id == client.id })?.name { client.name = now.name }
+            }
+            let before = requested.first { $0.id == client.id }?.snapshot
+            // Only what was saved since the request: a computer whose clock was ahead left a date that
+            // would beat every later answer.
+            if let other = saved.first(where: { $0.id == client.id }), other.config == client.config,
+               let newer = other.snapshot, newer != before,
+               client.snapshot == before || newer.generatedAt > client.snapshot?.generatedAt ?? .distantPast {
+                client.snapshot = newer
+                client.history = other.history
+                client.lastRoute = other.lastRoute
+            }
+            return client
+        }
+    }
+
     /// Default client wins ties. An online result replaces a failed result
     /// for the same account; different known accounts remain separate.
     static func snapshot(_ clients: [PairedClient], unavailable: Set<UUID> = []) -> UsageSnapshot? {

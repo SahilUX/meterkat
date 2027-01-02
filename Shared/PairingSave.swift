@@ -12,6 +12,10 @@ struct ConnectionTest {
     private var snapshots: [UsageSnapshot] { routes.compactMap { try? results[$0]?.get() } }
     var reached: Bool { !snapshots.isEmpty }
     var companionID: String? { snapshots.compactMap(\.companionId).first }
+    /// A computer answered and refused the token.
+    var wasRejected: Bool {
+        results.values.contains { if case .failure(CompanionError.unauthorized) = $0 { return true } else { return false } }
+    }
 
     /// Tests every address at once. `onResult` gets each answer as it arrives.
     @MainActor
@@ -75,5 +79,34 @@ enum PairingSave: Equatable {
         let addresses = Set(known.config.routes.map(\.baseURL))
         if addresses.isDisjoint(with: config.routes.map(\.baseURL)), !sharesToken(known) { return .confirm(known.id) }
         return .update(known.id)
+    }
+
+    // MARK: What the user is told
+
+    /// What to do about a pairing that didn't connect. The page that edits a saved client has no token field.
+    static func advice(rejected: Bool, editing: Bool) -> String {
+        guard rejected else { return "Check the address and that the computer is on." }
+        return editing ? "The computer refused the token. Use Replace pairing to scan a new code." : "The computer refused the token. Check it, or pair with a new code."
+    }
+
+    /// Names a saved address a new pairing leaves without a replacement, such as the remote one when
+    /// only a local one was typed. Empty when there is none.
+    static func droppedNote(from old: CompanionConfig, to new: CompanionConfig) -> String {
+        let kinds = Set(new.routes.map(\.kind))
+        let gone = old.newRoutes(comparedTo: new)
+        var dropped = gone.filter { !kinds.contains($0.kind) }
+        // The remote address typed into the local field takes the local one's place.
+        if dropped.isEmpty, new.routes.count < old.routes.count { dropped = gone }
+        guard let kind = dropped.first?.kind else { return "" }
+        return " It no longer has a \(kind == .remote ? "remote" : "local") address: \(CompanionConfig.addressList(dropped)) was removed."
+    }
+
+    /// The message after an opened link was saved and its computer asked for usage. `change` is what
+    /// the link changed on a computer saved before; nil for a new one.
+    static func linkOutcome(change: String?, error: String?, isOwner: Bool) -> String {
+        if let error {
+            return "Pairing saved, but the client couldn't be reached: \(error)" + (change.map { "\n\n\($0)" } ?? "")
+        }
+        return change ?? (isOwner ? "Client added with owner access." : "Client added.")
     }
 }
