@@ -57,11 +57,13 @@ final class AlertRulesTests: XCTestCase {
                                ProviderUsage.alertID(providerID: "claude", identityKey: "claude|\(y)"))
         XCTAssertTrue(AlertRules.wantsReminder(alertID: first, windowID: "five_hour", snapshot: sim.merged, settings: sim.settings))
         XCTAssertFalse(AlertRules.wantsReminder(alertID: second, windowID: "five_hour", snapshot: sim.merged, settings: sim.settings))
-        // The other account is gone: a hidden only account is shown, and alerts.
-        sim.clients.removeFirst()
-        check(&sim, at: 200, sounds: 1, onScreen: 1)
-        check(&sim, at: 300, sounds: 0, onScreen: 1, "its warning stays")
-        XCTAssertTrue(AlertRules.wantsReminder(alertID: second, windowID: "five_hour", snapshot: sim.merged, settings: sim.settings))
+        // Hidden, but a provider's only account is shown all the same.
+        var only = AlertSimulation(b)
+        only.settings = sim.settings
+        only.report(b, 90, account: y, fetched: 0)
+        check(&only, at: 0, sounds: 1, onScreen: 1)
+        check(&only, at: 100, sounds: 0, onScreen: 1, "its warning stays")
+        XCTAssertTrue(AlertRules.wantsReminder(alertID: second, windowID: "five_hour", snapshot: only.merged, settings: only.settings))
     }
 
     func testAMissingAccountKeepsItsOwnReminder() {
